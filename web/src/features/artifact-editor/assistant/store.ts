@@ -16,9 +16,12 @@ import {
   readableError,
 } from '../api'
 import { parseFigure } from '../diagramSvg'
-import { withMode } from '../frontMatter'
+import { serializeContent } from '../document'
+import { withMode, type EditorMode } from '../frontMatter'
 import type { EditorSlotContext } from '../slots'
 import { summaryPosition } from '../transaction'
+import { blockParser } from './applyEdit'
+import { buildCandidate, type Candidate, type EditOperation, type EditRow } from './blockEdit'
 import {
   anchorBlock,
   anchorTouched,
@@ -43,6 +46,8 @@ import {
   targetFresh,
   type TargetKind,
 } from './proposal'
+import { clearEdit, showEdit } from './editPreview'
+import { buildBlocks, type Outline } from './outline'
 import { readRange, readSelection, type SelectionReading } from './selection'
 import { buildOutline, clearSlideBreaks, showSlideBreaks, slideBreaksShown } from './slides'
 import {
@@ -120,6 +125,10 @@ export interface SlidesProposal {
   slides: number
 }
 
+export interface EditProposal {
+  rows: EditRow[]
+}
+
 export interface DiagramProposal {
   caption: string
   src: string
@@ -179,6 +188,7 @@ export interface AssistantState {
     | 'summary'
     | 'diagram'
     | 'insert'
+    | 'edit'
     | 'reply'
     | 'failed'
     | 'dropped'
@@ -210,6 +220,8 @@ export interface AssistantState {
   appliedDiagram: boolean
   insertion: { placement: string } | null
   appliedInsert: boolean
+  edit: EditProposal | null
+  appliedEdit: boolean
   canInsertBelow: boolean
 }
 
@@ -242,6 +254,8 @@ const IDLE: AssistantState = {
   appliedDiagram: false,
   insertion: null,
   appliedInsert: false,
+  edit: null,
+  appliedEdit: false,
   canInsertBelow: false,
 }
 
@@ -431,6 +445,7 @@ function create(): AssistantStore {
       diagram?: DiagramProposal | null
       placement?: string | null
       summary?: boolean
+      kind?: AssistChatTurn['kind']
     } = {},
   ) => {
     log = [
@@ -446,6 +461,7 @@ function create(): AssistantStore {
         summary: extra.summary ?? false,
         turnId,
         outcome: proposal === null ? null : 'open',
+        ...(extra.kind ? { kind: extra.kind } : {}),
       },
     ]
     lastAsked = ''
@@ -480,6 +496,7 @@ function create(): AssistantStore {
       fields.insertion ||
       fields.figure_html ||
       fields.summary ||
+      fields.edit ||
       (Array.isArray(fields.breaks) && fields.breaks.length > 0),
     )
   }
@@ -578,6 +595,19 @@ function create(): AssistantStore {
 
   const fail = (failure: AssistantFailure) => set({ ...IDLE, phase: 'failed', failure })
 
+  interface EditContext {
+    outline: Outline
+    frontMatter: string
+    mode: EditorMode
+  }
+
+  interface PendingEdit extends EditContext {
+    operations: EditOperation[]
+    generation: number
+  }
+
+  let pendingEdit: PendingEdit | null = null
+
   let pendingSlides: {
     doc: PmNode
     positions: number[]
@@ -606,10 +636,12 @@ function create(): AssistantStore {
     figure: string
     markdown: string
     kind: AnchorKind
+    edit: EditContext | null
   }
 
   interface Routed {
-    snapshot: DocumentSnapshot
+    snapshot: DocumentSnapshot | null
+    edit: EditContext | null
     kind: AnchorKind
     position: number
     nearby: string
@@ -629,6 +661,8 @@ function create(): AssistantStore {
     pendingDiagram = null
     heldDiagram = null
     holdsDiagram = false
+    pendingEdit = null
+    clearEdit(editor)
     clearSummary(editor)
     thread = null
     held = null
@@ -648,6 +682,7 @@ function create(): AssistantStore {
     'diagram',
     'summary',
     'slides',
+    'edit',
   ])
 
   const hasOpenProposal = () => OPEN_PHASES.has(state.phase) && state.turnId !== null
@@ -750,6 +785,82 @@ function create(): AssistantStore {
     void startLoad(ctx, true).catch(() => undefined)
   }
 
+  interface BuiltEdit {
+    turnId: string
+    candidate: Candidate | null
+    usable: boolean
+    fresh: boolean
+    reason: string
+    operations: EditOperation[]
+  }
+
+  let editBuilt: BuiltEdit | null = null
+
+  const buildEdit = (
+    ctx: EditorSlotContext,
+    data: PendingDiagram,
+    turn: MessageTurn,
+  ): BuiltEdit => {
+    if (editBuilt && editBuilt.turnId === turn.turn_id) return editBuilt
+    const context = data.edit
+    const operations: EditOperation[] = turn.edit?.operations ?? []
+    const candidate = context
+      ? buildCandidate(context.outline.doc, operations, {
+          parse: blockParser(ctx.editor),
+          markdown: (index) => context.outline.blocks[index]?.markdown ?? '',
+          serialize: (nodes) =>
+            serializeContent(ctx.editor, {
+              type: 'doc',
+              content: nodes.map((node) => node.toJSON()),
+            }).replace(/\n+$/, ''),
+        })
+      : null
+    let reason = ''
+    if (!candidate) reason = 'The document was not sent.'
+    else if (!candidate.ok) reason = candidate.reason
+    else if (!ctx.editHolds(candidate.doc)) {
+      reason =
+        'The editor cannot keep these changes exactly as written, so none of them can be applied.'
+    }
+    const fresh =
+      !!context &&
+      data.generation === ctx.getGeneration() &&
+      (ctx.getFrontMatter?.() ?? '') === context.frontMatter &&
+      (ctx.getMode?.() ?? 'document') === context.mode &&
+      ctx.editor.state.doc.eq(context.outline.doc)
+    editBuilt = {
+      turnId: turn.turn_id,
+      candidate,
+      usable: reason === '',
+      fresh,
+      reason,
+      operations,
+    }
+    return editBuilt
+  }
+
+  const editBlocked = (built: BuiltEdit, hasPrevious: boolean) =>
+    !built.usable || (hasPrevious && !built.fresh)
+
+  const rejectEdit = (
+    ctx: EditorSlotContext,
+    built: BuiltEdit,
+    asked: string,
+    turn: MessageTurn,
+  ): AssistantFailure => {
+    const shown =
+      built.candidate && built.candidate.ok
+        ? built.candidate.rows.map((row) => row.title).join('\n')
+        : 'Changes Agnes could not apply.'
+    record(asked, '', shown, turn.turn_id, { kind: 'edit' })
+    report(ctx, turn.turn_id, 'rejected')
+    const why = built.usable ? 'The document changed while Agnes worked. Ask again.' : built.reason
+    return {
+      message: `${why} Nothing was changed. The request still counts against your daily limit.`,
+      tone: 'danger',
+    }
+  }
+
   const holdPrevious = (keep: AssistantState | null) => {
     held = keep
     heldDiagram = keep ? pendingDiagram : null
@@ -770,7 +881,8 @@ function create(): AssistantStore {
     turn: DiagramTurn | MessageTurn,
   ): boolean => {
     if (!held) return false
-    if (isReplacement(turn)) {
+    const built = 'kind' in turn && turn.kind === 'edit' ? buildEdit(ctx, data, turn) : null
+    if (built ? !editBlocked(built, true) : isReplacement(turn)) {
       clearAll(ctx.editor)
       pendingDiagram = data
       return false
@@ -781,6 +893,10 @@ function create(): AssistantStore {
     heldDiagram = null
     holdsDiagram = false
     displaced = null
+    if (built && 'kind' in turn && turn.kind === 'edit') {
+      set({ ...previous, answer: null, failure: rejectEdit(ctx, built, asked, turn) })
+      return true
+    }
     record(asked, turn.reply, null, turn.turn_id)
     set({ ...previous, answer: turn.reply, failure: null })
     return true
@@ -981,6 +1097,42 @@ function create(): AssistantStore {
     })
   }
 
+  const presentEdit = (
+    ctx: EditorSlotContext,
+    data: PendingDiagram,
+    id: string,
+    asked: string,
+    turn: MessageTurn,
+  ) => {
+    const built = buildEdit(ctx, data, turn)
+    const context = data.edit
+    clearAll(ctx.editor)
+    const candidate = built.candidate
+    if (!built.usable || !context || !candidate || !candidate.ok) {
+      fail(rejectEdit(ctx, built, asked, turn))
+      return
+    }
+    const titles = candidate.rows.map((row) => row.title).join('\n')
+    const fresh = built.fresh
+    record(asked, turn.reply, titles, turn.turn_id, { kind: 'edit' })
+    if (fresh) {
+      showEdit(ctx.editor, candidate.marks, candidate.places)
+      pendingEdit = { ...context, operations: built.operations, generation: data.generation }
+    }
+    set({
+      ...IDLE,
+      phase: 'edit',
+      requestId: id,
+      turnId: turn.turn_id,
+      asked,
+      reply: turn.reply,
+      proposal: titles,
+      canApply: fresh,
+      applyNote: fresh ? null : 'The document changed while Agnes worked. Ask again.',
+      edit: { rows: candidate.rows },
+    })
+  }
+
   const presentRouted = (
     ctx: EditorSlotContext,
     data: PendingDiagram,
@@ -988,6 +1140,10 @@ function create(): AssistantStore {
     asked: string,
     turn: MessageTurn,
   ) => {
+    if (turn.kind === 'edit') {
+      presentEdit(ctx, data, id, asked, turn)
+      return
+    }
     if (turn.kind === 'diagram') {
       presentDiagram(ctx, data, id, asked, turn)
       return
@@ -1006,6 +1162,43 @@ function create(): AssistantStore {
     }
     record(asked, turn.reply, null, turn.turn_id)
     set({ ...IDLE, phase: 'reply', requestId: id, asked, reply: turn.reply })
+  }
+
+  const refuseEdit = (ctx: EditorSlotContext, note: string) => {
+    pendingEdit = null
+    clearEdit(ctx.editor)
+    set({ ...state, canApply: false, applyNote: note })
+  }
+
+  const editStale = (ctx: EditorSlotContext, data: PendingEdit) =>
+    ctx.editor.isDestroyed ||
+    ctx.getReadiness() !== 'ready' ||
+    data.generation !== ctx.getGeneration() ||
+    (ctx.getFrontMatter?.() ?? '') !== data.frontMatter ||
+    (ctx.getMode?.() ?? 'document') !== data.mode ||
+    !ctx.editor.state.doc.eq(data.outline.doc)
+
+  const acceptEdit = (ctx: EditorSlotContext) => {
+    const data = pendingEdit
+    const editor = ctx.editor
+    if (!data || state.phase !== 'edit' || !state.canApply) return
+    if (editStale(ctx, data)) {
+      refuseEdit(
+        ctx,
+        'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
+      )
+      return
+    }
+    pendingEdit = null
+    if (ctx.applyEdit(data.operations, data.outline.doc) !== 'applied') {
+      refuseEdit(ctx, 'Agnes could not apply these changes safely. Nothing was changed.')
+      return
+    }
+    clearEdit(editor)
+    editor.view.focus()
+    report(ctx, state.turnId, 'accepted')
+    set({ ...IDLE, phase: 'applied', appliedEdit: true })
+    toast.success('Changes applied. Undo reverts all of them at once.')
   }
 
   const acceptInsert = (ctx: EditorSlotContext) => {
@@ -1074,7 +1267,12 @@ function create(): AssistantStore {
       })
   }
 
-  const anchoredData = (ctx: EditorSlotContext, position: number, kind: AnchorKind) => {
+  const anchoredData = (
+    ctx: EditorSlotContext,
+    position: number,
+    kind: AnchorKind,
+    edit: EditContext | null = null,
+  ) => {
     const editor = ctx.editor
     const block = anchorBlock(editor.state.doc, position)
     const data: PendingDiagram = {
@@ -1087,20 +1285,28 @@ function create(): AssistantStore {
       figure: '',
       markdown: '',
       kind,
+      edit,
     }
     return data
   }
 
   const messageBody = (message: string, routed: Routed, revision: number) => ({
     message,
-    document_snapshot: { markdown: routed.snapshot.text, excluded: routed.snapshot.excluded },
+    ...(routed.edit
+      ? { blocks: routed.edit.outline.blocks }
+      : {
+          document_snapshot: {
+            markdown: routed.snapshot?.text ?? '',
+            excluded: routed.snapshot?.excluded ?? [],
+          },
+        }),
     anchor_kind: routed.kind,
     base_revision: revision,
     nearby_context: routed.nearby,
   })
 
   const runRouted = (ctx: EditorSlotContext, message: string, routed: Routed) => {
-    const data = anchoredData(ctx, routed.position, routed.kind)
+    const data = anchoredData(ctx, routed.position, routed.kind, routed.edit)
     const keep = hasOpenProposal() ? state : null
     supersede(ctx)
     lastAsked = message
@@ -1166,20 +1372,30 @@ function create(): AssistantStore {
       refuseSummary(ctx, 'The document changed — Ask again. Nothing was changed.')
       return
     }
-    let snapshot = documentSnapshot(editor)
-    if (Array.from(snapshot.text).length > maxDocumentChars()) {
-      if (reading || following) {
-        snapshot = { text: '', excluded: ['rest_of_document'] }
-      } else {
+    const outline = buildBlocks(editor)
+    let snapshot: DocumentSnapshot | null = null
+    if (outline === null) {
+      if (!reading && !following) {
         lastAsked = message
         set({ ...state, failure: { message: ROUTED_TOO_LONG, tone: 'warn' } })
         return
+      }
+      snapshot = documentSnapshot(editor)
+      if (Array.from(snapshot.text).length > maxDocumentChars()) {
+        snapshot = { text: '', excluded: ['rest_of_document'] }
       }
     }
     lastRouted = message
     lastDiagram = null
     const routed: Routed = {
       snapshot,
+      edit: outline
+        ? {
+            outline,
+            frontMatter: ctx.getFrontMatter?.() ?? '',
+            mode: ctx.getMode?.() ?? 'document',
+          }
+        : null,
       kind:
         marked || following ? 'after_selection' : anchorTouched(editor) ? 'after_cursor' : 'end',
       position: diagramAnchor(editor),
@@ -1242,7 +1458,7 @@ function create(): AssistantStore {
     held = previous
     set({ ...IDLE, phase: 'pending', requestId: id, asked, startedAt: Date.now() })
     const history = message === null ? [] : fitHistory(data.turns)
-    if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
+    if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind, routed.edit)
     const call = sendWith<SummaryTurn | MessageTurn>(ctx, (chat) =>
       routed && message !== null
         ? ctx.api.assistMessage(
@@ -1283,11 +1499,28 @@ function create(): AssistantStore {
           return
         }
         held = null
+        if (routed && pendingDiagram && 'kind' in turn && turn.kind === 'edit') {
+          const built = buildEdit(ctx, pendingDiagram, turn)
+          if (editBlocked(built, previous !== null)) {
+            const failure = rejectEdit(ctx, built, asked, turn)
+            pendingDiagram = null
+            if (previous) {
+              set({ ...previous, answer: null, failure })
+              return
+            }
+            clearAll(ctx.editor)
+            fail(failure)
+            return
+          }
+        }
         if (
           routed &&
           pendingDiagram &&
           'kind' in turn &&
-          (turn.kind === 'insert' || turn.kind === 'diagram' || turn.kind === 'rewrite')
+          (turn.kind === 'insert' ||
+            turn.kind === 'diagram' ||
+            turn.kind === 'rewrite' ||
+            turn.kind === 'edit')
         ) {
           const anchored = pendingDiagram
           if (previous) report(ctx, previous.turnId, 'superseded')
@@ -1397,7 +1630,7 @@ function create(): AssistantStore {
       }
       t = thread
       previous = state
-      if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
+      if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind, routed.edit)
     } else {
       const reading = comment?.range
         ? readRange(ctx.editor, comment.range.from, comment.range.to)
@@ -1428,7 +1661,7 @@ function create(): AssistantStore {
       }
       beginTarget(ctx, { id: t.id, kind: reading.kind, from: reading.from, to: reading.to })
       thread = t
-      if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind)
+      if (routed) pendingDiagram = anchoredData(ctx, routed.position, routed.kind, routed.edit)
     }
     const id = nextId()
     const asked = askLabel(input, Boolean(comment))
@@ -1498,6 +1731,22 @@ function create(): AssistantStore {
           return
         }
         if (!usable(ctx, turn)) return
+        if (routed && pendingDiagram && 'kind' in turn && turn.kind === 'edit') {
+          const built = buildEdit(ctx, pendingDiagram, turn)
+          if (editBlocked(built, previous !== null)) {
+            const failure = rejectEdit(ctx, built, asked, turn)
+            pendingDiagram = null
+            held = null
+            if (previous) {
+              set({ ...previous, answer: null, failure })
+              return
+            }
+            thread = null
+            clearAll(ctx.editor)
+            fail(failure)
+            return
+          }
+        }
         if (
           routed &&
           pendingDiagram &&
@@ -1759,6 +2008,10 @@ function create(): AssistantStore {
       if (thread && state.phase === 'proposal' && !canFollowUp(ctx)) endThread()
     },
     docChanged: (editor) => {
+      if (pendingEdit && state.phase === 'edit' && !editor.state.doc.eq(pendingEdit.outline.doc)) {
+        pendingEdit = null
+        set({ ...state, canApply: false, applyNote: 'The document changed. Ask again.' })
+      }
       if (pendingSummary && state.phase === 'summary' && !editor.state.doc.eq(pendingSummary.doc)) {
         clearSummary(editor)
         set({ ...state, canApply: false, applyNote: 'The document changed — Ask again.' })
@@ -2011,6 +2264,10 @@ function create(): AssistantStore {
       }
       if (state.phase === 'insert') {
         acceptInsert(ctx)
+        return
+      }
+      if (state.phase === 'edit') {
+        acceptEdit(ctx)
         return
       }
       if (state.phase !== 'proposal' || !state.targetId || !state.canApply) return

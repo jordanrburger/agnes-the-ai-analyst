@@ -672,7 +672,16 @@ def resolve_token_to_user(
             agent_id = getattr(session, "agent_id", None)
             if not agent_id:
                 return None, "invalid_token"
-            agent = agents_repo().get_by_id(agent_id)
+            from src.agents_managed import is_managed
+
+            if is_managed(agent_id):
+                from src.workflows.agent_claims import managed_session_refusal
+
+                if managed_session_refusal(session) is not None:
+                    return None, "invalid_token"
+                agent = agents_repo().get_by_id(agent_id, include_managed=True)
+            else:
+                agent = agents_repo().get_by_id(agent_id)
             if not agent or agent.get("deleted_at") is not None:
                 return None, "invalid_token"
             owner = users_repo().get_by_id(agent.get("owner_user_id") or "")

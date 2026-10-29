@@ -60,9 +60,9 @@ class Budgeted:
     calls: int = 0
 
     def _cost(self, input_tokens: int, output_tokens: int) -> float:
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import call_cost_usd
 
-        return float(cost_usd(model=self.model, input_tokens=input_tokens, output_tokens=output_tokens) or 0.0)
+        return float(call_cost_usd(model=self.model, input_tokens=input_tokens, output_tokens=output_tokens) or 0.0)
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         sent = len(prompt or "") + len(system or "") + len(json.dumps(json_schema))
@@ -231,27 +231,27 @@ def _evaluate(record, extractor: Budgeted, model: str, name_words: list[str], re
     result.firing += 1
     result.refs += len(refs)
     for ordinal, ref in enumerate(refs):
-        draft = None
+        drafts: tuple = ()
         if record.user_id:
             try:
-                draft = run_personal_signal_pass(record, ref, ordinal, extractor, owner_user_id=record.user_id)
+                drafts = run_personal_signal_pass(record, ref, ordinal, extractor, owner_user_id=record.user_id)
             except SignalPassError:
-                draft = None
-        turn_ids = draft.evidence_turn_ids if draft is not None else ref.turn_ids
-        texts = [ref.subject] + ([draft.subject, draft.statement] if draft is not None else [])
+                drafts = ()
+        turn_ids = drafts[0].evidence_turn_ids if drafts else ref.turn_ids
+        texts = [ref.subject] + [text for draft in drafts for text in (draft.subject, draft.statement)]
         identifier = sorted({hit for text in texts for hit in _identifier_rules(text, name_words)})
         sensitive = sorted(
             {rule for text in texts for rule, pattern in _SENSITIVE_RULES.items() if pattern.search(text)}
         )
         outside = _outside_owner_typing(record, turn_ids)
-        result.notes += draft is not None
+        result.notes += len(drafts)
         result.identifier_hits.update(identifier)
         result.sensitive_hits.update(sensitive)
         result.evidence_outside += outside
         result.subjects.append(
             {
                 "subject": _redact(ref.subject, name_words),
-                "became_note": draft is not None,
+                "became_note": bool(drafts),
                 "identifier_rules": identifier,
                 "sensitive_rules": sensitive,
                 "evidence_outside_owner_typing": outside,

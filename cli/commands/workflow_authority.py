@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import typer
@@ -14,6 +15,12 @@ consent_app = typer.Typer(
 deputy_app = typer.Typer(help="Name, list and remove a workflow's deputies.", no_args_is_help=True)
 workflow_app.add_typer(consent_app, name="consent", rich_help_panel="People")
 workflow_app.add_typer(deputy_app, name="deputy", rich_help_panel="People")
+event_webhook_app = typer.Typer(
+    help="Send a workflow's run events (started, waiting, finished) to an HTTPS address.", no_args_is_help=True
+)
+workflow_app.add_typer(event_webhook_app, name="event-webhook", rich_help_panel="Run and own")
+webhook_trigger_app = typer.Typer(help="Start a workflow from another system with a signed call.", no_args_is_help=True)
+workflow_app.add_typer(webhook_trigger_app, name="webhook-trigger", rich_help_panel="Run and own")
 reply_mailbox_app = typer.Typer(
     help="Set, check and clear the mailbox that receives replies to workflow emails.", no_args_is_help=True
 )
@@ -62,15 +69,54 @@ def workflow_readiness(
         raise typer.Exit(1)
 
 
+_HEADLINES = {
+    "active_ok": "ACTIVE, all performed checks pass",
+    "ready_to_activate": "READY to activate",
+    "needs_attention": "NEEDS ATTENTION",
+}
+
+
 def _echo_readiness(body: dict[str, Any]) -> None:
-    verdict = "READY" if body["ready"] else "NOT READY"
+    verdict = _HEADLINES.get(body.get("readiness_state"), "READY" if body["ready"] else "NOT READY")
     typer.echo(f"{verdict}: v{body['version_number']} {body['digest']} ({body['duration_ms']} ms)")
+    if "blocking_count" in body:
+        scope = {
+            "live": "connections checked live",
+            "recent": "connections judged from recent answers",
+        }.get(body.get("probe_scope"), "local checks only; connections not checked live")
+        typer.echo(
+            f"  {body['blocking_count']} checks need attention, {body['to_confirm_count']} disclosures not yet "
+            f"confirmed for this version ({scope}). Activating again asks to confirm every disclosure."
+        )
+    changes = body.get("changes")
+    if changes is not None:
+        if changes["against_version"] is None:
+            typer.echo("  First activation: nothing is active yet.")
+        elif not changes["steps"] and not changes["other"]:
+            typer.echo(f"  No step changes against the active v{changes['against_version']}.")
+        else:
+            typer.echo(f"  Changes against the active v{changes['against_version']}:")
+        for item in changes["steps"]:
+            typer.echo(f"    {item['change']}: {item['name']}")
+        if changes["other"]:
+            typer.echo(f"    other settings changed: {', '.join(changes['other'])}")
     for check in body["checks"]:
-        if check["status"] != "ok":
+        if check["status"] != "ok" or check["code"] == "disclosure_acknowledged":
             where = f" {check['path']}" if check["path"] else ""
             typer.echo(f"  {_STATUS_MARK[check['status']]}{where}: {check['message']} [{check['code']}]")
+            _echo_fix(check)
     for pair in body["disclosure"]["acknowledgements_required"]:
         typer.echo(f"  acknowledge with --acknowledge {pair['pair_id']}: {pair['text']}")
+
+
+def _echo_fix(check: dict[str, Any]) -> None:
+    if check.get("steps"):
+        typer.echo(f"      steps: {', '.join(step['label'] for step in check['steps'])}")
+    if check.get("fix_text"):
+        who = f" ({check['fix_actor']})" if check.get("fix_actor") and check["fix_actor"] != "none" else ""
+        typer.echo(f"      fix{who}: {check['fix_text']}")
+    if check.get("fix_link"):
+        typer.echo(f"      where: {check['fix_link']}")
 
 
 @workflow_app.command("activate", rich_help_panel="Run and own")
@@ -82,12 +128,27 @@ def workflow_activate(
     acknowledge: list[str] = typer.Option(
         [], "--acknowledge", help="pair_id of a disclosure to acknowledge; repeatable."
     ),
+    note: str | None = typer.Option(
+        None, "--note", help="Why this version is activated (at most 500 characters; visible to readers)."
+    ),
+    expected_active: str | None = typer.Option(
+        None,
+        "--expected-active",
+        help="The current_activation_id readiness showed, or 'none' if nothing was active; refused if it moved.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Activate a version (owner only). The readiness check has to be green."""
+    """Activate a version, or return to an earlier one (owner only).
+
+    The readiness check has to be green.
+    """
     payload: dict[str, Any] = {"acknowledged": list(acknowledge)}
     if version is not None:
         payload["version"] = version
+    if note is not None:
+        payload["note"] = note
+    if expected_active is not None:
+        payload["expected_active_activation_id"] = None if expected_active.lower() == "none" else expected_active
     resp = api_post(f"/api/workflows/{artifact_id}/activation", json=payload)
     if (
         resp.status_code == 422
@@ -354,3 +415,194 @@ def reply_mailbox_clear():
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("Reply mailbox settings removed.")
+
+
+def _echo_event_webhook(body: dict[str, Any]) -> None:
+    if not body["configured"]:
+        typer.echo("No event address is set.")
+        return
+    typer.echo(f"Address: {body['url']}")
+    typer.echo("Deliveries: " + ("on" if body["enabled"] else "STOPPED after repeated failures"))
+    typer.echo(f"Queued: {body['queued']}  delivered: {body['delivered']}  given up: {body['dead']}")
+    if body.get("last_attempt_at"):
+        outcome = body.get("last_error") or "ok"
+        typer.echo(f"Last attempt: {body['last_attempt_at']} ({outcome})")
+    if body["consecutive_failures"]:
+        typer.echo(f"Failed in a row: {body['consecutive_failures']}")
+
+
+def _echo_new_secret(body: dict[str, Any]) -> None:
+    typer.echo(f"Signing secret (shown once, save it now): {body['secret']}")
+
+
+@event_webhook_app.command("show")
+def event_webhook_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Show where run events go and how delivery is going.
+
+    Only the workflow owner can see it.
+    """
+    resp = api_get(f"/api/workflows/{artifact_id}/event-webhook")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_event_webhook(body)
+
+
+@event_webhook_app.command("set")
+def event_webhook_set(
+    artifact_id: str = _WORKFLOW,
+    url: str = typer.Argument(..., metavar="URL", help="An HTTPS address that resolves to a public host."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set the address that receives run events.
+
+    Only the workflow owner can set it. You get a new signing secret, shown once;
+    events queued for the old address are dropped.
+    """
+    resp = api_put(f"/api/workflows/{artifact_id}/event-webhook", json={"url": url})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_event_webhook(body)
+        _echo_new_secret(body)
+
+
+@event_webhook_app.command("rotate")
+def event_webhook_rotate(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Replace the signing secret (owner only); the new one is shown once."""
+    resp = api_post(f"/api/workflows/{artifact_id}/event-webhook/rotate-secret", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_new_secret(body)
+
+
+@event_webhook_app.command("reenable")
+def event_webhook_reenable(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Turn deliveries back on after repeated failures stopped them (owner only)."""
+    resp = api_post(f"/api/workflows/{artifact_id}/event-webhook/reenable", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_event_webhook(body)
+
+
+@event_webhook_app.command("remove")
+def event_webhook_remove(artifact_id: str = _WORKFLOW):
+    """Stop sending run events (owner only). Events still queued are dropped."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/event-webhook")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Event address removed.")
+
+
+def _echo_webhook_trigger(body: dict[str, Any]) -> None:
+    if not body["armed"]:
+        typer.echo("The webhook trigger is off.")
+        if not body.get("declared"):
+            typer.echo(
+                "The latest version declares neither `trigger: {webhook: true}` nor `trigger: {event: {jira: ...}}`."
+            )
+        return
+    typer.echo(f"URL: {body['fire_url']}")
+    event = body.get("declared_event")
+    if event:
+        typer.echo(f"Jira: issues created in {event['project']} on {event['site']}")
+    typer.echo(f"Signed as: {body['provider']}")
+    typer.echo(f"Limits: {body['rate_limit_per_hour']} an hour, {body['max_concurrent_runs']} open at once")
+    typer.echo(
+        f"Last 24 hours: accepted {body['accepted_24h']}, ignored {body['ignored_24h']}, "
+        f"over the limit {body['rate_limited_24h'] + body['rejected_24h']}"
+    )
+    if body.get("last_delivery_at"):
+        typer.echo(f"Last delivery: {body['last_delivery_at']}")
+
+
+def _read_secret_stdin() -> str:
+    value = sys.stdin.read().strip()
+    if not value:
+        typer.echo("--secret-stdin was given but stdin was empty", err=True)
+        raise typer.Exit(1)
+    return value
+
+
+def _echo_trigger_secret(body: dict[str, Any]) -> None:
+    if body.get("secret"):
+        typer.echo(f"Signing secret (shown once, save it now): {body['secret']}")
+
+
+@webhook_trigger_app.command("show")
+def webhook_trigger_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Show the webhook URL and how deliveries went.
+
+    Only the workflow owner can see it. The signing secret is never shown again.
+    """
+    resp = api_get(f"/api/workflows/{artifact_id}/webhook-trigger")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_webhook_trigger(body)
+
+
+@webhook_trigger_app.command("arm")
+def webhook_trigger_arm(
+    artifact_id: str = _WORKFLOW,
+    provider: str = typer.Option(
+        "agnes", "--provider", help="How deliveries are signed: agnes, github or linear; jira for an event trigger."
+    ),
+    rate_limit: int = typer.Option(60, "--rate-limit", help="Most accepted deliveries an hour."),
+    max_open: int = typer.Option(3, "--max-open", help="Most runs from this webhook open at once."),
+    secret_stdin: bool = typer.Option(
+        False, "--secret-stdin", help="Read the sender's own secret from stdin (github, linear or jira)."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Turn the webhook trigger on and get its signing secret.
+
+    Only the workflow owner can arm it, from a signed-in session. The latest version
+    must declare `trigger: {webhook: true}`, or for `--provider jira` a Jira event
+    trigger (`trigger: {event: {jira: issue_created, site: ..., project: ...}}`).
+    The secret is shown once; arming again replaces it.
+    """
+    payload: dict[str, Any] = {"provider": provider, "rate_limit_per_hour": rate_limit, "max_concurrent_runs": max_open}
+    if secret_stdin:
+        payload["secret"] = _read_secret_stdin()
+    resp = api_put(f"/api/workflows/{artifact_id}/webhook-trigger", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_webhook_trigger(body)
+        _echo_trigger_secret(body)
+
+
+@webhook_trigger_app.command("rotate")
+def webhook_trigger_rotate(
+    artifact_id: str = _WORKFLOW,
+    secret_stdin: bool = typer.Option(
+        False, "--secret-stdin", help="Read the sender's own secret from stdin (github, linear or jira)."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Replace the signing secret (owner only); the new one is shown once."""
+    payload: dict[str, str | None] = {"secret": _read_secret_stdin() if secret_stdin else None}
+    resp = api_post(f"/api/workflows/{artifact_id}/webhook-trigger/rotate-secret", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_trigger_secret(body)
+
+
+@webhook_trigger_app.command("disarm")
+def webhook_trigger_disarm(artifact_id: str = _WORKFLOW):
+    """Turn the webhook trigger off (owner only). Runs already started continue."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/webhook-trigger")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Webhook trigger turned off.")

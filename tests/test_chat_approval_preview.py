@@ -108,6 +108,10 @@ def test_tool_names_are_matched_exactly_per_provider():
     assert ap.artifact_write_kind("mcp__host__artifact_comment", engine=False) is None
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment", engine=True) is None
     assert ap.artifact_write_kind("mcp__host__artifact_hub.comment", engine=True) is None
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_comment") == "comment"
+    assert ap.artifact_write_kind("mcp__agnes-foundation__workflow_update") == "action"
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_hub.comment") is None
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_comment", engine=True) is None
 
 
 def test_engine_name_that_a_passthrough_source_also_exposes_gets_no_preview(monkeypatch):
@@ -137,6 +141,7 @@ def test_the_engine_provider_names_the_host_server_the_preview_expects():
 
     assert ap.ENGINE_MCP_SERVER == tool_approvals.KAI_HOST_MCP_SERVER == "host"
     assert ap.AGNES_MCP_SERVER == tool_approvals.AGNES_MCP_SERVER == "agnes"
+    assert ap.FOUNDATION_MCP_SERVER == tool_approvals.FOUNDATION_MCP_SERVER == "agnes-foundation"
 
 
 # ---------------------------------------------------------------------------
@@ -1854,7 +1859,9 @@ def test_require_head_refuses_a_stale_base_on_the_card(readable, monkeypatch):
     assert stale["refusals"] == ["base_version v3 is no longer the latest: v5 was published meanwhile"]
     svc._latest_version_number.assert_called_with(ARTIFACT["id"])
     assert version(base_version=5, require_head=True)["refusals"] == []
-    assert version(base_version=3)["refusals"] == [] and version(base_version=3)["require_head"] is False
+    assert version(base_version=3)["require_head"] is True and version(base_version=3)["refusals"] == stale["refusals"]
+    assert version(base_version=3, require_head=False)["refusals"] == []
+    assert version(base_version=3, require_head=False)["require_head"] is False
     # The newest version was DELETED (v5 gone, v4 the newest live row while
     # `next_version` stays 6): the service's own live-or-reserved number
     # decides, so a publish from v4 is NOT refused (review round 9).

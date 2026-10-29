@@ -23,6 +23,7 @@ from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 TARGET_KIND_MEMORY = "memory"
 TARGET_KIND_SOURCE_GAP = "source_gap"
+TARGET_KIND_DATA_REQUEST = "data_request"
 SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
@@ -520,6 +521,24 @@ class ImprovementProposalsPgRepository:
             )
         return conn.execute(stmt.limit(1)).first() is not None
 
+    def open_conflicts_on(self, target_id: str, statement_norm: str, *, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_id == target_id,
+                proposals.c.action == "resolve_conflict",
+                proposals.c.status.in_(OPEN_STATUSES),
+                _normalised(proposals.c.payload["statement"].astext) == statement_norm,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
+
     def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         evidence = self._evidence
@@ -567,7 +586,12 @@ class ImprovementProposalsPgRepository:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
     def open_proposal_with_statement(
-        self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY, reader: MemoryReader
+        self,
+        statement_norm: str,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        target_id: str | None = None,
+        reader: MemoryReader,
     ) -> str | None:
         reader.require_organisation()
         evidence, proposals = self._evidence, self._proposals
@@ -584,6 +608,8 @@ class ImprovementProposalsPgRepository:
             .order_by(proposals.c.created_at, proposals.c.id)
             .limit(1)
         )
+        if target_id is not None:
+            stmt = stmt.where(proposals.c.target_id == target_id)
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 
@@ -662,7 +688,9 @@ class ImprovementProposalsPgRepository:
         return sa.select(self._proposals.c.id).where(reader.proposal_clause(self._proposals))
 
     def _get(self, conn: Connection, proposal_id: str, reader: MemoryReader | None = None) -> dict | None:
-        stmt = sa.select(self._proposals).where(self._proposals.c.id == proposal_id)
+        stmt = sa.select(self._proposals).where(
+            self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST
+        )
         if reader is not None:
             stmt = stmt.where(reader.proposal_clause(self._proposals))
         row = conn.execute(stmt).first()
@@ -1088,7 +1116,9 @@ class ImprovementProposalsPgRepository:
 
     def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
-            sa.select(self._proposals).where(self._proposals.c.id == proposal_id).with_for_update()
+            sa.select(self._proposals)
+            .where(self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST)
+            .with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
 

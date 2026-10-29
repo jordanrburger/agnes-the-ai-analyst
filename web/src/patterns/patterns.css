@@ -1122,8 +1122,17 @@ tr.is-expired,
   min-width: 0;
 }
 
+.page-header--plain.page-header--with-actions {
+  min-width: 0;
+}
+
+.page-header--plain .page-header__title {
+  overflow-wrap: anywhere;
+}
+
 .page-header--plain .page-header__actions {
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .page-header--plain .page-header__actions a[data-variant] {
@@ -5641,6 +5650,16 @@ button.resource-chip:active {
   flex-direction: column;
   gap: 16px;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+.builder-shell__panes,
+.builder-shell__stack,
+.builder-shell__body {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .builder-shell__blocked {
@@ -5686,6 +5705,39 @@ button.resource-chip:active {
   padding: 16px;
 }
 
+.builder-shell__chat--framed {
+  gap: 0;
+  min-height: 0;
+  padding: 0;
+}
+
+.builder-shell--chat {
+  --builder-chat-stack-height: 70dvh;
+}
+
+.builder-shell--chat .builder-shell__chat--framed > iframe {
+  flex: 1;
+  min-height: 0;
+}
+
+.builder-shell--chat .builder-shell__stack > .builder-shell__chat--framed {
+  height: var(--builder-chat-stack-height);
+}
+
+.builder-shell--pinned {
+  --builder-shell-inset: 16px;
+  height: calc(100dvh - var(--app-header-height, 0px) - var(--builder-shell-inset));
+}
+
+.builder-shell--pinned > .builder-shell__body {
+  flex: 1;
+  min-height: 0;
+}
+
+.builder-shell--pinned .builder-shell__panes {
+  min-height: 400px;
+}
+
 .builder-shell__config {
   display: flex;
   flex-direction: column;
@@ -5716,6 +5768,11 @@ button.resource-chip:active {
 .builder-shell__config-head .builder-shell__progress {
   flex-basis: 100%;
   font-size: var(--fs-12-5, 12.5px);
+}
+
+.builder-shell__config,
+.builder-shell__config-body {
+  min-width: 0;
 }
 
 .builder-shell__config-body {
@@ -7038,6 +7095,25 @@ button.resource-chip:active {
 
 .activity-feed__period:first-child .activity-feed__period-head {
   padding-top: 8px;
+}
+
+.activity-feed__open {
+  margin: 0 -8px 2px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-state-selected-bg);
+}
+
+.activity-feed__open > .list-row {
+  margin: 0;
+}
+
+.activity-feed__open > .list-row[data-selected] {
+  background: transparent;
+}
+
+.activity-feed__panel {
+  padding: 0 12px 10px 32px;
+  margin-top: -4px;
 }
 
 .activity-feed__glyph {

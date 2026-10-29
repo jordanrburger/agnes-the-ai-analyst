@@ -1,5 +1,5 @@
 import { MessageBubble } from '@keboola/design'
-import { ChatAnswerFrame, ChatProcess, ChatSuggestions } from '../../patterns'
+import { ChatAnswerFrame, ChatProcess, ChatSuggestions, useLookNext } from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
@@ -14,6 +14,9 @@ import { AnswerMarkdown } from './AnswerMarkdown'
 import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
 import { artifactResultOf } from './artifactResult'
+import { scheduleProposalOf } from './scheduleProposalResult'
+import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
+import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -50,6 +53,7 @@ export const AssistantMessage = ({
   decisionHandlers,
   suggest,
   artifactCards,
+  scheduleProposals,
   fileChips,
   citations,
   paneErrored,
@@ -66,12 +70,15 @@ export const AssistantMessage = ({
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
   artifactCards: ArtifactCards | undefined
+  scheduleProposals?: ScheduleProposalsClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
   pinToHome: PinToHome | undefined
 }) => {
+  const next = useLookNext()
   const live = message.streaming === true
+  const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
   const segments = segmentsOf(message.parts)
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const recovered = segments.every(
@@ -107,7 +114,8 @@ export const AssistantMessage = ({
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
-        collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
+        collapseAfterPx={live ? (next ? Number.POSITIVE_INFINITY : undefined) : COLLAPSE_AFTER_PX}
+        footer={provenance && next ? provenance : undefined}
         actions={
           live || failed || message.id.startsWith('local-') ? undefined : (
             <AnswerFooter
@@ -160,9 +168,23 @@ export const AssistantMessage = ({
                   ]
                 : []
             })}
+          {scheduleProposals &&
+            steps.flatMap((part) => {
+              const proposal = scheduleProposalOf(part)
+              return proposal
+                ? [
+                    <ScheduleProposalCard
+                      key={part.tool_use_id}
+                      client={scheduleProposals}
+                      proposalId={proposal.id}
+                      confirmUrl={proposal.confirmUrl}
+                    />,
+                  ]
+                : []
+            })}
           {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
           {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
-          {!live && <AnswerProvenance message={message} citations={citations} />}
+          {!next && provenance}
           {decisionHandlers.memory &&
             !live &&
             notesOf(message).map((note) => (

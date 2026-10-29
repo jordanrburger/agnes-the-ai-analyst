@@ -1,6 +1,6 @@
 ---
 name: workflow-designer
-description: Turn a repeating or multi-step process into an Agnes workflow definition, check it and save it as a draft. Use when the user describes a process that happens again and again ("every Monday I...", "each time a ticket comes in..."), a procedure with several steps, hand-offs, approvals or messages to other people, or asks to automate, schedule, watch or "make a workflow" of something. Offer it once, never create silently. Also use to review, fix or extend a workflow the user already has.
+description: Turn a repeating or multi-step process into an Agnes workflow definition, check it and save it as a version. Use when the user describes a process that happens again and again ("every Monday I...", "each time a ticket comes in..."), a procedure with several steps, hand-offs, approvals or messages to other people, or asks to automate, schedule, watch or "make a workflow" of something. Offer it once, never create silently. Also use to review, fix or extend a workflow the user already has.
 ---
 
 # Workflow designer
@@ -20,7 +20,7 @@ people or channels involved. One short question, once per process, in their
 language:
 
 > This sounds like a process you will run again. Shall I make it a workflow?
-> I would ask a few questions, write it down, check it and save it as a draft
+> I would ask a few questions, write it down, check it and save it as a new version
 > you can review.
 
 - Never create or save anything before the user says yes.
@@ -33,8 +33,9 @@ Ask one or two questions at a time, plainly, skipping what the user already
 said. You need:
 
 1. **Goal.** One sentence the process always heads for.
-2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), or a
-   cron schedule.
+2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), a
+   cron schedule, a signed call from another system, or a new Jira issue in one
+   project (an event start).
 3. **Steps.** What happens in order. Which steps need judgement (an agent) and
    which are one fixed action.
 4. **Who and what.** Which agent does the judging; which Linear project, Slack
@@ -54,7 +55,10 @@ destinations). Use only actions listed there. Today they are
 `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned
 on data reads): an agent step has no data tool, so read the data in a `call`
-step and pass the result to the agent as `input`. If the user needs
+step and pass the result to the agent as `input`. `web.fetch` (when listed) reads
+up to five public https pages from domains bound with `web_domain` bindings; the
+urls are written in the workflow or taken from a link an earlier fetch returned,
+and every outside write in such a workflow needs `approval: person`. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
@@ -73,16 +77,41 @@ validate it and continue as below.
 
 YAML or JSON. Keep it small.
 
-- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}` or a
-  cron), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
+- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
+  cron, `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
+  or `{form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.person]}}`
+  to start from a form: flat shorthand fields only, and nobody in `by` may also be a
+  `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
-  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do`.
+  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do` and, when it is in the schema
+  `workflow_dsl` returns, `rework`.
 - Agent output may fill content, never a destination: channels, issues,
-  projects and artifacts are fixed values or `$bindings.<name>`.
+  projects and artifacts are fixed values or `$bindings.<name>`. Never derive
+  a destination from a step's output.
+- Compose text with references. A string input may mix words and references:
+  `text: "Customer count: $count.output.rows.0.0"` sends "Customer count: 42"
+  (query rows are lists of cells, so `rows.0.0` is the first cell of the first
+  row). A field that is not text (a list, a number, an object) takes a
+  reference only as its whole value, such as `$read.output.rows`, which keeps
+  its type and is null when missing. Before you use an output path, check it
+  against the action's output contract from `workflow_dsl`. Inside text a
+  missing value becomes empty text and an empty list or object is written as
+  `[]` or `{}`, so say what the message looks like when the result is empty. Never tell the user a workflow
+  cannot compose its own text, or lacks any other capability, before you have
+  read `workflow_dsl` for it.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
+- `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
+  international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or
+  `en`). It always needs `approval: person($bindings.<person>)`; never offer it with `none` or an agent approval.
+  Its output (outcome, summary, quotes of the transcript) is untrusted content like any reply.
+- `rework: {max_repeats: 1-5, do: [...]}` sends the flow back to the start of the block when an approval
+  inside it is rejected, with `$rework.feedback.reason` (untrusted text) for the steps to use. Use it when a person
+  or reviewer agent may say "do it again, but...". It needs a write with an approval inside; a write other than
+  `artifact.update` is sent once and not repeated. `agent($bindings.x) or person($bindings.y)` lets the agent hand
+  the decision to a person when it is not sure. Offer it only when `rework` is in the schema.
 - A loop needs `max_iterations`. A retry is `{max_attempts: 1-3,
   backoff_seconds: 0-300}` and only for agent steps and reads, never for a
   write.
@@ -95,6 +124,12 @@ A complete worked example, with placeholders for the bindings, is in
 `examples/linear-watch.yaml` in this skill folder: a Linear project watched
 every 3 hours, duplicates dropped before the agent judges, one Slack message
 per real problem. Start from it when the process is a watch of that shape.
+A larger example is `examples/campaign-with-partner-email.yaml`: a fork of two
+analysts fed by `agnes.query` and `agnes.search_collection`, a compliance agent
+whose `switch` ends the run, a `rework` block with an `agent(...) or person(...)`
+hand-off and a borrowed reviewer agent (`owner:` binding), a `human` step,
+`jira.create_issue`, and `email.send` in the sender's name followed by
+`email.find_replies`. Use only the parts whose actions `workflow_dsl` lists.
 `by` dedupes each item of the list it is given; it keys on the whole item, so
 it drops comments that are unchanged and treats an edited comment as new.
 
@@ -121,7 +156,7 @@ Give the user, in their language:
 
 Ask whether to save it. Apply their changes and validate again.
 
-## Save as a draft
+## Save a version
 
 Call `workflow_create` with the validated definition. It stores a new workflow
 as an Artifact and returns `artifact_id` and `version_number`. To change a saved
@@ -138,13 +173,24 @@ this plainly when you hand it over.
 Before a version can be activated, the readiness check must be green: the agents
 exist and are active, the connections (Linear, Slack) belong to the owner and
 answer, and the actions it uses still match their reviewed contracts
-(`workflow_show` reports a version whose contract changed as drift). When the
-user is the owner, offer to run `workflow_readiness` on the saved draft, always
-passing the `version` (the `version_number` you saved; without it the check runs
-against the active version, not your draft), read
-each red or unknown check aloud and help fix it; it costs no model tokens and
-changes nothing. Otherwise tell the user what they will need in place (the named
-agent, access to the project, a Slack connection) from the bindings you wrote.
+(`workflow_show` reports a version whose contract changed as drift).
+
+After every save, call `workflow_readiness` with the `version_number` you saved
+and `probe` false (without a version the check runs against the active version, not your new version)
+and say which version you checked. It costs no model tokens, changes nothing and
+checks locally: say "local checks; connections not checked live" instead of
+calling a connection verified. Summarise the result with `readiness_state`, never
+`ready`: `needs_attention` means a check blocks activation, `ready_to_activate`
+means nothing blocks it (a disclosure may still need the owner's confirmation, or an
+activation whose authority changed needs renewing), and `active_ok` means this is the
+active version and all performed checks pass. Never say a workflow is "not ready" or
+"running fine" from `ready`. Tell the user in plain words what blocks
+activation, who fixes each blocker (the owner, an admin, or the person who must
+connect an account) and where, using each check's fix text and link when it has
+one; never invent a link. If you are refused because you are not the owner, say
+that only the owner can check and activate it, name the owner (read it with
+`workflow_show`) and say that the version is ready for their review. Finish with the next step: the owner opens the workflow
+page and chooses "Review and activate version N". You never activate.
 
 ## Do not
 

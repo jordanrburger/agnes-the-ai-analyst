@@ -364,3 +364,90 @@ def test_a_worker_that_lost_its_lease_cannot_save_the_record(svc):  # noqa: F811
             },
         )
     assert "send_record" not in (workflow_engine_repo().get_step(step["id"])["decision"] or {})
+
+
+def test_a_sender_consent_covers_data_read_by_a_nested_child(svc, monkeypatch):  # noqa: F811
+    from src.repositories import table_registry_repo, workflow_authority_repo
+
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: name in {"agent_workflows", "workflow_email_send", "workflow_data_reads"},
+    )
+    table_registry_repo().register(id="t_orders", name="orders", source_type="keboola", query_mode="local")
+    child = workflows.create_workflow(
+        actor={"id": OWNER},
+        title=None,
+        raw={
+            "workflow": "reader",
+            "goal": "Read orders",
+            "trigger": "manual",
+            "budget": {"usd": 1},
+            "do": [{"q": {"call": "agnes.query", "input": {"sql": "select id from orders"}}}],
+        },
+        artifacts_service=svc,
+    )
+    definition = _definition(["$bindings.partner"])
+    definition["do"].insert(0, {"kid": {"workflow": child["artifact_id"], "digest": child["digest"]}})
+    saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=definition, artifacts_service=svc)
+    artifact_id = saved["artifact_id"]
+
+    result = workflows.validate(definition, owner_user_id=OWNER, artifact_id=artifact_id, actor={"id": OWNER})
+    assert result.valid, [i.public() for i in result.errors]
+    req = si.requirement(definition, result.disclosure)
+    assert ["agnes_table", "t_orders"] in si.disclosure_sources(definition, result.disclosure)
+
+    row = consent_rules.grant_consent(
+        person_user_id=OTHER,
+        artifact_id=artifact_id,
+        connection=si.SENDER_CONNECTION,
+        operations=["email.send"],
+        resources=list(req.recipients),
+        outputs=None,
+        expires_at=None,
+        succession_allowed=False,
+        disclosure_digest=req.disclosure_digest,
+        contract_fingerprint=req.contract_fingerprint,
+        definition_version=1,
+    )
+    pin = si.pin_for(req, row)
+    live = workflow_authority_repo().live_consents(artifact_id, datetime.now(UTC))
+    assert si.authorize_problem(_activation(artifact_id, pin), definition, OWNER, live, ("p@example.com",)) is None
+
+
+def test_an_invalid_newer_draft_does_not_block_consent_to_the_valid_active_version(svc, monkeypatch):  # noqa: F811
+    import sqlalchemy as sa
+
+    from src.repositories import workflow_activations_repo, workflow_authority_repo, workflows_repo
+
+    first = _definition(["$bindings.partner"])
+    saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=first, artifacts_service=svc)
+    artifact_id = saved["artifact_id"]
+    reviewed = _requirement(artifact_id, first)
+    workflows.add_version(
+        actor={"id": OWNER}, artifact_id=artifact_id, raw=first, base_version=1, note=None, artifacts_service=svc
+    )
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_versions SET definition = CAST(:d AS jsonb) WHERE version_number = 2"),
+            {"d": '{"workflow": "broken"}'},
+        )
+    monkeypatch.setattr(type(workflow_activations_repo()), "get_active", lambda self, aid: {"version_number": 1})
+
+    def grant(version):
+        return consent_rules.grant_consent(
+            person_user_id=OTHER,
+            artifact_id=artifact_id,
+            connection=si.SENDER_CONNECTION,
+            operations=["email.send"],
+            resources=list(reviewed.recipients),
+            outputs=None,
+            expires_at=None,
+            succession_allowed=False,
+            disclosure_digest=reviewed.disclosure_digest,
+            contract_fingerprint=reviewed.contract_fingerprint,
+            definition_version=version,
+        )
+
+    with pytest.raises(consent_rules.ConsentInvalid):
+        grant(2)
+    assert grant(1)["person_user_id"] == OTHER

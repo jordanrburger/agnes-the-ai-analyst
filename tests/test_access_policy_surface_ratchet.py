@@ -311,6 +311,10 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/cant_answer.py::_readable_tables": (
+        "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
+        "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"
+    ),
     "app/api/query.py::_allowed_tables_for_gates": (
         "computes the registry-id set the SQL gates compare references against: get_accessible_tables as is, or "
         "the explicit list of registered ids when a full-surface admin's paused elevation withdrew the admin "
@@ -359,6 +363,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "names the data packages already granted to the caller that carry a table they cannot read yet, by "
         "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
         "and names only and reads or returns no row, column or value"
+    ),
+    "src/table_retirement.py::retired_refusal": (
+        "builds the refusal for a retired table and checks whether the caller may read its successor, so the "
+        "message names the successor only to a caller who can read it; it returns table ids and the admin's "
+        "note and reads or returns no row, column or value"
     ),
 }
 

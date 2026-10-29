@@ -36,7 +36,7 @@ def test_connection_picker_offers_usable_purchased_access(page, monkeypatch):
 
 
 def test_wallet_spending_context_computes_spend(monkeypatch):
-    from app.web import router
+    from app.services.agent_builder_page import wallet_spending
 
     class Usage:
         settled = 250000
@@ -51,7 +51,7 @@ def test_wallet_spending_context_computes_spend(monkeypatch):
 
     monkeypatch.setattr("app.switches.switch_value", lambda name: True)
     monkeypatch.setattr("src.repositories.wallet_repo", lambda: Repo())
-    ctx = router._wallet_spending("u1")
+    ctx = wallet_spending("u1")
     assert ctx["allowance"]["daily_usd"] == "5"
     assert ctx["allowance"]["spent_today_usd"] == "0.3"
     assert ctx["allowance"]["frozen"] is False

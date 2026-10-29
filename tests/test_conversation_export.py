@@ -16,7 +16,7 @@ from src.conversation_export import (
     decode_cursor,
     iter_conversations,
 )
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 
 
 def _dt(s: str) -> datetime:
@@ -624,7 +624,7 @@ class TestCostStatus:
         assert record["primary_model"] == "claude-haiku-4-5"
         # No provider column on chat_messages — reported unknown, not guessed.
         assert record["provider"] is None
-        expected_cost = round(cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200), 6)
+        expected_cost = round(aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200), 6)
         assert record["total_cost"] == expected_cost
 
 

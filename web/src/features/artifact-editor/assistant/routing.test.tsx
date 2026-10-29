@@ -1,12 +1,22 @@
 import { Editor } from '@tiptap/core'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import type { Node as PmNode } from '@tiptap/pm/model'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../api/errors'
 import { serializeBody } from '../document'
 import { editorExtensions } from '../extensions'
 import type { EditorSlotContext } from '../slots'
-import { applyRange, insertDiagram, insertMarkdown, type RangeChange } from '../transaction'
+import {
+  applyRange,
+  candidateHolds,
+  insertDiagram,
+  insertMarkdown,
+  type RangeChange,
+} from '../transaction'
+import { focusEditBlock, showEdit } from './editPreview'
+import { applyEdit, blockParser } from './applyEdit'
+import { buildCandidate, changeSummary, type EditOperation } from './blockEdit'
 import { storeFor } from './store'
 import { documentSnapshot } from './summary'
 import { AssistantPanel } from './AssistantPanel'
@@ -70,13 +80,23 @@ function turn(kind: string, extra: Record<string, unknown> = {}) {
   }
 }
 
-function mount(editor: Editor, api: Record<string, ReturnType<typeof vi.fn>>) {
+function mount(
+  editor: Editor,
+  api: Record<string, ReturnType<typeof vi.fn>>,
+  extra: Record<string, unknown> = {},
+) {
   const ctx = {
     editor,
     workingCopyId: 'wc',
     getGeneration: () => 0,
     getReadiness: () => 'ready',
     getRevision: () => 1,
+    getFrontMatter: () => '',
+    getMode: () => 'document',
+    applyEdit: (operations: EditOperation[], expected: PmNode) =>
+      applyEdit(editor, operations, expected, editorExtensions),
+    editHolds: (candidate: PmNode) => candidateHolds(candidate, editorExtensions),
+    ...extra,
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
     insertDiagram: (position: number, figure: string) =>
       insertDiagram(editor, position, figure, editorExtensions),
@@ -115,7 +135,14 @@ describe('the composer always sends when message routing is on', () => {
     expect(body.message).toBe(PM_ASK)
     expect(body.selection).toBeUndefined()
     expect(body.anchor_kind).toBe('end')
-    expect((body.document_snapshot as { markdown: string }).markdown).toContain('quick brown fox')
+    expect(body.document_snapshot).toBeUndefined()
+    const blocks = body.blocks as { type: string; replaceable: boolean; markdown: string }[]
+    expect(blocks.map((block) => block.type)).toEqual(['heading', 'paragraph', 'paragraph'])
+    expect(blocks[1]).toEqual({
+      type: 'paragraph',
+      replaceable: true,
+      markdown: 'The quick brown fox jumps over the lazy dog.',
+    })
     expect(screen.getByRole('textbox')).toHaveValue('')
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
     expect(serializeBody(editor)).toContain(FIGURE)
@@ -444,7 +471,7 @@ describe('a request lives on after the selection moves', () => {
     await send('add a first line')
     await screen.findByRole('button', { name: 'Accept' })
     await send('and one more')
-    await vi.waitFor(() => expect(assistMessage).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(assistMessage).toHaveBeenCalledTimes(2))
     await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
     expect(assistOutcome).toHaveBeenCalledTimes(1)
     expect(assistOutcome).toHaveBeenCalledWith('wc', 't-insert', 'accepted', 0)
@@ -567,6 +594,11 @@ function storeCtx(
     getGeneration: () => 0,
     getReadiness: () => 'ready',
     getRevision: revision,
+    getFrontMatter: () => '',
+    getMode: () => 'document',
+    applyEdit: (operations: EditOperation[], expected: PmNode) =>
+      applyEdit(editor, operations, expected, editorExtensions),
+    editHolds: (candidate: PmNode) => candidateHolds(candidate, editorExtensions),
     applyRange: (change: RangeChange) => applyRange(editor, change, editorExtensions),
     insertMarkdown: (position: number, markdown: string) =>
       insertMarkdown(editor, position, markdown, editorExtensions),
@@ -605,7 +637,7 @@ describe('Ask again re-sends the whole request against the current text', () => 
     const { ctx, store } = storeCtx(editor, { assist })
     const range = rangeOf(editor, SENTENCE)
     store.send(ctx, { comment: { id: 'c1', range } })
-    await vi.waitFor(() => expect(store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(store.get().phase).toBe('proposal'))
     act(() => {
       editor.commands.insertContentAt(1, 'New first words. ')
     })
@@ -615,7 +647,7 @@ describe('Ask again re-sends the whole request against the current text', () => 
     })
     expect(store.rewriteStatus(editor)).toBe('edited')
     store.askRewriteAgain(ctx)
-    await vi.waitFor(() => expect(assist).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(assist).toHaveBeenCalledTimes(2))
     const body = (assist.mock.calls[1] as unknown[])[1] as { selection: { markdown: string } }
     expect(body.selection.markdown).toContain('very')
     expect(body.selection.markdown).not.toContain('New first words')
@@ -631,16 +663,16 @@ describe('Ask again re-sends the whole request against the current text', () => 
     const { ctx, store } = storeCtx(editor, { assist })
     select(editor, SENTENCE)
     store.send(ctx, { message: 'make it shorter' })
-    await vi.waitFor(() => expect(store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(store.get().phase).toBe('proposal'))
     store.followUp(ctx, { message: 'even shorter' })
-    await vi.waitFor(() => expect(store.get().turnId).toBe('t2'))
+    await waitFor(() => expect(store.get().turnId).toBe('t2'))
     const range = rangeOf(editor, SENTENCE)
     act(() => {
       editor.commands.insertContentAt(range.from + 4, 'very ')
     })
     expect(store.rewriteStatus(editor)).toBe('edited')
     store.askRewriteAgain(ctx)
-    await vi.waitFor(() => expect(assist).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(assist).toHaveBeenCalledTimes(3))
     const body = (assist.mock.calls[2] as unknown[])[1] as {
       message: string
       history: { instruction: string }[]
@@ -655,7 +687,7 @@ describe('Ask again re-sends the whole request against the current text', () => 
     const { ctx, store } = storeCtx(editor, { assistMessage })
     select(editor, SENTENCE)
     store.sendRouted(ctx, { message: 'shorter' })
-    await vi.waitFor(() => expect(store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(store.get().phase).toBe('proposal'))
     expect(store.rewriteStatus(editor)).toBe('live')
     select(editor, 'quick')
     act(() => {
@@ -677,7 +709,7 @@ describe('insert anchors', () => {
     act(() => {
       editor.commands.insertContentAt(editor.state.selection.from, 'very ')
     })
-    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+    await waitFor(() => expect(store.get().phase).toBe('insert'))
     expect(store.diagramLive(ctx)).toBe(true)
     store.accept(ctx)
     expect(serializeBody(editor)).toContain('Intro.')
@@ -692,7 +724,7 @@ describe('insert anchors', () => {
       editor.commands.insertContentAt(editor.state.doc.content.size, '<p>Appended later.</p>')
     })
     pending.resolve(turn('insert', { insertion: { markdown: 'Outro.', anchor_kind: 'end' } }))
-    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+    await waitFor(() => expect(store.get().phase).toBe('insert'))
     store.accept(ctx)
     const text = serializeBody(editor)
     expect(text.indexOf('Outro.')).toBeGreaterThan(text.indexOf('Appended later.'))
@@ -711,7 +743,7 @@ describe('insert anchors', () => {
     pending.resolve(
       turn('insert', { insertion: { markdown: 'Intro.', anchor_kind: 'after_cursor' } }),
     )
-    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+    await waitFor(() => expect(store.get().phase).toBe('insert'))
     expect(store.diagramLive(ctx)).toBe(false)
   })
 })
@@ -727,11 +759,11 @@ describe('a late answer after the follow-up thread ended', () => {
     const { ctx, store } = storeCtx(editor, { assist })
     select(editor, SENTENCE)
     store.send(ctx, { message: 'shorter' })
-    await vi.waitFor(() => expect(store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(store.get().phase).toBe('proposal'))
     store.followUp(ctx, { message: 'even shorter' })
     select(editor, 'Second')
     pending.resolve(assistTurn('t2', 'A fox.'))
-    await vi.waitFor(() => expect(store.get().turnId).toBe('t2'))
+    await waitFor(() => expect(store.get().turnId).toBe('t2'))
     expect(store.get().phase).toBe('proposal')
     expect(store.get().canApply).toBe(true)
     store.accept(ctx)
@@ -808,16 +840,16 @@ describe('a typed message while a proposal is open goes through the router', () 
       )
     const { ctx, store } = storeCtx(editor, { assistSummary, assistMessage })
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     store.sendRouted(ctx, { message: 'make it shorter' })
-    await vi.waitFor(() => expect(store.get().turnId).toBe('s2'))
+    await waitFor(() => expect(store.get().turnId).toBe('s2'))
     expect(store.get().proposal).toBe('Short.')
     const body = (assistMessage.mock.calls[0] as unknown[])[1] as {
       summary_history: { proposal_markdown: string }[]
     }
     expect(body.summary_history[0]?.proposal_markdown).toBe('A long summary.')
     store.sendRouted(ctx, { message: 'add a line' })
-    await vi.waitFor(() => expect(store.get().phase).toBe('insert'))
+    await waitFor(() => expect(store.get().phase).toBe('insert'))
   })
 
   it('leaves an open proposal untouched when the length preflight refuses the message', async () => {
@@ -837,5 +869,420 @@ describe('a typed message while a proposal is open goes through the router', () 
     expect(assistMessage).toHaveBeenCalledTimes(1)
     expect(assistOutcome).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+  })
+})
+
+function editTurn(operations: EditOperation[], id = 't-edit', reply = 'Fixed the spelling.') {
+  return turn('edit', { turn_id: id, reply, edit: { operations } })
+}
+
+function paragraphs(
+  count: number,
+  change: (n: number) => string = (n) => `Paragraph ${n} is here.`,
+) {
+  return Array.from({ length: count }, (_x, n) => change(n)).join('\n\n') + '\n'
+}
+
+describe('edits to any part of the document', () => {
+  it('shows every change with its before and after, labelled from the document, and applies all of it as one step', async () => {
+    const editor = open(
+      paragraphs(16, (n) => (n === 3 ? 'We must not ship.' : `Paragraph ${n} is here.`)),
+    )
+    const operations: EditOperation[] = Array.from({ length: 15 }, (_x, n) => ({
+      kind: 'replace',
+      block: n,
+      markdown: n === 3 ? 'We must ship.' : `Paragraph ${n} is here, fixed.`,
+    }))
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () => editTurn(operations))
+    mount(editor, { assistMessage, assistOutcome })
+    const original = JSON.stringify(editor.getJSON())
+    await send('fix the typos everywhere')
+    const accept = await screen.findByRole('button', { name: 'Accept all 15 changes' })
+    const body = (assistMessage.mock.calls[0] as unknown[])[1] as { blocks: unknown[] }
+    expect(body.blocks).toHaveLength(16)
+    const list = screen.getByTestId('assistant-edit-changes')
+    const row = within(list).getByRole('button', {
+      name: /Change the paragraph “We must not ship\.”: remove “not”/,
+    })
+    expect(screen.queryByText('Fixed the spelling.')).toBeInTheDocument()
+    await userEvent.click(row)
+    const diff = within(list).getByTestId('assistant-edit-diff')
+    expect(diff.querySelector('del')).toHaveTextContent('not')
+    expect(diff.querySelector('ins')).toBeNull()
+    await userEvent.click(accept)
+    expect(serializeBody(editor)).toContain('We must ship.')
+    expect(serializeBody(editor)).not.toContain('We must not ship.')
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'accepted', 0)
+    act(() => {
+      editor.commands.undo()
+    })
+    expect(JSON.stringify(editor.getJSON())).toBe(original)
+  })
+
+  it('refuses the accept when the document was edited while the proposal was open', async () => {
+    const editor = open(paragraphs(3))
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    const { ctx, store } = storeCtx(editor, { assistMessage })
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    expect(store.get().canApply).toBe(true)
+    act(() => {
+      editor.commands.insertContentAt(1, 'Typed meanwhile. ')
+    })
+    const typed = JSON.stringify(editor.getJSON())
+    expect(store.get().canApply).toBe(false)
+    store.accept(ctx)
+    expect(JSON.stringify(editor.getJSON())).toBe(typed)
+    expect(store.get().applyNote).toMatch(/document changed/)
+  })
+
+  it('refuses the accept when the page switched between Document and Slides while Agnes worked', async () => {
+    const editor = open(paragraphs(3))
+    let mode = 'document'
+    let frontMatter = ''
+    const pending = deferred<unknown>()
+    const assistMessage = vi.fn(() => pending.promise)
+    const { ctx, store } = storeCtx(editor, { assistMessage })
+    const live = {
+      ...ctx,
+      getMode: () => mode,
+      getFrontMatter: () => frontMatter,
+    } as unknown as EditorSlotContext
+    store.sendRouted(live, { message: 'delete the middle one' })
+    mode = 'slides'
+    frontMatter = '---\nagnes:\n  mode: slides\n---\n\n'
+    pending.resolve(editTurn([{ kind: 'delete', block: 1 }]))
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    const original = JSON.stringify(editor.getJSON())
+    store.accept(live)
+    expect(JSON.stringify(editor.getJSON())).toBe(original)
+    expect(store.get().canApply).toBe(false)
+    expect(store.get().applyNote).toMatch(/document changed/)
+  })
+
+  it('refuses a proposal the editor cannot apply cleanly and reports it dismissed', async () => {
+    const editor = open(paragraphs(3))
+    const original = JSON.stringify(editor.getJSON())
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () =>
+      editTurn([
+        { kind: 'replace', block: 0, markdown: 'Fine.' },
+        { kind: 'delete', block: 9 },
+      ]),
+    )
+    mount(editor, { assistMessage, assistOutcome })
+    await send('tidy everything')
+    expect(await screen.findByText(/not there\. Nothing was changed/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
+    expect(JSON.stringify(editor.getJSON())).toBe(original)
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0))
+  })
+
+  it('treats an edit answer as an edit while a summary is open and while a rewrite thread is open', async () => {
+    const editor = open()
+    const assistSummary = vi.fn(async () => ({
+      turn_id: 's1',
+      reply: 'Here.',
+      summary: 'A long summary.',
+      base_revision: 1,
+      charged: 'settled' as const,
+    }))
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () => editTurn([{ kind: 'delete', block: 2 }], 't-e1'))
+      .mockImplementationOnce(async () => rewriteTurn('A quick fox.'))
+      .mockImplementation(async () => editTurn([{ kind: 'delete', block: 2 }], 't-e2'))
+    const { ctx, store } = storeCtx(editor, { assistSummary, assistMessage })
+    store.sendSummary(ctx)
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
+    store.sendRouted(ctx, { message: 'remove the last paragraph' })
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    expect(store.get().edit?.rows).toHaveLength(1)
+    expect(store.get().turnId).toBe('t-e1')
+    store.reject(ctx)
+    expect(store.get().phase).toBe('idle')
+
+    select(editor, SENTENCE)
+    store.sendRouted(ctx, { message: 'make it shorter' })
+    await waitFor(() => expect(store.get().phase).toBe('proposal'))
+    store.sendRouted(ctx, { message: 'actually remove the last paragraph' })
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    expect(store.get().turnId).toBe('t-e2')
+    expect(store.get().transcript.at(-1)?.kind).toBe('edit')
+    expect(serializeBody(editor)).toContain('Second paragraph here.')
+  })
+
+  it('leaves the document alone when the edit is dismissed', async () => {
+    const editor = open(paragraphs(3))
+    const original = JSON.stringify(editor.getJSON())
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    mount(editor, { assistMessage, assistOutcome })
+    await send('delete the middle one')
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    expect(JSON.stringify(editor.getJSON())).toBe(original)
+    expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0)
+  })
+})
+
+describe('block edit fixes', () => {
+  it('releases an open proposal only for a usable edit and reports the edit the editor refused', async () => {
+    const editor = open(paragraphs(3))
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        turn('insert', {
+          turn_id: 't-insert',
+          insertion: { markdown: 'Extra.', anchor_kind: 'end' },
+        }),
+      )
+      .mockImplementationOnce(async () => editTurn([{ kind: 'delete', block: 9 }], 't-bad'))
+      .mockImplementation(async () => editTurn([{ kind: 'delete', block: 1 }], 't-good'))
+    const { ctx, store } = storeCtx(editor, { assistMessage, assistOutcome })
+    store.sendRouted(ctx, { message: 'add a line' })
+    await waitFor(() => expect(store.get().phase).toBe('insert'))
+    store.sendRouted(ctx, { message: 'tidy everything' })
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-bad', 'rejected', 0))
+    await waitFor(() => expect(store.get().phase).toBe('insert'))
+    expect(store.get().turnId).toBe('t-insert')
+    expect(assistOutcome).not.toHaveBeenCalledWith('wc', 't-insert', expect.anything(), 0)
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    await waitFor(() =>
+      expect(assistOutcome).toHaveBeenCalledWith('wc', 't-insert', expect.anything(), 0),
+    )
+  })
+
+  it('refuses a whole-document request over the outline cap before any model call, though the plain snapshot is small', async () => {
+    const editor = open(`# Plan\n\n\`\`\`\n${'x'.repeat(16001)}\n\`\`\`\n\nShort.\n`)
+    const assistMessage = vi.fn()
+    mount(editor, { assistMessage })
+    await send('fix the typos everywhere')
+    expect(assistMessage).not.toHaveBeenCalled()
+    expect(await screen.findByText(/too long for Agnes to read in one go/)).toBeInTheDocument()
+  })
+
+  it('describes a move after a replaced anchor by the replacement and from the nearest kept block', () => {
+    const editor = open('Alpha\n\nBravo\n\nCharlie\n')
+    const candidate = buildCandidate(
+      editor.state.doc,
+      [
+        { kind: 'replace', block: 0, markdown: 'Alpha two' },
+        { kind: 'move', block: 2, after: 0 },
+        { kind: 'delete', block: 1 },
+      ],
+      { parse: blockParser(editor) },
+    )
+    expect(candidate.ok).toBe(true)
+    if (!candidate.ok) return
+    const move = candidate.rows[1]
+    expect(move?.to).toBe('after the paragraph “Alpha two”')
+    expect(move?.from).toBe('after the paragraph “Bravo”')
+    expect(candidate.rows[0]?.added).toBe('Alpha two')
+  })
+
+  it('does not offer changes whose result the editor cannot keep, and reports them dismissed', async () => {
+    const editor = open('- a\n- b\n\nBetween.\n\n- c\n- d\n')
+    const original = JSON.stringify(editor.getJSON())
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    mount(editor, { assistMessage, assistOutcome })
+    await send('delete the paragraph between the lists')
+    expect(await screen.findByText(/Nothing was changed/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument()
+    expect(JSON.stringify(editor.getJSON())).toBe(original)
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0))
+  })
+
+  it('scrolls a change into view without animation when the person prefers reduced motion', async () => {
+    const editor = open(paragraphs(3))
+    const scroll = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scroll
+    window.matchMedia = vi
+      .fn()
+      .mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    const { ctx, store } = storeCtx(editor, { assistMessage })
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    focusEditBlock(editor, 1)
+    expect(scroll).toHaveBeenCalledWith({ block: 'center', behavior: 'auto' })
+  })
+})
+
+describe('block edit fixes, second round', () => {
+  it('keeps the over-cap refusal while a summary is open', async () => {
+    const editor = open(`# Plan\n\n\`\`\`\n${'x'.repeat(16001)}\n\`\`\`\n\nShort prose here.\n`)
+    const assistSummary = vi.fn(async () => ({
+      turn_id: 's1',
+      reply: 'Here.',
+      summary: 'A summary.',
+      base_revision: 1,
+      charged: 'settled' as const,
+    }))
+    const assistMessage = vi.fn()
+    const { ctx, store } = storeCtx(editor, { assistSummary, assistMessage })
+    store.sendSummary(ctx)
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
+    store.sendRouted(ctx, { message: 'fix typos everywhere' })
+    expect(assistMessage).not.toHaveBeenCalled()
+    expect(store.get().failure?.message).toMatch(/too long for Agnes to read in one go/)
+  })
+
+  it('says what changes in a collapsed title even above the word diff limit', () => {
+    const before = `${'a '.repeat(1600)}must not ship`
+    const after = `${'a '.repeat(1600)}must ship`
+    const title = changeSummary(before, after)
+    expect(title).toContain('must not ship')
+    expect(title).toContain('must ship')
+    expect(title).toContain('→')
+  })
+
+  it('shows a whitespace-only difference above the diff limit', () => {
+    const before = `${'a '.repeat(1600)}now here ok`
+    const after = `${'a '.repeat(1600)}nowhere ok`
+    const title = changeSummary(before, after)
+    expect(title).toContain('now here')
+    expect(title).toContain('nowhere')
+    expect(title).not.toBe('')
+  })
+
+  it('does not fade a block that only moves', () => {
+    const editor = open(paragraphs(3))
+    showEdit(editor, [{ kind: 'move', index: 1 }], [])
+    const style = (editor.view.dom.children[1] as HTMLElement).getAttribute('style') ?? ''
+    expect(style).toContain('--ds-surface-sunken')
+    expect(style).not.toContain('opacity')
+  })
+
+  it('leaves the held proposal alone when the edit arrives for a document that changed meanwhile', async () => {
+    const editor = open('Alpha\n\nBravo\n\nCharlie\n')
+    const assistOutcome = vi.fn(async () => undefined)
+    const pending = deferred<unknown>()
+    const assistMessage = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        turn('insert', {
+          turn_id: 't-insert',
+          insertion: { markdown: 'Extra.', anchor_kind: 'end' },
+        }),
+      )
+      .mockImplementationOnce(() => pending.promise)
+    const { ctx, store } = storeCtx(editor, { assistMessage, assistOutcome })
+    store.sendRouted(ctx, { message: 'add a line' })
+    await waitFor(() => expect(store.get().phase).toBe('insert'))
+    store.sendRouted(ctx, { message: 'delete Bravo' })
+    act(() => {
+      editor.commands.insertContentAt(2, 'typed ')
+    })
+    pending.resolve(editTurn([{ kind: 'delete', block: 1 }], 't-stale'))
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-stale', 'rejected', 0))
+    expect(store.get().phase).toBe('insert')
+    expect(store.get().turnId).toBe('t-insert')
+    expect(store.get().failure?.message).toMatch(/document changed/)
+    expect(assistOutcome).not.toHaveBeenCalledWith('wc', 't-insert', expect.anything(), 0)
+  })
+
+  it('explains a refused edit on a selection request instead of showing its reply as done', async () => {
+    const editor = open('- a\n- b\n\nBetween.\n\n- c\n- d\n')
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () =>
+      editTurn([{ kind: 'delete', block: 1 }], 't-edit', 'Done.'),
+    )
+    mount(editor, { assistMessage, assistOutcome })
+    select(editor, 'Between.')
+    await send('delete this paragraph')
+    expect(await screen.findByText(/Nothing was changed/)).toBeInTheDocument()
+    expect(screen.queryByText('Done.')).not.toBeInTheDocument()
+    expect(screen.getByText('Dismissed')).toBeInTheDocument()
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 0))
+  })
+
+  it('labels where a block moves from by the original document and where it goes by the candidate', () => {
+    const editor = open('Alpha\n\nBravo\n\nCharlie\n')
+    const candidate = buildCandidate(
+      editor.state.doc,
+      [
+        { kind: 'replace', block: 1, markdown: 'Beta' },
+        { kind: 'move', block: 2, after: 1 },
+      ],
+      { parse: blockParser(editor) },
+    )
+    expect(candidate.ok).toBe(true)
+    if (!candidate.ok) return
+    expect(candidate.rows[1]?.from).toBe('after the paragraph “Bravo”')
+    expect(candidate.rows[1]?.to).toBe('after the paragraph “Beta”')
+  })
+
+  it('shows the content of a deleted block struck through', async () => {
+    const editor = open('One\n\nTwo\n')
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    mount(editor, { assistMessage })
+    await send('delete the second one')
+    const removed = await screen.findByTestId('assistant-edit-removed')
+    expect(removed.tagName).toBe('DEL')
+    expect(removed).toHaveTextContent('Two')
+  })
+})
+
+describe('block edits and an erased conversation', () => {
+  it('never offers an edit made under a generation the delayed clear erased and reports it rejected once', async () => {
+    const editor = open(paragraphs(3))
+    const delayed = deferred<{ generation: number }>()
+    const assistOutcome = vi.fn(async () => undefined)
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }]))
+    const { ctx, store } = storeCtx(editor, {
+      assistChat: vi.fn(async () => ({ generation: 4, turns: [] })),
+      clearAssistChat: vi.fn(() => delayed.promise),
+      assistMessage,
+      assistOutcome,
+    })
+    store.loadChat(ctx)
+    await waitFor(() => expect(store.get().chatStatus).toBe('ready'))
+    const clearing = store.newConversation(ctx)
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await waitFor(() => expect(assistMessage).toHaveBeenCalled())
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    delayed.resolve({ generation: 5 })
+    await clearing
+    expect(store.get().phase).toBe('idle')
+    const before = JSON.stringify(editor.getJSON())
+    store.accept(ctx)
+    expect(JSON.stringify(editor.getJSON())).toBe(before)
+    await waitFor(() => expect(assistOutcome).toHaveBeenCalledWith('wc', 't-edit', 'rejected', 4))
+    expect(assistOutcome).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('block edits and Ask again on a saved request', () => {
+  it('leaves an open edit open when a stored request is handed back to the composer', async () => {
+    const editor = open(paragraphs(3))
+    const assistOutcome = vi.fn(async () => undefined)
+    const stored = {
+      turn_id: 'old',
+      kind: 'rewrite' as const,
+      asked: 'make it friendlier',
+      answered: 'Here.',
+      proposal: 'Hello.',
+      outcome: 'open' as const,
+      created_at: '2026-10-27T10:00:00Z',
+    }
+    const assistMessage = vi.fn(async () => editTurn([{ kind: 'delete', block: 1 }], 't-edit'))
+    const { ctx, store } = storeCtx(editor, {
+      assistChat: vi.fn(async () => ({ generation: 0, turns: [stored] })),
+      assistMessage,
+      assistOutcome,
+    })
+    store.loadChat(ctx)
+    await waitFor(() => expect(store.get().chatStatus).toBe('ready'))
+    store.sendRouted(ctx, { message: 'delete the middle one' })
+    await waitFor(() => expect(store.get().phase).toBe('edit'))
+    expect(store.askFromHistory(0)).toBe('make it friendlier')
+    expect(store.get().phase).toBe('edit')
+    expect(store.get().canApply).toBe(true)
+    expect(assistOutcome).not.toHaveBeenCalled()
+    expect(assistMessage).toHaveBeenCalledTimes(1)
   })
 })

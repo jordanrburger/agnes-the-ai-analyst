@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
@@ -183,7 +183,7 @@ describe('AgentPanel', () => {
       started_at: `2026-10-${String(20 - i).padStart(2, '0')}T08:00:00Z`,
     }))
     mount({ selectedRunId: 'n7' }, many)
-    await vi.waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(8))
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(8))
   })
 
   it('has no Show all runs or search when every run already fits', async () => {
@@ -270,7 +270,7 @@ describe('AgentPanel · tabs', () => {
 
   it('opens a recipient with no runs of their own on About', async () => {
     mount({ agent: RECEIVED }, [])
-    await vi.waitFor(() => expect(screen.getByRole('radio', { name: /^About/ })).toBeChecked())
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^About/ })).toBeChecked())
     expect(screen.getByRole('definition', { name: 'Sharing' })).toBeInTheDocument()
   })
 
@@ -328,7 +328,7 @@ describe('AgentPanel · tabs', () => {
 
   it('has no Edit agent for a recipient', async () => {
     mount({ agent: RECEIVED }, [])
-    await vi.waitFor(() => expect(screen.getByRole('radio', { name: /^About/ })).toBeChecked())
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^About/ })).toBeChecked())
     expect(screen.queryByRole('link', { name: 'Edit agent' })).toBeNull()
   })
 })

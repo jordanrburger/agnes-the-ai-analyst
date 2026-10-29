@@ -643,7 +643,7 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
     """
     ext = _ext_of(path, file_type)
 
-    if ext in _OFFICE_EXTS:
+    if ext in _OFFICE_EXTS or ext == "vsdx":
         return _extract_office(path, ext)
 
     doc = _try_docling(path)

@@ -122,6 +122,9 @@ class StepExecutor(Protocol):
 class ApprovalSpec:
     policy: Literal["agent", "person"]
     approver_binding: str | None = None
+    escalate_person: bool = False
+    escalate_binding: str | None = None
+    offer_escalation: bool = False
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,24 @@ class SendResult:
     response_digest: str | None = None
     error: str | None = None
     cost_usd: Decimal | None = None
+    permanent: bool = False
+
+
+@dataclass(frozen=True)
+class AsyncObservation:
+    status: Literal["pending", "done", "failed"]
+    output: Mapping[str, Any] | None = None
+    error: str | None = None
+    resume_at: datetime | None = None
+    detail: Mapping[str, Any] | None = None
+
+
+class AsyncActionExecutor(Protocol):
+    def observe(self, ctx: StepContext, plan: EffectPlan) -> AsyncObservation: ...
+
+    def cancel(self, ctx: StepContext) -> bool: ...
+
+    def confirm_stopped(self, ctx: StepContext) -> bool: ...
 
 
 @runtime_checkable

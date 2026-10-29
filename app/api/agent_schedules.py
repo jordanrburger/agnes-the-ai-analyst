@@ -141,12 +141,7 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _has_invisible_format(name: str) -> bool:
-    """Unicode FORMAT characters (category Cf): the bidi overrides that let a
-    name display reversed or re-ordered in a listing or a notification, and
-    zero-width marks that make two names look identical. The zero-width
-    joiner stays allowed, since emoji sequences are built from it
-    (Devin Review on #3066)."""
-    return any(unicodedata.category(ch) == "Cf" and ch != "\u200d" for ch in name)
+    return any(unicodedata.category(ch) in {"Cf", "Cs"} and ch != "\u200d" for ch in name)
 
 
 def _validate_name(name: str) -> str:

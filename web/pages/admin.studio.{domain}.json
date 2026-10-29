@@ -1,0 +1,6 @@
+{
+  "path": "/admin/studio/{domain}",
+  "status": {
+    "state": "jinja"
+  }
+}

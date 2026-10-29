@@ -65,6 +65,7 @@ export const useRunCards = ({
   admin,
   onAsk,
   onDetails,
+  onMissing,
   onOpenConversation,
 }: {
   client: ReturnType<typeof chatApi>
@@ -74,6 +75,7 @@ export const useRunCards = ({
   admin: boolean
   onAsk: (item: RunCardItem) => void
   onDetails: (runId: string) => void
+  onMissing: (runId: string) => void
   onOpenConversation: (sessionId: string) => void
 }): RunCards => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
@@ -193,19 +195,34 @@ export const useRunCards = ({
     [client, refetch, stopping],
   )
 
-  const showRun = useCallback((runId: string) => {
-    if (!runId) return
-    looked.current = null
-    setPendingRun(runId)
-  }, [])
+  const showRun = useCallback(
+    (runId: string) => {
+      if (!runId) return
+      if (!agentRef) {
+        onMissing(runId)
+        return
+      }
+      looked.current = null
+      setPendingRun(runId)
+    },
+    [agentRef, onMissing],
+  )
 
   useEffect(() => {
     if (!pendingRun) return
-    const timer = window.setTimeout(() => setPendingRun(null), RUN_PENDING_GIVE_UP_MS)
+    const timer = window.setTimeout(() => {
+      setPendingRun(null)
+      onMissing(pendingRun)
+    }, RUN_PENDING_GIVE_UP_MS)
     return () => window.clearTimeout(timer)
-  }, [pendingRun])
+  }, [pendingRun, onMissing])
 
   useEffect(() => {
+    if (pendingRun && agentRef && query.isError) {
+      setPendingRun(null)
+      onMissing(pendingRun)
+      return
+    }
     if (!pendingRun || !agentRef || !query.isSuccess || query.isFetching) return
     const entry = entryHolding(entries, pendingRun)
     if (entry) {
@@ -219,7 +236,7 @@ export const useRunCards = ({
         const nodes = document.querySelectorAll<HTMLElement>('[data-run-ids]')
         const node = [...nodes].find((el) => (el.dataset.runIds ?? '').split(' ').includes(target))
         node?.scrollIntoView({
-          block: 'center',
+          block: 'start',
           behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
             ? 'auto'
             : 'smooth',
@@ -232,8 +249,10 @@ export const useRunCards = ({
       }
     }
     const key = `${sessionId ?? ''}:${pendingRun}`
+    const missing = pendingRun
     if (looked.current === key) {
       setPendingRun(null)
+      onMissing(missing)
       return
     }
     looked.current = key
@@ -242,17 +261,22 @@ export const useRunCards = ({
         if (found.session_id !== sessionId) onOpenConversation(found.session_id)
         else void refetch()
       },
-      () => setPendingRun(null),
+      () => {
+        setPendingRun(null)
+        onMissing(missing)
+      },
     )
   }, [
     pendingRun,
     agentRef,
     query.isSuccess,
+    query.isError,
     query.isFetching,
     entries,
     sessionId,
     client,
     onOpenConversation,
+    onMissing,
     refetch,
   ])
 

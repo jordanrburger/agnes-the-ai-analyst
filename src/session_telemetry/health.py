@@ -8,6 +8,7 @@ from typing import Any
 from src.repositories import (
     access_token_repo,
     client_sessions_repo,
+    otlp_inbox_repo,
     telemetry_health_repo,
     user_group_members_repo,
     user_groups_repo,
@@ -62,6 +63,11 @@ OUTCOME_EVIDENCE = {
     "client_gone_lost": "The client left before Agnes confirmed the batch was saved",
     "too_large": "Refused because the batch was larger than the limit",
     "undecodable": "Refused because the batch could not be decoded",
+}
+
+PROCESSING_EVIDENCE = {
+    "processing_failed": "Stored batches that could not be processed and wait in the inbox",
+    "processing_undecodable": "Stored batches that could not be decoded and wait in the inbox",
 }
 
 BLIND_SPOTS: tuple[dict[str, str], ...] = (
@@ -398,9 +404,12 @@ def verdict(
     headroom: dict[str, Any],
     freshness: dict[str, Any],
     rejected: dict[str, Any],
+    inbox_failed: dict[str, int],
 ) -> dict[str, Any]:
     total = sum(totals.values())
     refused = sum(totals.get(name, 0) for name in REFUSED_OUTCOMES)
+    processing = _processing_evidence(inbox_failed)
+    unprocessed = sum(processing.values())
     turned_away = rejected["identified_requests"]
     hot = headroom["hot_minutes"]
     words = WINDOW_WORDS[period.window]
@@ -409,6 +418,11 @@ def verdict(
         for name in REFUSED_OUTCOMES
         if totals.get(name)
     ]
+    evidence.extend(
+        {"code": name, "count": processing[name], "text": text}
+        for name, text in PROCESSING_EVIDENCE.items()
+        if processing.get(name)
+    )
     if turned_away:
         evidence.append(
             {
@@ -447,9 +461,14 @@ def verdict(
         )
     if not total:
         evidence.append({"code": "no_requests", "count": 0, "text": "No requests were counted in this period"})
-    if refused or turned_away:
-        state = "refusing"
+    if unprocessed or refused or turned_away:
+        state = "missing_events" if unprocessed else "refusing"
         sentences = []
+        if unprocessed:
+            sentences.append(
+                f"{_plural(unprocessed, 'stored batch', 'stored batches')} could not be processed and "
+                "wait in the inbox now, so their events are missing from the reports."
+            )
         if refused:
             sentences.append(
                 f"The receiver refused {_plural(refused, 'request', 'requests')} of {total:,} "
@@ -459,9 +478,10 @@ def verdict(
             sentences.append(f"{_plural(turned_away, 'request', 'requests')} came with a token the server refuses.")
         headline = " ".join(sentences)
         detail = (
-            "Clients retry a refused request, so this is not the same as lost data. "
-            "Missing events are not measured yet."
-        )
+            "A failed batch is processed again after the next deploy and expires after seven days. "
+            if unprocessed
+            else "Clients retry a refused request, so this is not the same as lost data. "
+        ) + "Missing events are not measured yet."
     elif hot >= HOT_MINUTES or freshness["behind"]:
         state = "near_limit"
         headline = "The receiver is close to its limit." if hot >= HOT_MINUTES else "Reports are running behind."
@@ -471,6 +491,14 @@ def verdict(
         headline = f"Nothing refused in the last {words}."
         detail = "Missing events are not measured yet."
     return {"state": state, "loss_measured": False, "headline": headline, "detail": detail, "evidence": evidence}
+
+
+def _processing_evidence(inbox_failed: dict[str, int]) -> dict[str, int]:
+    undecodable = int(inbox_failed.get("undecodable", 0))
+    return {
+        "processing_failed": sum(int(count) for reason, count in inbox_failed.items() if reason != "undecodable"),
+        "processing_undecodable": undecodable,
+    }
 
 
 def _utc(value: Any) -> Any:
@@ -517,7 +545,14 @@ def build_report(window: str = DEFAULT_WINDOW, now: datetime | None = None) -> d
             "flush_interval_seconds": int(FLUSH_INTERVAL_SECONDS),
             "retention_days": RETENTION_DAYS,
         },
-        "verdict": verdict(period, totals, headroom, freshness, coverage["rejected"]),
+        "verdict": verdict(
+            period,
+            totals,
+            headroom,
+            freshness,
+            coverage["rejected"],
+            otlp_inbox_repo().status()["failed"],
+        ),
         "requests": {
             "total": total,
             "refused": sum(totals[name] for name in REFUSED_OUTCOMES),

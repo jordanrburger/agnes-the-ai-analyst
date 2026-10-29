@@ -54,6 +54,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/certification-requests": ("certification-request file", "certification_request_file"),
     "/api/certification-requests/suggestions": ("certification-request suggest", "certification_request_suggest"),
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
+    "/api/cant-answer-reports": ("report cant-answer", "report_cant_answer"),
+    "/api/admin/data-requests": ("admin data-request list", "data_request_list"),
+    "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
+    "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
@@ -65,8 +69,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
     "/api/workflows/{artifact_id}": ("workflow show", "workflow_show"),
     "/api/workflows/{artifact_id}/versions": ("workflow update", "workflow_update"),
+    "/api/workflows/{artifact_id}/versions/{version}/restore": ("workflow restore", "workflow_restore"),
     "/api/workflows/{artifact_id}/runs": ("workflow runs", "workflow_runs"),
+    "/api/workflows/{artifact_id}/runs/summary": ("workflow runs-summary", "workflow_runs_summary"),
     "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
+    "/api/workflows/{artifact_id}/form": ("workflow form show", "workflow_form"),
+    "/api/workflows/{artifact_id}/form-runs": ("workflow form submit", "workflow_form_submit"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
     "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
@@ -533,6 +541,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
@@ -1383,6 +1392,35 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflows/{artifact_id}/webhook-trigger": (
+        "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
+        "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "
+        "runs with the owner's authority, or read where it listens, would be an abuse and exfiltration seam, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow webhook-trigger rotate`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/webhook-trigger`"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "public inbound workflow-trigger receiver: system-to-system, admitted by the delivery's signature under the "
+        "workflow's own secret, never a session or PAT; same webhook carve-out class as "
+        "/api/v1/triggers/{trigger_id}/fire. No analyst CLI or MCP analogue, the outside sender is the only caller"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook": (
+        "the owner points a workflow's run events at an outside address with `agnes workflow event-webhook "
+        "set|show|remove`; no MCP tool, because an agent that could redirect where a person's run events are "
+        "delivered would be a data-exfiltration seam, on the same reasoning as the credential-provisioning exemption "
+        "in CONTRIBUTING.md"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow event-webhook rotate`; no MCP tool, on the same "
+        "reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/reenable": (
+        "the owner turns deliveries back on with `agnes workflow event-webhook reenable`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
     "/api/workflow-tasks/{task_id}": (
         "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
         "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
@@ -1391,6 +1429,11 @@ _EXEMPT: dict[str, str] = {
         "answering a workflow task is done only by the named person in an interactive web session; a token, "
         "an agent or a command line is refused by design, so there is no CLI command or MCP tool "
         "(`agnes workflow tasks` and `workflow_tasks` list what is waiting)"
+    ),
+    "/api/workflow-approvals/{approval_id}": (
+        "the page a person opens from their Inbox to answer one approval; it shows only what "
+        "`agnes workflow approvals` and `workflow_approvals` already list for that person, so there is no "
+        "separate CLI command or MCP tool"
     ),
     "/api/workflow-approvals/{approval_id}/decision": (
         "approving or rejecting a workflow action is done only by a person in an interactive web session; "
@@ -1504,6 +1547,10 @@ _EXEMPT: dict[str, str] = {
     "/api/semantic-feedback/{feedback_id}/resolution": (
         "person credential only: the metric owner resolves a report, reached by `agnes metrics reports resolve`; "
         "there is no MCP tool"
+    ),
+    "/api/v1/agent-builder/page-context": (
+        "the /agents/build page's own context: the caller's knowledge picker pool, template prefill, switches and "
+        "spend readouts; the agent itself is `agnes agent` and its MCP tools, so it is REST-only"
     ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
@@ -2303,6 +2350,12 @@ _EXEMPT: dict[str, str] = {
         "stores the credential an external system authenticates with is a "
         "privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/issue-triage/rubric": (
+        "the issue triage rubric decides which issue reports leave the instance for the support tracker; "
+        "CLI-reachable via `agnes admin issue rubric show|set` and deliberately not an MCP tool: a write would let "
+        "a prompt-injected session re-point which reports reach an outside service, and GET and PUT share this one "
+        "path. A read-only tool can join the responder tools of a later wave as its own cohort row"
+    ),
     "/api/admin/support-secrets": (
         "support-mirror shared secrets presence/source (never a value) - "
         "CLI-reachable via `agnes admin support-secret status`, deliberately "
@@ -2365,6 +2418,10 @@ _EXEMPT: dict[str, str] = {
     "/api/voice/twilio/status": (
         "Twilio status callback that closes a phone call when the caller hangs "
         "up - Twilio is the only caller, signed; no human or agent surface"
+    ),
+    "/api/voice/twilio/outbound/opening": (
+        "Twilio Gather callback that opens a workflow phone call after the callee spoke first - Twilio is the "
+        "only caller, signed; a phone call is audio that neither the CLI nor an MCP client can carry"
     ),
     "/api/voice/twilio/extension": (
         "Twilio Gather callback that routes a switchboard call by agent extension - "
@@ -3437,6 +3494,19 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
+    "/api/admin/mcp-sources/{source_id}/instructions": (
+        "shows the instructions an MCP source's server sent and approves or revokes "
+        "their delivery to the model. Reachable via `agnes admin mcp source "
+        "instructions show|approve|revoke`; never MCP-exposed, because approving "
+        "text that is then sent to models is a decision for a person, not for a "
+        "model holding an admin token"
+    ),
+    "/api/mcp/passthrough/instructions": (
+        "read by the stdio MCP server (`agnes mcp`, cli/mcp/_dynamic_passthrough.py) "
+        "at startup and added to its own server instructions; the Agnes MCP "
+        "server delivers the same block in its initialize reply, so there is no "
+        "tool or CLI command for a person to call"
+    ),
     "/api/admin/mcp-sources/{source_id}/member-access": (
         "enables an MCP source for groups and grants them every tool it offers, "
         "now and as members connect — an RBAC widening write. Reachable via "
@@ -4000,6 +4070,11 @@ _EXEMPT: dict[str, str] = {
         "state and can trigger a re-extraction spend on the next pass, an "
         "operator decision no analyst query needs"
     ),
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "admin/ops cleanup that deletes fact-graph evidence of excluded paths — CLI-reachable "
+        "(agnes admin sharepoint facts-prune-excluded) but deliberately not MCP-exposed: a bulk, "
+        "destructive operator decision no analyst query needs"
+    ),
     # The config drawer's "Preview redaction" panel: paste a sample, see what
     # the anonymizer would do to it before a crawl runs over thousands of
     # documents. Same exemption class as the drawer it lives in — an admin
@@ -4428,6 +4503,18 @@ _EXEMPT: dict[str, str] = {
         "would have nothing to wrap. The credential it relays is managed via "
         "/api/v1/agents/{agent_id}/credentials + `agnes agent credential`, "
         "which carry the triple-surface contract (MCP exempt by design)."
+    ),
+    "/api/broker/knowledge-repository/{path}": (
+        "sandbox repository route (scout_runtime): git smart-HTTP from a sandbox of an agent the person owns "
+        "to that person's own Personal Knowledge Repository, served in-process with no credential in the "
+        "sandbox; ticket-gated like the other /api/broker/* routes. Its consumer is the `git` binary inside "
+        "the sandbox. On a laptop the same repository is /knowledge-repository.git, cloned with the person's "
+        "own token, and `agnes knowledge-repo` carries the triple-surface contract."
+    ),
+    "/api/broker/knowledge-repository/lease": (
+        "the sandbox's view of the Repository Writer Lease the server holds for its run or conversation; "
+        "ticket-gated, never returns a token. The person's own lease is /api/me/knowledge-repository/lease "
+        "with `agnes knowledge-repo lease` and the knowledge_repository_lease MCP tool."
     ),
     # reap-idle is a scheduler-triggered admin maintenance op (Task 9) —
     # mirrors the run-knowledge-digests/run-corporate-memory exemptions

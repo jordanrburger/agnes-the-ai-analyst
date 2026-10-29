@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -163,7 +163,7 @@ describe('AgentConversation', () => {
     })
     await userEvent.click(await screen.findByRole('button', { name: /Vendor invoices/ }))
     expect(await screen.findByRole('menuitem', { name: 'Mark topic done' })).toBeInTheDocument()
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         { type: 'agnes:agent-conversation-session', agentId: 'a1', sessionId: 't1', pinned: true },
         window.location.origin,
@@ -268,7 +268,7 @@ describe('AgentConversation', () => {
       readOnly: false,
       liveSessionId: 's2',
     })
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         { type: 'agnes:agent-conversation-session', agentId: 'a1', sessionId: 's2', pinned: false },
         window.location.origin,

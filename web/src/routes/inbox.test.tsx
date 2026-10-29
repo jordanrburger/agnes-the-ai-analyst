@@ -1519,12 +1519,15 @@ describe('Inbox requests on load', () => {
 })
 
 describe('Inbox refreshes after changes', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
   const listCalls = () => calls.filter((c) => c.path === LIST).length
 
   it('coalesces a burst of mutations into one refresh', async () => {
     mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
     await screen.findByText('Lucie wants access')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await act(() => vi.advanceTimersByTimeAsync(50))
     const before = listCalls()
     await act(async () => {
       for (let i = 0; i < 5; i += 1)
@@ -1532,7 +1535,7 @@ describe('Inbox refreshes after changes', () => {
     })
     expect(listCalls()).toBe(before)
     await waitFor(() => expect(listCalls()).toBe(before + 2))
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await act(() => vi.advanceTimersByTimeAsync(600))
     expect(listCalls()).toBe(before + 2)
   })
 
@@ -1546,7 +1549,7 @@ describe('Inbox refreshes after changes', () => {
     cleanup()
     const before = listCalls()
     await new MutationObserver(client, { mutationFn: async () => 2 }).mutate()
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await act(() => vi.advanceTimersByTimeAsync(600))
     expect(listCalls()).toBe(before)
   })
 })

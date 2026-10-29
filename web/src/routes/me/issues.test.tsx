@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -234,7 +234,7 @@ describe('MyIssuesPage', () => {
     await screen.findByText('Export button does nothing')
     const before = calls.filter((c) => c.query.get('status') === 'active').length
     window.dispatchEvent(new CustomEvent('agnes:issue-reported', { detail: { id: 'i9' } }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
         before,
       ),
@@ -273,7 +273,7 @@ describe('MyIssuesPage', () => {
       await screen.findByText('Export button does nothing')
       const before = calls.filter((c) => c.query.get('status') === 'active').length
       await vi.advanceTimersByTimeAsync(30_000)
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
           before,
         ),
@@ -331,7 +331,7 @@ describe('MyIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     typeComment(await within(panel).findByLabelText('Add a comment'), 'x'.repeat(8001))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled(),
     )
     expect(within(panel).getByText('8001 / 8000')).toBeInTheDocument()
@@ -353,13 +353,11 @@ describe('MyIssuesPage', () => {
     const before = calls.filter((c) => c.path === '/api/issues/i1').length
     typeComment(await within(panel).findByLabelText('Add a comment'), 'It is the orders table.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ body: 'It is the orders table.', attachment_count: 0 })
-    await vi.waitFor(() =>
-      expect(within(panel).getByLabelText('Add a comment').textContent).toBe(''),
-    )
+    await waitFor(() => expect(within(panel).getByLabelText('Add a comment').textContent).toBe(''))
   })
 
   it('reports a load failure through the shared toast', async () => {
@@ -394,7 +392,7 @@ describe('MyIssuesPage closed report', () => {
     expect(within(panel).getByText(CLOSED)).toBeInTheDocument()
     await userEvent.click(within(panel).getByRole('button', { name: 'Report a new problem' }))
     expect(window.AgnesIssueReport?.open).toHaveBeenCalledTimes(1)
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('keeps the sentence without a dead button when the dialog is absent', async () => {
@@ -537,7 +535,7 @@ describe('MyIssuesPage attachments', () => {
     await userEvent.upload(picker(), new File(['hello'], 'notes file.txt', { type: 'text/plain' }))
     await within(panel).findByText('notes file.txt')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.some((c) => c.path === '/api/issues/i1/comments/c2/uploads')).toBe(true),
     )
     expect(posted).toEqual({ body: '', attachment_count: 1 })
@@ -546,7 +544,7 @@ describe('MyIssuesPage attachments', () => {
     const upload = calls.find((c) => c.path === '/api/issues/i1/comments/c2/uploads')
     expect(upload?.query.get('filename')).toBe('notes file.txt')
     expect(upload?.query.get('media_type')).toBe('text/plain')
-    await vi.waitFor(() => expect(within(panel).queryByText('notes file.txt')).toBeNull())
+    await waitFor(() => expect(within(panel).queryByText('notes file.txt')).toBeNull())
   })
 
   it('uploads several files one after another', async () => {
@@ -559,7 +557,7 @@ describe('MyIssuesPage attachments', () => {
       new File(['b'], 'b.txt', { type: 'text/plain' }),
     ])
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         calls
           .filter((c) => c.path === '/api/issues/i1/comments/c2/uploads')
@@ -591,7 +589,7 @@ describe('MyIssuesPage attachments', () => {
     ])
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     try {
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(
           calls
             .filter((c) => c.path === '/api/issues/i1/comments/c2/uploads')
@@ -616,8 +614,8 @@ describe('MyIssuesPage attachments', () => {
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await within(panel).findByText('disk full')
     await userEvent.click(within(panel).getByRole('button', { name: 'Retry a.txt' }))
-    await vi.waitFor(() => expect(attempts).toBe(2))
-    await vi.waitFor(() => expect(within(panel).queryByText('a.txt')).toBeNull())
+    await waitFor(() => expect(attempts).toBe(2))
+    await waitFor(() => expect(within(panel).queryByText('a.txt')).toBeNull())
   })
 
   it('drops an unsent file without posting anything', async () => {
@@ -790,7 +788,7 @@ describe('MyIssuesPage attachments', () => {
       const box = await editorIn(panel)
       placeCaretAtEnd(box)
       pasteInto(box, { files: [SHOT()], text: ' cells' })
-      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence cells'))
+      await waitFor(() => expect(box.textContent).toBe('Half a sentence cells'))
       expect(chipNames()).toEqual([])
     })
 
@@ -805,13 +803,13 @@ describe('MyIssuesPage attachments', () => {
       const box = await editorIn(panel)
       placeCaretAtEnd(box)
       pasteInto(box, { text: ' and more' })
-      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
+      await waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
       placeCaretAtEnd(box)
       expect(pasteInto(box, { text: '```\nSELECT * FROM t_x\n```' })).toBe(true)
-      await vi.waitFor(() => expect(box.textContent).toContain('SELECT * FROM t_x'))
+      await waitFor(() => expect(box.textContent).toContain('SELECT * FROM t_x'))
       expect(chipNames()).toEqual([])
       await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(posted).toEqual({
           body: 'Half a sentence and more\n\n```\nSELECT * FROM t_x\n```',
           attachment_count: 0,
@@ -1022,7 +1020,7 @@ describe('MyIssuesPage attachments', () => {
     const confirm = await screen.findByText('Delete trace.log?')
     expect(confirm).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await vi.waitFor(() => expect(within(panel).queryByText('trace.log')).toBeNull())
+    await waitFor(() => expect(within(panel).queryByText('trace.log')).toBeNull())
     expect(
       calls.some((c) => c.method === 'DELETE' && c.path === '/api/issues/i1/uploads/up1'),
     ).toBe(true)
@@ -1137,7 +1135,7 @@ describe('MyIssuesPage thread', () => {
       const panel = await screen.findByRole('dialog')
       await within(panel).findByText('Clicking Export shows a spinner forever.')
       await vi.advanceTimersByTimeAsync(10_000)
-      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      await waitFor(() => expect(served).toBeGreaterThan(1))
       expect(
         within(panel).getByText('Clicking Export shows a spinner forever.'),
       ).toBeInTheDocument()

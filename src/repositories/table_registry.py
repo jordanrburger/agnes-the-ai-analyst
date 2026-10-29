@@ -325,6 +325,8 @@ class TableRegistryRepository:
     def _decode_row(row_dict: Dict[str, Any]) -> Dict[str, Any]:
         """Apply JSON-decoding to fields stored as canonical VARCHAR."""
         row_dict.setdefault("enforcement_mode", None)
+        for key in ("retired_at", "replaced_by", "retired_note"):
+            row_dict.setdefault(key, None)
         if "primary_key" in row_dict:
             row_dict["primary_key"] = _decode_primary_key(row_dict["primary_key"])
         if "where_filters" in row_dict:
@@ -643,6 +645,18 @@ class TableRegistryRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("BigQuery per-table enforcement mode")
+
+    def set_retirement(
+        self, table_id: str, retired_at: datetime | None, replaced_by: str | None, note: str | None
+    ) -> None:
+        if retired_at is None:
+            return
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("Retiring a table")
+
+    def list_retired(self) -> list[dict[str, Any]]:
+        return []
 
     def set_policy_mapping(self, table_id: str, value: bool) -> None:
         """Mark (or unmark) a table as referenceable from another table's

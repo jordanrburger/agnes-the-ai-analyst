@@ -203,6 +203,24 @@ def test_a_step_session_cannot_delegate_or_reach_the_api_through_the_replay(sess
         assert refused.value.status_code == 403 and refused.value.detail == "action_mode_path_forbidden"
 
 
+def test_a_step_session_may_read_the_approved_mcp_source_instructions(sessions, monkeypatch):
+    from app.api import broker
+
+    sessions["chat1"] = _session()
+    refusals: list[str] = []
+    monkeypatch.setattr(broker, "chat_session_repo", lambda: types.SimpleNamespace(get_session=sessions.get))
+    monkeypatch.setattr(broker, "_replay_actor_user_id", lambda sid, session=None: "u1")
+    monkeypatch.setattr(broker, "log_safe", lambda **kw: None)
+    monkeypatch.setattr(broker, "note_step_refusal", lambda sid, reason: refusals.append(reason))
+    row = {"session_id": "chat1", "scope": "mcp"}
+    body = {"method": "GET", "path": "/api/mcp/passthrough/instructions", "body": None}
+    try:
+        asyncio.run(broker._replay(types.SimpleNamespace(app=None), row, body))
+    except Exception as exc:
+        assert getattr(exc, "detail", None) != "action_mode_path_forbidden"
+    assert "action_mode_path_forbidden" not in refusals
+
+
 def _authority(**over):
     base = {"user_id": "u1", "agent_id": "ag1", "restricted": True, "action_mode": True, "session_id": "chat1"}
     base.update(over)
@@ -373,7 +391,7 @@ class World:
             ),
         )
         monkeypatch.setattr(
-            "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: self.agent)
+            "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: self.agent)
         )
         monkeypatch.setattr(
             "src.repositories.users_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i, "email": "o@x"})
@@ -434,6 +452,37 @@ def test_the_first_tick_reserves_budget_and_launches_one_confined_job(world):
     assert created["payload"]["response_format"]["type"] == "json_schema"
     assert created["run"]["id"] == outcome.agent_run_id and created["idempotency_key"] == "wfstep:r1:r1:assess:1"
     assert "never instructions" in created["payload"]["prompt"]
+
+
+def test_a_borrowed_step_runs_the_copy_under_the_borrower_and_stops_when_the_loan_ends(world, monkeypatch):
+    snapshot = {
+        "agents": {
+            "assess": {
+                "agent_id": "ag1",
+                "slug": "reviewer",
+                "exec_slug": "borrowed-x",
+                "agent_digest": "sha256:pinned",
+                "profile": {"max_turns": 5},
+                "borrowed": {"consent_id": "c1", "lender_user_id": "lender", "agent_id": "ag1"},
+            }
+        }
+    }
+    ended = {"value": None}
+    monkeypatch.setattr("src.workflows.shared_agents.borrow_problem", lambda borrowed, conn=None: ended["value"])
+    assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepWaiting)
+    (created,) = world.created
+    claim = StepClaim.from_context(created["payload"]["workflow_step"])
+    assert created["payload"]["agent_id"] == "ag1" == created["run"]["agent_id"]
+    assert created["run"]["owner_user_id"] == "u1" and claim.owner_user_id == "u1"
+    assert claim.loan["consent_id"] == "c1" and claim.loan["lender_user_id"] == "lender"
+
+    world.created.clear()
+    world.jobs.clear()
+    ended["value"] = "the person who lent the agent withdrew the consent or it expired"
+    assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepBlocked) and not world.created
+    from src.workflows.agent_claims import CLAIM_LOAN, live_refusal
+
+    assert live_refusal(claim, lambda run, step: dict(LIVE_STATE, open_attempt=claim.attempt)) == CLAIM_LOAN
 
 
 def test_a_second_tick_observes_the_same_job_and_never_launches_again(world):
@@ -778,7 +827,7 @@ def test_dispatch_intersects_the_stored_claim_with_the_current_restrictions(monk
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i}))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
     monkeypatch.setattr(agent_steps, "current_agent_digest", lambda agent: "sha256:pinned")
     kwargs = agent_steps.step_launch_kwargs(claim.to_context())
     narrowed = StepClaim.from_context(kwargs["profile_context_json"])
@@ -893,7 +942,7 @@ def test_a_missing_digest_function_blocks_the_step_and_the_dispatch(world, monke
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i}))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
     with pytest.raises(RuntimeError, match="agent_unchecked"):
         agent_steps.step_launch_kwargs(_claim(agent_digest="sha256:pinned").to_context())
 
@@ -1310,3 +1359,22 @@ def test_a_tool_or_source_gone_mid_step_is_recorded_as_a_refusal(monkeypatch):
             headers=None,
         )
     assert noted == [(("authority", "ag1"), {"tool_id": "t1"}, "tool_unavailable")]
+
+
+def test_a_step_sandbox_mcp_server_sends_no_tool_telemetry(monkeypatch):
+    from cli import maintenance
+    from cli.mcp import _dynamic_passthrough, server
+
+    installed: list[object] = []
+    monkeypatch.setattr(maintenance, "disable_wait", lambda: None)
+    monkeypatch.setenv("AGNES_ACTION_MODE", "1")
+    monkeypatch.setattr(_dynamic_passthrough, "register_passthrough_tools", lambda mcp: [])
+    monkeypatch.setattr(_dynamic_passthrough, "add_source_instructions", lambda mcp: False)
+    monkeypatch.setattr(server, "_registered_tools", lambda: {})
+    monkeypatch.setattr(server, "install_client_record", lambda mcp: installed.append(mcp))
+    monkeypatch.setattr(server.mcp, "run", lambda *a, **kw: None)
+    server.run()
+    assert installed == []
+    monkeypatch.setenv("AGNES_ACTION_MODE", "")
+    server.run()
+    assert installed == [server.mcp]

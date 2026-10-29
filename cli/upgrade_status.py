@@ -47,7 +47,7 @@ _WARN_THRESHOLD = 3
 # NOT 0600 (unlike token.json), and the smoke-test detail can embed
 # `stderr[:200]` which might echo a signed wheel URL carrying a token — so
 # redact before persisting.
-_MAX_REASON_LEN = 200
+MAX_REASON_LEN = 200
 _SECRET_PATTERNS = [
     re.compile(r"(?i)\b(AGNES_TOKEN|authorization|bearer)\b\s*[:=]?\s*\S+"),
     re.compile(r"(?i)[?&](token|access_token|sig|signature|api[_-]?key|key)=[^\s&]+"),
@@ -61,7 +61,7 @@ def _redact(reason: str) -> str:
     s = reason
     for pat in _SECRET_PATTERNS:
         s = pat.sub("[REDACTED]", s)
-    return s[:_MAX_REASON_LEN]
+    return s[:MAX_REASON_LEN]
 
 
 def _status_path():
