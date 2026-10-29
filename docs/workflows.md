@@ -710,8 +710,8 @@ settlement do not read the switch, and a step whose call is in flight still obse
   parameters `heard` (first words), `answer` (the reply to the check question) and `silent`; each is cleaned
   (control characters removed, angle brackets escaped, 200 characters at most) and stored once as a callee line of the
   transcript, and the model gets one text turn with them as untrusted data: a yes continues with the first question, a
-  no or refusal ends the call politely, an empty answer leaves the silence recovery to repeat once. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner, that a
-  written transcript is kept (no audio is recorded), and ends with the check question "Is now a good time for a short
+  no or refusal ends the call politely, an empty answer leaves the silence recovery to repeat once. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner (it does not
+  mention the written transcript; no audio is recorded), and ends with the check question "Is now a good time for a short
   call?". The approved payload holds that exact text, the effective voice (agent override, else `voice.default_voice`)
   and its grammatical gender; the model instruction receives the stored text, never a re-rendering. Czech wording
   follows the gender in `src/voice/gender.py` (female "asistentka", male "asistent", any other voice "systém"); the

@@ -33,6 +33,7 @@ class Harness:
         s._turn_completed = asyncio.Event()
         s._pending_marks = set()
         s._outcome = None
+        s._hangup_task = None
         s.transport = SimpleNamespace(played_marks=lambda: set())
         s._session = SimpleNamespace(send_text_turn=self.send)
         self.session = s

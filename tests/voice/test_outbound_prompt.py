@@ -32,7 +32,7 @@ def test_the_disclosure_opening_cannot_be_overridden_by_the_brief(language):
     turn = opening_turn(language, "Scout", "Jana Nováková")
     assert "already heard" in turn and "Do not say it again" in turn
     assert "AI" in opening or "umělou inteligencí" in opening
-    assert "transcri" in opening.lower() or "přepis" in opening.lower()
+    assert "transcri" not in opening.lower() and "přepis" not in opening.lower()
 
 
 def test_quotes_are_kept_only_for_the_callee_and_only_when_verbatim():

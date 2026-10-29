@@ -6,35 +6,26 @@ from src.voice.provider import END_CALL_TOOL
 
 LANGUAGE_NAMES = {"cs": "Czech", "en": "English"}
 DISCLOSURE = {
-    "en": (
-        "Hello, this is {agent}, an AI assistant calling on behalf of {owner}. "
-        "This call is transcribed in writing and the written transcript is kept. I have a few questions for you."
-    ),
-    "cs": (
-        "Dobrý den, tady {agent}, asistent s umělou inteligencí, volám jménem {owner}. "
-        "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Mám pro vás několik otázek."
-    ),
+    "en": ("Hello, this is {agent}, an AI assistant calling on behalf of {owner}. I have a few questions for you."),
+    "cs": ("Dobrý den, tady {agent}, asistent s umělou inteligencí, volám jménem {owner}. Mám pro vás několik otázek."),
 }
 CHECK_DISCLOSURE = {
     "en": {
         "any": (
-            "Hello, this is {agent}, an AI assistant calling on behalf of {owner}. "
-            "This call is transcribed in writing and the written transcript is kept. "
-            "Is now a good time for a short call?"
+            "Hello, this is {agent}, an AI assistant calling on behalf of {owner}. Is now a good time for a short call?"
         ),
     },
     "cs": {
         "female": (
             "Dobrý den, tady {agent}, asistentka s umělou inteligencí. Volám jménem {owner}. "
-            "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Hodí se vám teď krátce mluvit?"
+            "Hodí se vám teď krátce mluvit?"
         ),
         "male": (
             "Dobrý den, tady {agent}, asistent s umělou inteligencí. Volám jménem {owner}. "
-            "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Hodí se vám teď krátce mluvit?"
+            "Hodí se vám teď krátce mluvit?"
         ),
         "neutral": (
-            "Dobrý den, tady {agent}, systém s umělou inteligencí. Volám jménem {owner}. "
-            "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Hodí se vám teď krátce mluvit?"
+            "Dobrý den, tady {agent}, systém s umělou inteligencí. Volám jménem {owner}. Hodí se vám teď krátce mluvit?"
         ),
     },
 }

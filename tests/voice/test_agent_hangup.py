@@ -41,7 +41,14 @@ def make_session(*, outbound: bool = True) -> VoiceSession:
     async def write_turn(*, interrupted):
         s._turn = _Turn()
 
-    s.transport = SimpleNamespace(end_turn=end_turn, played_marks=lambda: set())
+    async def flush():
+        return None
+
+    async def settle_interrupted():
+        return None
+
+    s._settle_interrupted = settle_interrupted
+    s.transport = SimpleNamespace(end_turn=end_turn, flush=flush, played_marks=lambda: set())
     s._persist = persist
     s._write_turn = write_turn
     return s

@@ -28,7 +28,7 @@ def cfg(**overrides: Any) -> ProviderSessionConfig:
 
 def test_setup_has_resumption_compression_and_transcription():
     msg = build_setup_message(cfg(resumption_handle=None))["setup"]
-    assert msg["contextWindowCompression"] and msg["inputAudioTranscription"] == {}
+    assert msg["contextWindowCompression"] and msg["inputAudioTranscription"] == {"languageCodes": ["cs-CZ"]}
     assert msg["outputAudioTranscription"] == {}
     assert msg["generationConfig"]["responseModalities"] == ["AUDIO"]
     assert "handle" not in msg["sessionResumption"]
