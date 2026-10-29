@@ -6,12 +6,11 @@ and D11 (`BuilderShell` for every builder), and is tracked in keboola/agnes-the-
 flip is gated on every row being ticked. Each row names a user-visible control, state or message and
 where the Jinja head implements it (`agents.html` function or element id, or one of its modules in
 `app/web/static/js/`). Tick `[x]` when the React head covers the row. Tick a deliberate difference
-too, and add "(decided: …)" with the reason. Rows about the agents *list* are out of scope: in
+too, and add "(decided: …)" with the reason. Rows about the agents _list_ are out of scope: in
 `builder_only` mode the list view is hidden and `/agents` is already React.
 
 The port lands staged (`spa: false`, D27) in the slices below, one PR each, then one flip PR that
 deletes the template.
-
 
 ## Slice 1 — route, shell, header, identity, save and leave
 
@@ -737,7 +736,7 @@ deletes the template.
 - [ ] Owner and assistant told apart by alignment and surface (assistant has a dot), not colour alone — `BuilderShell.message`, `.ag-msg--me`, `.ag-msg-dot`
 - [ ] Per-message page note under an assistant row saying what the turn did to the configuration (muted, smaller) — `BuilderShell.message` `note`, `.ag-msg-note`
 - [ ] Busy row: streamed prose (markdown) once it arrives, else the session phase ("Opening a session…", "Getting the agent ready…", "Thinking…", "Running {tool}…", "Compacting the conversation…") or "Thinking…" on the one-shot transport — `convHtml`, `BuilderPreview.phaseLabel`
-- [ ] Streaming text hides ```` ```builder_patch ```` / ```` ```next_actions ```` trailers and a half-open code fence — `BuilderShell.visibleStream`
+- [ ] Streaming text hides ` ```builder_patch ` / ` ```next_actions ` trailers and a half-open code fence — `BuilderShell.visibleStream`
 - [ ] Text said before a parked card stays as a plain row above the card — `convHtml` (`cards && streamed`)
 - [ ] Error line in the transcript (`.ag-conv-err`) — `BuilderShell.conversation` `err`, `convErr`
 - [ ] "Left {the …} as you had it/them." note after a turn that kept owner-edited fields — `keptNote`, `FIELD_WORDS`
