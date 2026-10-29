@@ -87,7 +87,7 @@ def update_on(
             set_clauses.append(f"{col} = :{col}")
     if reanchor_on_cadence_change and (
         ("schedule" in fields and fields["schedule"] != current["schedule"])
-        or ("timezone" in fields and fields["timezone"] != current.get("timezone"))
+        or ("timezone" in fields and (fields["timezone"] or "UTC") != (current.get("timezone") or "UTC"))
     ):
         reanchor_at = datetime.now(UTC)
     if reanchor_at is not None:

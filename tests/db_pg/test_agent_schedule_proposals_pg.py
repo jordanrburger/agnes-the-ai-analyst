@@ -339,6 +339,14 @@ def test_the_owner_changes_pauses_resumes_and_deletes_a_schedule_from_chat(world
     assert stored["name"] == "Morning report" and stored["timezone"] == "Europe/Prague"
     assert len(schedules.list_for_agent(world.agent_id)) == 1
 
+    schedules.create(id="s-legacy", agent_id=world.agent_id, name="Legacy", schedule="every 6h", prompt="Old prompt.")
+    anchor = schedules.get("s-legacy")["last_run_at"]
+    legacy = _post_proposal(world, credential, action="update", schedule_id="s-legacy", prompt="New prompt.").json()
+    assert _confirm(world, legacy["id"]).status_code == 200
+    kept = schedules.get("s-legacy")
+    assert kept["prompt"] == "New prompt." and kept["last_run_at"] == anchor
+    schedules.delete("s-legacy")
+
     paused = _post_proposal(world, credential, action="pause", schedule_id="s-morning").json()
     assert paused["next_runs"] == []
     assert _confirm(world, paused["id"]).json()["proposal"]["status"] == "applied"
@@ -401,9 +409,8 @@ def test_changing_existing_schedules_needs_the_switch_the_owner_and_a_live_web_t
     assert refused_web.status_code == 403 and refused_web.json()["detail"]["code"] == "human_turn_required"
 
     agent_pauses_repo().pause(world.agent_id, "owner1")
-    assert _post_proposal(world, credential, action="update", schedule_id="s-morning", name="Later").status_code == 409
-    assert _post_proposal(world, credential, action="delete", schedule_id="s-morning").status_code == 201
-    assert world.client.get(LIST, headers=_auth(credential)).status_code == 200
+    assert _post_proposal(world, credential, action="delete", schedule_id="s-morning").status_code == 401
+    assert world.client.get(LIST, headers=_auth(credential)).status_code == 401
 
 
 def test_a_stale_superseded_or_repeated_proposal_never_applies_over_a_newer_state(world):
@@ -431,6 +438,9 @@ def test_a_stale_superseded_or_repeated_proposal_never_applies_over_a_newer_stat
     refused = _confirm(world, second["id"])
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "schedule_changed"
     assert schedules.get("s-morning")["prompt"] == "Edited by hand"
+
+    fresh = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="Version B").json()
+    assert fresh["id"] != second["id"] and fresh["stale"] is False
 
     third = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="Version C").json()
     once = _confirm(world, third["id"])

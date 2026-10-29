@@ -130,7 +130,8 @@ export function ProposalStateNote({ row }: { row: ScheduleProposal }) {
   if (row.status === 'superseded') {
     return (
       <Note tone="neutral">
-        Replaced by a newer proposal for this schedule. Use the newer card, or ask your agent again.
+        Superseded by a newer proposal for this schedule. Use the newer card, or ask your agent
+        again.
       </Note>
     )
   }

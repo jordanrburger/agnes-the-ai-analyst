@@ -102,7 +102,7 @@ const STATUS: Record<string, { label: string; tone: StatusTone }> = {
   pending: { label: 'Needs you', tone: 'needs-you' },
   declined: { label: 'Declined', tone: 'stopped' },
   expired: { label: 'Expired', tone: 'stopped' },
-  superseded: { label: 'Replaced', tone: 'stopped' },
+  superseded: { label: 'Superseded', tone: 'stopped' },
 }
 
 export function proposalStatusBadge(

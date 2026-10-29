@@ -15,7 +15,7 @@ _COLUMNS = (
     "action, target_schedule_id, expected_revision, before, created_at, expires_at, decided_at"
 )
 RETRY_WINDOW = timedelta(minutes=2)
-LENIENT_ACTIONS = frozenset({"pause", "delete", "list"})
+LENIENT_ACTIONS = frozenset({"pause", "delete"})
 
 
 class ProposalRefusal(Exception):
@@ -108,6 +108,7 @@ class AgentScheduleProposalsPgRepository:
                         "WHERE agent_id = :a AND owner_user_id = :o AND status = 'pending' AND expires_at > :now "
                         "AND created_at > :since AND action = :action "
                         "AND target_schedule_id IS NOT DISTINCT FROM :target "
+                        "AND expected_revision IS NOT DISTINCT FROM :revision "
                         "AND name = :name AND schedule = :schedule AND timezone = :timezone AND prompt = :prompt "
                         "ORDER BY created_at DESC LIMIT 1"
                     ),
@@ -118,6 +119,7 @@ class AgentScheduleProposalsPgRepository:
                         "since": now - RETRY_WINDOW,
                         "action": action,
                         "target": target_schedule_id,
+                        "revision": expected_revision,
                         "name": name,
                         "schedule": schedule,
                         "timezone": timezone,
