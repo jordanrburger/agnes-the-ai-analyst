@@ -256,8 +256,9 @@ class _Walk:
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.step_schemas: dict[str, dict[str, Any]] = {}
         self.loop_schemas: dict[str, dict[str, Any]] = {}
-        self.conditional_depth = 0
-        self.maybe_absent: set[str] = set()
+        self.conditional_count = 0
+        self.conditional_stack: list[int] = []
+        self.maybe_absent: dict[str, int] = {}
         self.run_input_schema: dict[str, Any] | None = None
         self.nested_sources: list[dict[str, Any]] = []
         self.rework_stack: list[dict[str, bool]] = []
@@ -545,11 +546,14 @@ class _Walk:
                 self.error("key_not_allowed", f"{path}.{key}", f"{key!r} is not allowed on a {kind} step")
         handler = getattr(self, f"kind_{kind}")
         conditional = kind in ("switch", "for")
-        self.conditional_depth += conditional
+        if conditional:
+            self.conditional_count += 1
+            self.conditional_stack.append(self.conditional_count)
         try:
             out = handler(name, body, path, scope, control_depth, loop_depth)
         finally:
-            self.conditional_depth -= conditional
+            if conditional:
+                self.conditional_stack.pop()
         self.remember_output_schema(name, kind, out)
         return out
 
@@ -564,12 +568,18 @@ class _Walk:
             contract = contract_registry.available_contract(out.get("call"))
             if contract is not None:
                 schema = contract.output_schema
-        elif kind == "workflow":
+        elif kind == "workflow" or kind == "fork":
             schema = {"type": "object"}
+        elif kind == "for":
+            schema = {
+                "type": "object",
+                "properties": {"iterations": {"type": "integer"}},
+                "required": ["iterations"],
+            }
         if schema:
             self.step_schemas[name] = schema
-            if self.conditional_depth > 0:
-                self.maybe_absent.add(name)
+            if self.conditional_stack:
+                self.maybe_absent[name] = self.conditional_stack[-1]
 
     def referenced_type(self, value: Any) -> tuple[str, set[str], bool] | None:
         if not isinstance(value, str):
@@ -603,7 +613,7 @@ class _Walk:
             if node is None or not ref.path or ref.path[0] != "output":
                 return None
             path = ref.path[1:]
-        missing = ref.root in self.maybe_absent
+        missing = ref.root in self.maybe_absent and self.maybe_absent[ref.root] not in self.conditional_stack
         for segment in path:
             kind = node.get("type")
             if kind == "object" and isinstance(node.get("properties"), dict) and segment in node["properties"]:
@@ -826,7 +836,7 @@ class _Walk:
         text, types, may_be_absent = known
         refused = {
             "string": {"object", "array", "number", "integer", "boolean"},
-            "integer": {"object", "array"},
+            "integer": {"object", "array", "boolean", "string", "number"},
         }.get(field_.schema, set())
         present = types - {"null"}
         if not refused or not present <= refused:

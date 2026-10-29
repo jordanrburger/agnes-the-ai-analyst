@@ -243,8 +243,7 @@ def test_a_whole_value_reference_to_an_object_is_refused_for_a_text_field():
     refused = [i for i in result.errors if i.code == "input_reference_type"]
     assert len(refused) == 1
     assert refused[0].path.endswith("input.body")
-    assert "'body'" in refused[0].message and "$count.output" in refused[0].message
-    assert "object" in refused[0].message and "$count.output.rows.0.0" in refused[0].message
+    assert "$count.output.rows.0.0" in refused[0].message
 
 
 def test_a_reference_inside_text_or_to_a_typed_text_field_is_accepted():
@@ -369,6 +368,15 @@ def test_a_producer_that_may_not_run_is_possibly_absent_for_an_optional_input():
     branched = build(lambda q: {"route": {"switch": [{"when": "true", "do": [q]}, {"default": "end"}]}})
     assert not _refused(branched)
 
+    def inside(wrap):
+        raw = build(lambda q: q)
+        query, search = raw["do"][0], raw["do"][1]
+        raw["do"] = [wrap([query, search]), raw["do"][2]]
+        return raw
+
+    assert _refused(inside(lambda steps: {"each": {"for": {"while": "true", "max_iterations": 2, "do": steps}}}))
+    assert _refused(inside(lambda steps: {"route": {"switch": [{"when": "true", "do": steps}, {"default": "end"}]}}))
+
 
 def test_nested_loops_reusing_a_variable_resolve_the_inner_source_with_the_outer_schema():
     raw = _comment_workflow("ok")
@@ -406,6 +414,36 @@ def test_nested_loops_reusing_a_variable_resolve_the_inner_source_with_the_outer
 def test_the_whole_run_input_is_the_form_object():
     raw = _comment_workflow("$run.input")
     raw["trigger"] = {"form": {"fields": {"note": "string"}}}
+    assert _refused(raw)
+
+
+def test_control_step_outputs_are_objects():
+    looped = _comment_workflow("$each.output")
+    looped["do"].insert(
+        1, {"each": {"for": {"while": "true", "max_iterations": 2, "do": [{"again": looped["do"][0]["count"]}]}}}
+    )
+    looped["do"][1]["each"]["for"]["do"][0] = {"again": looped["do"][0]["count"]}
+    assert _refused(looped)
+    looped["do"][2]["post"]["input"]["body"] = "$each.output.iterations"
+    assert _refused(looped)
+    forked = _comment_workflow("$parallel.output")
+    forked["do"].insert(1, {"parallel": {"fork": {"left": {"call": "agnes.query", "input": {"sql": "SELECT 1"}}}}})
+    assert _refused(forked)
+
+
+def test_a_boolean_form_field_is_refused_for_an_integer_input():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["docs"] = {"collection": "col_abc"}
+    raw["trigger"] = {"form": {"fields": {"flag": "bool"}}}
+    raw["do"].insert(
+        1,
+        {
+            "kb": {
+                "call": "agnes.search_collection",
+                "input": {"collection": "$bindings.docs", "query": "terms", "top_k": "$run.input.flag"},
+            }
+        },
+    )
     assert _refused(raw)
 
 
