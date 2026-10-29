@@ -18,7 +18,6 @@ function validateSearch(raw: Record<string, unknown>): BuilderSearch {
 
 export const Route = createFileRoute('/agents/build')({
   validateSearch,
-  remountDeps: ({ search }) => search.open ?? (search.template ? `t:${search.template}` : 'new'),
   component: AgentBuildPage,
 })
 

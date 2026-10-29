@@ -77,11 +77,16 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const [deleting, setDeleting] = useState(false)
   const [exitTo, setExitTo] = useState<string | null>(null)
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
+  const agentIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!openId || !loaded.data) return
-    setAgent(loaded.data)
-    setBaseline(snapshot(loaded.data))
+    const fetched = loaded.data
+    setAgent((current) => (current?.id === fetched.id ? current : fetched))
+    setBaseline((current) =>
+      current !== null && agentIdRef.current === fetched.id ? current : snapshot(fetched),
+    )
+    agentIdRef.current = fetched.id
   }, [openId, loaded.data])
 
   useEffect(() => {
