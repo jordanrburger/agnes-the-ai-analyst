@@ -38,7 +38,7 @@ with the reason.
 - [x] Busy labels on the button that started the work: "Checking…", "Saving…", "Reviewing with AI…" with aria-busy — `busy`
 - [x] Save draft toasts by outcome: saved / cleared ("Nothing to save — the empty draft was cleared.") / failed (browser refused) / skipped ("Not saved — this item is with the reviewer.") — `#sk-draft`
 - [x] Discard draft: confirm "Discard this {type} draft? It is only saved in this browser and cannot be recovered.", clears draft, transcript and review state, toast "Draft discarded.", `location.replace(HOME)` — `#sk-discard` (`ConfirmAction` instead of `window.confirm`)
-- [x] Build another: discards the stored draft, clears banner and transcript, fresh draft of the same type — `#sk-again` (the transcript reset lands with slice 2)
+- [x] Build another: discards the stored draft, clears banner and transcript, fresh draft of the same type — `#sk-again`
 
 ### No-review notice
 
