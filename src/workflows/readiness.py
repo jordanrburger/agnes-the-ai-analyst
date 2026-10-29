@@ -731,6 +731,7 @@ def _borrowed_checks(
             "profile": load_effective_profile(agent["id"]),
             "exec_slug": shared_agents.slug_for(clone_id),
             "borrowed": borrowed,
+            "approver_view": {"system_prompt": spec.instructions, "model": spec.model},
         }
     return pins, found
 
@@ -767,6 +768,10 @@ def _approver_checks(
             if binding in loans:
                 loan = loans[binding]
                 lent = next(v for v in loaned_agents.values() if v["agent_id"] == loan["agent_id"])
+                problem = approver_agent_problem(lent["approver_view"], _load_ai_config_or_none())
+                if problem:
+                    run.red("approver_unusable", problem, path=path, subject=slug)
+                    continue
                 run.ok("approver_ready", f"lent approver agent {slug} is ready", path=path, subject=slug)
                 pins[binding] = {"agent_id": loan["agent_id"], "slug": loan["slug"], "digest": lent["digest"]}
                 continue

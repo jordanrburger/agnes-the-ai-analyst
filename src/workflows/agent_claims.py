@@ -166,6 +166,21 @@ def assert_session_may_use_agent(session: Any) -> None:
     assert_managed_session_allowed(getattr(session, "agent_id", None), getattr(session, "profile_context", None))
 
 
+def managed_session_refusal(session: Any) -> str | None:
+    if session is None or not is_workflow_step_session(session):
+        return CLAIM_INVALID
+    try:
+        assert_session_may_use_agent(session)
+        claim = claim_from_session(session)
+    except ManagedSessionRefused:
+        return CLAIM_INVALID
+    except StepClaimRevoked as exc:
+        return exc.code
+    if claim is None:
+        return CLAIM_INVALID
+    return live_refusal(claim)
+
+
 def claim_from_session(session: Any) -> StepClaim | None:
     if session is None or not is_workflow_step_session(session):
         return None
