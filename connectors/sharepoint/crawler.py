@@ -135,7 +135,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import item_source_url, sync_source_url
+from connectors.sharepoint.source_link import item_modified_at, item_source_url, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -3353,31 +3353,6 @@ def resolve_crawl_schedule(connection: Optional[Dict[str, Any]] = None) -> Tuple
     return CRAWL_SCHEDULE_INSTANCE, "default"
 
 
-def _item_modified_at(item: Dict[str, Any]) -> Optional[datetime]:
-    """This item's last-modified timestamp for the ``min_modified`` gate —
-    Graph's own ``lastModifiedDateTime`` first, the ``fileSystemInfo``
-    mirror (present when the tenant's sync client stamped a local mtime)
-    second. ``None`` when neither is present or parseable — the gate below
-    treats that as "keep it": an item whose age cannot be determined must
-    never be silently dropped.
-
-    Graph writes ``...Z``; normalized to ``...+00:00`` the same way
-    :func:`connectors.sharepoint.subscriptions._parse_iso` does, so both
-    modules read the identical timestamp shape identically.
-    """
-    raw = item.get("lastModifiedDateTime") or (item.get("fileSystemInfo") or {}).get("lastModifiedDateTime")
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    text = raw.strip()
-    if text.endswith(("Z", "z")):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
-
-
 async def _zone_routes_for_scope(
     transport: GraphTransport, connection: Dict[str, Any], scope: Dict[str, Any]
 ) -> Dict[str, List[Tuple[str, str]]]:
@@ -3522,6 +3497,7 @@ class _Ingestor:
         source_sha256: str,
         image_count: int = 0,
         source_url: str | None = None,
+        modified_at: datetime | None = None,
     ) -> Tuple[str, bool]:
         """Store + upsert + (re)ingest one converted document.
 
@@ -3574,7 +3550,7 @@ class _Ingestor:
             sources_repo=self._sources_repo,
             sp_origin="sharepoint",
         )
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url)
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
         if needs_processing:
             from src.ingest.runner import ingest_file
 
@@ -3611,11 +3587,12 @@ class _Ingestor:
         path: str,
         filename: str,
         source_url: str | None = None,
+        modified_at: datetime | None = None,
     ) -> bool:
         file_id = self._sources_repo.resolve(collection_id, stable_id)
         if not file_id:
             return False
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url)
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
         from src.repositories import corpus_files_repo
 
         repo = corpus_files_repo()
@@ -5487,7 +5464,7 @@ async def _process_item(
         # `ctags`/the delta cursor beyond the delta page itself simply
         # having been walked; a later run only re-offers it if it changes
         # again, exactly the same as any other item this crawl never saw.
-        modified_at = _item_modified_at(item)
+        modified_at = item_modified_at(item)
         if modified_at is None:
             stats.add(age_unknown=1)
         else:
@@ -5544,6 +5521,7 @@ async def _process_item(
                     path=rename_path,
                     filename=rename_filename,
                     source_url=item_source_url(item, anonymize=ctx.anonymize),
+                    modified_at=item_modified_at(item),
                 )
                 if rename_path is not None
                 else False
@@ -5789,6 +5767,7 @@ async def _process_item(
                 source_sha256=prepared.source_sha256,
                 image_count=prepared.image_count,
                 source_url=item_source_url(item, anonymize=ctx.anonymize),
+                modified_at=item_modified_at(item),
             )
         except Exception as exc:  # noqa: BLE001 — one file's ingest, not the run
             status_code = getattr(exc, "status_code", None)

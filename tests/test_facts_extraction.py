@@ -215,6 +215,19 @@ def test_rendered_ontology_keeps_attributes_and_folded_conventions():
     assert "conventions.id: <type>:<kebab-slug>" in rendered
 
 
+def test_a_document_date_comes_from_the_nearest_dated_path_segment():
+    from datetime import date
+
+    from connectors.sharepoint.document_dates import path_date
+
+    assert path_date("Clients/202605_Project Titan/Deliverables/plan.md", "plan.md") == date(2026, 5, 1)
+    assert path_date("Clients/202605_Project Titan/report_2026-06-12.md", "report_2026-06-12.md") == date(2026, 6, 12)
+    assert path_date("Clients/Archive - 2023-2025 Projects/plan.md", "plan.md") is None
+    assert path_date("Tax/2022 1099s/form.md", "form.md") is None
+    assert path_date("Ledger/20240231_close.md", "20240231_close.md") is None
+    assert path_date("Ledger/2026-02-30_report.md", "2026-02-30_report.md") is None
+
+
 def test_facts_outside_the_ontology_are_dropped_before_ingest():
     from types import SimpleNamespace
 
@@ -1430,6 +1443,16 @@ def test_batch_poll_s(monkeypatch, config, expected):
 # ---------------------------------------------------------------------------
 # Per-document state — idempotent re-runs
 # ---------------------------------------------------------------------------
+
+
+def test_a_changed_document_date_re_plans_an_unchanged_document():
+    entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
+    same = dict(entry, document_date="2026-05-01")
+
+    assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-05-01")
+    assert not is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert not is_up_to_date(dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
 
 
 def test_an_unchanged_document_is_up_to_date():
