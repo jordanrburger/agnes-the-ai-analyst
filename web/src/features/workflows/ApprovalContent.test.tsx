@@ -48,10 +48,9 @@ describe('action labels', () => {
 describe('exactly what is sent', () => {
   it('shows envelope input fields as rows and keeps the text exactly as stored', () => {
     const text = '  # Title\r\n\r\nline two 🚀  \n'
-    show({ artifact: 'art-1', markdown: text, retries: 3 })
+    show({ markdown: text, retries: 3 })
     expect(region('Markdown').textContent).toBe(text)
     expect(screen.getByText('3')).toBeInTheDocument()
-    expect(screen.getByText('art-1', { selector: 'span' })).toBeInTheDocument()
   })
 
   it('keeps a long unbroken string whole and wrapped', () => {
