@@ -6282,7 +6282,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "transcription_language_hint": {
             "kind": "bool",
             "default": False,
-            "hint": "Tell the speech recogniser which language a phone call is in so Czech is transcribed as Czech. Turn off if calls fail to connect.",
+            "hint": "Tell the speech recogniser which language a phone call is in so Czech is transcribed as Czech. Applies to every phone and browser voice call. Turn off if calls fail to connect.",
         },
         "enrolment_from_number": {
             "kind": "string",

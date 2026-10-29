@@ -25,12 +25,16 @@ def make_session(*, outbound: bool = True) -> VoiceSession:
     s._completed_turns = 0
     s._question_turns = 0
     s._hangup_task = None
+    s._loud_chunks = 0
+    s._speech_seen = False
     s._hanging_up = False
     s._saying_goodbye = False
     s._caller_heard = False
     s._pending_marks = set()
+    s.played = set()
     s._next_mark = 0
     s._session = None
+    s.AGENT_HANGUP_DRAIN_MAX_S = 0.3
 
     async def end_turn():
         return None
@@ -48,7 +52,7 @@ def make_session(*, outbound: bool = True) -> VoiceSession:
         return None
 
     s._settle_interrupted = settle_interrupted
-    s.transport = SimpleNamespace(end_turn=end_turn, flush=flush, played_marks=lambda: set())
+    s.transport = SimpleNamespace(end_turn=end_turn, flush=flush, played_marks=lambda: s.played)
     s._persist = persist
     s._write_turn = write_turn
     return s
@@ -142,4 +146,99 @@ def test_the_grace_timer_and_an_end_call_arriving_together_stop_the_call_once():
 
     run((s, scenario))
     assert s.outcome == ("ended", "agent_hangup")
+    assert stops == [("ended", "agent_hangup")]
+
+
+def loud(n=640):
+    return b"\xe8\x03" * n
+
+
+def quiet(n=640):
+    return b"\x00\x00" * n
+
+
+def test_caller_speech_on_the_uplink_cancels_the_timer_before_any_transcript_arrives():
+    s = make_session()
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        await asyncio.sleep(0.02)
+        for _ in range(3):
+            s._watch_caller_speech(loud())
+
+    assert run((s, scenario)).outcome is None
+
+
+def test_quiet_line_noise_on_the_uplink_does_not_cancel_the_timer():
+    s = make_session()
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        for _ in range(6):
+            s._watch_caller_speech(quiet())
+        s._watch_caller_speech(loud())
+
+    assert run((s, scenario)).outcome == ("ended", "agent_hangup")
+
+
+@pytest.mark.parametrize("between", ["transcript", "uplink"])
+def test_caller_speech_between_the_goodbye_and_the_turn_end_prevents_arming(between):
+    s = make_session()
+
+    async def scenario(s):
+        await after_a_question(s)
+        await s._on_event(OutputTranscript(GOODBYE))
+        if between == "transcript":
+            await s._on_event(InputTranscript("Moment, ještě jedna věc"))
+        else:
+            for _ in range(3):
+                s._watch_caller_speech(loud())
+        await s._on_event(TurnComplete())
+
+    result = run((s, scenario))
+    assert result.outcome is None and result._hangup_task is None
+
+
+def test_the_grace_starts_only_after_the_goodbye_audio_has_played():
+    s = make_session()
+    s._pending_marks = {1}
+    s.AGENT_HANGUP_DRAIN_MAX_S = 2.0
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        await asyncio.sleep(0.3)
+        assert s.outcome is None
+        s.played = {1}
+
+    assert run((s, scenario)).outcome == ("ended", "agent_hangup")
+
+
+def test_a_goodbye_whose_audio_never_finishes_playing_does_not_hang_up():
+    s = make_session()
+    s._pending_marks = {1}
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+
+    assert run((s, scenario)).outcome is None
+
+
+def test_an_end_call_cancels_the_pending_timer_and_stops_once():
+    s = make_session()
+    stops = []
+    real_stop = s.stop
+    s.stop = lambda state, reason: (stops.append((state, reason)), real_stop(state, reason))
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        task = s._hangup_task
+        await s._on_event(ToolCall((FunctionCall(id="1", name="end_call", args={}),)))
+        assert task.cancelled() or task.done() or s._hangup_task is None
+
+    run((s, scenario))
     assert stops == [("ended", "agent_hangup")]

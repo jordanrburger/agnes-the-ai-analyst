@@ -107,18 +107,43 @@ def _effective_voice(agent_id: str) -> str:
     return str(settings.get("voice_name") or voice_config().default_voice)
 
 
+def render_disclosures(
+    values: Mapping[str, Any], language: str, agent_name: str, owner_name: str, *, legacy: bool = False
+) -> dict[str, Any]:
+    from src.voice.gender import voice_gender
+    from src.voice.outbound_prompt import disclosure_text, disclosure_with_check
+
+    voice_name = values.get("voice_name")
+    check = (
+        disclosure_with_check(language, voice_gender(str(voice_name)), agent_name, owner_name, legacy=legacy)
+        if voice_name
+        else None
+    )
+    return {
+        "language": language,
+        "plain": disclosure_text(language, agent_name, owner_name, legacy=legacy),
+        "check": check,
+    }
+
+
+def pinned_disclosures(values: Mapping[str, Any], language: str, agent_name: str, owner_name: str) -> dict[str, Any]:
+    stored = values.get("disclosure_texts")
+    if isinstance(stored, dict) and stored.get("language") == language:
+        return stored
+    return render_disclosures(values, language, agent_name, owner_name, legacy="disclosure_texts" not in values)
+
+
 def voice_content(values: Mapping[str, Any], language: str, agent_name: str, owner_name: str) -> dict[str, str]:
     from src.voice.gender import voice_gender
-    from src.voice.outbound_prompt import disclosure_with_check
 
     voice_name = values.get("voice_name")
     if not voice_name:
         return {}
-    gender = voice_gender(str(voice_name))
+    texts = pinned_disclosures(values, language, agent_name, owner_name)
     return {
         "voice_name": str(voice_name),
-        "voice_gender": gender,
-        "disclosure": disclosure_with_check(language, gender, agent_name, owner_name),
+        "voice_gender": voice_gender(str(voice_name)),
+        "disclosure": str(texts["check"]),
     }
 
 
@@ -138,7 +163,7 @@ def pinned(ctx: StepContext, current: Callable[[], dict[str, Any]]) -> dict[str,
 def fresh_plan(ctx: StepContext) -> EffectPlan:
     from src.repositories import users_repo
     from src.voice.enrolment import normalize_e164
-    from src.voice.outbound_prompt import clean_name, disclosure_text
+    from src.voice.outbound_prompt import clean_name
 
     require_switch()
     require_phone_switch()
@@ -161,15 +186,20 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
     brief = _text(rendered, "brief", MAX_BRIEF_CHARS)
     agent = _agent(ctx)
     owner = users_repo().get_by_id(ctx.owner_user_id)
-    values = pinned(
-        ctx,
-        lambda: {
+
+    def current() -> dict[str, Any]:
+        fresh = {
             "owner_name": clean_name(str((owner or {}).get("name") or (owner or {}).get("email") or ctx.owner_user_id)),
             "agent_name": clean_name(str(agent.get("name") or agent.get("slug") or "")),
             "limits": _limits(),
             "voice_name": _effective_voice(str(agent["id"])),
-        },
-    )
+        }
+        fresh["disclosure_texts"] = render_disclosures(
+            fresh, str(language), str(fresh["agent_name"]), str(fresh["owner_name"])
+        )
+        return fresh
+
+    values = pinned(ctx, current)
     owner_name = str(values["owner_name"])
     agent_name = str(values["agent_name"])
     disclosure.enforce(ctx, contract, destinations)
@@ -182,7 +212,7 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
         "questions": questions,
         "brief": brief,
         "language": language,
-        "disclosure": disclosure_text(str(language), agent_name, owner_name),
+        "disclosure": pinned_disclosures(values, str(language), agent_name, owner_name)["plain"],
         "limits": values["limits"],
     }
     content.update(voice_content(values, str(language), agent_name, owner_name))
