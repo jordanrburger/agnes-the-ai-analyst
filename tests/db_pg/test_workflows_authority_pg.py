@@ -1604,14 +1604,16 @@ def test_the_readiness_state_summarises_the_checked_version(world, scenario, exp
         _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
 
     supplied = _acks(aid, prober)
+    reports = []
     for given in ((), supplied):
         report = act.check_readiness(artifact_id=aid, version_number=version, acknowledged=given, probe=False)
+        reports.append(report)
         assert report.readiness_state == expected
         public = report.public()
         assert public["readiness_state"] == expected
         assert _reduced_readiness(public)["readiness_state"] == expected
     if scenario == "untouched":
-        assert not report.ready
+        assert not reports[0].ready
         with pytest.raises(act.NotReady) as refused:
             act.activate(user_id=OWNER, artifact_id=aid, version_number=1, acknowledged=[], prober=prober)
         assert refused.value.report.public()["readiness_state"] == "active_ok"
