@@ -248,6 +248,22 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   only, not in Slack or Teams. Your time zone is the one in your personal
   agent settings, else the instance default.
 
+- **Ask your agent to change them:** where the chat card is switched on, say
+  in plain words what you want about the agent's schedules: "move the morning
+  report to 8:16", "pause the weekly digest", "resume it", "delete the Friday
+  check", "run it in Prague time". The agent looks at the agent's schedules
+  first; if your words could mean several, it asks you once which one, then
+  puts one card under its reply. The card says what it will do (Change
+  schedule, Pause, Resume or Delete), shows each changed field as before and
+  after, and the next runs after the change. Press **Apply change**, **Pause**,
+  **Resume** or **Delete schedule**, or **Decline**; the list on the Agents
+  page updates by itself. Nothing changes until you press the button. If the
+  schedule was edited after the card appeared, or the agent proposed again for
+  the same schedule, the card says so and has no buttons: ask the agent again.
+  A deleted schedule stops future runs; a run already queued or running
+  finishes and the run history stays. Pausing and deleting also work while the
+  agent is paused.
+
 **When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with
@@ -646,6 +662,14 @@ them.
 - Only an agent's notes can be shared. Notes about you, kept by your default
   assistant, stay yours, and a note that came from your knowledge repository or
   from a private note is never shared with anyone.
+- Where your organization has turned it on, you can suggest an active note for
+  everyone without giving it up: `agnes agent memory promote <slug> <memory-id>`
+  shows a general statement drafted from the note, without names, and sends it
+  to your organization's reviewers once you confirm it (`--statement` writes your
+  own). Only that statement leaves the notebook, and the note stays as it is.
+  `agnes agent memory list --json` shows whether it is still under review, was
+  shared with your organization or led to a correction, and
+  `agnes agent memory withdraw` takes back a suggestion that is still waiting.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the notes you shared and your own.

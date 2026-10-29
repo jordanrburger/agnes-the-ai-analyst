@@ -1572,7 +1572,7 @@ class TestRedesignedPageContracts:
     def test_ai_connector_stays_consolidated(self, web_client, admin_cookie, monkeypatch):
         resp = web_client.get("/me/ai-connector", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
 
 class TestDetailPageParity:
@@ -1639,7 +1639,7 @@ class TestDetailPageParity:
         never the retired ``lib-sec`` layout ``library_detail_legacy.html``
         used to serve."""
         col = self._seed_collection(web_client, admin_cookie, "Parity Files")
-        resp = web_client.get(f"/library/{col['slug']}", cookies=admin_cookie)
+        resp = web_client.get(f"/_legacy/library/{col['slug']}", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'class="detail-page"' in resp.text, "the shared detail template must render"
         assert 'class="lib-sec"' not in resp.text, "the retired legacy collection layout must not leak back in"

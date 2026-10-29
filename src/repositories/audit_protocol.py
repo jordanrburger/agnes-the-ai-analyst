@@ -61,6 +61,7 @@ class AuditRepositoryProtocol(Protocol):
         q: Optional[str] = None,
         source: Optional[str] = None,
         include_self_reads: bool = True,
+        viewer_id: Optional[str] = None,
         cursor: Optional[Tuple[datetime, str]] = None,
         limit: int = 100,
     ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]]]:
@@ -69,6 +70,7 @@ class AuditRepositoryProtocol(Protocol):
         Rows carry a computed ``source`` key (``AUDIT_SOURCE_CASE_SQL``).
         ``result_class`` filters via ``RESULT_CLASS_CASE_SQL``;
         ``include_self_reads=False`` hides ``activity.read`` rows.
+        ``viewer_id`` leaves out another person's ``OWNER_ONLY_ACTIONS`` rows.
         """
         ...
 
@@ -90,6 +92,7 @@ class AuditRepositoryProtocol(Protocol):
         q: Optional[str] = None,
         source: Optional[str] = None,
         include_self_reads: bool = True,
+        viewer_id: Optional[str] = None,
         cursor: Optional[Tuple[datetime, str]] = None,
         limit: int = 100,
     ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]]]:
@@ -120,8 +123,8 @@ class AuditRepositoryProtocol(Protocol):
         """Activity timeline for one or more resource refs."""
         ...
 
-    def count_for_user(self, user_id: str) -> int:
-        """Total audit rows recorded for one user."""
+    def count_for_user(self, user_id: str, *, viewer_id: Optional[str] = None) -> int:
+        """Total audit rows recorded for one user; with ``viewer_id``, the ones that viewer may see."""
         ...
 
     def query_governance(

@@ -1130,8 +1130,10 @@ _AGENT_SCHEDULE_PROPOSALS_REASON = (
     "schedule proposals (ADR docs/adr/0014-agent-proposed-schedules.md) — "
     "an agent proposes a recurring run from the owner's live web chat "
     "(`agent_schedule_propose` mirrors `POST /api/v1/agent-schedule-"
-    "proposals`, which the session credential reaches and only a live "
-    "owner turn is admitted by). Reading, confirming and declining a "
+    "proposals` and `agent_schedule_list` mirrors `GET /api/v1/agent-"
+    "schedule-proposals/schedules`, which the session credential reaches "
+    "and only a live owner turn is admitted by; the proposal covers "
+    "create, update, pause, resume and delete). Reading, confirming and declining a "
     "proposal are browser-only on purpose: confirm and decline refuse every "
     "chat-sandbox credential, PAT and MCP connector token, because a CLI or "
     "MCP confirm would let the agent grant itself unattended runs. No CLI "
@@ -1594,6 +1596,22 @@ _EXEMPT: dict[str, str] = {
         "the React Library page's render model: interactive-session only (a token is refused) and made of "
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
     ),
+    "/api/library/collections/{slug}": (
+        "the collection page's render model (files page, counts, sharing, the caller's rights, the folder reindex "
+        "panel); a CLI or MCP caller reads the same collection with `agnes collections show` / `collection_get`"
+    ),
+    "/api/library/collections/{slug}/facts": (
+        "the collection page's Facts section, labelled for display; a CLI or MCP caller reads the fact graph with "
+        "`graph_search` / `graph_neighbors`"
+    ),
+    "/api/library/collections/{slug}/files/{file_id}": (
+        "the file page's render model (indexing state, its own sharing, the caller's rights); a CLI or MCP caller "
+        "reads the file with `agnes collections show` / `collection_file_read`"
+    ),
+    "/api/library/collections/{slug}/files/{file_id}/graph": (
+        "the file page's Knowledge graph card, labelled for display; a CLI or MCP caller reads the graph with "
+        "`graph_search` / `graph_neighbors`"
+    ),
     "/api/library/folders/{collection_id}/files": (
         "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / `collection_get` rows"
     ),
@@ -1738,6 +1756,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/{artifact_id}/page-context": (
+        "backs the React Artifact detail page only (web UI): the caller's level, owner label, reach card "
+        "and edit entry; `artifact show` and `artifact_get` already return the artifact itself"
     ),
     "/api/artifacts/{artifact_id}/comments/mentionable": (
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
@@ -2638,6 +2660,11 @@ _EXEMPT: dict[str, str] = {
         "caller's own audit trail for a chart, which a terminal or an agent "
         "does not render"
     ),
+    "/api/me/journey/use-anywhere": (
+        "bookkeeping write from the /home connect setup: it ticks the caller's own "
+        "onboarding step for taking the workspace to their tools. A CLI or MCP "
+        "caller is already in one of those tools, so there is nothing to record"
+    ),
     "/api/me/onboarding-status": (
         "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
         "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
@@ -3159,6 +3186,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
     "/api/v1/agent-schedule-proposals": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/agent-schedule-proposals/schedules": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
@@ -3195,6 +3223,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
     "/api/v1/agents/{agent_id}/memories": _AGENT_MEMORY_ADMIN_REASON,
     "/api/v1/agents/{agent_id}/memories/{memory_id}": _AGENT_MEMORY_ADMIN_REASON,
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": _AGENT_MEMORY_ADMIN_REASON,
     # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
     # design). CLI-reachable (`agnes agent approvals list|set|add|remove`),
     # no MCP analogue, permanently: an approval lets the agent run a write

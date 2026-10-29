@@ -1,7 +1,17 @@
 {
   "path": "/marketplace",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Marketplace",
+    "chrome": "app",
+    "admin": false,
+    "sheet": true,
+    "full_width": true,
+    "redirect": "marketplace_named"
   },
   "gate": {
     "maxDiffRatio": 0.001,
