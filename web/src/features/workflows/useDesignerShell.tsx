@@ -45,6 +45,7 @@ export function useDesignerShell({
 
   if (!enabled || !show || !id) return null
   const bar = savedBarFor(saved?.id === id ? saved.version : null, headVersion(show))
+  const owner = show.owner_name ? ` ${show.owner_name}` : ''
   const base = `/workflows/${encodeURIComponent(id)}`
   const barVersion = bar && show.active_version !== bar.target ? bar.target : null
   return {
@@ -100,12 +101,14 @@ export function useDesignerShell({
               : `Version ${barVersion} saved (not active).`}
             {roleKnown &&
               paused &&
-              ' The workflow is paused, so no version can be activated until it is resumed.'}
+              (role === 'owner' || role === 'deputy'
+                ? ' The workflow is paused, so no version can be activated until it is resumed.'
+                : ` The workflow is paused. Ask the owner${owner} to resume it and activate version ${barVersion}.`)}
             {roleKnown &&
               !paused &&
               role !== 'owner' &&
               role !== 'deputy' &&
-              ` Ask the owner${show.owner_name ? ` ${show.owner_name}` : ''} to review and activate it.`}
+              ` Ask the owner${owner} to review and activate it.`}
           </Note>
         )}
         <UndoControl api={api} show={show} />

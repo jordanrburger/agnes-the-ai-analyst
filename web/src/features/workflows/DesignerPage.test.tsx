@@ -151,6 +151,20 @@ describe('Saved version bar', () => {
     )
   })
 
+  it('tells a plain editor on a paused workflow to ask the owner to resume it, with no links', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER, {
+      [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, paused: { reason: 'owner_request' } }),
+    })
+    await waitFor(async () => {
+      const text = (await savedBar()).textContent ?? ''
+      expect(text).toMatch(/paused/i)
+      expect(text).toContain('Olga Owner')
+      expect(text).toContain('2')
+    })
+    expect(link('Review and activate')).toBeNull()
+    expect(link('Check readiness')).toBeNull()
+  })
+
   it('gives no role-specific guidance until the deputies lookup has answered', async () => {
     let answer: () => void = () => {}
     const gate = new Promise<void>((resolve) => (answer = resolve))
