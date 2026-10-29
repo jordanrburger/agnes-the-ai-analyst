@@ -43,6 +43,12 @@ import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
 import { useAgentPage } from './useAgentPage'
+import {
+  shownSession,
+  useHeaderShownReport,
+  useHistoryPaintedReport,
+  useSessionReport,
+} from './paneReports'
 import { useRunCards } from './useRunCards'
 import { useShowRunRequests } from './useShowRunRequests'
 import { useCitationPane } from './useCitationPane'
@@ -736,6 +742,24 @@ export const ChatPage = ({
       cancelled = true
     }
   }, [lookingForMain, embeddedAgent, client])
+
+  const paneAgentId = panelInParent
+    ? (embeddedProfile?.id ?? (agents.isPending ? null : embeddedAgent))
+    : null
+  useHeaderShownReport(paneAgentId)
+  useSessionReport(
+    paneAgentId,
+    shownSession({
+      chatId,
+      lookingForMain,
+      threadKnown,
+      isTopic,
+      conversationSettled: conversation.settled,
+      readOnly: conversation.readOnly,
+      liveSessionId: conversation.liveSessionId,
+    }),
+  )
+  useHistoryPaintedReport(chatId, !session.loading && !lookingForMain)
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''

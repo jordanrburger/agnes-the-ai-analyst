@@ -1,0 +1,69 @@
+import { useEffect, useRef } from 'react'
+import { HISTORY_PAINTED_MESSAGE } from '../agents-list/usePaintGate'
+import { HEADER_SHOWN_MESSAGE, SESSION_MESSAGE, tellParent } from '../agent-conversation/model'
+
+export interface ShownSession {
+  sessionId: string | null
+  pinned: boolean
+}
+
+export interface ShownSessionInput {
+  chatId: string | null
+  lookingForMain: boolean
+  threadKnown: boolean
+  isTopic: boolean
+  conversationSettled: boolean
+  readOnly: boolean
+  liveSessionId: string | null
+}
+
+export const shownSession = (input: ShownSessionInput): ShownSession | null => {
+  if (input.chatId === null) return input.lookingForMain ? null : { sessionId: null, pinned: false }
+  if (!input.threadKnown) return null
+  if (input.isTopic) return { sessionId: input.chatId, pinned: true }
+  if (!input.conversationSettled) return null
+  const earlier = input.liveSessionId !== null && input.liveSessionId !== input.chatId
+  return { sessionId: input.chatId, pinned: input.readOnly || earlier }
+}
+
+const afterNextPaint = (run: () => void) => {
+  let timer = 0
+  const frame = window.requestAnimationFrame(() => {
+    timer = window.setTimeout(run, 0)
+  })
+  return () => {
+    window.cancelAnimationFrame(frame)
+    window.clearTimeout(timer)
+  }
+}
+
+export const useHeaderShownReport = (agentId: string | null) => {
+  useEffect(() => {
+    if (agentId) tellParent({ type: HEADER_SHOWN_MESSAGE, agentId })
+  }, [agentId])
+}
+
+export const useSessionReport = (agentId: string | null, shown: ShownSession | null) => {
+  const sent = useRef<string | null>(null)
+  const sessionId = shown?.sessionId ?? null
+  const pinned = shown?.pinned ?? false
+  const ready = agentId !== null && shown !== null
+  useEffect(() => {
+    if (!ready || agentId === null) return
+    const key = `${agentId}:${sessionId ?? ''}:${pinned}`
+    if (sent.current === key) return
+    sent.current = key
+    tellParent({ type: SESSION_MESSAGE, agentId, sessionId, pinned })
+  }, [ready, agentId, sessionId, pinned])
+}
+
+export const useHistoryPaintedReport = (chatId: string | null, painted: boolean) => {
+  const sent = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (!painted || window.parent === window || sent.current === chatId) return
+    return afterNextPaint(() => {
+      sent.current = chatId
+      tellParent({ type: HISTORY_PAINTED_MESSAGE, chatId })
+    })
+  }, [chatId, painted])
+}

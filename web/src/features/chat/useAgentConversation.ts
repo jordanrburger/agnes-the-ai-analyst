@@ -4,6 +4,7 @@ import type { chatApi } from './api'
 export interface AgentConversationState {
   readOnly: boolean
   liveSessionId: string | null
+  settled: boolean
 }
 
 export const useAgentConversation = (
@@ -12,10 +13,11 @@ export const useAgentConversation = (
   chatId: string | null,
   enabled: boolean,
 ): AgentConversationState => {
+  const active = enabled && agentRef !== null && chatId !== null
   const query = useQuery({
     queryKey: ['chat', 'agent-conversations', agentRef, chatId],
     queryFn: () => client.agentConversations(agentRef ?? ''),
-    enabled: enabled && agentRef !== null && chatId !== null,
+    enabled: active,
     retry: false,
     staleTime: 15_000,
     meta: { errorShownInline: true },
@@ -24,5 +26,6 @@ export const useAgentConversation = (
   return {
     readOnly: row !== undefined && (row.archived || !row.live),
     liveSessionId: query.data?.live_session_id ?? null,
+    settled: !active || !query.isPending,
   }
 }
