@@ -45,7 +45,8 @@ const COULD_NOT_CHECK: Record<string, string> = {
   incomplete: 'the run never finished',
   stale: 'the run never finished',
   abandoned: 'the run stopped',
-  audience_not_checkable: 'checks cannot run as a group',
+  audience_not_checkable: 'it is shared with a group, and checks run only as everyone',
+  domains_deleted: 'every memory domain it names was deleted',
   directive_flagged: 'it reads as an instruction',
 }
 

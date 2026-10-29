@@ -38,7 +38,8 @@ UNFINISHED_WORDS = {
     "budget_exhausted": "the daily check budget was spent",
     "incomplete": "the run never finished",
     "stale": "the run never finished",
-    "audience_not_checkable": "checks cannot run as a group",
+    "audience_not_checkable": "it is shared with a group, and checks run only as everyone",
+    "domains_deleted": "every memory domain it names was deleted",
     "directive_flagged": "it reads as an instruction",
 }
 UNKNOWN_UNFINISHED = "it did not finish"
