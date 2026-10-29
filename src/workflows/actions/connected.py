@@ -107,7 +107,7 @@ class _Base:
                     raise ActionBlocked(
                         "the credential subject changed since the action was planned", code="plan_changed"
                     )
-                problem = approvals.approver_problem(ctx, attempt.invocation_id)
+                problem = approvals.approver_problem(ctx, attempt.invocation_id, plan)
                 if problem:
                     raise ActionBlocked(problem, code="approver_unavailable")
             except ActionBlocked:

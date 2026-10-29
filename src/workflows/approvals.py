@@ -487,29 +487,10 @@ class WorkflowApprovalGate:
 
     @staticmethod
     def _approver_drift(ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan, repo: Any) -> str | None:
-        from src.repositories import agents_repo
-        from src.workflows.rights import agent_digest
-
-        if not rework_rules.rework_enabled():
-            return None
-        pinned = ctx.execution_snapshot.get("approvers") or {}
-        for spec in plan.approvals:
-            pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
-            if not isinstance(pin, Mapping):
-                continue
-            agent = agents_repo().get_by_id(str(pin.get("agent_id")), include_managed=True)
-            selected = (_loan_pins(ctx).get(spec.approver_binding) or {}).get("agent_id") or _agent_id(
-                ctx, spec.approver_binding
-            )
-            if (
-                agent is None
-                or agent.get("deleted_at") is not None
-                or selected != pin.get("agent_id")
-                or agent_digest(dict(agent)) != pin.get("digest")
-            ):
-                repo.cancel_agent_rows(invocation["id"])
-                return "the approver agent changed since the workflow was activated; reactivate the workflow"
-        return None
+        problem = pin_problem(ctx, plan)
+        if problem:
+            repo.cancel_agent_rows(invocation["id"])
+        return problem
 
     def _open_escalated(
         self,
@@ -749,8 +730,38 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
     return agent_id
 
 
-def approver_problem(ctx: StepContext, invocation_id: str) -> str | None:
+def pin_problem(ctx: StepContext, plan: EffectPlan) -> str | None:
+    from src.repositories import agents_repo
+    from src.workflows.rights import agent_digest
+
+    if not rework_rules.rework_enabled():
+        return None
+    pinned = ctx.execution_snapshot.get("approvers") or {}
+    for spec in plan.approvals:
+        pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
+        if not isinstance(pin, Mapping):
+            continue
+        agent = agents_repo().get_by_id(str(pin.get("agent_id")), include_managed=True)
+        selected = (_loan_pins(ctx).get(spec.approver_binding) or {}).get("agent_id") or _agent_id(
+            ctx, spec.approver_binding
+        )
+        if (
+            agent is None
+            or agent.get("deleted_at") is not None
+            or selected != pin.get("agent_id")
+            or agent_digest(dict(agent)) != pin.get("digest")
+        ):
+            return "the approver agent changed since the workflow was activated; reactivate the workflow"
+    return None
+
+
+def approver_problem(ctx: StepContext, invocation_id: str, plan: EffectPlan | None = None) -> str | None:
     from src.repositories import workflow_approvals_repo
+
+    if plan is not None:
+        drift = pin_problem(ctx, plan)
+        if drift:
+            return drift
 
     for row in workflow_approvals_repo().for_invocation(invocation_id):
         agent_id = row.get("approver_agent_id")

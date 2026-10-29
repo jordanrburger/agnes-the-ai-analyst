@@ -592,6 +592,10 @@ class Walk:
             if held is not None and self.repo.invocation_exists(self.root_id, self.full_key(sr)):
                 contract = held
         if contract is None:
+            if contract_registry.REGISTRY.get(tool or "") is not None and self.repo.invocation_exists(
+                self.root_id, self.full_key(sr)
+            ):
+                return S.blocked(f"{tool} is switched off on this instance", self.co.after(S.BLOCKED_RECHECK_SECONDS))
             return self.fail_step(sr, f"{tool} has no action contract")
         pinned = (self.info.contract_fingerprints or {}).get(contract.name)
         if pinned is not None and pinned != contract.fingerprint():

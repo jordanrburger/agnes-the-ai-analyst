@@ -1658,15 +1658,74 @@ def test_the_run_console_lists_a_steps_start_before_its_end_at_the_same_moment()
     from src.workflows.engine import console
 
     at = "2026-10-28T06:59:15.930222+00:00"
-    tree = [{"id": "r1", "created_at": at, "started_at": at, "cancel_requested_at": None, "finished_at": at, "state": "succeeded"}]
+    tree = [
+        {
+            "id": "r1",
+            "created_at": at,
+            "started_at": at,
+            "cancel_requested_at": None,
+            "finished_at": at,
+            "state": "succeeded",
+        }
+    ]
     steps = [
-        {"id": "s1", "run_id": "r1", "step_path": "both", "branch": "", "started_at": at, "finished_at": at,
-         "state": "succeeded", "attempts": 1, "decision": None}
+        {
+            "id": "s1",
+            "run_id": "r1",
+            "step_path": "both",
+            "branch": "",
+            "started_at": at,
+            "finished_at": at,
+            "state": "succeeded",
+            "attempts": 1,
+            "decision": None,
+        }
     ]
     events, _ = console._activity(tree, steps, [], [], [])
-    assert [e["kind"] for e in events] == ["run_created", "run_started", "step_started", "step_finished", "run_finished"]
+    assert [e["kind"] for e in events] == [
+        "run_created",
+        "run_started",
+        "step_started",
+        "step_finished",
+        "run_finished",
+    ]
     tree[0]["cancel_requested_at"] = at
-    invocations = [{"run_id": "r1", "step_run_id": "s1", "attempts": [], "receipts": [{"history": [{"at": at, "to_state": "unknown"}]}]}]
+    invocations = [
+        {
+            "run_id": "r1",
+            "step_run_id": "s1",
+            "attempts": [],
+            "receipts": [{"history": [{"at": at, "to_state": "unknown"}]}],
+        }
+    ]
     events, _ = console._activity(tree, steps, invocations, [], [])
     kinds = [e["kind"] for e in events]
     assert kinds.index("cancel_requested") < kinds.index("receipt_event") < kinds.index("step_finished")
+
+
+class ActionBlockedForTest(Exception):
+    pass
+
+
+ActionBlockedForTest.__name__ = "ActionBlocked"
+
+
+def test_a_planned_action_whose_switch_is_off_waits_and_resumes_when_it_is_back_on_while_an_unknown_name_fails(
+    svc, monkeypatch
+):
+    from src.workflows import contracts
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted(sends={"notify": [ActionBlockedForTest("switched off while queued")]})
+    clock = Clock()
+    first = _tick(root, scripted, clock=clock)
+    assert first.state == "blocked"
+    clock.advance_to(first.wake)
+    real = contracts.get_contract
+    monkeypatch.setattr(contracts, "get_contract", lambda name: None if name == "slack.post_message" else real(name))
+    waiting = _tick(root, scripted, clock=clock)
+    assert waiting.state == "blocked" and _state(root) != "failed"
+    clock.advance_to(waiting.wake)
+    monkeypatch.setattr(contracts, "get_contract", real)
+    assert _drive(root, scripted, clock=clock).state == "succeeded"

@@ -840,7 +840,9 @@ def test_a_pause_between_the_claim_and_the_send_withdraws_the_attempt_and_a_refu
 
 
 @pytest.mark.parametrize("executor", _ALL_CONNECTED)
-@pytest.mark.parametrize("change", ["none", "authority", "disclosure", "switched_off", "approver", "subject"])
+@pytest.mark.parametrize(
+    "change", ["none", "authority", "disclosure", "switched_off", "approver", "approver_edited", "subject"]
+)
 def test_what_changes_while_a_call_waits_for_a_worker_stops_the_call_inside_the_worker(
     running, monkeypatch, executor, change
 ):
@@ -870,6 +872,15 @@ def test_what_changes_while_a_call_waits_for_a_worker_stops_the_call_inside_the_
     monkeypatch.setattr(connected._Base, "authorize", decide)
     monkeypatch.setattr(
         A, "approver_problem", lambda c, i: "the approver agent is paused" if change == "approver" else None
+    )
+    monkeypatch.setattr(
+        A,
+        "pin_problem",
+        lambda c, p: (
+            "the approver agent changed since the workflow was activated"
+            if change == "approver_edited" and stage["worker"]
+            else None
+        ),
     )
     reached: list[str] = []
 
