@@ -62,6 +62,14 @@ def test_a_read_grant_cannot_change_files_until_it_is_raised_to_edit(seeded_app_
             headers=admin,
         )
         assert refused.status_code == 501, refused.text
+        grant = _grant(client, admin, group_id, source)
+        assert grant["access_level"] == "read"
+        raise_it = client.put(f"/api/admin/grants/{grant['id']}", json={"access_level": "edit"}, headers=admin)
+        assert raise_it.status_code == 501, raise_it.text
+        shared = client.put(
+            f"/api/sharing/collection/{source}", json={"levels": {group_id: "edit"}}, headers=admin
+        )
+        assert shared.status_code == 501, shared.text
         return
 
     grant = _grant(client, admin, group_id, source)
