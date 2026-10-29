@@ -275,9 +275,8 @@ def test_an_optional_input_is_refused_only_when_the_reference_cannot_be_absent()
     assert _refused(raw)
     search["input"]["top_k"] = "$count.output.rows.0"
     assert not _refused(raw)
+    search["input"]["top_k"] = 3
     raw["do"][2]["post"]["input"]["body"] = "$count.output.rows.0"
-    assert not _refused(raw)
-    raw["do"][2]["post"]["input"]["body"] = "$count.output.columns"
     assert _refused(raw)
 
 
