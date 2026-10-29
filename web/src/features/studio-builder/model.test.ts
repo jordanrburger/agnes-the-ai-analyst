@@ -7,7 +7,7 @@ import {
   studioMode,
   type StudioDomainDetail,
 } from './model'
-import { applyFrame } from './useStudioAssistant'
+import { applyFrame, isTerminalFrame } from './useStudioAssistant'
 
 const domain = (over: Partial<StudioDomainDetail> = {}): StudioDomainDetail => ({
   slug: 'data-package',
@@ -70,5 +70,12 @@ describe('studio builder model', () => {
     expect(applyFrame(turn, JSON.stringify({ type: 'token', text: 'there' }))).toBe(false)
     expect(applyFrame(turn, JSON.stringify({ type: 'done' }))).toBe(true)
     expect(reply).toBe('Hello there')
+  })
+})
+
+describe('studio assistant frames', () => {
+  it('treats done, cancelled and error as the end of a turn', () => {
+    expect(isTerminalFrame(JSON.stringify({ type: 'cancelled' }))).toBe(true)
+    expect(isTerminalFrame(JSON.stringify({ type: 'token', text: 'x' }))).toBe(false)
   })
 })

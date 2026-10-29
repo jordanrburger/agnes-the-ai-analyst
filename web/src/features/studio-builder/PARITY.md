@@ -37,5 +37,7 @@ The React head (`web/src/routes/admin/studio/$domain.tsx`) is staged behind `spa
 - [x] `submit_directly` domains (skill, agent): "Publish" posts `/api/store/entities/from-markdown` with `type` = domain for everyone; note about the store's automated review
 - [x] Skill: first click is an advisory dry run showing "Advisory lint — these don't block publishing" findings (severity, message, Guideline link) or "No advisory findings — looks good."; button becomes "Publish anyway"; a failed dry run says "Advisory check unavailable — publish anyway." and never blocks
 - [x] Double-submit guarded while a request runs
+- [x] Skill lint gate kept across edits (decided: an edit after the dry run resets it, so "Publish anyway" never publishes a draft the shown findings don't describe; an edit after a successful action re-arms the leave warning)
+- [x] Stop on an assistant reply (React only: sends `cancel` and drops the stopped turn's remaining frames)
 - [x] Failures shown as "Failed: {detail}"
 - [x] Missing required input → "Fill in the required fields" (decided: names the fields, and checks every required field instead of only name/slug/document)

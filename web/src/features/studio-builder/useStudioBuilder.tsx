@@ -106,8 +106,14 @@ function useStudioActions(
     }
   }
 
+  const edited = () => {
+    setDone(false)
+    setLintPassed(false)
+    setLint(null)
+  }
+
   const label = lintPassed ? 'Publish anyway' : ACTION_LABEL[mode]
-  return { busy, outcome, lint, done, run, label }
+  return { busy, outcome, lint, done, run, label, edited }
 }
 
 export function useStudioBuilder(
@@ -155,6 +161,7 @@ export function useStudioBuilder(
   const reviewNote = REVIEW_NOTE[mode]
   const edit = (key: string, value: string) => {
     setTouched(true)
+    actions.edited()
     setValues((current) => ({ ...current, [key]: value }))
   }
 

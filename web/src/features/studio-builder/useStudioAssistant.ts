@@ -61,7 +61,7 @@ export const applyFrame = (turn: Turn, data: string): boolean => {
   else if (frame.type === 'error') {
     turn.reject(new Error(frame.message || 'The assistant hit an error. Try again.'))
     return true
-  } else if (frame.type === 'done') {
+  } else if (frame.type === 'done' || frame.type === 'cancelled') {
     turn.resolve({
       reply: turn.text.trim() || turn.last,
       patch: null,
@@ -73,6 +73,13 @@ export const applyFrame = (turn: Turn, data: string): boolean => {
   return false
 }
 
+const TERMINAL = new Set(['done', 'cancelled', 'error'])
+
+export const isTerminalFrame = (data: string): boolean => {
+  const frame = parseFrame(data)
+  return frame !== null && TERMINAL.has(frame.type)
+}
+
 export function useStudioAssistant(
   client: StudioBuilderApi,
   profile: string | undefined,
@@ -81,6 +88,7 @@ export function useStudioAssistant(
   const [state, setState] = useState<AssistantState>({ kind: 'connecting' })
   const socket = useRef<SocketLike | null>(null)
   const turn = useRef<Turn | null>(null)
+  const draining = useRef(0)
 
   useEffect(() => {
     if (!profile) return
@@ -91,6 +99,10 @@ export function useStudioAssistant(
         socket.current = openSocket(session.ws_url, {
           onOpen: () => setState({ kind: 'ready' }),
           onMessage: (data) => {
+            if (draining.current > 0) {
+              if (isTerminalFrame(data)) draining.current -= 1
+              return
+            }
             const current = turn.current
             if (current && applyFrame(current, data)) turn.current = null
           },
@@ -121,9 +133,13 @@ export function useStudioAssistant(
           reject(new Error('The assistant is not connected yet. Try again in a moment.'))
           return
         }
-        turn.current = { text: '', last: '', resolve, reject }
+        const current: Turn = { text: '', last: '', resolve, reject }
+        turn.current = current
         signal.addEventListener('abort', () => {
+          if (turn.current !== current) return
           turn.current = null
+          draining.current += 1
+          if (open.isOpen()) open.send(JSON.stringify({ type: 'cancel' }))
         })
         open.send(JSON.stringify({ type: 'user_msg', text: request.message }))
       }),

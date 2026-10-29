@@ -1502,8 +1502,8 @@ domain's active items as `{id, title, status, revision, disputed}`.
 Generic non-admin suggestion queue for the authoring studio (data-package / mcp /
 marketplace / corporate-memory). Non-admins submit a proposed create payload from
 the `/admin/studio/{domain}` builder; admins approve/reject (guarded state
-transitions — turning an approved suggestion into the real resource is a deferred
-follow-up that must re-validate through the domain endpoint, never replay).
+transitions). Approving claims the suggestion first, then creates the resource
+through the domain's own create path; a failed create puts it back to pending.
 
 The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 `AGNES_STUDIO_ENABLED`), and these endpoints answer `403` while it is off. See
