@@ -53,6 +53,8 @@ describe('pageBootstrap', () => {
       href: '/chat?session=chat_abc-1',
       label: 'Conversation',
     })
-    expect((await load(new Map(), '/library', '?from_chat=https://evil.example')).chat_return).toBeUndefined()
+    expect(
+      (await load(new Map(), '/library', '?from_chat=https://evil.example')).chat_return,
+    ).toBeUndefined()
   })
 })

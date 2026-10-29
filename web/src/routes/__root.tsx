@@ -14,7 +14,13 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     const memory = (context.gateMemory ??= createGateMemory())
     const gate = context.embedded
       ? OPEN
-      : await clientGate(context.bootstrap, context.api, memory, location.pathname, location.searchStr)
+      : await clientGate(
+          context.bootstrap,
+          context.api,
+          memory,
+          location.pathname,
+          location.searchStr,
+        )
     if (gate.state === 'leave') {
       handoff.go(gate.href)
       return { gate, bootstrap: context.bootstrap }

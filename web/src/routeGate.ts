@@ -142,16 +142,12 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     forbiddenIsNotFound: true,
   },
   workflow_task: {
-    get: (api, p) =>
-      api.GET('/api/workflow-tasks/{task_id}', path({ task_id: p.task_id ?? '' })),
+    get: (api, p) => api.GET('/api/workflow-tasks/{task_id}', path({ task_id: p.task_id ?? '' })),
     forbiddenIsNotFound: true,
   },
   workflow_approval: {
     get: (api, p) =>
-      api.GET(
-        '/api/workflow-approvals/{approval_id}',
-        path({ approval_id: p.approval_id ?? '' }),
-      ),
+      api.GET('/api/workflow-approvals/{approval_id}', path({ approval_id: p.approval_id ?? '' })),
     forbiddenIsNotFound: true,
   },
   workflow_run: {
@@ -212,7 +208,14 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
 
 const WALLET_ACCESS = new Set(['wallet', 'wallet_settings'])
 const AGENTS_BUILDER_KEYS = ['new', 'template']
-const LIBRARY_BANDS = new Set(['apps', 'skills', 'plugins', 'connections', 'agents', 'capabilities'])
+const LIBRARY_BANDS = new Set([
+  'apps',
+  'skills',
+  'plugins',
+  'connections',
+  'agents',
+  'capabilities',
+])
 const LIBRARY_MOVED_KINDS = new Set(['data_app', 'skill', 'plugin', 'mcp_source'])
 
 export function loginHref(pathname: string, search: string): string {
@@ -239,7 +242,9 @@ export function clientRedirect(
   pathname: string,
 ): string | null {
   if (entry.redirect === 'agents_builder') {
-    const opens = (search.get('open') && search.get('section')) || AGENTS_BUILDER_KEYS.some((key) => search.get(key))
+    const opens =
+      (search.get('open') && search.get('section')) ||
+      AGENTS_BUILDER_KEYS.some((key) => search.get(key))
     return opens ? `/agents/build?${search.toString()}` : null
   }
   if (entry.redirect === 'library_named') {
@@ -273,7 +278,8 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
 export function gateForStatus(status: number, check: EntityCheck, href: string): Gate {
   if (status === 401) return { state: 'leave', href }
   if (status === 404) return { state: 'not_found' }
-  if (status === 403) return check.forbiddenIsNotFound ? { state: 'not_found' } : { state: 'forbidden' }
+  if (status === 403)
+    return check.forbiddenIsNotFound ? { state: 'not_found' } : { state: 'forbidden' }
   return OPEN
 }
 
@@ -289,7 +295,11 @@ export async function entityGate(
   try {
     const { response, data } = await check.get(api, params, search)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
-    return gateForStatus(response.status, check, loginHref(pathname, search.size ? `?${search}` : ''))
+    return gateForStatus(
+      response.status,
+      check,
+      loginHref(pathname, search.size ? `?${search}` : ''),
+    )
   } catch {
     return OPEN
   }

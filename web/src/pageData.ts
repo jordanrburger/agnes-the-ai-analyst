@@ -35,7 +35,14 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
     load: async (api) => ({ artifacts: await data(api.GET('/api/page-data/artifacts')) }),
   },
   chat: {
-    fields: ['artifacts', 'web_journey_metrics', 'user_memory', 'chat_media_upload', 'chat_pin_to_home', 'voice'],
+    fields: [
+      'artifacts',
+      'web_journey_metrics',
+      'user_memory',
+      'chat_media_upload',
+      'chat_pin_to_home',
+      'voice',
+    ],
     applies: (_b, _pathname, entry) => entry?.guard === 'chat',
     load: async (api) => {
       const chat = await data(api.GET('/api/page-data/chat'))
@@ -71,7 +78,10 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
 }
 
 function valid(fields: Record<string, unknown>): PageFields {
-  const shape = BootstrapSchema.shape as Record<string, { safeParse: (v: unknown) => { success: boolean } }>
+  const shape = BootstrapSchema.shape as Record<
+    string,
+    { safeParse: (v: unknown) => { success: boolean } }
+  >
   return Object.fromEntries(
     Object.entries(fields).filter(
       ([key, value]) => value !== undefined && shape[key]?.safeParse(value).success === true,

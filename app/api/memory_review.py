@@ -73,11 +73,13 @@ from src.corporate_memory.source_gap_promotion import (
 from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.corporate_memory.who_decides import curators_domain_sets, needs_curator_sets, who_decides
 from src.repositories import (
+    RequiresPostgresBackend,
     chat_session_repo,
     improvement_proposals_repo,
     memory_checks_repo,
     memory_item_usage_repo,
     memory_items_repo,
+    use_pg,
     users_repo,
 )
 from src.repositories.improvement_proposals_pg import (
@@ -103,6 +105,8 @@ logger = logging.getLogger(__name__)
 
 
 def _require_corporate_memory(_user: dict = Depends(get_current_user)) -> None:
+    if not use_pg():
+        raise RequiresPostgresBackend("corporate memory review")
     if not delivery_enabled():
         raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": "corporate_memory"})
 

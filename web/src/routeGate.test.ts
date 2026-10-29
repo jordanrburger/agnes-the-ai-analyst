@@ -52,7 +52,9 @@ describe('clientGate', () => {
     const fetch = answer(404)
     const memory = createGateMemory()
     const api = createApiClient('tok', 'http://localhost')
-    expect(await clientGate(boot(), api, memory, '/admin/improvement/items/x', '')).toEqual({ state: 'open' })
+    expect(await clientGate(boot(), api, memory, '/admin/improvement/items/x', '')).toEqual({
+      state: 'open',
+    })
     expect(await gate(boot({ client_navigation: false }), '/whats-new')).toEqual({ state: 'open' })
     expect(fetch).not.toHaveBeenCalled()
   })
