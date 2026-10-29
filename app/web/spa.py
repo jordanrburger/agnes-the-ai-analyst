@@ -1865,7 +1865,8 @@ def render_shell(
     react_chrome = (
         user is not None and route.chrome != "bare" and ctx.get("nav_style") != "topbar" and client_navigation_enabled()
     )
-    nav = rail_model(ctx, admin_attention=route.chrome == "admin") if react_chrome else None
+    admin_inbox = request.url.path == "/inbox" and request.query_params.get("from") == "admin"
+    nav = rail_model(ctx, admin_attention=route.chrome == "admin" or admin_inbox) if react_chrome else None
     ctx.update(
         spa_react_chrome=react_chrome,
         spa_title=route.title or route.path,
