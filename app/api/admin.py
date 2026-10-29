@@ -4983,6 +4983,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "retries it. Read on every call, so a save applies without a restart."
             ),
         },
+        "execution": {
+            "kind": "object",
+            "hint": "Bounds on what an agent's owner may set in its execution profile.",
+            "fields": {
+                "max_run_minutes_ceiling": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Most minutes an agent's execution profile may set as max_run_minutes, how long one "
+                        "agent API, schedule or trigger run may take (scout_runtime). Default 30, the instance's "
+                        "existing run wait; 60 suits Scout Runs. A lower value clamps saved profiles at their "
+                        "next run. Read on every run, so a save applies without a restart."
+                    ),
+                },
+            },
+        },
         "agent_run_cancel_teardown_deadline_seconds": {
             "kind": "int",
             "default": 20,
@@ -5909,6 +5925,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unused goes to the other. Read on every conversation start."
             ),
         },
+        "promotion_enabled": {
+            "kind": "bool",
+            "default": _flag_default("memory", "promotion_enabled", False),
+            "hint": (
+                "Let a note's owner suggest it for everyone: a drafted, generalised statement goes to the "
+                "organisation's reviewers and the note stays theirs. Needs corporate memory and session "
+                "analysis. Off: suggesting and drafting answer 404; a suggestion already sent can still be "
+                "withdrawn. Applies at once, no restart."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {
@@ -6017,6 +6043,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
                 "approval_policy are not consulted. Everything else still waits for a person."
+            ),
+        },
+        "settle_unproven": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
+                "assistant already answers right without closes as already known, and checks that fail with "
+                "and without it are drafted again once before the proposal waits for a person."
             ),
         },
         "proposal_merge": {
@@ -6241,7 +6276,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "api_version": {
             "kind": "string",
-            "default": "v1alpha",
+            "default": "v1beta",
             "hint": "Gemini Live API version the model is served on.",
         },
         "max_concurrent_calls": {
@@ -6277,7 +6312,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "say_voice_follow_agent": {
             "kind": "bool",
             "default": False,
-            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Twilio offers it for the call's language (not Czech).",
         },
         "transcription_language_hint": {
             "kind": "bool",
@@ -7532,6 +7567,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "lasts. OFF by default. Takes effect on the next request."
             ),
         },
+        "scout_runtime": {
+            "kind": "bool",
+            "default": _flag_default("features", "scout_runtime", False),
+            "hint": (
+                "Scout Runs in the native sandbox: a conversation or run of an agent the person owns clones and "
+                "pushes their own Personal Knowledge Repository with no credential in the sandbox, the server "
+                "holds the writer lease for the run, and an agent's max_run_minutes, up to "
+                "agents.execution.max_run_minutes_ceiling. Needs knowledge_repository and chat.provider: docker. "
+                "OFF by default. Read on every call."
+            ),
+        },
         "artifact_static_previews": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_static_previews", False),
@@ -7573,14 +7619,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "as a data_app job label on BigQuery, and show a Query cost section on the app's "
                 "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
                 "Rows written while it is off carry no slug and never appear in the report."
-            ),
-        },
-        "data_app_query_cost_usd_per_tib": {
-            "kind": "float",
-            "default": 6.25,
-            "hint": (
-                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
-                "into the estimated spend shown on its Query cost section. Read on every call."
             ),
         },
         "chat_data_overview": {
@@ -7626,6 +7664,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "themselves, their work and the people they work with; each waits for them "
                 "to save it. OFF by default. Requires corporate memory, session analysis "
                 "and chat user memory."
+            ),
+        },
+        "personal_notes_sensitive_screen": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_notes_sensitive_screen", False),
+            "hint": (
+                "Admins can screen the notes saved automatically about people for sensitive topics with "
+                "agnes admin memory notes screen, and archive the ones a model labels sensitive; owners can "
+                "restore them. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "agent_memory_capture": {
@@ -7735,7 +7782,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "connector_ui_enabled", True),
             "hint": (
                 "Expose the user-facing MCP connector surface — /me/ai-connector, "
-                "/mcp-connect, and the MCP tab of /how-it-works#connect, plus their "
+                "/mcp-connect, and the MCP tab of /home#connect, plus their "
                 "nav/palette entries. On by default. Turn off on a VPN/intranet-only "
                 "instance whose cloud-side MCP clients can never reach the endpoint, "
                 "so users are not shown a setup path that cannot work for them. UI "

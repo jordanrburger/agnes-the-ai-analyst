@@ -13,16 +13,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ROOT / "app" / "web" / "templates" / "skills.html"
 DRAWER = ROOT / "app" / "web" / "static" / "js" / "components" / "package_drawer.js"
 PAGE = ROOT / "app" / "web" / "templates" / "admin_package_builder.html"
-LIBRARY = ROOT / "app" / "web" / "templates" / "library.html"
 CSS = ROOT / "app" / "web" / "static" / "css" / "builder.css"
-
-
-@pytest.fixture(scope="module")
-def skills() -> str:
-    return SKILLS.read_text(encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
@@ -33,24 +26,6 @@ def drawer() -> str:
 @pytest.fixture(scope="module")
 def css() -> str:
     return CSS.read_text(encoding="utf-8")
-
-
-class TestTheTabStripTracksTheOpenTab:
-    def test_the_left_pane_rebuilds_its_tabs(self, skills):
-        """The strip is part of the pane, not chrome above it. Keeping it and
-        replacing only what follows left `aria-selected` on whichever tab was
-        active at first paint — Preview's pane rendered under a Create tab
-        still styled as selected."""
-        block = re.search(r"function renderLeftPane\(\) \{(.*?)\n  \}", skills, re.S)
-        assert block, "renderLeftPane not found"
-        body = block.group(1)
-        assert "tabsHtml()" in body, "the tab strip is not re-rendered with the pane"
-        assert "tabs.nextSibling" not in body, "the old keep-the-strip approach is back"
-
-    def test_there_is_one_definition_of_the_tabs(self, skills):
-        """Two copies is how the strip and the pane disagree in the first
-        place."""
-        assert skills.count("id: 'create', label: 'Create'") == 1
 
 
 class TestTheWorkspaceFillsTheWindow:
@@ -103,15 +78,6 @@ class TestThePackageBuilderIsAPage:
     @pytest.fixture(scope="class")
     def page(self) -> str:
         return PAGE.read_text(encoding="utf-8")
-
-    def test_the_library_navigates_rather_than_opening_a_drawer(self):
-        lib = LIBRARY.read_text(encoding="utf-8")
-        block = re.search(r"data-new-package\][^;]*?\{(.*?)\}\)\);", lib, re.S)
-        assert block, "the + New package handler moved"
-        body = block.group(1)
-        assert "/admin/data-packages/new" in body
-        # A navigation gated on a script being loaded silently does nothing.
-        assert "AgnesPackageDrawer)" not in body
 
     def test_the_head_band_is_fully_collapsed_while_building(self, css):
         """/agents hides the band outright, so only its bottom padding ever
@@ -178,13 +144,3 @@ class TestTheConfigurationSectionsAreCards:
         assert ".ag-sec:last-child { border-bottom: none; }" not in css, (
             "a leftover from the flat design — there is no between-section border to cancel"
         )
-
-    def test_the_skills_type_step_matches(self):
-        """Step 1 keeps its own markup but must match the shared sections' look.
-        With cards back, a hairline row here would be the one flat thing in a
-        column of cards — the same mistake inverted."""
-        skills = (ROOT / "app" / "web" / "templates" / "skills.html").read_text(encoding="utf-8")
-        rule = re.search(r"\n  \.sk-sec \{([^}]*)\}", skills)
-        assert rule, ".sk-sec rule not found"
-        assert "background:" in rule.group(1), "the Type step is flat while the others are cards"
-        assert "border-radius" in rule.group(1), "the Type step is not a card"

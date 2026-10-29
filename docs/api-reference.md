@@ -1490,6 +1490,24 @@ routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
 legacy store. `GET /api/admin/memory-domains/{domain_id}` lists the
 domain's active items as `{id, title, status, revision, disputed}`.
 
+### `/api/admin/memory/notes` — Sensitive note screen (admin)
+
+- /api/admin/memory/notes/screen
+
+`POST /api/admin/memory/notes/screen` with `{before, label, archive, dry_run}`
+walks the active personal notes capture saved automatically before `before` (notes a
+person typed are never included) and runs personal capture's term screens on
+them; their hits are only counted (`term_hits`), never flagged on their own.
+The answer reports the model and the estimated cost of labelling every
+screened note; only with `label: true` does the model label them, one category
+each, and only a note it labels sensitive is flagged. `archive: true` needs
+`label: true` (422 otherwise) and takes every flagged note out of use (the
+owner can restore it), writes one `memory.sensitive_note_archive` audit
+row per note with its category, and sends each owner one notice per run. The
+answer is counts by category and by owner, never a note's text. Behind the
+`personal_notes_sensitive_screen` switch (404 while off); 409 `no_label_model`
+when labelling is asked for and no model is configured.
+
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)
 
 - /api/admin/memory-domain-suggestions
@@ -1502,8 +1520,8 @@ domain's active items as `{id, title, status, revision, disputed}`.
 Generic non-admin suggestion queue for the authoring studio (data-package / mcp /
 marketplace / corporate-memory). Non-admins submit a proposed create payload from
 the `/admin/studio/{domain}` builder; admins approve/reject (guarded state
-transitions — turning an approved suggestion into the real resource is a deferred
-follow-up that must re-validate through the domain endpoint, never replay).
+transitions). Approving claims the suggestion first, then creates the resource
+through the domain's own create path; a failed create puts it back to pending.
 
 The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 `AGNES_STUDIO_ENABLED`), and these endpoints answer `403` while it is off. See
@@ -1511,6 +1529,9 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 
 - /api/studio/domains — read-only summary (slug/title/subtitle) backing the
   `/admin/studio` landing page's card grid
+- /api/studio/domains/{slug} — one domain's builder spec (chat profile,
+  create endpoint, `submit_directly`, fields) backing the `/admin/studio/{domain}`
+  builder; `404` for an unknown domain
 - /api/studio/suggestions
 - /api/studio/suggestions/mine
 - /api/admin/authoring-suggestions
@@ -1598,6 +1619,10 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
   health. Admin-only; PAT-gated for headless callers.
 
 ### `/api/admin/telemetry` — Query telemetry
+
+`GET /query` pages with `offset` (at most 50000) and `next_offset`, which is
+`null` once the next page would start past 50000. For every raw event in a
+window, use `GET /export`.
 
 - /api/admin/telemetry/ask
 - /api/admin/telemetry/chat-cost
@@ -1720,6 +1745,26 @@ reports what it could NOT read (`candidates`, `scanned`, `unsearched`,
 exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
+
+`GET /list` pages two ways. `offset` (at most 50000) with `next_offset` is
+for jumping to a page, and `next_offset` is `null` once the next page would
+start past 50000. `cursor` with `next_cursor` walks a whole window: pass the
+previous page's `next_cursor` with the same `sort` and `anchor` and no
+`offset`, until
+`next_cursor` is `null`. Each page resumes after the previous page's last row
+(its sort value, then `session_file`), so a session arriving during the walk
+does not shift the rest, and the cursor keeps the first page's window start,
+so the window does not slide either. A session whose sort value changes
+mid-walk can cross the cursor: `started_at` and `uploaded_at` never change, while
+`tool_calls`, `total_tokens`, `ended_at` and `active_seconds` grow as a session
+is reprocessed. Every page also carries `next_cursor`, so an offset walk can
+switch to the cursor at any page. A cursor that is malformed, or minted for
+another `sort` or `anchor`, is `400 invalid_cursor`; `cursor` with `offset` is
+`400 invalid_query`. On Postgres, with `sort=started_at` a page's rows come from
+one range of `idx_usage_session_started_file`; other sorts read the window for
+each page, and `total` counts the window on every page whatever the sort. CLI:
+`agnes admin sessions list --cursor <next_cursor>`, with the same options as
+the page that printed it.
 
 `source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
 `identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource
@@ -3859,7 +3904,8 @@ except for the wallet) returns the Remaining Exposure of that scope with its
 
 `GET /merchants` lists Merchants with spend, `purchase_count`,
 `settled_count`, the agent that first used them and who last changed their
-status. `GET /notices` (`limit` 1..500 default 50, optional `kind`, keyset
+status; `GET /merchants/{merchant_id}` is one of them, `404 merchant_not_found`
+otherwise. `GET /notices` (`limit` 1..500 default 50, optional `kind`, keyset
 cursor `before` plus `before_id`) returns `{notices}`, each with `severity`,
 `incident_key` and the related record, newest first.
 
@@ -5487,6 +5533,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/visibility — `PUT {visibility, password?}` (owner): `instance` or `public`. An optional `password` is set in the same write as the switch to `public`, so a refused password (`400 invalid_content` for an empty one) leaves the visibility unchanged; `409 password_requires_public_link` with `instance`.
 - /api/artifacts/{artifact_id}/password
 - /api/artifacts/{artifact_id}/rotate-link
+- /api/artifacts/{artifact_id}/page-context — `GET` (read level, the same `404 artifact_not_found` as the artifact itself) returns what the Artifact detail page shows beyond the artifact row: the caller's `level`, `is_owner`, `is_page_admin`, `owner_label`, `threads_open`, `my_tags` (`null` when labels are unavailable or it is in the trash), `can_edit_summary`, `summary_ai_available`, `tags_link_to_list`, `public_links`, `ask_url`, `edit` (`{state, route, reason, agnes_url}` or `null`) and `reach` (the "Who sees what" card: `who`, `data`, `checks` with `tone` `ok`/`warn`/`danger`, `password_badge`, `password_inert_note`).
 - /api/artifacts/{artifact_id}/cover — the artifact's cover image, always 1200x630. `GET` (read level) returns the image bytes: the uploaded cover, else the one extracted from the head version's `og:image` `data:` URI, else a generated card; `Cache-Control: private, max-age=300`, and `cover_url` on every artifact row carries an `h` parameter that changes with the image. `PUT {image}` (Editor) sets the uploaded cover from a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB, 6000 px per side, 25 megapixels; SVG refused) and returns `{cover_source, cover_url}`; it publishes no version. `DELETE` (Editor) removes it and answers `204`. `400 cover_image_invalid` (with `reason`: `not_a_data_url`, `not_base64`, `svg_refused`, `unsupported_format`, `undecodable`, `dimensions_too_large`, `decompression_bomb`) and `413 cover_image_too_large`. `POST /api/artifacts` accepts the same data URL as optional `cover`. `GET /api/artifacts` rows and `GET /api/artifacts/{id}` carry `cover_source` (`author` | `extracted` | `generated`) and `cover_url`.
 - /api/artifacts/{artifact_id}/restore
 - /api/artifacts/{artifact_id}/purge
@@ -7722,12 +7769,11 @@ the `params` of its `query.remote` / `query.local` audit row, and its BigQuery j
 `data_app` label. `GET /{slug}/query-cost?period=` (`today`, `yesterday`, `last_7_days`
 (default), `last_30_days`, `last_90_days`; owner, collaborator or Admin, `403` otherwise,
 `400 linked_app_not_hosted` for a linked app) returns `{slug, period, since,
-until, data_identity, usd_per_tib, summary: {queries, failed, bytes_scanned,
-bytes_billed, people, spend_usd}, daily: [{day, queries, bytes_billed, spend_usd}],
-by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, spend_usd,
-share}]}`. `spend_usd` is `bytes_billed` times the price per TiB
-(`features.data_app_query_cost_usd_per_tib`, default 6.25), an estimate that only BigQuery
-can fill; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
+until, data_identity, summary: {queries, failed, bytes_scanned,
+bytes_billed, duration_ms, people}, daily: [{day, queries, bytes_billed, duration_ms}],
+by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, duration_ms,
+share}]}`. `duration_ms` is the summed run time of the queries; only BigQuery reports
+`bytes_billed`; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
 person for new queries; rows from before the identity was switched keep the people who
 ran them. Counts cover `query.remote`, `query.local` and `query.internal` rows stamped
 with the app; a request the app query cache answers writes no row and is not counted.
@@ -8270,6 +8316,34 @@ the engine exposes nothing.
   `git_not_available_to_co_session`; audited as `agent.git.fetch` /
   `agent.git.push`. The engine reaches it at `HOST_BROKER_GIT_URL`. Full
   reference: [agent-credentials.md](agent-credentials.md#git-broker).
+- /api/broker/knowledge-repository/{path} — `GET`/`POST`, authenticated by a
+  **`main`-scoped** broker ticket (the native relay's `/knowledge-repository`
+  leg). The sandbox repository route (`scout_runtime`, needs
+  `knowledge_repository`): git smart-HTTP (`info/refs` GET with
+  `service=git-upload-pack|git-receive-pack`, `git-upload-pack` POST,
+  `git-receive-pack` POST) to the session owner's own Personal Knowledge
+  Repository, served in-process with no credential in the sandbox. The
+  session must run an agent its starter owns (`403
+  knowledge_repository_not_your_agent`, a co-session `403
+  knowledge_repository_not_available_to_co_session`) and be one that can be
+  private to its starter, which the first call makes it (`403
+  session_not_private`), and one that reads private notes (a Slack DM, which
+  reads non-private notes only, is `403
+  knowledge_repository_private_notes_excluded`); no repository is `404 knowledge_repository_not_found`,
+  the switch off `404 knowledge_repository_route_disabled`. A push
+  (`git-receive-pack` POST) takes the Repository Writer Lease
+  for the run, `agnes:<run id>`, or for the conversation, `agnes:<session id>`,
+  server-side; `409 repository_lease_held` names the other holder. Every push
+  check of `/knowledge-repository.git` applies. Audited as
+  `knowledge_repository.fetched` / `.pushed` / `.push_refused` with client kind
+  `broker`.
+- /api/broker/knowledge-repository/lease — `GET` (whether this run or
+  conversation holds the lease: `{held_here, held, holder_kind, holder_label,
+  expires_at, generation}`), `POST` (take it for this run or conversation,
+  `201`, or renew it, `200`, same answer; `409 repository_lease_held`),
+  `DELETE` (give it back, `204`, also when it held none). Same ticket and refusals as above; never returns a
+  token. The server renews a lease of a live sandbox every minute and frees one
+  whose run has ended.
 
 - /api/kai/mcp — `POST`, authenticated by a **`kai_mcp`-scoped broker ticket**
   (an `llm` ticket is rejected, and so is the native sandbox's `mcp` — see the
@@ -8528,6 +8602,23 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   RBAC as the page; each row is the wire row plus a `page` object projected
   from an explicit allowlist. Visiting it records the "explored your library"
   onboarding step, as the page does.
+- `GET /api/library/collections/{slug}` — the render model of the collection
+  page `/library/{slug}`: its files (`q` matches a file name or folder,
+  `status` narrows by processing status, `files_page` pages by 25), the
+  total and per-status counts, sharing, `can_share` / `can_manage`, the
+  source connection that manages it and the folder reindex panel. `404` for a
+  missing collection and for one the caller cannot open.
+- `GET /api/library/collections/{slug}/facts` — the page's Facts section
+  (`facts_page`, 20 per page): `{section: null}` when the knowledge graph is
+  off or the caller can read no facts here.
+- `GET /api/library/collections/{slug}/files/{file_id}` — the render model of
+  the file page `/library/{slug}/f/{file_id}`: the file, its indexing state,
+  its own sharing, its source link and what the caller may do (`can_share`,
+  `can_delete`, `publishable`). `404` for a missing file and for one the
+  caller cannot open through its collection or its own share.
+- `GET /api/library/collections/{slug}/files/{file_id}/graph` — the page's
+  Knowledge graph card: `{card: null}` when the graph is off or never looks
+  at this file.
 - `GET /api/library/folders/{collection_id}/files` — the files of one
   collection as Library child rows (`q`, `limit`): the first ten without `q`,
   the matching files (capped at 25) with it, plus `total` and `hidden`. `404`
@@ -8597,6 +8688,7 @@ credential, never the agent's.
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
+- /api/marketplace/flea/{entity_id}/viewer
 - /api/marketplace/format-guide
 - /api/marketplace/items
 - /api/marketplaces
@@ -8786,6 +8878,7 @@ sharepoint-refresh`.
 - /api/me/elevation
 - /api/me/external-identity
 - /api/me/home-stats
+- /api/me/journey/use-anywhere
 - /api/me/onboarding-status
 - /api/me/onboarded
 - /api/me/profile
@@ -8827,6 +8920,29 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/pins/{pin_id}
 - /api/me/home/tile-candidates
 
+### `/api/page-data` — values one web page reads
+
+What a single page of the web app needs to draw itself and that used to ride in
+that page's bootstrap (D55 in `.claude/rules/frontend-decisions.md`). Every
+route answers `200` for any signed-in caller, `401` otherwise, and is exempt
+from audit as UI support.
+
+`GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, topic_findings?, curator_tools?, curated_domain_ids?, five_tabs?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
+`GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
+`GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
+`GET /api/page-data/home` — `{artifacts, agents}`: which Home blocks have a feature behind them.
+
+REST + web UI only: these describe how one page is drawn, so there is no CLI or MCP surface.
+
+- /api/page-data/settings
+- /api/page-data/memory-review
+- /api/page-data/artifacts
+- /api/page-data/chat
+- /api/page-data/personal-agent
+- /api/page-data/home
+
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 
 A person's own git copy of their Scout vault, hosted by Agnes for them alone,
@@ -8859,6 +8975,10 @@ the paths the person added, matched ignoring case), carries a secret file such a
 `.mcp.json`, `*.pem` or `id_rsa*` (`secret_file_pushed`), or passes
 `max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
 the code as the `[remote rejected]` reason.
+
+A `holder_ref` that starts with `agnes:` belongs to the server, which holds the
+lease for an Agnes run or conversation through the sandbox repository route;
+acquiring one through this API is refused `422 reserved_lease_holder`.
 
 The owner reads the repository through an index Agnes keeps of it, refreshed
 after every change of `main` (a push, or a server commit that removes newly
@@ -10577,12 +10697,19 @@ While an admin views as someone, a default agent's notebook answers `404` and a 
 
 `PATCH` also accepts `share` and `unshare` (no `content`). A run receives the agent's shared notes, and a caller's own notes only when that caller is the run's one reader: the owner's runs do not receive a colleague's notes until the owner shares them, and a co-session or a Slack channel thread receives only the shared notes. `share` moves the note to the agent's scope for every caller and stamps `shared_at`; `unshare` moves it back to its writer's scope and clears it. `share` and `unshare` work only on a named agent's notes: a note in a person's own scope (a default agent's notebook) is `409 memory_not_shareable`. A note that came from the person's Personal Knowledge Repository is never shared (`422 repository_derived_note`), and a note whose source is private never leaves its owner (`422 private_source_note`); `suggest` refuses a private-sourced note the same way. Each refusal is audited as `agent.memory.<action>` with `denied:<code>`. `in_budget` is computed over the notes the caller of `GET` sees. Notes written before migration `0270` take the user of their source session as writer, and a note with no session takes the owner.
 
+`PATCH` also accepts `promote` and `withdraw`. `promote` needs the `memory_promotion` switch (`404 promotion_unavailable` while it is off, `501 organization_scope_unavailable` while corporate memory or session analysis is off); `withdraw` works with the switch off too, so a suggestion already sent can always be taken back. `promote` with `content` (the statement, required) suggests an `active` note for everyone without giving it up: the statement, whitespace-normalised and with contact details masked, becomes a confirmed corporate-memory signal for the organisation's reviewers, and the note stays active, privately linked to it. Only the note's owner may promote it: a person's own note, an agent's shared note or one of the owner's own notes in the agent; another caller's note is `409 memory_not_shareable` until it is shared. `409 memory_not_active` for a note that is not active, `400 empty_content`, `413 statement_too_long` past 600 characters, `429 memory_rate_limited` past the hourly cap shared with `suggest`, `409 promotion_pending` while an earlier promotion of the note waits, and the `422 private_source_note` and `422 repository_derived_note` refusals as for `share`. `withdraw` takes back a promotion that is still waiting (`409 promotion_settled` once it was decided, `409 promotion_not_submitted` when there is none): the signal and its evidence are withdrawn in one transaction, and a proposal left with no other support is closed as rejected (`policy_decision: "withdrawn"`). For the owner, each row carries `promotion` (`{status: "submitted" | "applied" | "not_applied", target_kind, mark: "shared" | "led_to_correction" | null}`, omitted when there is none or it was withdrawn) and the list carries `can_suggest`; an admin reading an agent's shared notes sees neither. A proposal holding a promotion never applies without a reviewer. The audit row of `promote` carries `memory_id` and `statement_length`, never the statement or the signal.
+
+`POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft` — `200 {statement, reason}`: a generalised statement drafted from an active note, for its owner to edit before `promote`, or from a `pending` note, for its owner to edit before `suggest`. An optional body `{content}` (at most 2000 characters) is the owner's edited text of the note, and the draft is made from it instead of the stored text. `statement` is `null`, with a `reason` (`no_model`, `model_failed`, `nothing_to_share`, `too_long`, `unsupported_number`), when the model gives no usable draft; the note's own text is never offered in its place. The owner only, an interactive sign-in, the `memory_promotion` switch; the same refusals as `promote`. Audited as `agent.memory.promotion_draft`.
+
+With the `memory_promotion` switch on, the owner's own list of their default agent's notes carries `organization_statement: {item_id, statement}` on a `pending` note in their own scope: the active organisation item they already receive (their groups and domains, none they dismissed) that the note most resembles, lexically, at the improvement agent's same-lesson threshold. It is computed when the list is read and omitted when nothing matches; a named agent's list and an admin's view never carry it.
+
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
-Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/suggest [--content TEXT]/archive/revert/restore <slug> <memory_id>`, `agnes agent memory add <slug> <text>`, `agnes agent memory edit <slug> <memory_id> <text>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
+Mirrored by `agnes agent memory promote <slug> <memory_id> [--statement TEXT] [--yes] [--json]`, `agnes agent memory withdraw <slug> <memory_id>`, `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/suggest [--content TEXT]/archive/revert/restore <slug> <memory_id>`, `agnes agent memory add <slug> <text>`, `agnes agent memory edit <slug> <memory_id> <text>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
 
 - /api/v1/agents/{agent_id}/memories
 - /api/v1/agents/{agent_id}/memories/{memory_id}
+- /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft
 
 ### `/api/v1/agents/{agent_id}/tool-approvals` — unattended tool approvals
 
@@ -10602,9 +10729,9 @@ Postgres-only (`agent_tool_approvals`, 0149); on a DuckDB-backed instance both r
 
 An owner narrows how one agent's runs execute, inside the operator's `agents.execution` policy (`instance.yaml`): a sandbox template, extra egress hosts (kai engine only), a turn cap, a per-tool timeout and a per-run USD budget. Postgres-only: on the DuckDB app-state backend both routes answer `501 requires_postgres_backend`. Design: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §E.
 
-`GET /api/v1/agents/{agent_id}/execution-profile` — owner or admin (session token or user PAT, stack surface included); a grantee of a shared agent gets `404`, like any non-owner. → `200 {agent_id, profile, effective, policy}`. `profile` is what the owner saved (`{sandbox_template, egress_allow, max_turns, tool_timeout_s, run_budget_usd, updated_by, updated_at}`) or `null`; `effective` is that profile clamped to the CURRENT policy (a ceiling lowered since the save lowers the value, a withdrawn template or host is dropped) or `null`; `policy` is `{allowed_templates, allowed_egress_hosts, egress_warnings, max_turns_ceiling, tool_timeout_s_ceiling, run_budget_usd_ceiling}`; `egress_warnings` are advisory messages about operator entries that can never match (an IP address, a DNS name embedding one, a scheme/port/path) — the entries stay in `allowed_egress_hosts` and matching is unchanged. `egress_host_not_allowed` names the instance ceiling `agents.execution.allowed_egress_hosts` (operator-set in `instance.yaml`, not editable in server-config today) and says whether it is empty.
+`GET /api/v1/agents/{agent_id}/execution-profile` — owner or admin (session token or user PAT, stack surface included); a grantee of a shared agent gets `404`, like any non-owner. → `200 {agent_id, profile, effective, policy}`. `profile` is what the owner saved (`{sandbox_template, egress_allow, max_turns, tool_timeout_s, run_budget_usd, max_run_minutes, updated_by, updated_at}`) or `null`; `effective` is that profile clamped to the CURRENT policy (a ceiling lowered since the save lowers the value, a withdrawn template or host is dropped) or `null`; `policy` is `{allowed_templates, allowed_egress_hosts, egress_warnings, max_turns_ceiling, tool_timeout_s_ceiling, run_budget_usd_ceiling, max_run_minutes_ceiling}`; `egress_warnings` are advisory messages about operator entries that can never match (an IP address, a DNS name embedding one, a scheme/port/path) — the entries stay in `allowed_egress_hosts` and matching is unchanged. `egress_host_not_allowed` names the instance ceiling `agents.execution.allowed_egress_hosts` (operator-set in `instance.yaml`, not editable in server-config today) and says whether it is empty.
 
-`PUT /api/v1/agents/{agent_id}/execution-profile` — owner only, interactive session token (every PAT is refused; an admin gets `403` on a foreign agent). Body `{sandbox_template?, egress_allow?: [host], max_turns?, tool_timeout_s?, run_budget_usd?}` (unknown keys `422`) **replaces** the profile; a body that sets nothing deletes it. → `200`, same shape as `GET`. A value outside the policy is `422 {"detail": {"code", "message"}}` with `code` one of `sandbox_template_not_allowed`, `invalid_sandbox_template`, `egress_host_not_allowed`, `invalid_egress_host` (DNS names of at least two labels only — no IP literal or DNS alias embedding one (`127.0.0.1.nip.io`), bare `*`, single label, scheme, port or path; a leading `*.` needs at least two labels after it and an allowed pattern that admits every such host: `*`, `*.<suffix>` or `*<literal suffix>`), `too_many_egress_hosts` (50), `max_turns_above_ceiling`, `invalid_max_turns`, `tool_timeout_above_ceiling`, `invalid_tool_timeout`, `run_budget_above_ceiling`, `invalid_run_budget`. Audited as `agent.execution_profile.update` with the new values and the previous ones (`params_before`).
+`PUT /api/v1/agents/{agent_id}/execution-profile` — owner only, interactive session token (every PAT is refused; an admin gets `403` on a foreign agent). Body `{sandbox_template?, egress_allow?: [host], max_turns?, tool_timeout_s?, run_budget_usd?, max_run_minutes?}` (unknown keys `422`) **replaces** the profile; a body that sets nothing deletes it. → `200`, same shape as `GET`. A value outside the policy is `422 {"detail": {"code", "message"}}` with `code` one of `sandbox_template_not_allowed`, `invalid_sandbox_template`, `egress_host_not_allowed`, `invalid_egress_host` (DNS names of at least two labels only — no IP literal or DNS alias embedding one (`127.0.0.1.nip.io`), bare `*`, single label, scheme, port or path; a leading `*.` needs at least two labels after it and an allowed pattern that admits every such host: `*`, `*.<suffix>` or `*<literal suffix>`), `too_many_egress_hosts` (50), `max_turns_above_ceiling`, `invalid_max_turns`, `tool_timeout_above_ceiling`, `invalid_tool_timeout`, `run_budget_above_ceiling`, `invalid_run_budget`, `max_run_minutes_above_ceiling` (`agents.execution.max_run_minutes_ceiling`, default 30), `invalid_max_run_minutes`. While the `scout_runtime` switch is off a saved `max_run_minutes` is kept but ignored. `max_run_minutes` is how long one agent API, schedule or trigger run of the agent may take on the `agent_response` job path, in place of the instance default of 30 minutes; a durable `agent_run` has no wall-clock limit of its own. Audited as `agent.execution_profile.update` with the new values and the previous ones (`params_before`).
 
 Where each field is enforced: `run_budget_usd` at the LLM broker — once the session's priced `llm_calls` spend reaches it — the larger of the ledger plus this replica's unflushed rows and a shared per-session counter every replica bumps in the coordination backend at pricing time (on a coordination outage the replica's own view is used, with a warning) — the next completion is `429 {"detail": {"code": "run_budget_exhausted"}}` with `x-agnes-run-budget-usd` / `x-agnes-run-spent-usd` headers, `x-should-retry: false` (the header the official Anthropic SDKs honour to skip their own retry) and no `Retry-After`. The refusal is also remembered for the session for five minutes, so when the kai engine reports its own generic failure for the turn the chat names the cause instead: the turn's error frame is `run_budget_exhausted` rather than `engine_error`, the synchronous `POST /api/v1/agents/{slug}/responses` answers `502 {code: "run_budget_exhausted"}`, a background job fails under the same code, and the run is recorded `failed` with `error_code: run_budget_exhausted` and a one-line `attention_reason`. The kai engine also enforces the budget itself, as the claim's `turn_budget_usd`, and usually pauses the turn before the broker refuses a completion; the engine's pause threshold is the lower of that claim and its own per-turn spend fuse ($15), so on an agent whose run budget is at or below $15 that pause is reported the same way, as `run_budget_exhausted` with the run-budget message, instead of the resumable `turn_paused` (which it stays when the run budget is above $15, so the pause was the engine's own fuse, when the agent's profile cannot be read, or when the turn already failed on an engine error, was stopped or ended on a question or approval timeout). How long the engine itself retries before it reports the failure is the engine's own behaviour and is not changed by Agnes; `max_turns` / `tool_timeout_s` as runner env on the native providers (`AGNES_MAX_TURNS`, `AGNES_PER_TOOL_CALL_SECONDS`) — the native runner's SDK cannot time an individual tool call, so there `tool_timeout_s` is a per-TURN wall-clock allowance (`tool_timeout_s` × the per-turn tool-call budget `AGNES_TOOL_CALLS_PER_TURN`), not a per-call limit; only the kai engine times each tool call; `sandbox_template` through `chat.docker_images` on the docker provider and `KAI_SANDBOX_IMAGES` on the kai sandbox gateway; the kai engine receives all of them as the `sandbox_profile` claim `{template, allow_out, max_turns, tool_timeout_ms, turn_budget_usd}` on its session JWT (unset limits omitted; the claim is absent without a profile). `egress_allow` is honoured by the kai engine's E2B backend only — the native docker provider does not support per-agent egress.
 
@@ -11211,17 +11338,20 @@ CLI: `agnes agent schedule list|add|edit|run|remove|enable|disable <slug> ...` (
 
 Decision record: `docs/adr/0014-agent-proposed-schedules.md`. An agent cannot create a schedule; it can record a proposal, and only the owner's browser confirmation turns it into one.
 
-`POST /api/v1/agent-schedule-proposals` — `{name: str, schedule: str, prompt: str, timezone?: str}` → `201 {id, agent_id, agent_name, agent_slug, name, schedule, schedule_label, timezone, prompt, status: "pending", schedule_id, session_id, created_at, expires_at, decided_at, next_runs, confirm_url}`. Called by the `agent_schedule_propose` tool with the credential of a live chat session; the agent and the owner come from the session, never from the body. Admitted only for the agent's owner in an open turn of their own web chat (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API, Slack, Teams or channel run, an MCP connector token without a chat session included); `409 agent_is_draft` / `agent_paused` / `default_agent`; `429 too_many_pending_proposals` (5 pending per agent and owner). The terms are validated by the same rules as `POST /api/v1/agents/{slug}/schedules`, so the same `400 invalid_name` / `invalid_schedule` / `invalid_prompt` / `invalid_timezone` answers apply. `timezone` is the one given, else the owner's own time zone, else the instance default (`personal_agent.default_timezone`), and is frozen into the proposal (`503 timezone_lookup_failed` when the owner's cannot be read). The proposal expires after 24 hours. Typed `501` on the DuckDB backend. Audited as `agent_schedule_proposals.create`.
+`POST /api/v1/agent-schedule-proposals` — `{action?: "create"|"update"|"pause"|"resume"|"delete" (default create), schedule_id?: str, name?: str, schedule?: str, prompt?: str, timezone?: str}` → `201 {id, agent_id, agent_name, agent_slug, action, name, schedule, schedule_label, timezone, prompt, status: "pending", schedule_id, target_schedule_id, before, after, changed_fields, stale, session_id, created_at, expires_at, decided_at, next_runs, confirm_url}`. `create` needs `name`, `schedule` and `prompt`; every other action needs the `schedule_id` of one of this agent's schedules (`404 schedule_not_found`), and `update` needs at least one changed field (`409 no_change`) and keeps the schedule's own time zone unless `timezone` is given. A `create` whose name is already used by a schedule of the agent is refused with `409 schedule_name_exists` and the existing schedule's `existing: {schedule_id, name, schedule, schedule_label, timezone, prompt, enabled}`; `409 schedule_already_paused` / `schedule_not_paused`. Anything but `create` is refused with `409 schedule_management_disabled` while the `autonomous_agent` switch is off. The proposal records the schedule's configuration revision; a newer proposal for the same schedule marks older pending ones `superseded`, and the same proposal sent again within two minutes returns the pending one. `pause` and `delete` are admitted for a paused agent; `create`, `update` and `resume` are not. `next_runs` are computed with the scheduler's own rules from the schedule's real anchor after the change (none for `pause` and `delete`). Called by the `agent_schedule_propose` tool with the credential of a live chat session; the agent and the owner come from the session, never from the body. Admitted only for the agent's owner in an open turn of their own web chat (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API, Slack, Teams or channel run, an MCP connector token without a chat session included); `409 agent_is_draft` / `agent_paused` / `default_agent`; `429 too_many_pending_proposals` (5 pending per agent and owner). The terms are validated by the same rules as `POST /api/v1/agents/{slug}/schedules`, so the same `400 invalid_name` / `invalid_schedule` / `invalid_prompt` / `invalid_timezone` answers apply. `timezone` is the one given, else the owner's own time zone, else the instance default (`personal_agent.default_timezone`), and is frozen into the proposal (`503 timezone_lookup_failed` when the owner's cannot be read). The proposal expires after 24 hours. Typed `501` on the DuckDB backend. Audited as `agent_schedule_proposals.create`.
 
-`GET /api/v1/schedule-proposals/{proposal_id}` — `200` the proposal in the shape above; `status` is `pending`, `created`, `declined` or `expired`, `next_runs` holds the next three run times (UTC ISO timestamps) while pending. Owner only (`404 proposal_not_found` for anyone else); a person's session or own token, never a chat-session credential.
+`GET /api/v1/agent-schedule-proposals/schedules` — `200 {agent_id, agent_name, owner_timezone, schedules: [{id, name, schedule, schedule_label, timezone, prompt, enabled, next_run_at, next_run_local, last_run_at, last_status}], proposals: [proposal]}`: this agent's own schedules and its ten most recent proposals with their state. Called by the `agent_schedule_list` tool; admitted exactly like the propose route (the agent's owner in an open turn of their own web chat); `409 schedule_management_disabled` while the `autonomous_agent` switch is off. Not audited (a read of the owner's own records).
 
-`POST /api/v1/schedule-proposals/{proposal_id}/confirm` — `200 {proposal, schedule, created}`: creates the schedule from the frozen terms, running unattended as the owner. Needs an interactive browser session: a chat-sandbox credential, a personal access token and an MCP connector token are all refused (`403`). Confirming a proposal already confirmed returns the same schedule with `created: false` and never creates another (`schedule` is `null` if it was deleted since). `409 proposal_expired` / `proposal_declined` / `schedule_name_taken` / `agent_is_draft` / `agent_paused`, `400 schedule_limit` (the 20-schedule cap is checked under the same per-agent lock as `POST /api/v1/agents/{slug}/schedules`). Audited as `agent_schedules.create` with `client_kind` `agent`, `created_via: agent_proposal` and `confirmed_by_user_id`.
+`GET /api/v1/schedule-proposals/{proposal_id}` — `200` the proposal in the shape above; `status` is `pending`, `applied`, `declined`, `expired` or `superseded` (a proposal confirmed before the change reads `applied` with `action: "create"`), `stale` is true while pending when the schedule changed or was deleted after the proposal, `next_runs` holds the next three run times (UTC ISO timestamps) while pending. Owner only (`404 proposal_not_found` for anyone else); a person's session or own token, never a chat-session credential.
 
-`POST /api/v1/schedule-proposals/{proposal_id}/decline` — `200` the proposal with `status: "declined"`; same credential rules as confirm. Declining twice is harmless; `409 proposal_already_created` once the schedule exists. Audited as `agent_schedule_proposals.decline`.
+`POST /api/v1/schedule-proposals/{proposal_id}/confirm` — `200 {proposal, schedule, applied}`: applies the proposal's action (create, update, pause, resume or delete a schedule) from the frozen terms in one transaction that also checks the schedule's configuration revision, running unattended as the owner. Needs an interactive browser session: a chat-sandbox credential, a personal access token and an MCP connector token are all refused (`403`). Confirming a proposal already confirmed returns the recorded outcome with `applied: false` and changes nothing more (`schedule` is `null` for a delete or if it was deleted since). `409 schedule_changed` when the schedule was edited or deleted after the proposal, `409 proposal_expired` / `proposal_declined` / `proposal_superseded` / `schedule_name_taken` / `schedule_management_disabled` / `agent_is_draft` / `agent_paused`, `400 schedule_limit` (the 20-schedule cap is checked under the same per-agent lock as `POST /api/v1/agents/{slug}/schedules`). Audited as `agent_schedules.create` (create), `agent_schedules.update` (update, pause, resume) or `agent_schedules.delete` with `client_kind` `agent`, `created_via: agent_proposal` and `confirmed_by_user_id`.
+
+`POST /api/v1/schedule-proposals/{proposal_id}/decline` — `200` the proposal with `status: "declined"`; same credential rules as confirm. Declining twice is harmless; `409 proposal_already_applied` once it was applied. Audited as `agent_schedule_proposals.decline`.
 
 No CLI command: the owner confirms on the page at `/agents/schedule-proposals/{proposal_id}`.
 
 - /api/v1/agent-schedule-proposals
+- /api/v1/agent-schedule-proposals/schedules
 - /api/v1/schedule-proposals/{proposal_id}
 - /api/v1/schedule-proposals/{proposal_id}/confirm
 - /api/v1/schedule-proposals/{proposal_id}/decline

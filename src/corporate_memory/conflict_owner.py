@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from src.corporate_memory.scope import MemoryReader
+from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
 
 RESOLVE_CONFLICT = "resolve_conflict"
 SIGNAL_EVIDENCE = "signal"
@@ -41,6 +42,8 @@ def _confirmed(row: dict[str, Any]) -> bool:
 
 def signal_author(signal: dict[str, Any]) -> str | None:
     if signal.get("withdrawn_at") is not None or not _confirmed(signal):
+        return None
+    if signal.get("source") == PROMOTION_SOURCE:
         return None
     if signal.get("origin") == SESSION_ANALYSIS_ORIGIN:
         author = signal.get("author_user_id")

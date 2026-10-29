@@ -448,6 +448,13 @@ export const chatApi = (api: ApiClient) => {
           body: { action, ...(content !== undefined ? { content } : {}) },
         }),
       ),
+    promotionDraft: (agentId: string, memoryId: string, content?: string) =>
+      call(
+        api.POST('/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft', {
+          params: { path: { agent_id: agentId, memory_id: memoryId } },
+          body: content === undefined ? undefined : { content },
+        }),
+      ),
     deleteMemory: async (agentId: string, memoryId: string, keepalive = false): Promise<void> => {
       const { response } = await api.DELETE('/api/v1/agents/{agent_id}/memories/{memory_id}', {
         params: { path: { agent_id: agentId, memory_id: memoryId } },

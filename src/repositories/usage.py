@@ -382,9 +382,12 @@ class UsageRepository:
         """Percentile latency per audit action over the window. Uses
         approx_quantile; on failure falls back to pulling raw durations and
         computing percentiles in Python."""
+        from src.audit_events import OWNER_ONLY_ACTIONS
+
+        owner_only = sorted(OWNER_ONLY_ACTIONS)
         try:
             rows = self.conn.execute(
-                """SELECT action,
+                f"""SELECT action,
                           approx_quantile(duration_ms, 0.5)  AS p50,
                           approx_quantile(duration_ms, 0.95) AS p95,
                           approx_quantile(duration_ms, 0.99) AS p99,
@@ -392,9 +395,10 @@ class UsageRepository:
                           COUNT(*) AS n
                    FROM audit_log
                    WHERE timestamp >= ? AND duration_ms IS NOT NULL AND duration_ms > 0
+                     AND action NOT IN ({",".join("?" for _ in owner_only)})
                    GROUP BY action HAVING n >= 5
                    ORDER BY p95 DESC LIMIT ?""",
-                [cutoff, limit],
+                [cutoff, *owner_only, limit],
             ).fetchall()
             return [
                 {
@@ -1013,20 +1017,69 @@ class UsageRepository:
         )
 
     def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> list[dict]:
+        return self.sessions_page(filters, sort_col=sort_col, direction=direction, limit=limit, offset=offset)[0]
+
+    def sessions_page(
+        self,
+        filters: dict,
+        *,
+        sort_col: str,
+        direction: str,
+        limit: int,
+        offset: int = 0,
+        after: tuple | None = None,
+    ) -> tuple[list[dict], tuple | None]:
         where_sql, params = self._sessions_where(filters)
         col = self._SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
+        if after is None:
+            fetched = self._session_rows(
+                where_sql,
+                params,
+                col=col,
+                order=f"{col} {direction} NULLS LAST, session_file",
+                limit=limit + 1,
+                offset=offset,
+            )
+        else:
+            value, last_file = after
+            cmp = "<" if direction == "DESC" else ">"
+            fetched = []
+            if value is not None:
+                fetched = self._session_rows(
+                    f"{where_sql} AND {col} {cmp}= ? AND ({col} {cmp} ? OR session_file > ?)",
+                    [*params, value, value, last_file],
+                    col=col,
+                    order=f"{col} {direction}, session_file",
+                    limit=limit + 1,
+                )
+            if len(fetched) <= limit:
+                tail, tail_params = (" AND session_file > ?", [last_file]) if value is None else ("", [])
+                fetched += self._session_rows(
+                    f"{where_sql} AND {col} IS NULL{tail}",
+                    [*params, *tail_params],
+                    col=col,
+                    order="session_file",
+                    limit=limit + 1 - len(fetched),
+                )
+        page = fetched[:limit]
+        next_key = (page[-1][1], page[-1][0]["session_file"]) if len(fetched) > limit else None
+        return [row for row, _ in page], next_key
+
+    def _session_rows(
+        self, where_sql: str, params: list, *, col: str, order: str, limit: int, offset: int = 0
+    ) -> list[tuple[dict, Any]]:
         rows = self.conn.execute(
-            f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total
+            f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total, {col} AS sort_value
                FROM usage_session_summary WHERE {where_sql}
-               ORDER BY {col} {direction} NULLS LAST, session_file
+               ORDER BY {order}
                LIMIT ? OFFSET ?""",
-            params + [limit, offset],
+            [*params, limit, offset],
         ).fetchall()
         # `tool_calls_total` rides along as a DERIVED column — which columns
         # add up to "all tool calls" depends on the row's processor version
         # (see `_CALLS_SUM`), and no client should re-derive that.
-        return [dict(zip([*self._SESSION_COLS, "tool_calls_total"], r, strict=False)) for r in rows]
+        return [(dict(zip([*self._SESSION_COLS, "tool_calls_total"], r[:-1], strict=True)), r[-1]) for r in rows]
 
     def sessions_kpis(self, filters: dict) -> dict:
         where_sql, params = self._sessions_where(filters)
@@ -2776,9 +2829,12 @@ def _merge_frequency(raw_rows: list, identity_keys: dict[str, str]) -> list[dict
 
 def _slow_actions_from_raw(raw_rows: list, limit: int) -> list[dict]:
     """Compute p50/p95/p99/max per action from (action, duration_ms) rows."""
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
     action_durations: dict[str, list[float]] = {}
     for action, duration_ms in raw_rows:
-        action_durations.setdefault(action, []).append(float(duration_ms))
+        if action not in OWNER_ONLY_ACTIONS:
+            action_durations.setdefault(action, []).append(float(duration_ms))
     out = []
     for action, vals in action_durations.items():
         if len(vals) < 5:

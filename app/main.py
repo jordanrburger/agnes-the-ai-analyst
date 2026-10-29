@@ -678,6 +678,7 @@ from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_rout
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
+from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
@@ -814,6 +815,8 @@ from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_la
 from app.api.knowledge_digests import router as knowledge_digests_router
 from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
+from app.api.library_collection import router as library_collection_router
+from app.api.library_collection_file import router as library_collection_file_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.login_options import router as login_options_router
 from app.api.marketplace import router as marketplace_router
@@ -882,6 +885,7 @@ from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
 from app.api.home import router as home_api_router
+from app.api.page_data import router as page_data_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
@@ -1736,6 +1740,10 @@ async def lifespan(app):
         logger.info("anyio thread pool capacity set to %d", size)
     except Exception as e:
         logger.warning("failed to bump anyio thread pool capacity: %s", e)
+
+    from src.db_pg import reserve_connections_for_running_loop
+
+    reserve_connections_for_running_loop()
 
     from app.api.cache_warmup import maybe_schedule_startup_warmup
     from app.roles import Role, role_enabled
@@ -3803,6 +3811,8 @@ def create_app() -> FastAPI:
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
+    app.include_router(library_collection_router)
+    app.include_router(library_collection_file_router)
     app.include_router(library_router)
     app.include_router(telegram_router)
     app.include_router(admin_router)
@@ -3835,6 +3845,7 @@ def create_app() -> FastAPI:
     app.include_router(login_options_router)
     app.include_router(setup_install_router)
     app.include_router(home_api_router)
+    app.include_router(page_data_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
@@ -4089,6 +4100,7 @@ def create_app() -> FastAPI:
     app.include_router(activity_router)
     app.include_router(observability_router)
     app.include_router(admin_user_memory_router)
+    app.include_router(admin_memory_notes_router)
     app.include_router(admin_user_sessions_router)
     app.include_router(admin_sessions_router)
     app.include_router(otlp_router)

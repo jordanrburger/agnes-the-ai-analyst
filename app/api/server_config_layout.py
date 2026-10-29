@@ -3095,6 +3095,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
         "to 1. The rest stays for the notes they saved themselves.",
     },
+    "memory.promotion_enabled": {
+        "label": "Suggest notes for everyone",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "A note's owner can send a general version of it to the organisation's reviewers while the note "
+        "stays theirs. Off: suggesting answers 404; a suggestion already sent can still be withdrawn.",
+        "control": "toggle",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",
@@ -3788,16 +3797,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "basic",
-        "help": "Shows each hosted app how many queries it ran and how much data they scanned, and labels its BigQuery jobs with the app.",
+        "help": "Shows each hosted app how many queries it ran, how long they ran and how much data they scanned, and labels its BigQuery jobs with the app.",
         "control": "toggle",
-    },
-    "features.data_app_query_cost_usd_per_tib": {
-        "label": "Price per TiB for app query spend",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "advanced",
-        "unit": "USD per TiB",
-        "help": "Turns the billed BigQuery bytes of a hosted app into the estimated spend on its page.",
     },
     "artifacts.editor_assistant.model": {
         "label": "Editor assistant model",
@@ -3840,6 +3841,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Session analysis proposes a note to a person from what they said about themselves, their work or the people they work with; each waits for them to save it. Needs corporate memory, session analysis and chat memory.",
+        "control": "toggle",
+    },
+    "features.personal_notes_sensitive_screen": {
+        "label": "Screen notes saved automatically for sensitive topics",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Admins can screen the notes saved automatically about people for sensitive topics and take the ones a model labels sensitive out of use; each owner is told and can restore them. Counts only, never a note's text.",
         "control": "toggle",
     },
     "features.agent_memory_capture": {
@@ -3980,7 +3989,7 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Voice calls",
         "tier": "advanced",
-        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Uses Twilio's beta voices; off by default.",
+        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Works only for languages Twilio's beta voices support, which does not include Czech (Czech calls keep the standard voice); off by default.",
     },
     "voice.transcription_language_hint": {
         "label": "Transcribe in the call's language",
@@ -4353,6 +4362,25 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
     },
+    "features.scout_runtime": {
+        "label": "Scout Runs in the sandbox",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "A person's own agent can clone and push their repository from its sandbox, with no password in "
+        "the sandbox; Agnes holds the writer lease for the run. Needs Personal Knowledge Repositories and the "
+        "docker chat provider. Off by default.",
+        "control": "toggle",
+    },
+    "agents.execution.max_run_minutes_ceiling": {
+        "label": "Longest run an agent may ask for",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "The most minutes an agent's execution profile may set as its run length (Scout Runs). "
+        "A lower value shortens saved profiles at their next run.",
+    },
     "knowledge_repository.include_groups": {
         "label": "Offer a repository to these groups",
         "area": "knowledge",
@@ -4686,6 +4714,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.settle_unproven": {
+        "label": "Settle proposals checks show no gain for",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
+        "checks again once when they fail with and without it.",
         "control": "toggle",
     },
     "corporate_memory_v2.proposal_merge": {

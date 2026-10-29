@@ -19,7 +19,6 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.helpers.access_page import access_js
 
 
 @pytest.fixture
@@ -170,31 +169,6 @@ def test_admin_created_custom_group_origin(fresh_db):
 # ── UI ────────────────────────────────────────────────────────────────────
 
 
-def test_admin_groups_template_uses_mapped_email_in_subtitle(fresh_db):
-    """The group selector must consult `mapped_email` when choosing what a
-    row is CALLED, so a mapped Admin/Everyone shows the Workspace email
-    under the canonical name instead of `Admin / Admin`. (The list page this
-    used to pin is retired — its rows are the Access workspace's left
-    column, which is where the naming rule now lives.)"""
-    from app.main import app
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    resp = client.get(
-        "/_legacy/admin/access",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200
-    # The page's script is a static module now, so the strings these
-    # assertions are about are served from `admin_access.js` rather than
-    # inlined in the response. Both halves, as before the extraction.
-    body = f"{resp.text}\n{access_js()}"
-    assert "mapped_email" in body
-    # The three-way naming rule itself, not just the field read.
-    assert "function titleOf" in body and "function subtitleOf" in body
-
-
 def test_access_overview_returns_origin_and_mapped_email(fresh_db, monkeypatch):
     """`/api/admin/access-overview` powers the /admin/access sidebar; the
     groups payload must carry the same origin / mapped_email / is_google_managed
@@ -223,39 +197,6 @@ def test_access_overview_returns_origin_and_mapped_email(fresh_db, monkeypatch):
     assert everyone["origin"] == "system"
     assert everyone["mapped_email"] is None
     assert everyone["is_google_managed"] is False
-
-
-def test_admin_groups_template_renders_origin_pill_and_mapped_email(fresh_db, monkeypatch):
-    """The group selector must read `origin` / `mapped_email` /
-    `is_google_managed` per group so every row gets the same pill and name.
-    (This contract has moved twice: it was the standalone matrix's sidebar,
-    then the list page's table, and is back on the workspace's left column
-    now that the list page is retired.)"""
-    monkeypatch.setenv("AGNES_GROUP_ADMIN_EMAIL", "admins@workspace.test")
-    from app.main import app
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    resp = client.get(
-        "/_legacy/admin/access",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200, resp.text
-    # The page's script is a static module now, so the strings these
-    # assertions are about are served from `admin_access.js` rather than
-    # inlined in the response. Both halves, as before the extraction.
-    body = f"{resp.text}\n{access_js()}"
-    # JS reads these fields per group when rendering each row.
-    assert "g.origin" in body
-    assert "g.mapped_email" in body
-    assert "g.is_google_managed" in body
-    # Origin chip CSS classes (multi-color) must be present so the pill
-    # renders. `.ax-orig--*` is the workspace's spelling of the retired
-    # list's `.origin-*`; same three values, same token pairs.
-    assert ".ax-orig--google_sync" in body
-    assert ".ax-orig--system" in body
-    assert ".ax-orig--custom" in body
 
 
 def test_user_groups_payload_carries_origin(fresh_db, monkeypatch):

@@ -42,6 +42,8 @@ When your organization has shared knowledge turned on, a note about something ev
 
 Nothing is sent to reviewers until you press **Suggest for everyone**. A suggestion for everyone must be something you said, not something the chat worked out. Read how reviewers handle suggestions in [Knowledge and memory](/documentation/corporate-memory).
 
+Where your admin has turned on suggesting your own notes, **Suggest for everyone** first opens a short dialog with a version of the note written for everyone, without names or details about you. Edit it if you like, then press **Send for review**: only that statement goes to the reviewers. If no version could be drafted, the field is empty and you write one yourself.
+
 ## When the line asks you to check a note
 
 Two kinds of note get a short warning under them before you save:
@@ -101,13 +103,19 @@ The **Memory** page in Settings lists every note in one place. Open it from **Se
 
 - **Waiting for you** holds proposals the chat made that you have not decided on yet. Press **Save** to keep one or **Dismiss** to drop it.
 - **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.
-- **Removed** holds notes you took out of use. Press **Restore** to bring one back.
+- **Removed** holds notes you took out of use. Press **Restore** to bring one back. When an admin screens notes saved automatically for sensitive topics, the ones that look sensitive land here too, and you get one notice saying so; restore any you want to keep.
+
+When suggesting your own notes is turned on, a note can also go to your organization:
+
+- **Suggest for everyone** on a note waiting for you opens the same dialog as the line in the chat. The note leaves your notes once you send it.
+- **Suggest for everyone** on an active note opens the dialog too, but your note stays as it is. The note then reads **Under review: suggested for everyone**, and **Withdraw suggestion** takes it back while it waits. Once a reviewer decides, the note reads **Shared with your organization**, **Led to a correction in your organization's knowledge**, or nothing if the suggestion was not taken.
+- A note waiting for you that your organization already knows something like shows it underneath, as **Your organization already knows:** followed by what it knows, so you can dismiss a note you don't need.
 
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
 The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes, does not search your earlier conversations and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
 
-Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
+Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. An admin can also screen the notes saved automatically for sensitive topics: a model may read a note's text for that, but the admin sees only how many notes were flagged, by topic and by person. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
 
 ## From Claude Code or Codex
 

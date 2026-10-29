@@ -66,6 +66,10 @@ from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.corporate_memory.curation import curator_tools_on
+from src.grant_access_levels import EDIT as EDIT_LEVEL
+from src.grant_access_levels import of as level_of
+from src.grant_access_levels import parse as parse_access_level
+from src.grant_access_levels import validate as validate_access_level
 from src.grant_scopes import (
     AUDIENCE_KIND_GROUP,
     EVERYONE_TARGET_ID,
@@ -1466,6 +1470,11 @@ class GrantResponse(BaseModel):
     # for every account. When set, `group_id`/`group_name` name the CARRIER
     # row the scope is stored on and must not be read as the audience.
     scope: str | None = None
+    access_level: str = Field(
+        default="read",
+        description='Collections only: "read" (list, open, search, download) or "edit" (also upload, replace, '
+        'move, delete and re-ingest files). Every other resource type is "read".',
+    )
     reaches_nobody: bool | None = Field(
         None,
         description="On a memory-domain curation grant just created: true when the domain is shared with no group, "
@@ -1499,6 +1508,10 @@ class CreateGrantRequest(BaseModel):
     # types where "everyone" is not a coherent audience
     # (``grant_scopes.SCOPE_WITHHELD_TYPES``).
     scope: str | None = None
+    access_level: str | None = Field(
+        default=None,
+        description='Collections only: "read" (the default) or "edit"; "reader" and "editor" are accepted too.',
+    )
 
 
 def _grant_to_response(g: dict) -> GrantResponse:
@@ -1512,8 +1525,24 @@ def _grant_to_response(g: dict) -> GrantResponse:
         assigned_by=g.get("assigned_by"),
         requirement=g.get("requirement") or "available",
         scope=g.get("scope"),
+        access_level=level_of(g),
         reaches_nobody=g.get("reaches_nobody"),
     )
+
+
+def _parsed_access_level(resource_type: str, raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    level = parse_access_level(raw)
+    try:
+        if level is None:
+            raise ValueError(raw)
+        return validate_access_level(resource_type, level)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_access_level", "access_level": raw, "resource_type": resource_type},
+        ) from None
 
 
 @router.get("/grants", response_model=list[GrantResponse])
@@ -1830,6 +1859,11 @@ def create_grant(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rt, scope = _check_create_grant(payload, user)
+    access_level = _parsed_access_level(rt.value, payload.access_level)
+    if access_level == EDIT_LEVEL and scope is not None:
+        raise HTTPException(
+            status_code=422, detail={"error": "invalid_access_level", "access_level": payload.access_level}
+        )
     grants = resource_grants_repo()
     group_id = payload.group_id
     try:
@@ -1841,6 +1875,7 @@ def create_grant(
             assigned_by=user.get("email"),
             requirement=payload.requirement,
             scope=scope,
+            access_level=access_level,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         if _missing_resource_type(exc):
@@ -1898,7 +1933,10 @@ def _reject_required_on_user_published(rt: ResourceType, resource_id: str) -> No
 
 
 class UpdateGrantRequirementRequest(BaseModel):
-    requirement: str  # 'available' | 'required'
+    requirement: str | None = None
+    access_level: str | None = Field(
+        default=None, description='Collections only: "read" or "edit" ("reader" and "editor" are accepted too).'
+    )
 
 
 @router.put("/grants/{grant_id}", response_model=GrantResponse)
@@ -1929,7 +1967,9 @@ async def update_grant_requirement(
     available`` downgrade there still fans out eagerly to keep every group
     member's served set from silently shrinking.
     """
-    if payload.requirement not in ("available", "required"):
+    if payload.requirement is None and payload.access_level is None:
+        raise HTTPException(status_code=400, detail="send requirement, access_level or both")
+    if payload.requirement is not None and payload.requirement not in ("available", "required"):
         raise HTTPException(
             status_code=400,
             detail="requirement must be 'available' or 'required'",
@@ -1940,11 +1980,35 @@ async def update_grant_requirement(
         raise HTTPException(status_code=404, detail="Grant not found")
     guard_right_grant(existing["resource_type"], user, conn)
     _refuse_purchased_grant(existing, user, "grant_update")
+    access_level = _parsed_access_level(existing["resource_type"], payload.access_level)
+    if access_level == EDIT_LEVEL and existing.get("scope") is not None:
+        raise HTTPException(
+            status_code=422, detail={"error": "invalid_access_level", "access_level": payload.access_level}
+        )
     if payload.requirement == "required":
         _reject_required_on_user_published(
             _validate_resource_type(existing["resource_type"]),
             existing["resource_id"],
         )
+    if access_level is not None:
+        prior_level = grants.update_access_level(grant_id, access_level)
+        log_safe(
+            user_id=user["id"],
+            action="resource_grant.access_level_updated",
+            resource=f"grant:{grant_id}",
+            params={
+                "prior": prior_level,
+                "new": access_level,
+                "resource_type": existing["resource_type"],
+                "resource_id": existing["resource_id"],
+                "group_id": existing["group_id"],
+            },
+        )
+    if payload.requirement is None:
+        fresh = next((r for r in grants.list_all() if r["id"] == grant_id), None)
+        if not fresh:
+            raise HTTPException(status_code=500, detail="Grant updated but lookup failed")
+        return _grant_to_response(fresh)
 
     prior = grants.update_requirement(grant_id, payload.requirement)
     if payload.requirement == "required":

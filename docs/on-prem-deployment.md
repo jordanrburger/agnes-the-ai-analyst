@@ -1623,6 +1623,11 @@ Things the managed path provides that you now own:
   restore* (job runners stopped or clear of the 05:45 tick, then dump, then
   copy), plus the SeaweedFS overlay and its key file. Restore-check by opening
   one artifact. See [Artifacts](#artifacts).
+- **Scout Runs.** Hosted Scout Runs (`scout_runtime`) need the docker chat
+  provider and the `scout` sandbox image, which you build from
+  `app/initial_workspace_default/docker-sandbox/Dockerfile.scout` next to the
+  chat sandbox image (see `docs/cloud-chat.md` → *Sandbox templates*). They add
+  no outbound destination: the repository is served from your own data disk.
 - **Uptime monitoring and alerting.** Point any external prober at
   `/api/health`; use `/api/health/detailed` with a Bearer token for
   service-level detail.

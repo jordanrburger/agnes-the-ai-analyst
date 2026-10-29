@@ -53,7 +53,7 @@ class TestAiConnectorRouteRedirect:
             follow_redirects=False,
         )
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
 
 class TestMcpConnectPage:
@@ -83,18 +83,6 @@ class TestMcpConnectPage:
         )
         assert resp.status_code == 200
 
-
-class TestHowItWorksConnectTab:
-    """`/how-it-works` is the general orientation page — the switch must hide
-    only the MCP mode-tab inside its `#connect` section, not the whole page
-    (CLI / chat / privacy content stays)."""
-
-    def test_ai_tool_surface_card_hidden_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        c = seeded_app["client"]
-        body = c.get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-        assert "Your own AI tool" not in body
-        assert "Three ways in, one knowledge layer" in body
 
 
 class TestNavEntriesHiddenOnBothContextBuilders:
@@ -139,7 +127,7 @@ class TestUserMenuKeepsAnOrientationEntry:
     Wave 0 (2026-08 legacy retirement) deleted that topnav chrome along with
     the "AI Connector"/"Learn how it works" fallback branch it required —
     rail is the only chrome now, and its user menu carries ONE unconditional
-    "How {brand} works" → /how-it-works entry with no
+    "How {brand} works" → /documentation/getting-started entry with no
     `can_mcp_connector_ui` gate at all (confirmed: no such conditional
     wraps it in `_app_rail.html`, and it predates this wave — present since
     the original #896 redesign commit). There is no fallback branch left to
@@ -151,9 +139,9 @@ class TestUserMenuKeepsAnOrientationEntry:
         token = seeded_app["analyst_token"]
 
         def _rail_orientation_entry_present() -> bool:
-            body = c.get("/how-it-works", headers=_auth(token)).text
+            body = c.get("/skills", headers=_auth(token)).text
             rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-            return 'href="/how-it-works"' in rail and "<span>How Agnes works</span></a>" in rail
+            return 'href="/documentation/getting-started"' in rail and "<span>How Agnes works</span></a>" in rail
 
         assert _rail_orientation_entry_present(), "orientation entry must be present with the switch on"
 
@@ -165,35 +153,3 @@ class TestUserMenuKeepsAnOrientationEntry:
         )
 
 
-class TestInPageConnectorReferencesFollowTheSwitch:
-    """`/how-it-works` keeps serving with the switch off, so its own copy must
-    not keep pointing at the block the switch removed."""
-
-    def test_plugin_packages_note_drops_the_connector_pointer(self, seeded_app, monkeypatch):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "use the connector above instead" in body
-
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "use the connector above instead" not in body
-        # The rest of the note — the part that is true either way — stays.
-        assert "one package per zip" in body
-
-    def test_connector_troubleshooting_entries_are_hidden(self, seeded_app, monkeypatch):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "MCP endpoint not found" in body
-        assert "Can't add a custom connector on Claude.ai?" in body
-
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "MCP endpoint not found" not in body
-        assert "Can't add a custom connector on Claude.ai?" not in body
-        # Transport-agnostic entries are not connector-specific and stay.
-        assert "First question errors right after sign-in?" in body
-        assert "VS Code sign-in stuck?" in body

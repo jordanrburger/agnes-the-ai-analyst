@@ -1,41 +1,33 @@
-import { AppLink, dateTime, FactList, Note, Timestamp, type Fact } from '../../patterns'
-import { agentSchedulesPath, type ScheduleProposal } from './api'
+import { AppLink, FactList, Note, Timestamp, type Fact } from '../../patterns'
+import {
+  ACTIONS,
+  actionOf,
+  agentPath,
+  agentSchedulesPath,
+  isActionable,
+  type ScheduleProposal,
+} from './api'
+import { ProposalChanges, ProposalStateNote } from './changes'
 
 export const conversationPath = (sessionId: string) =>
   `/chat?session=${encodeURIComponent(sessionId)}`
 
 export function ProposalNotes({ row }: { row: ScheduleProposal }) {
-  if (row.status === 'pending') {
+  if (isActionable(row)) {
     return (
       <Note tone="warn">
-        Your agent proposed this schedule. Nothing runs until you press Create schedule. Once
-        created, it runs on its own as you, with your access, whenever it is due.
+        Your agent proposed this. Nothing changes until you press {ACTIONS[actionOf(row)].button}.
+        {row.action === 'pause' || row.action === 'delete'
+          ? ''
+          : ' Once applied, the schedule runs on its own as you, with your access, whenever it is due.'}
       </Note>
     )
   }
-  if (row.status === 'expired') {
-    return (
-      <Note tone="neutral">
-        This proposal expired before anyone created it. Ask your agent to propose it again.
-      </Note>
-    )
-  }
-  return null
+  return <ProposalStateNote row={row} />
 }
 
 export function TermsSection({ row }: { row: ScheduleProposal }) {
-  const facts: Fact[] = [{ label: 'Cadence', value: row.schedule_label ?? row.schedule }]
-  if (row.next_runs.length > 0) {
-    facts.push({
-      label: 'Next runs (your time)',
-      value: row.next_runs.map((at) => dateTime(at)).join(' · '),
-    })
-  }
-  return <FactList facts={facts} />
-}
-
-export function PromptSection({ row }: { row: ScheduleProposal }) {
-  return <p className="tw:whitespace-pre-wrap">{row.prompt}</p>
+  return <ProposalChanges row={row} />
 }
 
 export function ProposalFacts({ row }: { row: ScheduleProposal }) {
@@ -43,7 +35,7 @@ export function ProposalFacts({ row }: { row: ScheduleProposal }) {
     { label: 'Agent', value: row.agent_name ?? 'Unknown agent' },
     { label: 'Name', value: row.name },
     { label: 'Time zone', value: row.timezone },
-    { label: 'Runs as', value: 'You, unattended' },
+    { label: 'Action', value: ACTIONS[actionOf(row)].noun },
     { label: 'Proposed', value: <Timestamp value={row.created_at} /> },
   ]
   if (row.status === 'pending') {
@@ -61,10 +53,15 @@ export function ProposalFacts({ row }: { row: ScheduleProposal }) {
       value: <AppLink href={conversationPath(row.session_id)}>Back to the conversation</AppLink>,
     })
   }
-  if (row.status === 'created') {
+  if (row.status === 'applied') {
     facts.push({
-      label: 'Schedule',
-      value: <AppLink href={agentSchedulesPath(row)}>Open the agent’s schedules</AppLink>,
+      label: row.action === 'delete' ? 'Runs' : 'Schedule',
+      value:
+        row.action === 'delete' ? (
+          <AppLink href={agentPath(row)}>Open the agent’s runs</AppLink>
+        ) : (
+          <AppLink href={agentSchedulesPath(row)}>Open the agent’s schedules</AppLink>
+        ),
     })
   }
   return <FactList facts={facts} />

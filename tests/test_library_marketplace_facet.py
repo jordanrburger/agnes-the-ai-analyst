@@ -12,9 +12,6 @@ store entity's already does.
 
 from __future__ import annotations
 
-import html
-import re
-
 import pytest
 
 
@@ -59,28 +56,17 @@ def _seed(marketplaces: list[tuple[str, str, list[tuple[str, str]]]]) -> None:
         conn.close()
 
 
-def _marketplace_page(seeded_app) -> str:
-    r = seeded_app["client"].get("/marketplace?tab=verified", headers=_auth(seeded_app["analyst_token"]))
+def _marketplace_rows(seeded_app) -> list[dict]:
+    r = seeded_app["client"].get(
+        "/api/library/page", params={"destination": "marketplace"}, headers=_auth(seeded_app["analyst_token"])
+    )
     assert r.status_code == 200, r.text
-    return r.text
+    return [row["page"] for section in r.json()["sections"] for row in section["rows"]]
 
 
 @pytest.fixture
 def switch_on(monkeypatch):
     monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-
-
-def _facet_options(page: str, cat: str) -> dict[str, str]:
-    """``{value: label}`` of one Filter-menu category."""
-    block = re.search(rf'<div class="fbar-cat" data-cat="{cat}">(.*?)</div>\s*</div>', page, re.DOTALL)
-    assert block, f"no {cat!r} category in the Filter menu"
-    return {
-        html.unescape(k): html.unescape(v)
-        for k, v in re.findall(
-            rf'data-facet="{cat}" value="([^"]*)"><span class="fbar-menu__opt-text">([^<]*)</span>',
-            block.group(1),
-        )
-    }
 
 
 def test_marketplace_facet_lists_each_registered_marketplace(seeded_app, switch_on):
@@ -90,21 +76,14 @@ def test_marketplace_facet_lists_each_registered_marketplace(seeded_app, switch_
             ("marketing-mp", "Marketing skills", [("campaign-writer", "Communication"), ("seo-audit", "Research")]),
         ]
     )
-    page = _marketplace_page(seeded_app)
-
-    assert _facet_options(page, "marketplace") == {"finance-mp": "Finance skills", "marketing-mp": "Marketing skills"}
-    # First in the menu: on this page it is the question people browse by.
-    assert page.index('<div class="fbar-cat" data-cat="marketplace">') < page.index(
-        '<div class="fbar-cat" data-cat="tag">'
-    )
-    # Counts are rows, the number the filter leaves on screen.
-    assert re.search(r'value="marketing-mp">.*?opt-n">2<', page, re.DOTALL)
-    # Each row carries the value the facet slices on, and the engine knows the facet.
-    assert page.count('data-marketplace="marketing-mp"') == 2
-    assert page.count('data-marketplace="finance-mp"') == 1
-    assert "{ key: 'marketplace', attr: 'data-marketplace', label: 'Marketplace' }" in page
-    # The choice rides the URL so a team can share a link to its own shelf.
-    assert "function syncMarketplaceUrl()" in page
+    rows = _marketplace_rows(seeded_app)
+    keys = [row["marketplace_key"] for row in rows if row["marketplace_key"]]
+    assert keys.count("marketing-mp") == 2
+    assert keys.count("finance-mp") == 1
+    assert {row["marketplace_key"]: row["marketplace_label"] for row in rows if row["marketplace_key"]} == {
+        "finance-mp": "Finance skills",
+        "marketing-mp": "Marketing skills",
+    }
 
 
 def test_curated_plugin_category_is_a_tag(seeded_app, switch_on):
@@ -114,5 +93,5 @@ def test_curated_plugin_category_is_a_tag(seeded_app, switch_on):
             ("marketing-mp", "Marketing skills", [("campaign-writer", "Communication")]),
         ]
     )
-    tags = _facet_options(_marketplace_page(seeded_app), "tag")
-    assert {"Data & Analytics", "Communication"} <= set(tags)
+    tags = {tag for row in _marketplace_rows(seeded_app) for tag in row["tags"]}
+    assert {"Data & Analytics", "Communication"} <= tags

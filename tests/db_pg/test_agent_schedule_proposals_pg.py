@@ -16,6 +16,7 @@ OWNER = "owner@test.com"
 GRANTEE = "grantee@test.com"
 TERMS = {"name": "Morning warning", "schedule": "cron 0 9 * * 1-5", "prompt": "Warn me about open invoices."}
 PROPOSALS = "/api/v1/agent-schedule-proposals"
+LIST = "/api/v1/agent-schedule-proposals/schedules"
 
 
 def _auth(token: str) -> dict:
@@ -27,9 +28,10 @@ def _chat_credential(user_id: str, email: str, session_id: str) -> str:
 
 
 @pytest.fixture
-def world(state_backend, seeded_app_both):
+def world(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":
         pytest.skip("schedule proposals are Postgres-only")
+    from app import switches
     from app.auth.jwt import create_access_token
     from src.repositories import (
         agents_repo,
@@ -39,6 +41,11 @@ def world(state_backend, seeded_app_both):
         users_repo,
     )
 
+    real = switches.switch_value
+    flags = {
+        name: True for name in ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
+    }
+    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     for uid, email in (("owner1", OWNER), ("grantee1", GRANTEE)):
         users_repo().create(id=uid, email=email, name=uid)
     everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
@@ -52,6 +59,7 @@ def world(state_backend, seeded_app_both):
     resource_grants_repo().create(everyone["id"], "agent", agent_id, assigned_by="admin1")
     return SimpleNamespace(
         client=seeded_app_both["client"],
+        flags=flags,
         agent_id=agent_id,
         owner=create_access_token("owner1", OWNER),
         grantee=create_access_token("grantee1", GRANTEE),
@@ -123,12 +131,12 @@ def test_the_owner_asks_in_chat_and_only_their_browser_click_creates_the_schedul
     url = f"/api/v1/schedule-proposals/{body['id']}"
     assert world.client.get(url, headers=_auth(world.owner)).json()["prompt"] == TERMS["prompt"]
     confirmed = world.client.post(f"{url}/confirm", headers=_auth(world.owner))
-    assert confirmed.status_code == 200 and confirmed.json()["created"] is True
+    assert confirmed.status_code == 200 and confirmed.json()["applied"] is True
     schedule = confirmed.json()["schedule"]
     assert schedule["timezone"] == "Europe/Prague" and schedule["schedule"] == TERMS["schedule"]
 
     again = world.client.post(f"{url}/confirm", headers=_auth(world.owner))
-    assert again.status_code == 200 and again.json()["created"] is False
+    assert again.status_code == 200 and again.json()["applied"] is False
     assert again.json()["schedule"]["id"] == schedule["id"]
     assert len(agent_schedules_repo().list_for_agent(world.agent_id)) == 1
 
@@ -281,3 +289,197 @@ def test_a_former_owner_cannot_reread_a_created_schedule_and_erasure_removes_pro
 
     purge_user("owner1", OWNER, [])
     assert agent_schedule_proposals_repo().get(proposal_id) is None
+
+
+def _seed_schedule(world, id="s-morning", name="Morning report", schedule="daily 09:00", **extra):
+    from src.repositories import agent_schedules_repo
+
+    agent_schedules_repo().create(
+        id=id,
+        agent_id=world.agent_id,
+        name=name,
+        schedule=schedule,
+        prompt="Report on yesterday.",
+        timezone="Europe/Prague",
+        **extra,
+    )
+
+
+def _post_proposal(world, credential, **body):
+    return world.client.post(PROPOSALS, json=body, headers=_auth(credential))
+
+
+def _confirm(world, proposal_id):
+    return world.client.post(f"/api/v1/schedule-proposals/{proposal_id}/confirm", headers=_auth(world.owner))
+
+
+def test_the_owner_changes_pauses_resumes_and_deletes_a_schedule_from_chat(world):
+    from src.repositories import agent_schedules_repo
+
+    schedules = agent_schedules_repo()
+    _seed_schedule(world)
+    credential = _chat_credential("owner1", OWNER, _live_turn(world).id)
+
+    listed = world.client.get(LIST, headers=_auth(credential))
+    assert listed.status_code == 200
+    row = listed.json()["schedules"][0]
+    assert row["id"] == "s-morning" and row["enabled"] is True and row["next_run_at"] and row["next_run_local"]
+
+    changed = _post_proposal(world, credential, action="update", schedule_id="s-morning", schedule="daily 08:16")
+    assert changed.status_code == 201
+    body = changed.json()
+    assert body["changed_fields"] == ["schedule"] and body["timezone"] == "Europe/Prague"
+    assert body["before"]["schedule"] == "daily 09:00" and body["after"]["schedule"] == "daily 08:16"
+    assert len(body["next_runs"]) == 3
+    assert schedules.get("s-morning")["schedule"] == "daily 09:00"
+    applied = _confirm(world, body["id"])
+    assert applied.status_code == 200 and applied.json()["applied"] is True
+    stored = schedules.get("s-morning")
+    assert stored["schedule"] == "daily 08:16" and stored["config_revision"] == 2
+    assert stored["name"] == "Morning report" and stored["timezone"] == "Europe/Prague"
+    assert len(schedules.list_for_agent(world.agent_id)) == 1
+
+    schedules.create(id="s-legacy", agent_id=world.agent_id, name="Legacy", schedule="every 6h", prompt="Old prompt.")
+    anchor = schedules.get("s-legacy")["last_run_at"]
+    legacy = _post_proposal(world, credential, action="update", schedule_id="s-legacy", prompt="New prompt.").json()
+    assert _confirm(world, legacy["id"]).status_code == 200
+    kept = schedules.get("s-legacy")
+    assert kept["prompt"] == "New prompt." and kept["last_run_at"] == anchor
+    schedules.delete("s-legacy")
+
+    paused = _post_proposal(world, credential, action="pause", schedule_id="s-morning").json()
+    assert paused["next_runs"] == []
+    assert _confirm(world, paused["id"]).json()["proposal"]["status"] == "applied"
+    assert schedules.get("s-morning")["enabled"] is False
+    again = _post_proposal(world, credential, action="pause", schedule_id="s-morning")
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "schedule_already_paused"
+
+    resumed = _post_proposal(world, credential, action="resume", schedule_id="s-morning").json()
+    assert len(resumed["next_runs"]) == 3
+    assert _confirm(world, resumed["id"]).status_code == 200
+    assert schedules.get("s-morning")["enabled"] is True and schedules.get("s-morning")["config_revision"] == 4
+
+    deleted = _post_proposal(world, credential, action="delete", schedule_id="s-morning").json()
+    assert deleted["next_runs"] == [] and deleted["after"] is None
+    confirmed = _confirm(world, deleted["id"])
+    assert confirmed.json()["schedule"] is None and confirmed.json()["proposal"]["status"] == "applied"
+    assert schedules.get("s-morning") is None
+
+    history = world.client.get(LIST, headers=_auth(credential)).json()
+    assert history["schedules"] == []
+    assert {p["action"] for p in history["proposals"]} == {"update", "pause", "resume", "delete"}
+    assert all(p["status"] == "applied" for p in history["proposals"])
+
+
+def test_changing_existing_schedules_needs_the_switch_the_owner_and_a_live_web_turn(world):
+    from src.repositories import agent_pauses_repo, agent_schedules_repo
+
+    _seed_schedule(world)
+    session = _live_turn(world)
+    credential = _chat_credential("owner1", OWNER, session.id)
+
+    world.flags["autonomous_agent"] = False
+    for body in (
+        {"action": "pause", "schedule_id": "s-morning"},
+        {"action": "update", "schedule_id": "s-morning", "name": "Renamed"},
+        {"action": "delete", "schedule_id": "s-morning"},
+    ):
+        refused = _post_proposal(world, credential, **body)
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "schedule_management_disabled"
+    assert world.client.get(LIST, headers=_auth(credential)).status_code == 409
+    assert _post_proposal(world, credential, **TERMS).status_code == 201
+
+    world.flags["autonomous_agent"] = True
+    outstanding = _post_proposal(world, credential, action="pause", schedule_id="s-morning").json()
+    world.flags["autonomous_agent"] = False
+    blocked = _confirm(world, outstanding["id"])
+    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "schedule_management_disabled"
+    assert agent_schedules_repo().get("s-morning")["enabled"] is True
+
+    world.flags["autonomous_agent"] = True
+    by_agent = world.client.post(f"/api/v1/schedule-proposals/{outstanding['id']}/confirm", headers=_auth(credential))
+    assert by_agent.status_code in (403, 404)
+    assert agent_schedules_repo().get("s-morning")["enabled"] is True
+
+    stranger = _live_turn(world, email=GRANTEE, user_id="grantee1")
+    refused_list = world.client.get(LIST, headers=_auth(_chat_credential("grantee1", GRANTEE, stranger.id)))
+    assert refused_list.status_code == 403 and refused_list.json()["detail"]["code"] == "not_your_agent"
+    off_web = _live_turn(world, surface="slack_dm")
+    refused_web = world.client.get(LIST, headers=_auth(_chat_credential("owner1", OWNER, off_web.id)))
+    assert refused_web.status_code == 403 and refused_web.json()["detail"]["code"] == "human_turn_required"
+
+    agent_pauses_repo().pause(world.agent_id, "owner1")
+    assert _post_proposal(world, credential, action="delete", schedule_id="s-morning").status_code == 401
+    assert world.client.get(LIST, headers=_auth(credential)).status_code == 401
+
+
+def test_a_stale_superseded_or_repeated_proposal_never_applies_over_a_newer_state(world):
+    from src.repositories import agent_schedules_repo
+
+    schedules = agent_schedules_repo()
+    _seed_schedule(world, name="Weekly digest")
+    credential = _chat_credential("owner1", OWNER, _live_turn(world).id)
+
+    first = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="Version A").json()
+    second = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="Version B").json()
+    retry = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="Version B").json()
+    assert retry["id"] == second["id"]
+    detail = world.client.get(f"/api/v1/schedule-proposals/{first['id']}", headers=_auth(world.owner)).json()
+    assert detail["status"] == "superseded"
+    gone = _confirm(world, first["id"])
+    assert gone.status_code == 409 and gone.json()["detail"]["code"] == "proposal_superseded"
+
+    edited = world.client.patch(
+        "/api/v1/agents/biller/schedules/s-morning", json={"prompt": "Edited by hand"}, headers=_auth(world.owner)
+    )
+    assert edited.status_code == 200
+    stale = world.client.get(f"/api/v1/schedule-proposals/{second['id']}", headers=_auth(world.owner)).json()
+    assert stale["stale"] is True and stale["next_runs"] == []
+    refused = _confirm(world, second["id"])
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "schedule_changed"
+    assert schedules.get("s-morning")["prompt"] == "Edited by hand"
+
+    fresh = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="Version B").json()
+    assert fresh["id"] != second["id"] and fresh["stale"] is False
+
+    third = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="Version C").json()
+    once = _confirm(world, third["id"])
+    twice = _confirm(world, third["id"])
+    assert once.json()["applied"] is True and twice.json()["applied"] is False
+    assert schedules.get("s-morning")["config_revision"] == 3 and schedules.get("s-morning")["prompt"] == "Version C"
+
+    clash = _post_proposal(world, credential, action="create", name="Weekly digest", schedule="daily 10:00", prompt="p")
+    assert clash.status_code == 409
+    detail = clash.json()["detail"]
+    assert detail["code"] == "schedule_name_exists" and detail["existing"]["schedule_id"] == "s-morning"
+    assert len(schedules.list_for_agent(world.agent_id)) == 1
+
+    ghost = _post_proposal(world, credential, action="delete", schedule_id="s-morning").json()
+    schedules.delete("s-morning")
+    gone_target = _confirm(world, ghost["id"])
+    assert gone_target.status_code == 409 and gone_target.json()["detail"]["code"] == "schedule_changed"
+
+
+def test_a_sweep_does_not_claim_a_paused_or_edited_schedule(world):
+    from datetime import UTC, datetime
+
+    from src.repositories import agent_schedules_repo
+
+    schedules = agent_schedules_repo()
+    _seed_schedule(world)
+    loaded = schedules.get("s-morning")
+    now = datetime.now(UTC)
+    paused = world.client.patch(
+        "/api/v1/agents/biller/schedules/s-morning", json={"enabled": False}, headers=_auth(world.owner)
+    )
+    assert paused.status_code == 200
+    assert schedules.claim_for_run("s-morning", loaded["last_run_at"], now, loaded["config_revision"]) is False
+
+    resumed = world.client.patch(
+        "/api/v1/agents/biller/schedules/s-morning", json={"enabled": True}, headers=_auth(world.owner)
+    )
+    assert resumed.status_code == 200
+    current = schedules.get("s-morning")
+    assert current["config_revision"] == loaded["config_revision"] + 2
+    assert schedules.claim_for_run("s-morning", current["last_run_at"], now, loaded["config_revision"]) is False
+    assert schedules.claim_for_run("s-morning", current["last_run_at"], now, current["config_revision"]) is True

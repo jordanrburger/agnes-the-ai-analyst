@@ -299,7 +299,7 @@ class SessionTopicFindingsPgRepository:
             "WITH t AS (SELECT * FROM unnest(CAST(:sources AS text[]), CAST(:threads AS text[])) AS x(source, thread_id)), "
             "paths AS (SELECT p.topic_id, p.category_id, count(*) AS conversations FROM t "
             "JOIN session_conversation_paths p ON p.source = t.source AND p.thread_id = t.thread_id "
-            "WHERE p.placement = 'placed' GROUP BY p.topic_id, p.category_id) "
+            f"WHERE p.placement = 'placed' AND {not_private_sql('p')} GROUP BY p.topic_id, p.category_id) "
             "SELECT f.id, f.node_id, f.kind, f.status, f.detected_at, n.level, n.name AS node_name, "
             "sum(paths.conversations) AS conversations FROM session_topic_findings f "
             "JOIN session_taxonomy_nodes n ON n.id = f.node_id "

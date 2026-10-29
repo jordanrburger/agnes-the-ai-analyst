@@ -57,6 +57,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from src.repositories import resource_grants_repo, semantic_model_repo
+from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.projection import ProjectionReport, _model_key, project_document
 from src.semantic.document_validation import validate_document
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
@@ -79,6 +80,7 @@ class ImportReport:
     #: `src/semantic/legacy_migration.py` — has to ask the same question, and
     #: `invalid` alone answers only half of it.
     detached_excluded: bool = False
+    prune_skipped: Optional[str] = None
 
 
 def _content_hash(text: str) -> str:
@@ -115,6 +117,15 @@ def _model_description(parsed: Optional[Dict[str, Any]]) -> Optional[str]:
     return models[0].get("description") or None
 
 
+def _upstream_id(parsed: Optional[Dict[str, Any]]) -> Optional[str]:
+    models = (parsed or {}).get("semantic_model") or []
+    if not models:
+        return None
+    model = models[0]
+    key = _model_key(model)
+    return key if key and key != (model.get("name") or "") else None
+
+
 def _stable_suffix(parsed: Optional[Dict[str, Any]], content_hash: str) -> str:
     """The suffix that tells two same-named models apart, stably across runs.
 
@@ -126,13 +137,72 @@ def _stable_suffix(parsed: Optional[Dict[str, Any]], content_hash: str) -> str:
     content hash stands in: stable for as long as the content is, which is
     what keeps the next sync a no-op instead of a prune-and-recreate.
     """
-    models = (parsed or {}).get("semantic_model") or [{}]
-    model = models[0]
-    key = _model_key(model)
-    return key if key and key != (model.get("name") or "") else content_hash[:12]
+    return _upstream_id(parsed) or content_hash[:12]
 
 
-def _disambiguated_slug(slug: str, parsed: Optional[Dict[str, Any]], content_hash: str, seen_slugs: set[str]) -> str:
+def _same_name_family(slug: str, name: str, upstream: str) -> bool:
+    own = f"{name}-{upstream}"
+    return slug == name or slug == own or slug.startswith(f"{own}-")
+
+
+def allocate_model_slugs(
+    candidates: List[tuple[str, Optional[Dict[str, Any]], str]],
+    existing_rows: List[Dict[str, Any]],
+) -> List[str]:
+    slug_by_upstream_id: Dict[str, str] = {}
+    detached_holder: Dict[str, str] = {}
+    for row in existing_rows:
+        upstream = _upstream_id(row.get("document_json"))
+        if upstream is not None:
+            slug_by_upstream_id.setdefault(upstream, row["slug"])
+            if row.get("sync_mode") == "detached":
+                detached_holder.setdefault(row["slug"], upstream)
+
+    slugs: List[Optional[str]] = [None] * len(candidates)
+    claimed: set[str] = set()
+    for index, (name, parsed, _content_hash) in enumerate(candidates):
+        upstream = _upstream_id(parsed)
+        held = slug_by_upstream_id.get(upstream) if upstream is not None else None
+        if held is not None and held not in claimed and _same_name_family(held, name, upstream):
+            slugs[index] = held
+            claimed.add(held)
+
+    for index, (name, parsed, content_hash) in enumerate(candidates):
+        if slugs[index] is None:
+            upstream = _upstream_id(parsed)
+            blocked = frozenset(slug for slug, holder in detached_holder.items() if holder != upstream)
+            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed, blocked)
+            claimed.add(slugs[index])
+    return [slug for slug in slugs if slug is not None]
+
+
+def release_repurposed_access(
+    existing: Optional[Dict[str, Any]], parsed: Optional[Dict[str, Any]], model_id: str
+) -> None:
+    if existing is None:
+        return
+    held_by = _upstream_id(existing.get("document_json"))
+    incoming = _upstream_id(parsed)
+    if held_by is None or incoming is None or held_by == incoming:
+        return
+    repo = semantic_model_repo()
+    resource_grants_repo().delete_by_resource("semantic_model", model_id)
+    for package_id in repo.list_packages_for_model(model_id):
+        repo.unlink_package(package_id, model_id)
+    logger.warning(
+        "Semantic import: %r now belongs to a different upstream model than the one it was stored for; "
+        "its grants and package links were cleared.",
+        model_id,
+    )
+
+
+def _disambiguated_slug(
+    slug: str,
+    parsed: Optional[Dict[str, Any]],
+    content_hash: str,
+    seen_slugs: set[str],
+    detached_slugs: frozenset[str] = frozenset(),
+) -> str:
     """``slug`` itself the first time it appears in a batch, ``slug-<stable
     id>`` after that.
 
@@ -145,18 +215,26 @@ def _disambiguated_slug(slug: str, parsed: Optional[Dict[str, Any]], content_has
     row was deleted by ``delete_missing``. The connector composer this
     pipeline replaced disambiguated instead, under exactly this scheme.
     """
-    if slug not in seen_slugs:
+    taken = seen_slugs | detached_slugs
+    if slug not in taken:
         return slug
     candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}"
     suffix = 2
-    while candidate in seen_slugs:
+    while candidate in taken:
         candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}-{suffix}"
         suffix += 1
-    logger.warning(
-        "Semantic import: two documents declare the model name %r; storing the later one as %r so neither is lost.",
-        slug,
-        candidate,
-    )
+    if slug in seen_slugs:
+        logger.warning(
+            "Semantic import: two documents declare the model name %r; storing the later one as %r so neither is lost.",
+            slug,
+            candidate,
+        )
+    else:
+        logger.warning(
+            "Semantic import: %r belongs to a detached model that is not this document's; storing it as %r.",
+            slug,
+            candidate,
+        )
     return candidate
 
 
@@ -197,20 +275,27 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
     keep_slugs: List[str] = []
     valid_documents: List[Dict[str, Any]] = []
     valid_model_ids: List[str] = []
-    seen_slugs: set[str] = set()
 
-    for text in documents:
-        result = validate_document(text)
-        content_hash = _content_hash(text)
-        slug = _model_name(result.parsed) if result.ok else None
-        if slug is not None:
-            # First occurrence keeps the clean slug; a second document with
-            # the same model name is stored beside it under `slug-<stable id>`
-            # rather than dropped (see `_disambiguated_slug`).
-            slug = _disambiguated_slug(slug, result.parsed, content_hash, seen_slugs)
+    validated = [(text, validate_document(text), _content_hash(text)) for text in documents]
+    named = [
+        (index, name)
+        for index, (_text, result, _hash) in enumerate(validated)
+        if result.ok and (name := _model_name(result.parsed)) is not None
+    ]
+    allocated = dict(
+        zip(
+            (index for index, _name in named),
+            allocate_model_slugs(
+                [(name, validated[index][1].parsed, validated[index][2]) for index, name in named],
+                existing_rows,
+            ),
+        )
+    )
+
+    for index, (text, result, content_hash) in enumerate(validated):
+        slug = allocated.get(index)
 
         if slug is not None:
-            seen_slugs.add(slug)
             slug_key = slug
             name = slug
             status = "valid"
@@ -259,8 +344,10 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
                 report.models_unchanged += 1
             continue
 
+        model_id = "/".join([src_name, src_ref or "_", slug_key])
+        release_repurposed_access(existing, document_json, model_id)
         repo.upsert(
-            id="/".join([src_name, src_ref or "_", slug_key]),
+            id=model_id,
             slug=slug_key,
             name=name,
             description=_model_description(document_json),
@@ -290,7 +377,17 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         else:
             repo.mark_source_missing(existing["id"])
 
-    if safe_prune and not keep_slugs and existing_rows:
+    if report.invalid:
+        report.prune_skipped = f"{len(report.invalid)} document(s) failed validation."
+        logger.warning(
+            "Semantic import (%s/%s): %d document(s) failed validation this run; "
+            "skipping the prune so the stored models keep their rows, package links and grants.",
+            src_name,
+            src_ref,
+            len(report.invalid),
+        )
+    elif safe_prune and not keep_slugs and existing_rows:
+        report.prune_skipped = "The source returned no valid documents."
         # Full-wipe guard, the document-level twin of ``project_document``'s
         # own (see the module docstring): this run carried no valid document
         # at all while rows for this scope exist. Deleting them here would
@@ -305,8 +402,10 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         )
     else:
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
-        if not report.invalid:
-            prune_orphan_model_grants(src_name, src_ref)
+        prune_orphan_model_grants(src_name, src_ref)
+
+    if report.prune_skipped:
+        notify_prune_skipped(src_name, src_ref, reason=report.prune_skipped, name=source.get("name"))
 
     if not report.invalid:
         orphan_pruned(src_name, src_ref)
@@ -327,5 +426,8 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
             partial=bool(report.invalid) or report.detached_excluded,
             safe_prune=safe_prune,
         )
+
+    if not report.prune_skipped:
+        resolve_prune_skipped(src_name, src_ref)
 
     return report
