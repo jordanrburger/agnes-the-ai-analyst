@@ -145,7 +145,9 @@ export function DataRequestResolveDialog({
           maxLength={2000}
           disabled={busy}
         />
-        <FormGroup.Help>The people who reported it may see this note.</FormGroup.Help>
+        <FormGroup.Help>
+          The people who reported it see this note when you add or decline it.
+        </FormGroup.Help>
       </FormGroup>
     </DialogShell>
   )

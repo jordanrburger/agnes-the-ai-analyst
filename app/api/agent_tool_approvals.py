@@ -127,11 +127,26 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
 
     hidden = feature_hidden_tool_names()
+    names = ta.approvable_agnes_tool_names(engine)
+    if not engine and ta.native_foundation_approvals_available():
+        names = names | ta.approvable_native_foundation_tool_names()
     return sorted(
-        n
-        for n in ta.approvable_agnes_tool_names(engine)
-        if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES
+        n for n in names if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES
     )
+
+
+def _read_only_foundation_names() -> frozenset[str] | None:
+    try:
+        from app.api import mcp_http
+
+        return frozenset(
+            t.name
+            for t in mcp_http.mcp._tool_manager.list_tools()
+            if t.annotations is not None and t.annotations.read_only_hint is True
+        )
+    except Exception:
+        logger.warning("tool approvals: could not read the foundation read-only hints", exc_info=True)
+        return None
 
 
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
@@ -155,11 +170,17 @@ def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
             }
         )
     out.sort(key=lambda item: (item["source"], item["label"]))
+    read_only = _read_only_foundation_names() or frozenset()
     for name in _approvable_foundation_names(engine):
-        # Not read-only by the runner's own classification, so it can change
-        # state. `check_mutating` does not apply to foundation tools — the
-        # `kind` field lets a client tell the two caveats apart.
-        out.append({"key": f"agnes:{name}", "label": name, "source": "agnes", "mutating": True, "kind": "agnes"})
+        out.append(
+            {
+                "key": f"agnes:{name}",
+                "label": name,
+                "source": "agnes",
+                "mutating": name not in read_only,
+                "kind": "agnes",
+            }
+        )
     return out
 
 

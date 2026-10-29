@@ -3734,6 +3734,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issue-triage/rubric": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Rubric
+         * @description The issue triage rubric: the responders, the coordinators group and whether it is on.
+         */
+        get: operations["get_rubric_api_admin_issue_triage_rubric_get"];
+        /**
+         * Put Rubric
+         * @description Replace the issue triage rubric.
+         *
+         *     Refused with 400 when a responder is malformed or names a group that does
+         *     not exist, and with 409 `coordinators_empty` when the group behind the
+         *     default responder has no active members. Switching it on records the
+         *     moment: reports filed before it are sent to the support tracker as before.
+         */
+        put: operations["put_rubric_api_admin_issue_triage_rubric_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issues": {
         parameters: {
             query?: never;
@@ -10904,13 +10933,10 @@ export interface paths {
          *     ``extraction.schedule`` is configured (absent/empty = off, same
          *     default posture as ``sharepoint.enabled``).
          *
-         *     A clean, typed no-op (never an error) when the feature isn't usable —
-         *     ``sharepoint.enabled`` is false, the ``extraction`` extra is missing, or
-         *     no schedule is configured — since this endpoint, once registered, fires
-         *     UNCONDITIONALLY on its own cadence; the JOB HANDLER
-         *     (``_run_corpus_extraction``) raises on the same conditions because a
-         *     ``corpus-extraction`` job only ever exists because something explicitly
-         *     enqueued it, but this sweep is what decides whether to enqueue at all.
+         *     A clean, typed no-op (never an error) when the feature isn't usable or
+         *     no schedule is configured. With ``read_model: document``, a due
+         *     connection whose drives the content delta all manages is listed under
+         *     ``skipped_connections`` instead of being crawled.
          */
         post: operations["run_due_extraction_api_admin_sharepoint_extraction_run_due_post"];
         delete?: never;
@@ -15797,7 +15823,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List My Cant Answer Reports
+         * @description Your own Can't-Answer Reports, newest first, with the state of what each one became.
+         */
+        get: operations["list_my_cant_answer_reports_api_cant_answer_reports_get"];
         put?: never;
         /**
          * File Cant Answer Report
@@ -36698,6 +36728,11 @@ export interface components {
             studio_enabled: boolean;
             /** Sync Cycle Minutes */
             sync_cycle_minutes: number;
+            /**
+             * Table Retirement Enabled
+             * @default false
+             */
+            table_retirement_enabled: boolean;
         };
         /**
          * AdminTokenItem
@@ -41571,6 +41606,47 @@ export interface components {
             /** Report Id */
             report_id: string;
         };
+        /** CantAnswerReportList */
+        CantAnswerReportList: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["CantAnswerReportView"][];
+        };
+        /** CantAnswerReportView */
+        CantAnswerReportView: {
+            /** Closing Note */
+            closing_note?: string | null;
+            /** Connector */
+            connector?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detail */
+            detail: string;
+            /** Id */
+            id: string;
+            /**
+             * Missing
+             * @enum {string}
+             */
+            missing: "data" | "definition";
+            /** Question */
+            question: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "added" | "duplicate" | "declined" | "resolved";
+            /** Table Ids */
+            table_ids: string[];
+            /** What */
+            what: string;
+        };
         /** CaptureBody */
         CaptureBody: {
             /** Message Id */
@@ -41668,6 +41744,13 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** CatalogRetirement */
+        CatalogRetirement: {
+            /** Note */
+            note?: string | null;
+            /** Replaced By */
+            replaced_by?: string | null;
+        };
         /** CatalogTableColumn */
         CatalogTableColumn: {
             /**
@@ -41760,6 +41843,12 @@ export interface components {
             query_mode: string;
             /** Refresh Mode */
             refresh_mode?: string | null;
+            /**
+             * Replaces
+             * @default []
+             */
+            replaces: string[];
+            retired?: components["schemas"]["CatalogRetirement"] | null;
             /** Source Type */
             source_type?: string | null;
             /** Sync Strategy */
@@ -62215,6 +62304,38 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * ResponderBody
+         * @description One responder: who answers a kind of issue report.
+         */
+        ResponderBody: {
+            /**
+             * Description
+             * @description What this responder takes; triage reads it.
+             */
+            description: string;
+            /**
+             * Group Id
+             * @description The group, for a `group` responder.
+             */
+            group_id?: string | null;
+            /**
+             * Id
+             * @description Stable id, lowercase letters, digits, `-` or `_`; `default` is reserved.
+             */
+            id: string;
+            /**
+             * Kind
+             * @description `group`: an instance group answers in Agnes. `support_tracker`: sent to the support tracker.
+             * @enum {string}
+             */
+            kind: "group" | "support_tracker";
+            /**
+             * Name
+             * @description Display name.
+             */
+            name: string;
+        };
         /** RestartAck */
         RestartAck: {
             /** Acknowledged At */
@@ -62424,6 +62545,45 @@ export interface components {
         RotateSecretRequest: {
             /** Secret */
             secret?: string | null;
+        };
+        /**
+         * RubricBody
+         * @description The rubric an admin saves.
+         */
+        RubricBody: {
+            /**
+             * Coordinators Group Id
+             * @description The group behind the default responder. Empty: the system Admin group.
+             */
+            coordinators_group_id?: string | null;
+            /**
+             * Enabled
+             * @description Whether new reports wait for triage.
+             * @default false
+             */
+            enabled: boolean;
+            /** Responders */
+            responders?: components["schemas"]["ResponderBody"][];
+        };
+        /**
+         * RubricView
+         * @description The instance's rubric and its default responder.
+         */
+        RubricView: {
+            /** Coordinators Group Id */
+            coordinators_group_id: string | null;
+            /** Default Group Id */
+            default_group_id: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Enabled At */
+            enabled_at: string | null;
+            /** Responders */
+            responders: components["schemas"]["ResponderBody"][];
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string | null;
         };
         /** RuleCreate */
         RuleCreate: {
@@ -68131,6 +68291,12 @@ export interface components {
             registered_at?: string | null;
             /** Registered By */
             registered_by?: string | null;
+            /** Replaced By */
+            replaced_by?: string | null;
+            /** Retired At */
+            retired_at?: string | null;
+            /** Retired Note */
+            retired_note?: string | null;
             /** Rows */
             rows?: number | null;
             /**
@@ -70346,6 +70512,21 @@ export interface components {
             profile_after_sync?: boolean | null;
             /** Query Mode */
             query_mode?: string | null;
+            /**
+             * Replaced By
+             * @description Id of the registered table that replaces this one. Only on a retired table; null clears it.
+             */
+            replaced_by?: string | null;
+            /**
+             * Retired
+             * @description true marks the table retired: every read of it answers that it was retired, naming `replaced_by` to a caller who can read that table, plus `retired_note`. false clears the mark and both fields. Needs the table_retirement switch (404 table_retirement_disabled when off). Postgres app-state only; on the DuckDB app-state backend retiring answers 501.
+             */
+            retired?: boolean | null;
+            /**
+             * Retired Note
+             * @description Short note shown with the retired refusal to everyone who reads the table. null clears it.
+             */
+            retired_note?: string | null;
             /** Server Only */
             server_only?: boolean | null;
             /** Source Query */
@@ -72022,7 +72203,7 @@ export interface components {
             code: string;
             /**
              * Fix Actor
-             * @description Who has to act: owner, admin, person:<name> or none.
+             * @description Who has to act: owner, admin, operator, person:<name> or none.
              */
             fix_actor?: string | null;
             /**
@@ -80878,6 +81059,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_rubric_api_admin_issue_triage_rubric_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RubricView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_rubric_api_admin_issue_triage_rubric_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RubricBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RubricView"];
                 };
             };
             /** @description Not authenticated */
@@ -105519,6 +105794,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_cant_answer_reports_api_cant_answer_reports_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CantAnswerReportList"];
                 };
             };
             /** @description Not authenticated */

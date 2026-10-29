@@ -57,6 +57,11 @@ def table_not_in_stack_message(
     for a grant they may already hold and that could never surface the table.
     """
     from connectors.internal.access import is_aggregate_table, is_internal_table, is_switch_gated
+    from src.table_retirement import retired_refusal
+
+    retired = retired_refusal(table_id, user, conn, lookup)
+    if retired is not None:
+        return retired
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
@@ -131,9 +136,11 @@ def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDB
     from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
     from src.repositories import data_packages_repo
 
+    from src.table_retirement import retirement_of
+
     try:
         row = _registry_row_of(table_ref)
-        if not row:
+        if not row or retirement_of(str(row["id"])) is not None:
             return []
         entries = StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
         addable = {e.id: e for e in entries if not e.in_stack and e.status not in UNDELIVERABLE_STATUSES}
@@ -217,6 +224,7 @@ def can_access_table(
     TABLE, never row scope.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.table_retirement import retirement_of
 
     if isinstance(user, PRINCIPAL_TYPES):
         from connectors.internal.access import is_internal_table, is_switch_gated
@@ -242,7 +250,7 @@ def can_access_table(
         # would otherwise be readable through the app (Devin Review on
         # #2383). Its intersection is the whole authority.
         if is_internal_table(table_id) and getattr(user, "internal_tables_reachable", False):
-            return True
+            return retirement_of(table_id) is None
 
         from app.auth.access import can_access_session
         from app.resource_types import ResourceType
@@ -250,7 +258,7 @@ def can_access_table(
         # Restricted principal (co-session / agent-session): intersection
         # membership, no admin short-circuit, no personal stack. The
         # intersection is the sole authority.
-        return can_access_session(user, ResourceType.TABLE.value, table_id)
+        return can_access_session(user, ResourceType.TABLE.value, table_id) and retirement_of(table_id) is None
 
     user_id = user.get("id")
     if not user_id:
@@ -279,6 +287,9 @@ def can_access_table(
 
         if admin_reach(user, conn, rolling_out=True) and not hidden_from_admin(user_id, [table_id]):
             return True
+
+        if retirement_of(table_id) is not None:
+            return False
 
         # Collection-derived tables (uploaded files → SQL-queryable tables, #4)
         # inherit their owning collection's access — owner OR group share.
@@ -501,12 +512,18 @@ def get_accessible_tables(
     intersection is empty.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.table_retirement import retired_table_ids
 
+    retired = retired_table_ids()
     if isinstance(user, PRINCIPAL_TYPES):
         from app.resource_types import ResourceType
         from connectors.internal.access import INTERNAL_TABLES, is_switch_gated
 
-        result = [t for t in user.intersection.get(ResourceType.TABLE.value, frozenset()) if not is_switch_gated(t)]
+        result = [
+            t
+            for t in user.intersection.get(ResourceType.TABLE.value, frozenset())
+            if not is_switch_gated(t) and t not in retired
+        ]
         if getattr(user, "internal_tables_reachable", False):
             for t in INTERNAL_TABLES:
                 if not is_switch_gated(t.registry_id) and t.registry_id not in result:
@@ -564,7 +581,7 @@ def get_accessible_tables(
         # `agnes-usage` package they are ordinary package members, so
         # `list_member_table_ids` above already returns them to a caller who
         # holds the grant — and must NOT return them to one who does not.
-        return [rid for rid in result if not switched_off_table(rid)]
+        return [rid for rid in result if not switched_off_table(rid) and rid not in retired]
     finally:
         if should_close:
             conn.close()

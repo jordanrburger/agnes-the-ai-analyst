@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypeVar
 
 from src.workflows.actions.errors import ActionRefused
 
@@ -128,6 +128,15 @@ def owner_user(user_id: str) -> dict[str, Any]:
     return dict(user)
 
 
+_T = TypeVar("_T")
+
+
+def _as_run_owner(fn: Callable[[], _T]) -> _T:
+    from app.auth.elevation import run_unnarrowed
+
+    return run_unnarrowed(fn)
+
+
 def owner_can_read_table(user_id: str, table_id: str) -> bool:
     from src.rbac import can_access_table
     from src.repositories import users_repo
@@ -135,7 +144,7 @@ def owner_can_read_table(user_id: str, table_id: str) -> bool:
     user = users_repo().get_by_id(user_id)
     if user is None or user.get("active") is False:
         return False
-    return bool(can_access_table(user, table_id))
+    return bool(_as_run_owner(lambda: can_access_table(user, table_id)))
 
 
 def owner_can_read_collection(user_id: str, collection_id: str) -> bool:
@@ -147,7 +156,7 @@ def owner_can_read_collection(user_id: str, collection_id: str) -> bool:
         return False
     if file_corpora_repo().get(collection_id) is None:
         return False
-    return bool(read_scope_for_request(user).can_read_corpus(collection_id))
+    return bool(_as_run_owner(lambda: read_scope_for_request(user).can_read_corpus(collection_id)))
 
 
 def in_scope_runner() -> Any:

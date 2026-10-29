@@ -4307,6 +4307,11 @@
           "sync_cycle_minutes": {
             "title": "Sync Cycle Minutes",
             "type": "integer"
+          },
+          "table_retirement_enabled": {
+            "default": false,
+            "title": "Table Retirement Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -20089,6 +20094,124 @@
         "title": "CantAnswerReportFiled",
         "type": "object"
       },
+      "CantAnswerReportList": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CantAnswerReportView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "CantAnswerReportList",
+        "type": "object"
+      },
+      "CantAnswerReportView": {
+        "properties": {
+          "closing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closing Note"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "enum": [
+              "data",
+              "definition"
+            ],
+            "title": "Missing",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "added",
+              "duplicate",
+              "declined",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Table Ids",
+            "type": "array"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "missing",
+          "question",
+          "what",
+          "detail",
+          "table_ids",
+          "created_at",
+          "state"
+        ],
+        "title": "CantAnswerReportView",
+        "type": "object"
+      },
       "CaptureBody": {
         "properties": {
           "message_id": {
@@ -20321,6 +20444,34 @@
           "name"
         ],
         "title": "CatalogRelatedTable",
+        "type": "object"
+      },
+      "CatalogRetirement": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          }
+        },
+        "title": "CatalogRetirement",
         "type": "object"
       },
       "CatalogTableColumn": {
@@ -20627,6 +20778,24 @@
               }
             ],
             "title": "Refresh Mode"
+          },
+          "replaces": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Replaces",
+            "type": "array"
+          },
+          "retired": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogRetirement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_type": {
             "anyOf": [
@@ -78837,6 +79006,56 @@
         "title": "ResolveResult",
         "type": "object"
       },
+      "ResponderBody": {
+        "additionalProperties": false,
+        "description": "One responder: who answers a kind of issue report.",
+        "properties": {
+          "description": {
+            "description": "What this responder takes; triage reads it.",
+            "title": "Description",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group, for a `group` responder.",
+            "title": "Group Id"
+          },
+          "id": {
+            "description": "Stable id, lowercase letters, digits, `-` or `_`; `default` is reserved.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`group`: an instance group answers in Agnes. `support_tracker`: sent to the support tracker.",
+            "enum": [
+              "group",
+              "support_tracker"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "kind"
+        ],
+        "title": "ResponderBody",
+        "type": "object"
+      },
       "RestartAck": {
         "properties": {
           "acknowledged_at": {
@@ -79470,6 +79689,123 @@
           }
         },
         "title": "RotateSecretRequest",
+        "type": "object"
+      },
+      "RubricBody": {
+        "additionalProperties": false,
+        "description": "The rubric an admin saves.",
+        "properties": {
+          "coordinators_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group behind the default responder. Empty: the system Admin group.",
+            "title": "Coordinators Group Id"
+          },
+          "enabled": {
+            "default": false,
+            "description": "Whether new reports wait for triage.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "responders": {
+            "items": {
+              "$ref": "#/components/schemas/ResponderBody"
+            },
+            "title": "Responders",
+            "type": "array"
+          }
+        },
+        "title": "RubricBody",
+        "type": "object"
+      },
+      "RubricView": {
+        "description": "The instance's rubric and its default responder.",
+        "properties": {
+          "coordinators_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coordinators Group Id"
+          },
+          "default_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Group Id"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "enabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled At"
+          },
+          "responders": {
+            "items": {
+              "$ref": "#/components/schemas/ResponderBody"
+            },
+            "title": "Responders",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "responders",
+          "coordinators_group_id",
+          "default_group_id",
+          "enabled",
+          "enabled_at",
+          "updated_at",
+          "updated_by"
+        ],
+        "title": "RubricView",
         "type": "object"
       },
       "RuleCreate": {
@@ -96630,6 +96966,43 @@
             ],
             "title": "Registered By"
           },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At"
+          },
+          "retired_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired Note"
+          },
           "rows": {
             "anyOf": [
               {
@@ -103999,6 +104372,43 @@
             ],
             "title": "Query Mode"
           },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id of the registered table that replaces this one. Only on a retired table; null clears it.",
+            "title": "Replaced By"
+          },
+          "retired": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true marks the table retired: every read of it answers that it was retired, naming `replaced_by` to a caller who can read that table, plus `retired_note`. false clears the mark and both fields. Needs the table_retirement switch (404 table_retirement_disabled when off). Postgres app-state only; on the DuckDB app-state backend retiring answers 501.",
+            "title": "Retired"
+          },
+          "retired_note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Short note shown with the retired refusal to everyone who reads the table. null clears it.",
+            "title": "Retired Note"
+          },
           "server_only": {
             "anyOf": [
               {
@@ -109097,7 +109507,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who has to act: owner, admin, person:<name> or none.",
+            "description": "Who has to act: owner, admin, operator, person:<name> or none.",
             "title": "Fix Actor"
           },
           "fix_link": {
@@ -112159,7 +112569,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.44.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -123347,6 +123757,126 @@
         "summary": "Admin Sync If Configured",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/admin/issue-triage/rubric": {
+      "get": {
+        "description": "The issue triage rubric: the responders, the coordinators group and whether it is on.",
+        "operationId": "get_rubric_api_admin_issue_triage_rubric_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RubricView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Rubric",
+        "tags": [
+          "issue-triage"
+        ]
+      },
+      "put": {
+        "description": "Replace the issue triage rubric.\n\nRefused with 400 when a responder is malformed or names a group that does\nnot exist, and with 409 `coordinators_empty` when the group behind the\ndefault responder has no active members. Switching it on records the\nmoment: reports filed before it are sent to the support tracker as before.",
+        "operationId": "put_rubric_api_admin_issue_triage_rubric_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RubricBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RubricView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Rubric",
+        "tags": [
+          "issue-triage"
         ]
       }
     },
@@ -144114,7 +144644,7 @@
     },
     "/api/admin/sharepoint/extraction/run-due": {
       "post": {
-        "description": "Scheduler-driven sweep (TCRD-226): fires ``corpus-extraction`` for\nevery SharePoint connection whose extraction cadence\n(``extraction.schedule`` \u2014 a single instance-wide setting in the\n``extraction:`` config block, applied independently to each\nconnection's own ``last_run_at``) says it is due. Same shape as\n``POST /api/v1/agents/run-due`` (walk + per-row due-check + enqueue\ninto an EXISTING job kind) \u2014 no second scheduling mechanism.\nScheduler row: ``extraction-run-due`` in\n``services/scheduler/__main__.py``, registered only when\n``extraction.schedule`` is configured (absent/empty = off, same\ndefault posture as ``sharepoint.enabled``).\n\nA clean, typed no-op (never an error) when the feature isn't usable \u2014\n``sharepoint.enabled`` is false, the ``extraction`` extra is missing, or\nno schedule is configured \u2014 since this endpoint, once registered, fires\nUNCONDITIONALLY on its own cadence; the JOB HANDLER\n(``_run_corpus_extraction``) raises on the same conditions because a\n``corpus-extraction`` job only ever exists because something explicitly\nenqueued it, but this sweep is what decides whether to enqueue at all.",
+        "description": "Scheduler-driven sweep (TCRD-226): fires ``corpus-extraction`` for\nevery SharePoint connection whose extraction cadence\n(``extraction.schedule`` \u2014 a single instance-wide setting in the\n``extraction:`` config block, applied independently to each\nconnection's own ``last_run_at``) says it is due. Same shape as\n``POST /api/v1/agents/run-due`` (walk + per-row due-check + enqueue\ninto an EXISTING job kind) \u2014 no second scheduling mechanism.\nScheduler row: ``extraction-run-due`` in\n``services/scheduler/__main__.py``, registered only when\n``extraction.schedule`` is configured (absent/empty = off, same\ndefault posture as ``sharepoint.enabled``).\n\nA clean, typed no-op (never an error) when the feature isn't usable or\nno schedule is configured. With ``read_model: document``, a due\nconnection whose drives the content delta all manages is listed under\n``skipped_connections`` instead of being crawled.",
         "operationId": "run_due_extraction_api_admin_sharepoint_extraction_run_due_post",
         "parameters": [
           {
@@ -159525,6 +160055,84 @@
       }
     },
     "/api/cant-answer-reports": {
+      "get": {
+        "description": "Your own Can't-Answer Reports, newest first, with the state of what each one became.",
+        "operationId": "list_my_cant_answer_reports_api_cant_answer_reports_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CantAnswerReportList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Cant Answer Reports",
+        "tags": [
+          "cant-answer-reports"
+        ]
+      },
       "post": {
         "description": "File a Can't-Answer Report: what is missing, never an answer.\n\nMissing data joins the open Data Request for the same missing thing, or opens one; a missing\ndefinition becomes a semantic-layer report with no metric. The answer is the same either way.",
         "operationId": "file_cant_answer_report_api_cant_answer_reports_post",

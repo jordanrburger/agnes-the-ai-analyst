@@ -890,6 +890,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "certification_request_file",
     "certification_request_list",
     "report_cant_answer",
+    "cant_answer_reports_list",
     "data_request_list",
     "data_request_get",
     "data_request_resolve",
@@ -1687,7 +1688,7 @@ _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRE
 
 
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
-    {"report_cant_answer", "data_request_list", "data_request_get", "data_request_resolve"}
+    {"report_cant_answer", "cant_answer_reports_list", "data_request_list", "data_request_get", "data_request_resolve"}
 )
 
 
@@ -2290,7 +2291,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_list() -> dict:
-        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folder path there, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
+        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folders there that hold a document you can open, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
 
         A Collection is a set of files Agnes has indexed — uploaded by a
         person, or mirrored from a connected source by a connector. Returns a
@@ -2302,7 +2303,9 @@ def register_foundation_tools(
         A mirror's ``source.paths`` can name hundreds of folders; when the
         response would exceed the tool output budget, each such list is cut
         to a prefix and ``truncated_lists`` says what was kept of how many.
-        Every collection is always listed.
+        A folder missing from ``source.paths`` may still exist: only folders
+        with a document you can open are named. Every collection is always
+        listed.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
@@ -3272,6 +3275,30 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def cant_answer_reports_list(limit: int = 50, offset: int = 0) -> dict:
+        """List the Can't-Answer Reports filed for you, newest first, with what became of each.
+
+        Each item carries the ``question``, what was ``missing`` and ``what``, and ``state``: ``open``,
+        ``added`` or ``declined`` for missing data, ``open`` or ``resolved`` for a missing definition.
+        ``closing_note`` is the admin's note on a closed data request. Only your own reports are listed.
+
+        Args:
+            limit: Page size, 1-200 (default 50).
+            offset: Rows to skip.
+
+        Mirrors ``GET /api/cant-answer-reports`` and ``agnes report cant-answer-list``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/cant-answer-reports",
+                params={"limit": limit, "offset": offset},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "cant_answer_reports_list", hint="narrow with a smaller `limit`")
 
     @tool(read_only=True)
     async def data_request_list(state: str = "open", limit: int = 50, offset: int = 0, q: str = "") -> dict:

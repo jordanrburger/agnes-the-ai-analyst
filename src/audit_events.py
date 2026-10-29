@@ -3317,6 +3317,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reply on an issue report whose ticket was closed moved the report to a follow-up ticket",
     ),
+    "issue.triage_rubric_saved": AuditEvent(
+        "issue.triage_rubric_saved",
+        "mutation",
+        "An admin saved the issue triage rubric: who answers which issue reports",
+    ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
         "mutation",

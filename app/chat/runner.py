@@ -336,6 +336,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
+        "cant_answer_reports_list",
         "catalog",
         "certified_queries_list",
         "certified_query_get",
@@ -1671,8 +1672,9 @@ class ApprovalGate:
             # then-delete shape; the manager removes the key before any
             # sink sees the frame.
             "arguments": req.arguments,
+            "shadowed": bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments"):
+        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is

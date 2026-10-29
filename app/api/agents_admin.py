@@ -45,6 +45,7 @@ from app.agents_model import (
 )
 from app.api.agent_schedules import _NAME_CONTROL_RE, _has_invisible_format
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
+from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
@@ -116,7 +117,7 @@ router = APIRouter(
 # Lowercase kebab-case, max 64 chars. "default" is reserved for the one
 # seeded-per-owner default agent (created via `agents_repo().get_or_create_default`,
 # never through this API).
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_SLUG_RE = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{AGENT_SLUG_MAX - 1}}}$")
 _RESERVED_SLUGS = frozenset({"default"})
 
 AGENT_NAME_MAX = 120
@@ -2152,7 +2153,13 @@ async def save_agent_as_template(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    from app.api.agent_templates import ShareView, _slug_for, own_template_item, template_markdown
+    from app.api.agent_templates import (
+        ShareView,
+        _slug_for,
+        _validate_name_encoding,
+        own_template_item,
+        template_markdown,
+    )
     from app.api.store import CreateFromMarkdownBody, _resolve_owner_displays, create_entity_from_markdown
     from app.services.library_sharing import set_shares, shareable_group_ids
     from src.grant_scopes import EVERYONE_TARGET_ID
@@ -2165,6 +2172,7 @@ async def save_agent_as_template(
         raise _err(400, "agent_has_no_instructions", "the agent has no instructions to save")
 
     title = (payload.name or "").strip() or row["name"]
+    _validate_name_encoding(title)
     description = (
         (payload.description or "").strip()
         or (row.get("description") or "").strip()

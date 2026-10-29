@@ -6740,6 +6740,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "nothing. Needs a Postgres-backed instance."
             ),
         },
+        "table_retirement": {
+            "kind": "bool",
+            "default": _flag_default("features", "table_retirement", False),
+            "hint": (
+                "Retired tables: an admin marks a table retired with an optional successor and note; every read "
+                "of it answers that it was retired and names the successor to whoever can read it. OFF ignores "
+                "the marks and refuses setting one. Needs a Postgres-backed instance."
+            ),
+        },
         "cant_answer_reports": {
             "kind": "bool",
             "default": _flag_default("features", "cant_answer_reports", False),
@@ -7238,15 +7247,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "proposals that name two domains. OFF by default."
             ),
         },
-        "library_xlsm_and_visio": {
-            "kind": "bool",
-            "default": _flag_default("features", "library_xlsm_and_visio", False),
-            "hint": (
-                "Let the Library take macro-enabled Excel workbooks (.xlsm), loaded as tables with macros "
-                "never run, and Visio diagrams (.vsdx), indexed as their shape text and connections. "
-                "OFF by default: both are refused at upload."
-            ),
-        },
         "connection_agent_tool_grants": {
             "kind": "bool",
             "default": _flag_default("features", "connection_agent_tool_grants", False),
@@ -7331,6 +7331,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A report that reached the support tracker no longer waits in the admins' Needs you or the "
                 "Admin count. OFF by default. Takes effect on the next queue check."
+            ),
+        },
+        "issue_triage": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_triage", False),
+            "hint": (
+                "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
+                "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
+                "Takes effect on the next report."
             ),
         },
         "issue_reply_follow_up": {
@@ -11100,6 +11109,54 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     req.source_table = bare
 
 
+_RETIREMENT_FIELDS = ("retired", "replaced_by", "retired_note")
+_RETIRED_NOTE_MAX = 500
+
+
+def _requested_retirement(
+    table_id: str, existing: dict[str, Any], fields: dict[str, Any]
+) -> tuple[datetime | None, str | None, str | None] | None:
+    if not fields:
+        return None
+    from src.repositories import use_pg
+    from src.table_retirement import retirement_enabled
+
+    if not retirement_enabled():
+        raise HTTPException(status_code=404, detail="table_retirement_disabled")
+    retired = fields.get("retired")
+    if retired is None:
+        retired = existing.get("retired_at") is not None
+    if not retired:
+        if fields.get("replaced_by") or (fields.get("retired_note") or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="replaced_by and retired_note only apply to a retired table: send retired: true as well",
+            )
+        return None, None, None
+    if (existing.get("source_type") or "") == "internal":
+        raise HTTPException(status_code=422, detail="an internal Agnes table cannot be retired")
+    if not use_pg():
+        raise RequiresPostgresBackend("Retiring a table")
+    successor = (fields["replaced_by"] if "replaced_by" in fields else existing.get("replaced_by")) or None
+    if successor is not None:
+        successor = successor.strip() or None
+    if successor is not None and "replaced_by" in fields:
+        if successor == table_id:
+            raise HTTPException(status_code=422, detail="replaced_by cannot name the table itself")
+        target = table_registry_repo().get(successor)
+        if not target:
+            raise HTTPException(status_code=422, detail=f"replaced_by names no registered table: '{successor}'")
+        if target.get("retired_at") is not None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"replaced_by names a table that is retired itself: '{successor}'. Name its successor instead.",
+            )
+    note = fields["retired_note"] if "retired_note" in fields else existing.get("retired_note")
+    note = (note or "").strip() or None
+    retired_at = existing.get("retired_at") or datetime.now(UTC)
+    return retired_at, successor, note
+
+
 def _requested_enforcement_mode(value: str | None, source_type: str | None) -> str | None:
     from src.source_access.modes import parse_table_mode_input
 
@@ -11870,6 +11927,25 @@ class UpdateTableRequest(BaseModel):
             "reads as each user's own Google credential. Postgres app-state only; on the DuckDB "
             "app-state backend a value other than 'inherit' answers 501."
         ),
+    )
+
+    retired: bool | None = Field(
+        default=None,
+        description=(
+            "true marks the table retired: every read of it answers that it was retired, naming "
+            "`replaced_by` to a caller who can read that table, plus `retired_note`. false clears the mark "
+            "and both fields. Needs the table_retirement switch (404 table_retirement_disabled when off). "
+            "Postgres app-state only; on the DuckDB app-state backend retiring answers 501."
+        ),
+    )
+    replaced_by: str | None = Field(
+        default=None,
+        description="Id of the registered table that replaces this one. Only on a retired table; null clears it.",
+    )
+    retired_note: str | None = Field(
+        default=None,
+        max_length=_RETIRED_NOTE_MAX,
+        description="Short note shown with the retired refusal to everyone who reads the table. null clears it.",
     )
 
     confirm_widen: bool = Field(
@@ -14662,6 +14738,8 @@ def update_table(
         # from the body instead of sending null — that's the canonical PUT shape.
         updates = request.model_dump(exclude_unset=True)
         _confirm_widen = bool(updates.pop("confirm_widen", False))
+        _retirement_updates = {k: updates.pop(k) for k in _RETIREMENT_FIELDS if k in updates}
+        _retirement = _requested_retirement(table_id, existing, _retirement_updates)
         from src.source_access.modes import TableModeChange, gate_table_change
 
         _mode_change = TableModeChange()
@@ -15106,6 +15184,9 @@ def update_table(
                 # accept it; it has its own setters
                 # (mark_semantic_draft_pending / clear_semantic_draft_pending).
                 "semantic_draft_pending_at",
+                "retired_at",
+                "replaced_by",
+                "retired_note",
             ):
                 merged.pop(_policy_key, None)
 
@@ -15247,6 +15328,10 @@ def update_table(
                     saved_by=user.get("email"),
                 )
 
+        if _retirement is not None:
+            repo.set_retirement(table_id, *_retirement)
+
+    updates.update(_retirement_updates)
     audit_repo().log(
         user_id=user.get("id"),
         action="update_table",

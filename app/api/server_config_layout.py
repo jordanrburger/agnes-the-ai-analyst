@@ -2260,6 +2260,16 @@ FIELDS: dict[str, _Field] = {
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
         "control": "toggle",
     },
+    "features.issue_triage": {
+        "label": "Triage issue reports before the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
+        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",
@@ -2509,6 +2519,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
         "database never makes Agnes refuse or lose a batch. Off by default.",
+        "control": "toggle",
+    },
+    "features.table_retirement": {
+        "label": "Retired tables",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets an admin mark a table retired and name the table that replaces it. Every read of a retired "
+        "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
     "features.cant_answer_reports": {
@@ -3202,15 +3221,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Shares collections an admin creates with everyone when they "
         "are made. Off by default. It can still be revoked per "
         "collection.",
-    },
-    "features.library_xlsm_and_visio": {
-        "label": "Accept .xlsm workbooks and Visio diagrams",
-        "area": "knowledge",
-        "group": "Library",
-        "tier": "advanced",
-        "help": "The Library takes macro-enabled Excel workbooks (.xlsm), loaded as tables with macros never "
-        "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
-        "control": "toggle",
     },
     "features.connection_agent_tool_grants": {
         "label": "Show which connection tools agents get",

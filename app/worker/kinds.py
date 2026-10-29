@@ -281,6 +281,7 @@ from app.worker.registry import (
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
+from src.models.issue_triage import TRIAGE_JOB_KIND
 from src.ops_export.settings import RUN_LEASE_S
 
 logger = logging.getLogger(__name__)
@@ -940,7 +941,7 @@ def _run_distribution_mirror(payload: dict) -> None:
         logger.info("distribution mirror: no object store configured, skipping")
         return
 
-    from app.utils import resolve_local_parquet
+    from app.utils import LocalParquetIndex, resolve_local_parquet
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
@@ -958,6 +959,7 @@ def _run_distribution_mirror(payload: dict) -> None:
     failed = 0
     withdrawn = 0
     mirrored: dict[str, str] = {}
+    parquet_index = LocalParquetIndex()
 
     for state in sync_state_repo().get_all_states():
         raw_table_id = state["table_id"]
@@ -1022,7 +1024,7 @@ def _run_distribution_mirror(payload: dict) -> None:
                 stem,
             )
             continue
-        parquet_path = resolve_local_parquet(stem, reg.get("source_type"))
+        parquet_path = resolve_local_parquet(stem, reg.get("source_type"), parquet_index=parquet_index)
         if parquet_path is None:
             logger.warning("distribution mirror: no on-disk parquet found for %s, skipping", stem)
             continue
@@ -2289,6 +2291,18 @@ def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
 
     return run()
+
+
+def _run_issue_triage(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import run
+
+    return run(payload)
+
+
+def _run_issue_triage_sweep(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import sweep
+
+    return sweep(payload)
 
 
 def _run_session_topic_findings(payload: dict) -> dict:
@@ -3642,6 +3656,24 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name=TRIAGE_JOB_KIND,
+            handler=_run_issue_triage,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="issue-triage-sweep",
+            handler=_run_issue_triage_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

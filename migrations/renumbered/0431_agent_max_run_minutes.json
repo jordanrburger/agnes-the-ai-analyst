@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0431_source_modified_at"
+    "0431_source_modified_at",
+    "0432_table_retirement",
+    "0433_issue_triage"
   ],
-  "stamp": "0432_agent_max_run_minutes"
+  "stamp": "0434_agent_max_run_minutes"
 }

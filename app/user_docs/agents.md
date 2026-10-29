@@ -139,10 +139,12 @@ The configuration panel's sections:
 
 The builder's **Name** field takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
-120 characters, without control or invisible formatting characters, and a
-description is at most 500 characters; a request that breaks either rule is
+120 characters, without control characters, invisible formatting marks or
+invalid Unicode, and a description is at most 500 characters; a request that breaks either rule is
 refused and says which. A schedule's name follows the same rule for line
-breaks and control characters. The monthly token cap cannot be negative.
+breaks, control characters and invalid Unicode. Accents and emoji remain valid
+in these names. Agent template names also reject invalid Unicode.
+The monthly token cap cannot be negative.
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -179,6 +181,10 @@ in the agent picker for new chats, and it **fixes the agent's address** (the
 short name scripts and the CLI use to reach it, under **More settings**). While the agent is a draft
 the address follows the name; after that it never changes. Until then you
 can **Save draft** and come back later.
+
+New addresses generated from names are at most 64 characters, including any
+suffix needed to make them unique among your agents. Existing longer addresses
+keep working. Saving a draft without changing its name keeps its address too.
 
 ## Writing good instructions
 
@@ -482,7 +488,9 @@ tool that needs approval, so such a tool shows as **limited** until the agent's
 owner has approved it in advance. Which tools need approval depends on the
 engine the instance runs agents on: on the default engine, a tool that changes
 data; on the Docker engine, every connected-service tool, including read-only
-ones. On a chat, whether someone can approve it depends on who is connected
+ones. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
+approved in advance counts for both, so a scheduled agent does not stop on a
+card for it. On a chat, whether someone can approve it depends on who is connected
 when the tool is called, so no approval state is shown. The Docker engine gets
 the same check as the default one, and the list matches the tools the agent
 really starts with.

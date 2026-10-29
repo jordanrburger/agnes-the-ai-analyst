@@ -122,7 +122,8 @@ agnes workflow update <workflow> support-watch.yaml --base-version 1
 
 `validate` lists every problem with a code and the place it is in; nothing is
 saved. `create` and `update` check the same way and refuse a definition with
-problems. `update` needs the version you started from: if someone saved a newer
+problems. A reference that fills a whole text field must point at text: `body: $count.output`
+(an object) is refused, so write `body: "Count: $count.output.rows.0.0"`. `update` needs the version you started from: if someone saved a newer
 one in the meantime, you are told and nothing is overwritten. `show` prints the
 definition of the latest version, or of the one you ask for with `--version`.
 
@@ -242,6 +243,8 @@ Each check that is not green says what to do about it: the steps it affects, a s
 A workflow reaches a connection such as Linear or Slack through a binding named after it, for example `linear: {connection: "your-linear-connection"}`. The value is the connection's id or its name. {{ brand }} tries the id first, then the exact name, and a name that differs only in capital letters works when exactly one connection matches. The readiness check and the running workflow pick the connection the same way.
 
 Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
+
+Each failing check says who can fix it and links to the place where they can; a fix you have no right to make is worded as a request to the owner, a super admin or the operator of the deployment, without a link.
 
 `readiness` also lists what changed against the active version: the steps added, removed or changed. Add `--note "why"` to `activate` (the web page asks for one) to record the reason; everyone who can open the workflow sees it next to the version. `--expected-active <activation id>` (or `none`) makes the activation fail if someone activated something else after you looked.
 

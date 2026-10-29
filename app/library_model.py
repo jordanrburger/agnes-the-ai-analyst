@@ -1605,7 +1605,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
     from src.collection_sources import collection_sources
 
-    _col_sources = collection_sources()
+    _col_sources = collection_sources(_facts_scope)
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`

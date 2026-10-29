@@ -1088,6 +1088,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
     "DELETE /api/issues/{issue_id}/uploads/{upload_id}": "issue.comment_upload_delete",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    "PUT /api/admin/issue-triage/rubric": "issue.triage_rubric_saved",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "POST /api/artifacts": "artifact.create",
@@ -2123,6 +2124,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
+    "GET /api/cant-answer-reports": "exempt:self",
     "GET /api/admin/data-requests": "data_request.list",
     "GET /api/admin/data-requests/{request_id}": "data_request.read",
     "GET /api/certification-requests/suggestions": "exempt:ui_support",
@@ -2540,6 +2542,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /store/new": "exempt:ui_support",
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "GET /api/admin/issues": "issue.queue_read",
+    "GET /api/admin/issue-triage/rubric": "exempt:ui_support",
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
@@ -3010,6 +3013,8 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "issue-triage": "job.run",
+    "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
@@ -3124,6 +3129,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
     "report_cant_answer": "cant_answer_report.file",
+    "cant_answer_reports_list": "exempt:self",
     "data_request_list": "data_request.list",
     "data_request_get": "data_request.read",
     "data_request_resolve": "data_request.resolve",

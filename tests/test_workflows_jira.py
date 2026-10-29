@@ -28,7 +28,7 @@ def _definition(project: str = PROJECT) -> dict:
         {
             "file": {
                 "action": "jira.create_issue",
-                "input": {"project": "$bindings.ticket", "summary": "$assess.output.quotes"},
+                "input": {"project": "$bindings.ticket", "summary": "Quotes: $assess.output.quotes"},
                 "approval": "none",
             }
         }

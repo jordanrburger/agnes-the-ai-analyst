@@ -4038,7 +4038,7 @@ def library_detail(
         # split's siblings share one collection, and a page built from the
         # first sibling alone would drop the others' folders and disagree
         # with the API and the Library index (Devin Review on #2577).
-        collection_source=collection_source(col["id"]) if managing else None,
+        collection_source=collection_source(col["id"], scope) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)

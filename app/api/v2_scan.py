@@ -845,7 +845,7 @@ def scan_estimate_endpoint(
 
             raise HTTPException(
                 status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>"),
+                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
             )
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail=f"table {exc!s} not found")
@@ -1430,7 +1430,7 @@ def scan_endpoint(
 
             raise HTTPException(
                 status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>"),
+                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
             )
         if isinstance(exc, ValueError):
             raise HTTPException(status_code=400, detail=str(exc))

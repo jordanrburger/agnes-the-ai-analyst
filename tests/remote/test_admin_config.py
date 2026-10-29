@@ -80,7 +80,6 @@ EXCLUDED_FROM_SWEEP = {
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "workflow_phone_calls": "turning it on lets a workflow ring real phone numbers through the Twilio account",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
-    "library_xlsm_and_visio": "adds no route; it only widens which file types a Library upload accepts",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
     "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
 }
@@ -340,6 +339,10 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
+    "issue_triage": SweptFlag(
+        ("features", "issue_triage"),
+        (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
+    ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
@@ -364,6 +367,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "cant_answer_reports"),
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
+    "table_retirement": SweptFlag(("features", "table_retirement")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
