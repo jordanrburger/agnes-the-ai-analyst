@@ -214,6 +214,15 @@ export function ExecutionSection({
             disabled={execution.busy}
             onChange={(value) => set('budget', value)}
           />
+          <NumberField
+            label="Run duration"
+            value={form.runMinutes}
+            ceiling={policy.max_run_minutes_ceiling}
+            unit="minutes"
+            hint="How long one agent API, schedule or trigger run may take. Applies only while the agent runtime that enforces it is on."
+            disabled={execution.busy}
+            onChange={(value) => set('runMinutes', value)}
+          />
           {diffs.length > 0 && (
             <Note tone="warn">
               Your admin has tightened the bounds since this was saved. Runs get:{' '}

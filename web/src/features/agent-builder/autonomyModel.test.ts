@@ -92,9 +92,8 @@ describe('execRequest', () => {
     expect(execRequest(execFormFrom(null, 'sandbox')).body).toEqual({})
     expect(execRequest({ ...execFormFrom(null, 'sandbox'), maxTurns: '2.5' }).error).toBeTruthy()
     expect(
-      execRequest({ ...execFormFrom(null, 'sandbox'), maxTurns: '5' }, { max_run_minutes: 10 })
-        .body,
-    ).toMatchObject({ max_turns: 5, max_run_minutes: 10 })
+      execRequest(execFormFrom({ max_run_minutes: 10, max_turns: 4 }, 'sandbox')).body,
+    ).toMatchObject({ max_turns: 4, max_run_minutes: 10 })
   })
 })
 

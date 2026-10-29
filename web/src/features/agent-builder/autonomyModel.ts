@@ -388,6 +388,7 @@ export interface ExecForm {
   maxTurns: string
   toolTimeout: string
   budget: string
+  runMinutes: string
 }
 
 const numberText = (value: number | null | undefined): string =>
@@ -402,6 +403,7 @@ export function execFormFrom(profile: Execution['profile'] | null, runtime: Runt
     maxTurns: numberText(profile?.max_turns),
     toolTimeout: numberText(profile?.tool_timeout_s),
     budget: numberText(profile?.run_budget_usd),
+    runMinutes: numberText(profile?.max_run_minutes),
   }
 }
 
@@ -411,7 +413,8 @@ export const execIsBlank = (form: ExecForm): boolean =>
   !form.hostsDraft.trim() &&
   !form.maxTurns.trim() &&
   !form.toolTimeout.trim() &&
-  !form.budget.trim()
+  !form.budget.trim() &&
+  !form.runMinutes.trim()
 
 export function execPending(form: ExecForm, saved: ExecForm): boolean {
   if (form.hostsDraft.trim()) return true
@@ -421,6 +424,7 @@ export function execPending(form: ExecForm, saved: ExecForm): boolean {
     form.maxTurns.trim() !== saved.maxTurns ||
     form.toolTimeout.trim() !== saved.toolTimeout ||
     form.budget.trim() !== saved.budget ||
+    form.runMinutes.trim() !== saved.runMinutes ||
     JSON.stringify(form.hosts) !== JSON.stringify(saved.hosts)
   )
 }
@@ -445,14 +449,14 @@ function optionalNumber(
 
 export function execRequest(
   form: ExecForm,
-  keep: Pick<ExecutionBody, 'max_run_minutes'> = {},
 ): { body: ExecutionBody; error?: never } | { error: string; body?: never } {
   const hosts = addChips(form.hosts, form.hostsDraft)
   if (execIsBlank({ ...form, hosts, hostsDraft: '' })) return { body: {} }
   const turns = optionalNumber(form.maxTurns, true, 'Max turns')
   const timeout = optionalNumber(form.toolTimeout, true, 'Tool timeout')
   const budget = optionalNumber(form.budget, false, 'Run budget')
-  const error = turns.error ?? timeout.error ?? budget.error
+  const minutes = optionalNumber(form.runMinutes, true, 'Run duration')
+  const error = turns.error ?? timeout.error ?? budget.error ?? minutes.error
   if (error) return { error }
   return {
     body: {
@@ -461,7 +465,7 @@ export function execRequest(
       max_turns: turns.value ?? null,
       tool_timeout_s: timeout.value ?? null,
       run_budget_usd: budget.value ?? null,
-      ...(keep.max_run_minutes != null ? { max_run_minutes: keep.max_run_minutes } : {}),
+      max_run_minutes: minutes.value ?? null,
     },
   }
 }
@@ -476,6 +480,8 @@ export function effectiveDiffs(data: Execution): string[] {
     diffs.push(`egress → ${(effective.egress_allow ?? []).join(', ') || 'none'}`)
   if ((profile.max_turns ?? null) !== (effective.max_turns ?? null))
     diffs.push(`max turns → ${effective.max_turns}`)
+  if ((profile.max_run_minutes ?? null) !== (effective.max_run_minutes ?? null))
+    diffs.push(`run duration → ${effective.max_run_minutes} min`)
   if ((profile.tool_timeout_s ?? null) !== (effective.tool_timeout_s ?? null))
     diffs.push(`tool timeout → ${effective.tool_timeout_s}s`)
   if (
@@ -577,6 +583,7 @@ export interface AgentFacts {
   tokenBudgetMonthly: number | null
   runtime: Runtime
   ownerUserId: string
+  scoped: boolean
   policiedTables: { name: string; rowsVisible: number | null }[]
   collections: { name: string; all: boolean }[]
 }
@@ -590,6 +597,9 @@ export function parseAgentFacts(raw: unknown): AgentFacts {
     tokenBudgetMonthly: budget > 0 ? budget : null,
     runtime: row.runtime === 'tools' ? 'tools' : 'sandbox',
     ownerUserId: text(row.owner_user_id),
+    scoped: ['plugins_mode', 'connections_mode', 'tables_mode', 'memory_mode'].every(
+      (field) => row[field] === 'selected',
+    ),
     policiedTables: list(row.policied_tables).map((table) => {
       const policy = isRecord(table.policy) ? table.policy : {}
       const rows = policy.rows_visible

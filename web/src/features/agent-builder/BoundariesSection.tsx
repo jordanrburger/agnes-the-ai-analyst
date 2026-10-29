@@ -17,6 +17,7 @@ const NO_FACTS: AgentFacts = {
   tokenBudgetMonthly: null,
   runtime: 'sandbox',
   ownerUserId: '',
+  scoped: false,
   policiedTables: [],
   collections: [],
 }
