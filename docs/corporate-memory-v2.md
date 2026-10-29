@@ -79,7 +79,16 @@ corporate_memory_v2:
   owner path: a `verified` conflict that names one domain, reaches everyone and
   whose newer statement is the confirmed own words of a Decision Owner of every
   contradicted item's domain and of the proposal's own domain
-  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). So is an `update` the
+  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). An
+  `update` takes the same owner path without `min_distinct_users`: a `verified`
+  update that names one domain, reaches everyone, keeps its item's domains and
+  whose statement is, word for word, a confirmed organization Memory Note
+  (origin `explicit_capture`) by a Decision Owner of every domain of the item it
+  revises applies with that owner as the decider (`decision_owner`).
+  `decided_as` is `policy` and the audit row names the owner as
+  `resolving_author`, as for a conflict. An item report or open-question answer
+  never puts an `update` on the owner path, and `retire` and `create` never take
+  it. So is an `update` the
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
@@ -258,7 +267,7 @@ owner path with them as its author, here or through the same-statement shortcut
 proposal of their own, so the owner path stays open to them. Where the owner
 path is closed anyway, such as a proposal naming two domains, they join.
 
-A contradiction drawn from a confirmed Memory Note (origin
+A contradiction or an `update` drawn from a confirmed Memory Note (origin
 `explicit_capture`) carries the note's statement word for word when its author
 could settle it through the owner path, whatever wording the model chose
 (`_Run._in_owner_words`). The model still picks the action, target, domains and

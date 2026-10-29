@@ -160,7 +160,7 @@ def _conflict(**overrides):
 
 
 def test_a_contradiction_its_owner_taught_is_auto():
-    assert policy_decision(_conflict(), AUTO, conflict_owner="u_owner") == "auto"
+    assert policy_decision(_conflict(), AUTO, owner="u_owner") == "auto"
 
 
 @pytest.mark.parametrize(
@@ -168,7 +168,7 @@ def test_a_contradiction_its_owner_taught_is_auto():
     [(None, AUTO), ("u_owner", {**AUTO, "approval_policy": "review"})],
 )
 def test_a_contradiction_waits_for_a_person_without_its_owner_or_the_auto_policy(owner, config):
-    assert policy_decision(_conflict(), config, conflict_owner=owner) == "review"
+    assert policy_decision(_conflict(), config, owner=owner) == "review"
 
 
 _TURNS = (

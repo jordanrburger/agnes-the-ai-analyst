@@ -180,7 +180,7 @@ def test_only_a_decision_owners_memory_note_keeps_their_words_when_the_model_rew
     from app.api import agent_memory
     from app.chat import user_memory
     from src.corporate_memory import explicit_capture
-    from src.corporate_memory.conflict_owner import conflict_owner, statement_author
+    from src.corporate_memory.conflict_owner import decision_owner, statement_author
     from src.corporate_memory.improvement_agent import run_improvement
     from src.repositories import improvement_proposals_repo, resource_grants_repo
 
@@ -223,12 +223,74 @@ def test_only_a_decision_owners_memory_note_keeps_their_words_when_the_model_rew
         if p["status"] != "applied"
     ]
     assert sorted(
-        (p["payload"]["statement"], statement_author(p) or "", conflict_owner(p) or "") for p in proposals
+        (p["payload"]["statement"], statement_author(p) or "", decision_owner(p) or "") for p in proposals
     ) == [
         (reworded, "", ""),
         (reworded, "", ""),
         (reworded, "", ""),
         (note, "fin1", "fin1"),
+    ]
+
+
+class _UpdateTheItem:
+    def __init__(self, item_id, statement):
+        self.item_id = item_id
+        self.statement = statement
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        assert f"[item {self.item_id}]" in prompt
+        return {
+            "action": "update",
+            "target_id": self.item_id,
+            "conflict_item_ids": [],
+            "title": "returns window",
+            "statement": self.statement,
+            "statement_kind": "rule",
+            "domain_ids": ["md_company"],
+            "reason": "the window changed",
+        }
+
+
+def test_only_a_decision_owners_confirmed_update_applies_in_their_words_under_auto(world, monkeypatch):
+    from app.api import agent_memory
+    from app.chat import user_memory
+    from src.corporate_memory import explicit_capture, review
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.repositories import improvement_proposals_repo, memory_items_repo, resource_grants_repo
+
+    monkeypatch.setattr(
+        review, "get_memory_config", lambda: {"enabled": True, "approval_policy": "auto", "min_distinct_users": 2}
+    )
+    monkeypatch.setattr(explicit_capture, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(agent_memory, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(user_memory, "chat_user_memory_available", lambda: True)
+    monkeypatch.setattr(explicit_capture, "_enqueue", lambda: True)
+    resource_grants_repo().create(world.groups["Finance"], "decision_domain", "md_company", assigned_by="admin1")
+    for group in ("Finance", "Sales"):
+        resource_grants_repo().create(world.groups[group], "chat", "chat", assigned_by="admin1")
+    reworded = "Customers may now return items within fourteen days, having moved from thirty."
+    note = "The returns window is fourteen days."
+    long_note = " ".join(["The returns window is fourteen days for every order and every store."] * 4)
+    proposals = improvement_proposals_repo()
+    outcome = []
+    for n, (person, text) in enumerate((("fin1", note), ("sales1", "Returns are accepted for fourteen days."), ("fin1", long_note))):
+        item_id = world.approve(f"The returns window is thirty days ({n}).", domains=["md_company"], title="returns")
+        response = world.client.post(
+            "/api/me/memory/notes", json={"content": text, "scope": "organization"}, headers=world.headers(person)
+        )
+        assert response.status_code == 201, response.text
+        run_improvement(_UpdateTheItem(item_id, reworded), deadline=time.monotonic() + 60, direct_only=True)
+        [proposal] = proposals.open_for_item(item_id, reader=MemoryReader.organisation())
+        assert proposals.claim_for_evaluation(limit=1, proposal_ids=[proposal["id"]])
+        assert proposals.finish_evaluation(proposal["id"], status="verified")
+        applied = review.auto_apply_if_allowed(proposal["id"])
+        item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
+        outcome.append((proposal["payload"]["statement"], applied and applied["proposal"]["decided_by"], item["statement"]))
+
+    assert outcome == [
+        (note, "fin1", note),
+        (reworded, None, "The returns window is thirty days (1)."),
+        (reworded, None, "The returns window is thirty days (2)."),
     ]
 
 

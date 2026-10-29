@@ -15,7 +15,7 @@ from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
-from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
+from src.corporate_memory.conflict_owner import decision_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
 from src.corporate_memory.policy import policy_decision as decide_policy
@@ -209,14 +209,14 @@ def _target_scope(proposal: dict[str, Any], conn: Connection | None = None) -> s
 
 
 def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None) -> bool:
-    owner = conflict_owner(proposal, conn=conn)
+    owner = decision_owner(proposal, conn=conn)
     if is_conflict(proposal) and (owner is None or actor_id != owner):
         return False
     verdict = decide_policy(
         proposal,
         get_memory_config(),
         manifest_unknown=manifest_blocks_auto(proposal),
-        conflict_owner=owner,
+        owner=owner if actor_id == owner else None,
         target_scope=_target_scope(proposal, conn),
     )
     return verdict == "auto"
@@ -676,12 +676,12 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
     if proposal is None:
         logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
         return None
-    owner = conflict_owner(proposal)
+    owner = decision_owner(proposal)
     verdict = decide_policy(
         proposal,
         get_memory_config(),
         manifest_unknown=manifest_blocks_auto(proposal),
-        conflict_owner=owner,
+        owner=owner,
         target_scope=_target_scope(proposal),
     )
     if verdict != "auto":
