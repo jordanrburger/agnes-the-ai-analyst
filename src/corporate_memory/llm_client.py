@@ -80,7 +80,7 @@ def build_memory_extractor() -> StructuredExtractor:
         ai,
         pinned=pinned,
         default_model=MEMORY_DEFAULT_MODEL,
-        fallback_model=_session_analysis_model() if ai and not pinned else "",
+        fallback_model=_session_analysis_model() if ai else "",
         owner="corporate memory",
         setting="corporate_memory_v2.model",
     )
@@ -110,16 +110,16 @@ class DefaultModelExtractor:
         with self._lock:
             if self._active is failed:
                 replacement = self._fallback()
-                if extractor_model(replacement) == extractor_model(failed):
+                failed_model = extractor_model(failed)
+                if extractor_model(replacement) == failed_model:
                     raise exc
                 logger.warning(
                     "%s: the default model %r is not reachable on this instance (%s); using %r "
-                    "for this run. Enable %s with the provider, or set %s in /admin/server-config.",
+                    "for this run. Enable it with the provider, or set %s in /admin/server-config.",
                     self._owner,
-                    extractor_model(failed),
+                    failed_model,
                     type(exc).__name__,
                     extractor_model(replacement),
-                    extractor_model(failed),
                     self._setting,
                 )
                 self._active = replacement

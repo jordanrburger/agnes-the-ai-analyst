@@ -59,7 +59,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
-from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -166,7 +166,7 @@ FEEDBACK_VISIBILITY_LAG = timedelta(seconds=60)
 #: conversation whose extraction fails permanently would pin the cursor and
 #: block every later thumb in the corpus — the same "one poisoned
 #: conversation stops everything behind it" failure the main walk explicitly
-#: refuses (see `_TRANSIENT_LLM_ERRORS`). So the wait is bounded: past this
+#: refuses (see `TRANSIENT_LLM_ERRORS`). So the wait is bounded: past this
 #: window the sweep gives up on that one conversation and moves on, and the
 #: thumb is applied by the next extraction of it instead.
 PENDING_EXTRACTION_GRACE = timedelta(minutes=30)
@@ -179,7 +179,6 @@ PENDING_EXTRACTION_GRACE = timedelta(minutes=30)
 #: the page it sits on is re-read forever and nothing past it is ever
 #: fetched. Advancing past a permanent failure loses that ONE conversation
 #: until it next changes; holding loses every conversation after it.
-_TRANSIENT_LLM_ERRORS = (LLMRateLimitError, LLMTimeoutError)
 
 
 def _is_transient(exc: BaseException) -> bool:
@@ -188,7 +187,7 @@ def _is_transient(exc: BaseException) -> bool:
     ``extract_facets`` wraps the provider error as ``FacetExtractionError``
     with ``raise ... from exc``, so the typed cause is on ``__cause__``.
     """
-    return isinstance(getattr(exc, "__cause__", None), _TRANSIENT_LLM_ERRORS)
+    return isinstance(getattr(exc, "__cause__", None), TRANSIENT_LLM_ERRORS)
 
 
 TICK_BUDGET_SECONDS = 240

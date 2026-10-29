@@ -74,7 +74,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     llm = _FakeLLM()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", llm.factory)
-    monkeypatch.setattr("src.issue_triage._extractor_cache", {})
+    monkeypatch.setattr("src.issue_triage._extractor_cache", None)
     return {**seeded_app_both, "flags": flags, "filed": filed, "llm": llm}
 
 

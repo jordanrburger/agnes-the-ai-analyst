@@ -495,8 +495,15 @@ TRIAGE_HEALTH_MAX_MISSED_RATE = 0.5
 
 
 def check_issue_triage() -> dict:
-    from src.issue_triage import active_member_count, default_group_id, load_rubric, triage_on
-    from src.repositories import RequiresPostgresBackend
+    from src.issue_triage import (
+        MOVE_FAILED,
+        MOVE_UNSURE,
+        active_member_count,
+        default_group_id,
+        load_rubric,
+        triage_on,
+    )
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
 
     if not triage_on():
         return _row("issue-triage", "info", "issue triage is switched off; reports go to the support tracker as before")
@@ -522,9 +529,6 @@ def check_issue_triage() -> dict:
             "triage cannot place, and reports withheld from outside services, reach nobody. Add a member, or name "
             "another group with `agnes admin issue rubric set`.",
         )
-    from src.issue_triage import MOVE_FAILED, MOVE_UNSURE
-    from src.repositories import issue_triage_repo
-
     moves = issue_triage_repo().count_triage_moves(within_seconds=TRIAGE_HEALTH_WINDOW_DAYS * 86400)
     total = sum(moves.values())
     missed = moves.get(MOVE_UNSURE, 0) + moves.get(MOVE_FAILED, 0)

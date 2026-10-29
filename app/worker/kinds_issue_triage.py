@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.issue_privacy import withheld_from_sinks
 from src.issue_triage import (
     MOVE_FAILED,
@@ -31,12 +31,7 @@ def _deliver(issue_id: str) -> None:
     deliver_report(issue_id)
 
 
-TRANSIENT_LLM_ERRORS = (LLMRateLimitError, LLMTimeoutError)
 TRANSIENT_RETRY_WINDOW_S = 300
-
-
-def _waited_seconds(triage_row: dict[str, Any]) -> float:
-    return (datetime.now(UTC) - triage_row["set_at"]).total_seconds()
 
 
 def run(payload: dict[str, Any]) -> dict[str, Any]:
@@ -65,7 +60,10 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             decision = classify(report, rubric)
             state = "decided"
         except Exception as exc:
-            if isinstance(exc, TRANSIENT_LLM_ERRORS) and _waited_seconds(current) < TRANSIENT_RETRY_WINDOW_S:
+            if (
+                isinstance(exc, TRANSIENT_LLM_ERRORS)
+                and (datetime.now(UTC) - current["set_at"]).total_seconds() < TRANSIENT_RETRY_WINDOW_S
+            ):
                 raise
             logger.exception("issue triage: the decision failed for %s; it goes to the default responder", issue_id)
             decision = Decision(

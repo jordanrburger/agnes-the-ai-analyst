@@ -4,12 +4,12 @@ import hashlib
 import json
 import re
 import threading
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
+from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
@@ -279,16 +279,13 @@ def initial_triage(*, source_surface: str, page_url: str | None) -> InitialTriag
 
 
 def confidence_threshold() -> float:
-    from app.instance_config import get_value
+    from app.instance_config import _clamped_float, get_value
 
-    try:
-        value = float(get_value("issue_triage", "confidence_threshold", default=DEFAULT_CONFIDENCE_THRESHOLD))
-    except (TypeError, ValueError):
-        return DEFAULT_CONFIDENCE_THRESHOLD
-    return value if 0.0 <= value <= 1.0 else DEFAULT_CONFIDENCE_THRESHOLD
+    raw = get_value("issue_triage", "confidence_threshold", default=DEFAULT_CONFIDENCE_THRESHOLD)
+    return _clamped_float(raw, default=DEFAULT_CONFIDENCE_THRESHOLD, lo=0.0, hi=1.0)
 
 
-_extractor_cache: dict[str, Any] = {}
+_extractor_cache: tuple[str, Any] | None = None
 _extractor_lock = threading.Lock()
 
 
@@ -301,23 +298,21 @@ def triage_extractor() -> Any:
     pinned = str(get_value("issue_triage", "model", default="") or "").strip()
     vault_key = hashlib.sha256(page_ai_key().encode()).hexdigest()
     key = json.dumps([ai, pinned, vault_key], sort_keys=True, default=str)
+    global _extractor_cache
     with _extractor_lock:
-        if key not in _extractor_cache:
-            _extractor_cache.clear()
-            _extractor_cache[key] = build_default_model_extractor(
-                ai,
-                pinned=pinned,
-                default_model=TRIAGE_MODEL,
-                fallback_model="",
-                owner="issue triage",
-                setting="issue_triage.model",
+        if _extractor_cache is None or _extractor_cache[0] != key:
+            _extractor_cache = (
+                key,
+                build_default_model_extractor(
+                    ai,
+                    pinned=pinned,
+                    default_model=TRIAGE_MODEL,
+                    fallback_model="",
+                    owner="issue triage",
+                    setting="issue_triage.model",
+                ),
             )
-        return _extractor_cache[key]
-
-
-def _fenced(field: str, value: Any, limit: int) -> str:
-    text = str(value or "")[:limit].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return f'<untrusted field="{field}">{text}</untrusted>'
+        return _extractor_cache[1]
 
 
 def _system(rubric: Rubric) -> str:
@@ -326,14 +321,18 @@ def _system(rubric: Rubric) -> str:
     return TRIAGE_SYSTEM + "\n".join(lines)
 
 
+def _clip(value: Any, limit: int) -> str:
+    return str(value or "")[:limit]
+
+
 def _prompt(report: Mapping[str, Any]) -> str:
     context = json.dumps(report.get("context_json") or {}, sort_keys=True, default=str)
     return (
-        f"Title: {_fenced('title', report.get('title'), MAX_TITLE_CHARS)}\n"
-        f"Body: {_fenced('body', report.get('body'), MAX_BODY_CHARS)}\n"
-        f"Filed from: {_fenced('source_surface', report.get('source_surface'), 100)}\n"
-        f"Page: {_fenced('page_url', report.get('page_url'), 1000)}\n"
-        f"Context: {_fenced('context', context, MAX_CONTEXT_CHARS)}\n"
+        f"Title: {fenced('title', _clip(report.get('title'), MAX_TITLE_CHARS))}\n"
+        f"Body: {fenced('body', _clip(report.get('body'), MAX_BODY_CHARS))}\n"
+        f"Filed from: {fenced('source_surface', _clip(report.get('source_surface'), 100))}\n"
+        f"Page: {fenced('page_url', _clip(report.get('page_url'), 1000))}\n"
+        f"Context: {fenced('context', _clip(context, MAX_CONTEXT_CHARS))}\n"
         "Which responder should answer this report?"
     )
 
@@ -349,11 +348,6 @@ def _schema(ids: list[str]) -> dict[str, Any]:
         "required": ["responder_id", "confidence", "reason"],
         "additionalProperties": False,
     }
-
-
-def _plain_text(value: str, limit: int) -> str:
-    text = " ".join("".join(ch if unicodedata.category(ch)[0] != "C" else " " for ch in value).split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def classify(report: Mapping[str, Any], rubric: Rubric) -> Decision:
@@ -380,7 +374,7 @@ def classify(report: Mapping[str, Any], rubric: Rubric) -> Decision:
         raise TriageAnswerError("the answer's confidence is not a number between 0 and 1")
     if not isinstance(reason, str):
         raise TriageAnswerError("the answer's reason is not text")
-    reason = _plain_text(reason, MAX_REASON_CHARS)
+    reason = plain_text(reason, MAX_REASON_CHARS)
     if picked != DEFAULT_RESPONDER_ID and confidence < confidence_threshold():
         return Decision(DEFAULT_RESPONDER_ID, float(confidence), f"picked `{picked}`: {reason}", MOVE_UNSURE)
     return Decision(str(picked), float(confidence), reason)
