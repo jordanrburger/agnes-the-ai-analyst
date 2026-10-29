@@ -15,10 +15,7 @@
     "maxDiffRatio": 0.001,
     "masks": [
       ".st-eyebrow",
-      ".st-rail",
-      ".st-grid",
       ".st-foot .note",
-      ".builder-shell__panes",
       ".page-header__eyebrow",
       ".page-header__back"
     ],
