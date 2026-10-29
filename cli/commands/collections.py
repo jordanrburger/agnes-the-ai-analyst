@@ -491,7 +491,10 @@ def cat_file(
     pages: list[str] = []
     while True:
         text = out.get("text") or ""
-        pages.append(text)
+        if raw:
+            typer.echo(text, nl=False)
+        else:
+            pages.append(text)
         printed += len(text)
         if remaining is not None:
             remaining -= len(text)
@@ -502,9 +505,7 @@ def cat_file(
             break
         at = nxt
         out = _page(at, remaining)
-    if raw:
-        typer.echo("".join(pages), nl=False)
-    else:
+    if not raw:
         typer.echo(fence_knowledge_text("".join(pages)))
 
     if out.get("truncated"):

@@ -134,6 +134,8 @@ def read(
         return
     if raw:
         typer.echo(data["text"], nl=False)
+        if data.get("next_offset") is not None:
+            typer.echo(f"\n... continue with --offset {data['next_offset']} of {data['total_chars']} characters", err=True)
         return
     typer.echo(f"{data['path']} ({data['origin_label']}, {data.get('visibility') or 'normal'}, commit {data['commit'][:12]})")
     typer.echo(fence_knowledge_text(data["text"]))
