@@ -715,7 +715,14 @@ class WorkflowApprovalGate:
                 raise
             return current
         if not verdict.allow and not verdict.escalate:
-            _owner_notice(ctx.owner_user_id, decided, "An approver agent denied a workflow action", verdict.reason)
+            _owner_notice(
+                ctx.owner_user_id,
+                decided,
+                "An approver agent denied a workflow action",
+                verdict.reason,
+                context=notice_context(ctx.artifact_id, ctx.step_name),
+                url=run_notice_url({"artifact_id": ctx.artifact_id, "run_id": ctx.run_id}, str(decided["id"])),
+            )
         return decided
 
 
