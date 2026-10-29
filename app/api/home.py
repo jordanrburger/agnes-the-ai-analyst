@@ -34,6 +34,7 @@ class HomePage(BaseModel):
     setup_script: str
     mcp_connector_ui: bool
     cli_profile_name: str
+    macos_app_download: bool
     macos_app_connect_url: str | None
 
 
@@ -58,7 +59,9 @@ def get_home(
     data they can query, the setup script for Claude Code, and the operator's
     overview and news intro as sanitized HTML, and what the connect and CLI
     setup needs: whether the MCP connector is offered, the CLI profile name
-    for a second instance, and the macOS app's sign-in link."""
+    for a second instance, and whether the macOS app is offered with its
+    sign-in link."""
+    from app.api.desktop_artifacts import download_enabled
     from app.auth.access import is_user_admin
     from app.instance_config import (
         get_home_automode_visibility,
@@ -102,5 +105,6 @@ def get_home(
         setup_script=render_agent_prompt_banner(conn, user=user, server_url=server_url),
         mcp_connector_ui=get_mcp_connector_ui_enabled(),
         cli_profile_name=profile_name_from_server(server_url) or "<name>",
+        macos_app_download=download_enabled(),
         macos_app_connect_url=_macos_app_connect_url(request),
     )

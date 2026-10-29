@@ -51,7 +51,13 @@ export function ConnectSection({
           onboarded={data.onboarded}
           onMarkOnboarded={onMarkOnboarded}
         />
-        <MacosApp client={client} brandShort={brandShort} connectUrl={data.macos_app_connect_url} />
+        {data.macos_app_download ? (
+          <MacosApp
+            client={client}
+            brandShort={brandShort}
+            connectUrl={data.macos_app_connect_url}
+          />
+        ) : null}
       </div>
     ),
   }

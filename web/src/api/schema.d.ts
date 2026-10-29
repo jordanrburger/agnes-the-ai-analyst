@@ -20220,7 +20220,8 @@ export interface paths {
          *     data they can query, the setup script for Claude Code, and the operator's
          *     overview and news intro as sanitized HTML, and what the connect and CLI
          *     setup needs: whether the MCP connector is offered, the CLI profile name
-         *     for a second instance, and the macOS app's sign-in link.
+         *     for a second instance, and whether the macOS app is offered with its
+         *     sign-in link.
          */
         get: operations["get_home_api_home_get"];
         put?: never;
@@ -51644,6 +51645,8 @@ export interface components {
             is_admin: boolean;
             /** Macos App Connect Url */
             macos_app_connect_url: string | null;
+            /** Macos App Download */
+            macos_app_download: boolean;
             /** Mcp Connector Ui */
             mcp_connector_ui: boolean;
             /** News Intro Html */
