@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from .factory import DEFAULT_MODEL, MODEL_TIERS
+
+logger = logging.getLogger(__name__)
+
+SWITCH = "llm_model_routing"
+TIERS: tuple[str, ...] = ("light", "standard", "heavy")
+TIER_ALIASES: dict[str, str] = {"haiku": "light", "sonnet": "standard", "opus": "heavy"}
+CLAUDE_ONLY_WORKLOADS: frozenset[str] = frozenset(
+    {"auto_title", "readiness", "extraction", "ocr", "vision", "anonymization", "store_guardrails"}
+)
+_TIER_FALLBACK_KEYS = {"light": "haiku", "standard": "sonnet", "heavy": "opus"}
+
+
+@dataclass(frozen=True)
+class RouteDecision:
+    model: str
+    cascade_model: str | None
+    source: str
+
+
+def routing_enabled() -> bool:
+    try:
+        from app.switches import switch_value
+
+        return bool(switch_value(SWITCH))
+    except Exception:
+        logger.warning("could not read the %s switch, treating it as off", SWITCH, exc_info=True)
+        return False
+
+
+def route_key(workload: str, purpose: str | None) -> str:
+    return f"{workload}/{purpose}" if purpose else workload
+
+
+def _clean(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _section(ai_config: dict | None, name: str) -> dict:
+    value = (ai_config or {}).get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def _canonical_tier(name: str) -> str | None:
+    lowered = name.strip().lower()
+    if lowered in TIERS:
+        return lowered
+    return TIER_ALIASES.get(lowered)
+
+
+def resolve_tier(name: str, ai_config: dict | None) -> str | None:
+    tier = _canonical_tier(name)
+    if tier is None:
+        return None
+    configured = _clean(_section(ai_config, "tiers").get(tier))
+    if configured:
+        return configured
+    return MODEL_TIERS[_TIER_FALLBACK_KEYS[tier]]
+
+
+def resolve_target(target: str, ai_config: dict | None) -> str:
+    return resolve_tier(target, ai_config) or target.strip()
+
+
+def _matched_route(workload: str, purpose: str | None, ai_config: dict | None) -> tuple[str, str] | None:
+    routes = _section(ai_config, "routes")
+    keys = [route_key(workload, purpose)] if purpose else []
+    keys.append(workload)
+    for key in keys:
+        value = _clean(routes.get(key))
+        if value:
+            return key, value
+    return None
+
+
+def resolve_route(
+    workload: str,
+    purpose: str | None = None,
+    *,
+    ai_config: dict | None,
+    agent_model: str | None = None,
+    legacy_model: str | None = None,
+    default_tier: str | None = None,
+    enabled: bool,
+) -> RouteDecision:
+    pinned = _clean(agent_model)
+    if pinned:
+        return RouteDecision(pinned, None, "agent_pin")
+
+    legacy = _clean(legacy_model)
+    if enabled:
+        matched = _matched_route(workload, purpose, ai_config)
+        if matched:
+            key, value = matched
+            cascade = _clean(_section(ai_config, "cascades").get(key))
+            return RouteDecision(
+                resolve_target(value, ai_config),
+                resolve_target(cascade, ai_config) if cascade else None,
+                f"route:{key}",
+            )
+    if legacy:
+        return RouteDecision(legacy, None, "legacy")
+    if enabled:
+        tier = _canonical_tier(default_tier) if default_tier else None
+        if tier:
+            return RouteDecision(resolve_tier(tier, ai_config) or DEFAULT_MODEL, None, f"default_tier:{tier}")
+
+    configured = _clean((ai_config or {}).get("model"))
+    if configured:
+        return RouteDecision(configured, None, "ai.model")
+    return RouteDecision(DEFAULT_MODEL, None, "default")
