@@ -21,7 +21,9 @@ from app.web.router import (
     _admin_nav_attention,
     _admin_nav_attention_hints,
     _admin_nav_holder_entries,
+    _admin_setup_rail,
     _data_apps_nav_enabled,
+    _journey_rail,
     _onboarding_enabled,
     _static_url,
 )
@@ -111,6 +113,34 @@ def _memory_review(ctx: Mapping[str, Any]) -> dict[str, int] | None:
     return {"ready": int(review.get("ready") or 0)} if review else None
 
 
+def _setup(admin: bool) -> dict[str, Any] | None:
+    chain = _admin_setup_rail() if admin else None
+    if not isinstance(chain, Mapping) or not chain.get("remaining"):
+        return None
+    return {
+        "done": int(chain.get("done") or 0),
+        "remaining": int(chain["remaining"]),
+        "steps": [
+            {
+                "label": str(step.get("label") or ""),
+                "href": str(step.get("href") or "/admin"),
+                "done": bool(step.get("done")),
+                "failed": bool(step.get("failed")),
+            }
+            for step in chain.get("steps") or []
+        ],
+    }
+
+
+def _journey(ctx: Mapping[str, Any], user: Mapping[str, Any]) -> dict[str, Any] | None:
+    if not ctx.get("can_chat") or not _onboarding_enabled():
+        return None
+    journey = _journey_rail(user.get("id"))
+    if not isinstance(journey, Mapping):
+        return None
+    return {"done": int(journey["done"]), "total": int(journey["total"]), "complete": bool(journey["complete"])}
+
+
 def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, Any]:
     user = (ctx.get("session") or {}).get("user") or {}
     admin = bool(user.get("is_admin")) and "member" not in (ctx.get("dev_preview_on") or [])
@@ -157,6 +187,8 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             "label": bell.get("label") or "Inbox",
         },
         "agent_attention": int(ctx.get("agent_attention_count") or 0),
+        "setup": _setup(admin),
+        "journey": _journey(ctx, user),
         "logout": "/auth/logout",
         "admin": _admin_model(ctx, attention=admin_attention) if admin else None,
     }

@@ -43,6 +43,20 @@ export const NavSchema = z.object({
   }),
   agent_attention: z.number(),
   memory_review: z.object({ ready: z.number() }).nullable().optional(),
+  setup: z
+    .object({
+      done: z.number(),
+      remaining: z.number(),
+      steps: z.array(
+        z.object({ label: z.string(), href: z.string(), done: z.boolean(), failed: z.boolean() }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  journey: z
+    .object({ done: z.number(), total: z.number(), complete: z.boolean() })
+    .nullable()
+    .optional(),
   holders: z
     .array(
       z.object({
