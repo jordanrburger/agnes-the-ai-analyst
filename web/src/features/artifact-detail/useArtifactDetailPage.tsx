@@ -50,6 +50,8 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   return isDataMode(mode) ? mode : 'none'
 }
 
+const DECISIONS_ANCHOR = 'pd-decisions'
+
 export function useArtifactDetailPage(
   api: ApiClient,
   artifactId: string,
@@ -89,6 +91,13 @@ export function useArtifactDetailPage(
   const [compare, setCompare] = useState<[number, number] | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
+
+  const showDecision = (id: string) => {
+    if (window.location.hash === `#${DECISIONS_ANCHOR}`)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    else window.location.hash = DECISIONS_ANCHOR
+    window.setTimeout(() => setDecisionFocus({ id, at: Date.now() }))
+  }
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -400,7 +409,7 @@ export function useArtifactDetailPage(
               client={client}
               artifactId={artifactId}
               canEdit={can.manage && !can.trashed}
-              onShowDecision={(id) => setDecisionFocus({ id, at: Date.now() })}
+              onShowDecision={showDecision}
             />
           ),
         },
