@@ -426,12 +426,15 @@ def llm_routes(
         typer.echo("  (no LLM calls recorded and no routes configured)")
         return
     typer.echo("")
-    typer.echo(f"  {'route':<38} {'model':<26} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8}  warnings")
+    typer.echo(f"  {'route':<38} {'model':<61} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8}  warnings")
     for r in routes:
         key = r["workload"] + (f"/{r['purpose']}" if r.get("purpose") else "")
         model = r["model"] + (f" -> {r['cascade_model']}" if r.get("cascade_model") else "")
+        observed = r.get("observed_models") or []
+        if observed and observed != [r["model"]]:
+            model += f" (used: {', '.join(observed)})"
         typer.echo(
-            f"  {key[:37]:<38} {model[:25]:<26} {str(r.get('source', ''))[:29]:<30} "
+            f"  {key[:37]:<38} {model[:60]:<61} {str(r.get('source', ''))[:29]:<30} "
             f"{r.get('calls', 0):>6} ${r.get('cost_usd', 0):>9.4f} {r.get('format_failures', 0):>8}  "
             f"{', '.join(r.get('warnings') or []) or '-'}"
         )

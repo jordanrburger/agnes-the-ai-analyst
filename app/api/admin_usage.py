@@ -845,6 +845,7 @@ class LlmRouteRow(BaseModel):
     model: str
     cascade_model: str | None
     source: str
+    observed_models: list[str]
     calls: int
     cost_usd: float
     format_failures: int
@@ -920,11 +921,12 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
     for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
         decision = resolve_route(workload, purpose, ai_config=ai, enabled=enabled)
         warnings = list(row["warnings"])
-        resolved = [m for m in (decision.model, decision.cascade_model) if m]
-        if any(not known_model(m) and m not in CURRENT_CLAUDE_MODELS for m in resolved):
+        observed = list(row["models"])
+        checked = list(dict.fromkeys([decision.model, *observed]))
+        unpriced = [m for m in [*checked, decision.cascade_model] if m]
+        if any(not known_model(m) and m not in CURRENT_CLAUDE_MODELS for m in unpriced):
             warnings.append("unknown_model")
-        window = context_window(decision.model)
-        if window is not None and row["max_input_tokens"] > window:
+        if any((w := context_window(m)) is not None and row["max_input_tokens"] > w for m in checked):
             warnings.append("context_window")
         rows.append(
             {
@@ -933,6 +935,7 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
                 "model": decision.model,
                 "cascade_model": decision.cascade_model,
                 "source": decision.source,
+                "observed_models": observed,
                 "calls": row["calls"],
                 "cost_usd": round(row["cost_usd"], 6),
                 "format_failures": row["format_failures"],

@@ -1654,7 +1654,10 @@ window, use `GET /export`.
   failures and largest prompt measured in the window. A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route` and
-  `tier_unset_on_gateway`. Admin-only, Postgres-backed only, mirrored by
+  `tier_unset_on_gateway`. `model` and `source` are what the routing
+  config resolves to, while `observed_models` is what the ledger recorded,
+  which can differ where a feature still uses its own model setting.
+  Admin-only, Postgres-backed only, mirrored by
   `agnes admin telemetry llm-routes`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is

@@ -56724,6 +56724,13 @@
             "title": "Model",
             "type": "string"
           },
+          "observed_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Observed Models",
+            "type": "array"
+          },
           "purpose": {
             "anyOf": [
               {
@@ -56757,6 +56764,7 @@
           "model",
           "cascade_model",
           "source",
+          "observed_models",
           "calls",
           "cost_usd",
           "format_failures",

@@ -54536,6 +54536,8 @@ export interface components {
             max_input_tokens: number;
             /** Model */
             model: string;
+            /** Observed Models */
+            observed_models: string[];
             /** Purpose */
             purpose: string | null;
             /** Source */

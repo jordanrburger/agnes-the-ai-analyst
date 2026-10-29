@@ -137,3 +137,13 @@ def test_llm_routes_flags_tier_unset_on_gateway(seeded_app_both):
     ai = {"provider": "openai_compat", "routes": {"builder/turn": "opus"}, "tiers": {"light": "gpt-mini"}}
     row = _row(_routes(seeded_app_both, ai), "builder", "turn")
     assert "tier_unset_on_gateway" in row["warnings"]
+
+
+def test_llm_routes_lists_observed_models(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("builder", "turn", "claude-haiku-4-5", 100, "ok", None))
+    ai = {"model": "claude-sonnet-5"}
+    row = _row(_routes(seeded_app_both, ai), "builder", "turn")
+    assert row["model"] == "claude-sonnet-5"
+    assert row["source"] == "ai.model"
+    assert row["observed_models"] == ["claude-haiku-4-5"]
