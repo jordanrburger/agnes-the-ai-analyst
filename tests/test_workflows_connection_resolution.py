@@ -157,32 +157,46 @@ def test_an_action_uses_the_connection_the_activation_pinned_whatever_the_name_r
     assert gone.value.code == "connection_missing"
 
 
-def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_including_lent_ones(sources, monkeypatch):
+def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_lenders_and_missing_pins(sources, monkeypatch):
     from src.workflows import readiness
 
-    seen = []
-
     def fake_rights(user_id, source_id, label=None):
-        seen.append((user_id, source_id))
         if source_id == "lin-1":
-            return rights.RightsResult(False, "connection_disabled", "turned off", source_id)
+            return rights.RightsResult(False, "connection_unknown", "gone", source_id)
         if source_id == "s-ok":
             return rights.RightsResult(False, "connection_not_connected", "not connected", source_id)
         return rights.RightsResult(True, "ok", "")
 
     monkeypatch.setattr(rights, "source_rights", fake_rights)
-    monkeypatch.setattr(readiness, "person_name", lambda user_id: "Lena")
-    sources["lin-2"] = {"id": "lin-2", "name": "linear", "enabled": True}
+    monkeypatch.setattr(readiness, "person_name", lambda user_id: {"lender-1": "Lena", "lender-2": "Karel"}[user_id])
     pins = {
-        "connections": {"linear": "lin-1", "slack": "s-ok", "jira": "lin-2"},
-        "consents": [{"person_user_id": "lender-1", "connection": "slack", "operations": ["slack.post_message"]}],
+        "connections": {"linear": "lin-1", "slack": "s-ok"},
+        "consents": [
+            {"person_user_id": "lender-1", "connection": "slack", "operations": ["slack.post_message"]},
+            {"person_user_id": "lender-2", "connection": "slack", "operations": ["slack.post_message"]},
+        ],
     }
-    definition = {"bindings": {}, "do": []}
-    checks = {c.subject: c for c in readiness.pinned_connection_problems("wf-1", definition, "owner-1", pins)}
-    assert set(seen) == {("owner-1", "lin-1"), ("lender-1", "s-ok"), ("owner-1", "lin-2")}
-    assert set(checks) == {"linear", "slack"}
-    assert checks["linear"].code == "connection_disabled"
-    assert checks["linear"].public(admin=True, owner=False)["fix_link"]
-    lent = checks["slack"].public(admin=False, owner=True)
-    assert checks["slack"].code == "connection_not_connected"
-    assert lent["fix_actor"] == "person:Lena"
+    definition = {
+        "bindings": {},
+        "do": [
+            {"a": {"call": "linear.create_comment", "input": {"issue": "x"}}},
+            {"b": {"call": "slack.post_message", "input": {"channel": "#c", "text": "t"}}},
+            {"c": {"call": "jira.create_issue", "input": {"project": "p"}}},
+        ],
+    }
+    activation = {"version_number": 3, "pins": pins}
+    checks = readiness.pinned_connection_problems("wf-1", definition, "owner-1", activation)
+    by_code = {}
+    for check in checks:
+        by_code.setdefault(check.code, []).append(check)
+    [gone] = by_code["connection_pin_gone"]
+    public = gone.public(admin=False, owner=True)
+    assert public["fix_link"] == "/workflows/wf-1?activate=3" and "activate" in public["fix_text"]
+    assert sorted(c.subject for c in by_code["connection_not_connected"]) == ["Karel", "Lena"]
+    assert {c.public(admin=False, owner=True)["fix_actor"] for c in by_code["connection_not_connected"]} == {
+        "person:Lena",
+        "person:Karel",
+    }
+    [unpinned] = by_code["connection_not_pinned"]
+    assert unpinned.subject == "jira"
+    assert unpinned.public(admin=False, owner=True)["fix_link"] == "/workflows/wf-1?activate=3"
