@@ -337,7 +337,6 @@ def test_a_call_that_expires_in_the_queue_is_not_sent_and_makes_no_transport_cal
 def test_authority_revoked_while_a_call_waits_in_the_queue_is_refused_in_the_worker_before_the_tool_call(
     monkeypatch, revoked
 ):
-    import time
     from concurrent.futures import ThreadPoolExecutor
 
     from connectors.mcp import client
@@ -360,6 +359,15 @@ def test_authority_revoked_while_a_call_waits_in_the_queue_is_refused_in_the_wor
             raise ActionBlocked("the grant was removed")
 
     pool = ThreadPoolExecutor(max_workers=1)
+    queued = threading.Event()
+    submit = pool.submit
+
+    def submit_and_signal(*args, **kwargs):
+        future = submit(*args, **kwargs)
+        queued.set()
+        return future
+
+    monkeypatch.setattr(pool, "submit", submit_and_signal)
     monkeypatch.setattr(mcp, "_pool", pool)
     monkeypatch.setattr(client, "call_tool_async", fake_call_tool_async)
     caught: list[BaseException] = []
@@ -370,10 +378,10 @@ def test_authority_revoked_while_a_call_waits_in_the_queue_is_refused_in_the_wor
         except BaseException as exc:  # noqa: BLE001
             caught.append(exc)
 
-    pool.submit(gate.wait, 30)
+    submit(gate.wait, 30)
     caller = threading.Thread(target=write)
     caller.start()
-    time.sleep(0.2)
+    assert queued.wait(30)
     if revoked:
         still_granted.clear()
     gate.set()
