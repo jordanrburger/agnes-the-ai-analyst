@@ -37778,6 +37778,64 @@ export interface components {
              */
             unattributed_purchases: number;
         };
+        /** AgentScheduleRowOut */
+        AgentScheduleRowOut: {
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Attention Count
+             * @default 0
+             */
+            attention_count: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            last_run?: components["schemas"]["ScheduleRunOut"] | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Run Count
+             * @default 0
+             */
+            run_count: number;
+            /** Schedule */
+            schedule: string;
+            /** Schedule Label */
+            schedule_label?: string | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** AgentSchedulesOut */
+        AgentSchedulesOut: {
+            /** Data */
+            data: components["schemas"]["AgentScheduleRowOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Runs Available */
+            runs_available: boolean;
+        };
         /** AgentShareEvent */
         AgentShareEvent: {
             /** Actor */
@@ -135582,7 +135640,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentSchedulesOut"];
                 };
             };
             /** @description Not authenticated */
@@ -135633,7 +135691,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ScheduleOut"];
                 };
             };
             /** @description Not authenticated */
