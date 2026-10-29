@@ -25,6 +25,11 @@ export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
 export type AccessRequestItem = components['schemas']['AccessRequestItem']
 export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
+export type Webhook = components['schemas']['ArtifactWebhook']
+export type WebhookCreate = components['schemas']['WebhookCreate']
+export type ArtifactWatch = components['schemas']['ArtifactWatch']
+export type DeliveryTestResult = components['schemas']['DeliveryTestResult']
+export type AuthHeader = components['schemas']['AuthHeaderIn']
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -43,6 +48,8 @@ export const KEYS = {
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
+  webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
+  watches: (id: string) => ['artifact-detail', id, 'watches'] as const,
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
@@ -94,6 +101,43 @@ export const artifactDetailApi = (api: ApiClient) => ({
       api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
         ...path(id),
         body: { new_owner_user_id: newOwner },
+      }),
+    ),
+  webhooks: async (id: string): Promise<Webhook[]> =>
+    (await unwrap(api.GET('/api/artifacts/{artifact_id}/webhooks', path(id)))).data,
+  createWebhook: (id: string, body: WebhookCreate): Promise<Webhook> =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/webhooks', { ...path(id), body })),
+  deleteWebhook: (id: string, webhookId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/webhooks/{webhook_id}', {
+        params: { path: { artifact_id: id, webhook_id: webhookId } },
+      }),
+    ),
+  testWebhook: (id: string, webhookId: string): Promise<DeliveryTestResult> =>
+    unwrap(
+      api.POST('/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test', {
+        params: { path: { artifact_id: id, webhook_id: webhookId } },
+      }),
+    ),
+  testWebhookUrl: (id: string, url: string, authHeader: AuthHeader | null) =>
+    unwrap(
+      api.POST('/api/artifacts/{artifact_id}/webhooks/test-url', {
+        ...path(id),
+        body: { url, auth_header: authHeader },
+      }),
+    ),
+  watches: async (id: string): Promise<ArtifactWatch[]> =>
+    (await unwrap(api.GET('/api/artifacts/{artifact_id}/watches', path(id)))).data,
+  unwatch: (id: string, watchId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
+        params: { path: { artifact_id: id, watch_id: watchId } },
+      }),
+    ),
+  testChannel: (channelId: string): Promise<DeliveryTestResult> =>
+    unwrap(
+      api.POST('/api/me/artifact-watch-channels/{channel_id}/test', {
+        params: { path: { channel_id: channelId } },
       }),
     ),
   updateSettings: (id: string, body: SettingsUpdate) =>

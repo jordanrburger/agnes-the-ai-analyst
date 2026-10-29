@@ -22,6 +22,8 @@ import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { TransferSection } from './TransferSection'
 import { VersionsSection } from './VersionsSection'
+import { WatchSection } from './WatchSection'
+import { WebhooksSection } from './WebhooksSection'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -440,6 +442,40 @@ export function useArtifactDetailPage(
               },
             ]
           : []),
+        ...(can.manage && (context.is_owner || !context.is_page_admin)
+          ? [
+              {
+                id: 'pd-notifications',
+                title: 'Webhooks',
+                meta: 'a URL or your agent hears what happens here',
+                collapsible: 'closed' as const,
+                body: (
+                  <WebhooksSection
+                    client={client}
+                    apiClient={api}
+                    artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                    trashed={can.trashed}
+                  />
+                ),
+              },
+            ]
+          : can.trashed
+            ? []
+            : [
+                {
+                  id: 'pd-notifications',
+                  title: 'Watch this artifact',
+                  meta: 'only you see this',
+                  collapsible: 'closed' as const,
+                  body: (
+                    <WatchSection
+                      client={client}
+                      apiClient={api}
+                      artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                    />
+                  ),
+                },
+              ]),
         ...(context.is_page_admin
           ? [
               {
