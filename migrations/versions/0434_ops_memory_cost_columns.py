@@ -1,10 +1,3 @@
-"""Ops export: cache tokens, provider and batch on LLM calls, check cost on proposals, a daily check-cost view
-
-Revision ID: 0434_ops_memory_cost_columns
-Revises: 0433_issue_triage
-Create Date: 2026-10-29
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -31,7 +24,6 @@ def _priced_rate(key: str) -> str:
 
 def _definitions(base: ModuleType) -> dict[str, str]:
     batch = "(SELECT COALESCE(" + _priced_rate("batch_multiplier") + ", 1) AS multiplier) b"
-    attempt_costs = "(SELECT evaluation_id, sum(cost_usd) AS cost FROM memory_check_attempts GROUP BY evaluation_id) c"
     return {
         "ops_llm_daily": f"""
 SELECT CAST((created_at AT TIME ZONE 'UTC') AS date) AS day,
@@ -108,13 +100,13 @@ SELECT p.id,
        ev.candidate_rate,
        (SELECT count(*) FROM memory_check_evaluations x WHERE x.proposal_id = p.id) AS check_evaluations,
        ev.runs_per_arm AS check_runs_per_arm,
-       ev.attempt_count AS check_attempts,
-       CAST(c.cost AS double precision) AS check_cost_usd,
+       CAST(s.total AS bigint) AS check_attempts,
+       CASE WHEN ev.status <> 'running' THEN CAST(ev.cost_usd AS double precision) END AS check_cost_usd,
        CAST(s.baseline AS bigint) AS check_samples_baseline,
        CAST(s.candidate AS bigint) AS check_samples_candidate
 FROM improvement_proposals p
 LEFT JOIN LATERAL (
-    SELECT v.id, v.status, v.baseline_rate, v.candidate_rate, v.runs_per_arm, v.attempt_count
+    SELECT v.id, v.status, v.baseline_rate, v.candidate_rate, v.runs_per_arm, v.cost_usd
     FROM memory_check_evaluations v
     WHERE v.proposal_id = p.id
       AND (p.payload->>'statement_edited_at' IS NULL
@@ -122,12 +114,12 @@ LEFT JOIN LATERAL (
     ORDER BY v.started_at DESC, v.id DESC
     LIMIT 1
 ) ev ON TRUE
-LEFT JOIN {attempt_costs} ON c.evaluation_id = ev.id
 LEFT JOIN LATERAL (
-    SELECT sum(r.attempts) FILTER (WHERE r.arm = 'baseline') AS baseline,
-           sum(r.attempts) FILTER (WHERE r.arm = 'candidate') AS candidate
+    SELECT sum(r.attempts) AS total,
+           sum(r.attempts) FILTER (WHERE r.role = 'proposal' AND r.arm = 'baseline') AS baseline,
+           sum(r.attempts) FILTER (WHERE r.role = 'proposal' AND r.arm = 'candidate') AS candidate
     FROM memory_check_runs r
-    WHERE r.evaluation_id = ev.id AND r.role = 'proposal'
+    WHERE r.evaluation_id = ev.id
 ) s ON TRUE
 WHERE p.target_kind = 'memory' AND {base.ORG_PROPOSAL}
 ORDER BY p.created_at DESC, p.id
@@ -139,12 +131,14 @@ SELECT CAST((e.started_at AT TIME ZONE 'UTC') AS date) AS day,
        agnes_ops_label(e.status) AS status,
        count(*) AS evaluations,
        count(*) FILTER (WHERE e.baseline_rate = 0 AND e.candidate_rate = 0) AS no_signal,
-       CAST(sum(e.attempt_count) AS bigint) AS attempts,
-       CAST(sum(c.cost) AS double precision) AS cost_usd
+       CAST(sum(s.total) AS bigint) AS attempts,
+       CAST(sum(e.cost_usd) FILTER (WHERE e.status <> 'running') AS double precision) AS cost_usd
 FROM memory_check_evaluations e
 LEFT JOIN improvement_proposals p ON p.id = e.proposal_id
 LEFT JOIN memory_items i ON i.id = e.item_id
-LEFT JOIN {attempt_costs} ON c.evaluation_id = e.id
+LEFT JOIN LATERAL (
+    SELECT sum(r.attempts) AS total FROM memory_check_runs r WHERE r.evaluation_id = e.id
+) s ON TRUE
 WHERE e.started_at >= agnes_ops_window_start()
   AND ({base.ORG_PROPOSAL} OR {base.ORG_ITEM})
 GROUP BY 1, 2, 3

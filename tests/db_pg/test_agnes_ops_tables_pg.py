@@ -315,9 +315,9 @@ def test_cost_columns_and_check_cost_views(seeded_app_both, switch_on):
         conn.execute(
             sa.text(
                 "INSERT INTO memory_check_evaluations (id, proposal_id, trigger, status, runs_per_arm, margin, "
-                "baseline_rate, candidate_rate, attempt_count) VALUES "
-                "('ev-org', 'prop-org', 'proposal', 'unverified', 3, 0.1, 0, 0, 3), "
-                "('ev-own', 'prop-own', 'proposal', 'unverified', 3, 0.1, 0, 0, 3)"
+                "baseline_rate, candidate_rate, cost_usd) VALUES "
+                "('ev-org', 'prop-org', 'proposal', 'unverified', 3, 0.1, 0, 0, 0.5), "
+                "('ev-own', 'prop-own', 'proposal', 'unverified', 3, 0.1, 0, 0, 9)"
             )
         )
         conn.execute(
@@ -326,13 +326,6 @@ def test_cost_columns_and_check_cost_views(seeded_app_both, switch_on):
                 "('run-org', 'ev-org', 'chk-org', 'baseline', 'proposal', 0, 3), "
                 "('run-org-c', 'ev-org', 'chk-org', 'candidate', 'proposal', 0, 2), "
                 "('run-own', 'ev-own', 'chk-own', 'baseline', 'proposal', 0, 3)"
-            )
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO memory_check_attempts (session_id, run_id, evaluation_id, check_id, arm, ordinal, "
-                "cost_usd) VALUES ('sess-org', 'run-org', 'ev-org', 'chk-org', 'baseline', 0, 0.5), "
-                "('sess-own', 'run-own', 'ev-own', 'chk-own', 'baseline', 0, 9)"
             )
         )
     token = _maintainer_token(seeded_app_both)
@@ -363,8 +356,8 @@ def test_cost_columns_and_check_cost_views(seeded_app_both, switch_on):
 
     assert daily["rows"] == [[2, 800, 100, "anthropic", 1, pytest.approx(cache_cost, abs=1e-6)]]
     assert recent["rows"] == [[False, 400, "anthropic"], [True, 400, "anthropic"]]
-    assert proposals["rows"] == [["prop-org", 1, 3, 3, 0.5, 3, 2]]
-    assert checks["rows"] == [["proposal", "unverified", 1, 1, 3, 0.5]]
+    assert proposals["rows"] == [["prop-org", 1, 3, 5, 0.5, 3, 2]]
+    assert checks["rows"] == [["proposal", "unverified", 1, 1, 5, 0.5]]
 
 
 def test_memory_views_show_organisation_memory_only(seeded_app_both, switch_on):
