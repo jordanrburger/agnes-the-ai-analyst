@@ -1221,7 +1221,7 @@ shared choke point rather than copied per call site:
 3. **Visible where grants are managed, absent from human-only pickers.**
    `GET /api/users` (`search_recent`) is BOTH the `/admin/users` listing AND
    the only "add someone to a group" picker in the product
-   (`group_drawer.js`, `admin_access.html`'s member-add search) — it
+   (the member-add search on `/admin/access`) — it
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
