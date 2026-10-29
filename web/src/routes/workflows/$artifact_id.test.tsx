@@ -861,11 +861,9 @@ describe('Workflow detail', () => {
           blocking_count: 0,
         }),
     })
-    expect(
-      await screen.findByText(
-        /all performed readiness checks pass for version 2; connections were not checked live/,
-      ),
-    ).toBeInTheDocument()
+    const scope = await screen.findByText(/connections were not checked live/)
+    const banner = scope.closest<HTMLElement>('.note')!
+    expect(within(banner).getByText('Active')).toBeInTheDocument()
     expect(screen.queryByText('Ready to activate')).toBeNull()
   })
 
