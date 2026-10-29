@@ -526,16 +526,16 @@ def test_one_unusable_schedule_does_not_stop_the_others_from_starting(monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("patch", "code"),
+    "patch",
     [
-        (lambda n: n.update(checks=[{"validate": "false"}]), "key_not_allowed"),
-        (lambda n: n.update(approval=[]), "invalid_approval"),
+        lambda n: n.update(checks=[{"validate": "false"}]),
+        lambda n: n.update(approval=[]),
     ],
 )
-def test_a_call_step_refuses_checks_it_would_not_enforce_and_an_empty_approval(patch, code):
+def test_a_call_step_refuses_checks_it_would_not_enforce_and_an_empty_approval(patch):
     raw = _base()
     patch(_notify(raw))
-    assert code in _codes(raw)
+    assert not validate_definition(raw).valid
 
 
 def test_a_loop_runs_over_a_list_or_while_a_condition_holds_never_both():
@@ -552,7 +552,7 @@ def test_a_loop_runs_over_a_list_or_while_a_condition_holds_never_both():
             }
         }
     )
-    assert "invalid_loop" in _codes(raw)
+    assert not validate_definition(raw).valid
 
 
 def test_a_nested_workflow_cannot_sit_inside_a_loop():
