@@ -254,6 +254,7 @@ class _Walk:
         self.loop_vars: set[str] = set()
         self.read_sources: list[tuple[str, dict[str, Any]]] = []
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.step_schemas: dict[str, dict[str, Any]] = {}
         self.nested_sources: list[dict[str, Any]] = []
         self.rework_stack: list[dict[str, bool]] = []
         self.form_by: list[str] = []
@@ -538,7 +539,46 @@ class _Walk:
             if key not in allowed:
                 self.error("key_not_allowed", f"{path}.{key}", f"{key!r} is not allowed on a {kind} step")
         handler = getattr(self, f"kind_{kind}")
-        return handler(name, body, path, scope, control_depth, loop_depth)
+        out = handler(name, body, path, scope, control_depth, loop_depth)
+        self.remember_output_schema(name, kind, out)
+        return out
+
+    def remember_output_schema(self, name: str, kind: str, out: dict[str, Any]) -> None:
+        schema: dict[str, Any] | None = None
+        if isinstance(out.get("output_schema"), dict):
+            try:
+                schema = compile_shorthand(out["output_schema"])
+            except ShorthandError:
+                schema = None
+        elif kind == "call":
+            contract = contract_registry.available_contract(out.get("call"))
+            if contract is not None:
+                schema = contract.output_schema
+        if schema:
+            self.step_schemas[name] = schema
+
+    def referenced_type(self, value: Any) -> tuple[str, str] | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            ref = parse_reference(value)
+        except ExpressionError:
+            return None
+        schema = self.step_schemas.get(ref.root)
+        if schema is None or not ref.path or ref.path[0] != "output":
+            return None
+        for segment in ref.path[1:]:
+            if not isinstance(schema, dict):
+                return None
+            kind = schema.get("type")
+            if kind == "object" and isinstance(schema.get("properties"), dict) and segment in schema["properties"]:
+                schema = schema["properties"][segment]
+            elif kind == "array" and segment.isdigit() and isinstance(schema.get("items"), dict):
+                schema = schema["items"]
+            else:
+                return None
+        kind = schema.get("type") if isinstance(schema, dict) else None
+        return (ref.text, kind) if isinstance(kind, str) else None
 
     def common(self, body: dict[str, Any], out: dict[str, Any], path: str, scope: set[str]) -> None:
         if "output_schema" in body:
@@ -737,6 +777,28 @@ class _Walk:
                     f"{path}.input.{field_.name}",
                     f"{contract.name} takes {field_.name!r} as {field_.schema}",
                 )
+            elif field_.name in input_value:
+                self.check_reference_type(contract, field_, input_value[field_.name], path)
+
+    def check_reference_type(self, contract, field_, value: Any, path: str) -> None:
+        known = self.referenced_type(value)
+        if known is None:
+            return
+        text, kind = known
+        refused = {
+            "string": {"object", "array", "number", "integer", "boolean"},
+            "integer": {"object", "array"},
+        }.get(field_.schema, set())
+        if kind in refused and REFERENCE_PATTERN.fullmatch(value) is not None:
+            article = "an" if kind in ("object", "array", "integer") else "a"
+            self.error(
+                "input_reference_type",
+                f"{path}.input.{field_.name}",
+                f"{contract.name} takes {field_.name!r} as {field_.schema}, but {text} is {article} {kind}; "
+                'put it inside text, e.g. "Count: $count.output.rows.0.0", or reference a text field'
+                if field_.schema == "string"
+                else f"{contract.name} takes {field_.name!r} as {field_.schema}, but {text} is {article} {kind}",
+            )
 
     def send_step_name(self, input_value: dict[str, Any]) -> str | None:
         ref = input_value.get("send")

@@ -213,6 +213,43 @@ def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
     assert result.normalized["do"][0]["read"]["retry"] == {"max_attempts": 3, "backoff_seconds": 0}
 
 
+def _comment_workflow(body: str, issue: str = "$bindings.result_issue") -> dict:
+    return {
+        "workflow": "count-report",
+        "goal": "Report the row count on the issue",
+        "trigger": {"manual": True},
+        "bindings": {"result_issue": {"linear_issue": "TEAG-1"}},
+        "do": [
+            {"count": {"call": "agnes.query", "input": {"sql": "SELECT count(*) FROM orders"}}},
+            {"post": {"call": "linear.create_comment", "input": {"body": body, "issue": issue}, "approval": "none"}},
+        ],
+    }
+
+
+def test_a_whole_value_reference_to_an_object_is_refused_for_a_text_field():
+    result = validate_definition(_comment_workflow("$count.output"))
+    refused = [i for i in result.errors if i.code == "input_reference_type"]
+    assert len(refused) == 1
+    assert refused[0].path.endswith("input.body")
+    assert "'body'" in refused[0].message and "$count.output" in refused[0].message
+    assert "object" in refused[0].message and "$count.output.rows.0.0" in refused[0].message
+
+
+def test_a_reference_inside_text_or_to_a_typed_text_field_is_accepted():
+    assert "input_reference_type" not in _codes(_comment_workflow("Count: $count.output.rows.0.0"))
+    assert "input_reference_type" not in _codes(_comment_workflow("$count.output.sources.0"))
+
+
+def test_a_reference_into_an_untyped_or_unknown_path_is_accepted():
+    assert "input_reference_type" not in _codes(_comment_workflow("$count.output.rows.0.0"))
+    assert "input_reference_type" not in _codes(_comment_workflow("$count.output.nothing_declared"))
+
+
+def test_a_whole_value_reference_to_a_number_or_list_is_refused_for_text():
+    assert "input_reference_type" in _codes(_comment_workflow("$count.output.row_count"))
+    assert "input_reference_type" in _codes(_comment_workflow("$count.output.columns"))
+
+
 def _yaml_codes(text: str) -> list[str]:
     return [i.code for i in validate_definition(parse_definition_text(text)).errors]
 
