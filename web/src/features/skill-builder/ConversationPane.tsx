@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Segmented } from '../../patterns/Segmented'
 import { CreateTab } from './CreateTab'
-import { PreviewCard } from './PreviewCard'
+import { PreviewTab } from './PreviewTab'
+import { usePreviewSession } from './usePreviewSession'
 import type { Conversation } from './useConversation'
 import type { SkillBuilder } from './useSkillBuilder'
 
@@ -17,6 +18,7 @@ export function ConversationPane({
   destination: string
 }) {
   const [tab, setTab] = useState<Tab>('create')
+  const preview = usePreviewSession(builder, tab === 'preview')
   return (
     <div className="tw:flex tw:h-full tw:min-h-0 tw:flex-col tw:gap-3 tw:p-4">
       <Segmented
@@ -34,7 +36,12 @@ export function ConversationPane({
       {tab === 'create' ? (
         <CreateTab builder={builder} conversation={conversation} destination={destination} />
       ) : (
-        <PreviewCard builder={builder} />
+        <PreviewTab
+          builder={builder}
+          session={preview.state}
+          live={preview.live}
+          onRestart={preview.restart}
+        />
       )}
     </div>
   )

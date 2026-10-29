@@ -103,6 +103,9 @@ const turnSchema = z.looseObject({
 })
 
 export type TurnReply = z.infer<typeof turnSchema>
+
+const previewAgentSchema = z.looseObject({ slug: z.string() })
+const previewSessionSchema = z.looseObject({ id: z.string() })
 export type TurnBody = components['schemas']['EntityTurnRequest']
 
 export function skillBuilderApi(api: ApiClient) {
@@ -199,6 +202,30 @@ export function skillBuilderApi(api: ApiClient) {
       )
       return turnSchema.parse(raw)
     },
+    previewAgent: async (name: string, body: string): Promise<string> => {
+      const raw: unknown = await unwrap(
+        api.POST('/api/store/entities/builder/preview-agent', { body: { name, body } }),
+      )
+      return previewAgentSchema.parse(raw).slug
+    },
+    openPreview: async (
+      preview: { agentSlug: string } | { skill: { name: string; body: string } },
+    ) => {
+      const session = await unwrap(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            ...('agentSlug' in preview
+              ? { agent_slug: preview.agentSlug }
+              : { preview_skill: preview.skill }),
+          },
+        }),
+      )
+      return previewSessionSchema.parse(session).id
+    },
+    archivePreview: (id: string) =>
+      unwrap(api.DELETE('/api/chat/sessions/{chat_id}', { params: { path: { chat_id: id } } })),
     status: async (id: string): Promise<EntityStatus> => {
       const raw: unknown = await unwrap(
         api.GET('/api/store/entities/{entity_id}/status', {

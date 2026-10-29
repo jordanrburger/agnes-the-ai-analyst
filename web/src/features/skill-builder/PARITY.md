@@ -177,13 +177,13 @@ with the reason.
 
 ## Slice 3 — Preview
 
-- [ ] Plugin preview: the card (avatar, name, category, description, Type, Invoked as, Contents/Bundle, Source, Visible to, Status) — `previewHtml`
-- [ ] Skill / agent preview: live session (skill materialised into the user's default agent; template via scratch agent `POST /builder/preview-agent`) — `BuilderPreview`
-- [ ] Preview locked until a body exists, with per-type text — `previewParts`
-- [ ] Preview note line per type, empty text per type — `previewParts`
-- [ ] Send / Stop / Restart; message handed back when it never reached the session — `submitComposer`, `restartPreview`, `handBack`
-- [ ] Question cards and approvals in the preview — `data-ag-qopt`, `data-ag-approve`
-- [ ] Session archived on leave and on type switch — `archiveOnLeave`, `chooseType`
+- [x] Plugin preview: the card (avatar, name, category, description, Type, Invoked as, Contents/Bundle, Source, Visible to, Status) — `previewHtml`
+- [x] Skill / agent preview: live session (skill materialised into the user's default agent; template via scratch agent `POST /builder/preview-agent`) — `BuilderPreview` (decided: the page opens the session — `preview_skill`, or the scratch template agent — and frames `/chat?embedded=1&session=…`, the way the workflow designer frames its chat, so the preview is the real chat surface)
+- [x] Preview locked until a body exists, with per-type text — `previewParts` (`StateView` blocked)
+- [x] Preview note line per type, empty text per type — `previewParts` (decided: one `Note` carries both sentences; the empty transcript is the chat's own)
+- [x] Send / Stop / Restart; message handed back when it never reached the session — `submitComposer`, `restartPreview`, `handBack` (Send and Stop are the framed chat's; Restart archives the session and opens a fresh one; a draft change opens a new session after a short pause, as `sessionKey` did)
+- [x] Question cards and approvals in the preview — `data-ag-qopt`, `data-ag-approve` (the framed chat's own cards)
+- [x] Session archived on leave and on type switch — `archiveOnLeave`, `chooseType` (`pagehide`, unmount, type switch and Restart all `DELETE` the session)
 
 ## Flip
 

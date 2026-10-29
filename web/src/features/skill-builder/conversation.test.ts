@@ -15,7 +15,11 @@ describe('a turn landing on the panel', () => {
       null,
       true,
     )
-    expect(merge.draft).toMatchObject({ name: 'from-turn', description: 'typed while waiting', body: 'mine' })
+    expect(merge.draft).toMatchObject({
+      name: 'from-turn',
+      description: 'typed while waiting',
+      body: 'mine',
+    })
     expect(merge.applied).toEqual(['name'])
     expect(merge.kept).toEqual(['description'])
     expect(merge.offered).toEqual({ body: 'rewritten' })
