@@ -3864,6 +3864,18 @@
             ],
             "title": "Last Deploy At"
           },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
           "last_request_at": {
             "anyOf": [
               {
@@ -4441,6 +4453,17 @@
             },
             "title": "Apps",
             "type": "array"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
           },
           "total": {
             "title": "Total",
@@ -119258,6 +119281,24 @@
       "get": {
         "operationId": "admin_data_apps_usage_api_admin_data_apps_usage_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

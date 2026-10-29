@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -25,7 +25,7 @@ from app.auth.super_admin import require_super_admin
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
-from src.data_apps.usage import counts_every_open
+from src.data_apps.usage import MAX_DAYS, counts_every_open
 from src.repositories import (
     RequiresPostgresBackend,
     data_app_collaborators_repo,
@@ -59,12 +59,14 @@ class AdminAppRow(BaseModel):
     usage_tracking: bool = False
     opens_total: int | None = None
     opens_unique: int | None = None
+    last_opened_at: datetime | None = None
     tables: int = 0
 
 
 class AdminUsageResponse(BaseModel):
     apps: list[AdminAppRow]
     total: int
+    days: int | None = None
 
 
 class TransferRequest(BaseModel):
@@ -192,8 +194,12 @@ def _list_apps() -> list[dict]:
 
 
 @router.get("/usage", response_model=AdminUsageResponse)
-def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageResponse:
+def admin_data_apps_usage(
+    days: int | None = Query(default=None, ge=1, le=MAX_DAYS),
+    _admin: dict = Depends(require_admin),
+) -> AdminUsageResponse:
     _feature_gate()
+    since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = _list_apps()
     emails = _owner_emails(rows)
     every_open = counts_every_open()
@@ -202,7 +208,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
     else:
         counted = {r["id"] for r in rows if r.get("usage_tracking")}
     try:
-        totals = data_app_usage_repo().totals(list(counted), every_open=every_open)
+        totals = data_app_usage_repo().totals(list(counted), every_open=every_open, since=since)
     except RequiresPostgresBackend:
         totals = {}
     table_counts = _table_counts()
@@ -225,6 +231,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
                 usage_tracking=bool(r.get("usage_tracking")),
                 opens_total=None if found is None else found.get("opens", 0),
                 opens_unique=None if found is None else found.get("unique", 0),
+                last_opened_at=None if found is None else _aware(found.get("last_opened_at")),
                 tables=table_counts.get(r["id"], 0),
             )
         )
@@ -232,7 +239,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
     log_safe(
         user_id=_admin["id"], action="data_app.admin_apps_read", resource="data_app:*", params={"count": len(apps)}
     )
-    return AdminUsageResponse(apps=apps, total=len(apps))
+    return AdminUsageResponse(apps=apps, total=len(apps), days=days)
 
 
 @router.post("/{slug}/transfer-ownership", response_model=TransferResponse)

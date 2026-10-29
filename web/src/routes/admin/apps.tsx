@@ -7,7 +7,9 @@ import { CleanupDialog } from '../../features/admin-apps/CleanupDialog'
 import { TransferDialog } from '../../features/admin-apps/TransferDialog'
 import {
   APPS_KEY,
+  WINDOWS,
   adminAppsApi,
+  appsKey,
   readableError,
   type AdminAppRow,
   type GcResult,
@@ -15,6 +17,7 @@ import {
 } from '../../features/admin-apps/api'
 import { COLUMNS, ORDERINGS, searchText, stateWord } from '../../features/admin-apps/model'
 import { IndexPage, ResultDialog, type FacetSelection } from '../../patterns'
+import { Segmented } from '../../patterns/Segmented'
 import { toast } from '../../patterns/toast'
 
 interface AppsSearch {
@@ -22,6 +25,7 @@ interface AppsSearch {
   state?: string
   owner?: string
   sort?: string
+  days?: string
 }
 
 function text(value: unknown): string | undefined {
@@ -30,7 +34,9 @@ function text(value: unknown): string | undefined {
 
 function validateSearch(raw: Record<string, unknown>): AppsSearch {
   const sort = text(raw.sort)
+  const days = text(raw.days)
   return {
+    ...(days && days !== '30' && WINDOWS.some((w) => w.id === days) && { days }),
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(text(raw.state) && { state: text(raw.state) }),
     ...(text(raw.owner) && { owner: text(raw.owner) }),
@@ -57,7 +63,8 @@ function AdminAppsRoute() {
   const navigate = Route.useNavigate()
   const client = useMemo(() => adminAppsApi(api), [api])
   const queryClient = useQueryClient()
-  const apps = useQuery({ queryKey: APPS_KEY, queryFn: client.list })
+  const days = search.days ?? '30'
+  const apps = useQuery({ queryKey: appsKey(days), queryFn: () => client.list(days) })
   const [transferring, setTransferring] = useState<AdminAppRow | null>(null)
   const [deleting, setDeleting] = useState<AdminAppRow | null>(null)
   const [cleaning, setCleaning] = useState(false)
@@ -98,6 +105,21 @@ function AdminAppsRoute() {
         title: 'Apps',
         subtitle: 'Every app on this instance, whoever owns it.',
       }}
+      views={
+        <Segmented
+          type="single"
+          size="small"
+          aria-label="Usage period"
+          value={days}
+          onValueChange={(next: string) => next && update({ days: next === '30' ? undefined : next })}
+        >
+          {WINDOWS.map((w) => (
+            <Segmented.Item key={w.id} value={w.id}>
+              {w.label}
+            </Segmented.Item>
+          ))}
+        </Segmented>
+      }
       primaryAction={{ label: 'Remove unused apps', onClick: () => setCleaning(true) }}
       search={{
         label: 'Search apps',

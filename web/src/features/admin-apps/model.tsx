@@ -9,6 +9,23 @@ export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
     compare: (a, b) => (b.idle_days ?? -1) - (a.idle_days ?? -1),
   },
   {
+    id: 'opens',
+    label: 'Most opens',
+    compare: (a, b) => (b.opens_total ?? -1) - (a.opens_total ?? -1),
+  },
+  {
+    id: 'people',
+    label: 'Most people',
+    compare: (a, b) => (b.opens_unique ?? -1) - (a.opens_unique ?? -1),
+  },
+  {
+    id: 'opened',
+    label: 'Recently opened',
+    compare: (a, b) =>
+      (b.last_opened_at ? Date.parse(b.last_opened_at) : -1) -
+      (a.last_opened_at ? Date.parse(a.last_opened_at) : -1),
+  },
+  {
     id: 'name',
     label: 'Name',
     compare: (a, b) => a.name.localeCompare(b.name),
@@ -62,13 +79,19 @@ function LastUsedCell({ row }: { row: AdminAppRow }) {
   )
 }
 
-function OpensCell({ row }: { row: AdminAppRow }) {
+function CountCell({ value }: { value: number | null | undefined }) {
+  if (value === null || value === undefined)
+    return <span className="tw:text-muted-foreground">—</span>
+  return <span>{value}</span>
+}
+
+function LastOpenedCell({ row }: { row: AdminAppRow }) {
   if (row.opens_total === null || row.opens_total === undefined)
     return <span className="tw:text-muted-foreground">—</span>
-  return (
-    <span>
-      {row.opens_total} / {row.opens_unique ?? 0}
-    </span>
+  return row.last_opened_at ? (
+    <Timestamp value={row.last_opened_at} />
+  ) : (
+    <span className="tw:text-muted-foreground">Not in this period</span>
   )
 }
 
@@ -90,8 +113,19 @@ export const COLUMNS: Column<AdminAppRow>[] = [
   {
     id: 'opens',
     header: 'Opens',
-    headTitle: 'Total opens / people who opened it',
-    cell: (row) => <OpensCell row={row} />,
+    headTitle: 'Opens in the chosen period',
+    cell: (row) => <CountCell value={row.opens_total} />,
+  },
+  {
+    id: 'people',
+    header: 'People',
+    headTitle: 'Different people who opened it in the chosen period',
+    cell: (row) => <CountCell value={row.opens_unique} />,
+  },
+  {
+    id: 'last_opened',
+    header: 'Last opened',
+    cell: (row) => <LastOpenedCell row={row} />,
   },
   { id: 'identity', header: 'Data identity', cell: (row) => row.data_identity },
 ]
