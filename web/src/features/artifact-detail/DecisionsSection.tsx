@@ -248,10 +248,22 @@ export function DecisionsSection({
               <ProseBlock source={draft.statement} />
               {draft.rationale && <ProseBlock source={draft.rationale} />}
               {draft.source_thread_ids.length > 0 && (
-                <p className="tw:m-0 tw:text-muted-foreground">
-                  Based on {draft.source_thread_ids.length} comment
-                  {draft.source_thread_ids.length === 1 ? '' : 's'}
-                </p>
+                <CollapsibleList
+                  label="Source comments"
+                  items={[
+                    {
+                      id: `sources-${index}`,
+                      summary: `Based on ${draft.source_thread_ids.length} comment${draft.source_thread_ids.length === 1 ? '' : 's'}`,
+                      detail: (
+                        <ul className="tw:m-0 tw:pl-4">
+                          {draft.source_thread_ids.map((id) => (
+                            <li key={id}>{threadText(id)}</li>
+                          ))}
+                        </ul>
+                      ),
+                    },
+                  ]}
+                />
               )}
               <div className="tw:flex tw:gap-2">
                 <Button
