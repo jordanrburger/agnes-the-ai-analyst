@@ -1152,7 +1152,6 @@ class ArtifactKnowledgeVersion(_Out):
     author_user_id: str | None = None
     author_agent_id: str | None = None
     base_version: int | None = None
-    created_at: Stamp | None = None
     finalized_at: Stamp | None = None
 
 

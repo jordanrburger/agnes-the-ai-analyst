@@ -42,3 +42,4 @@ def test_workflow_activate_omitted_baseline_differs_from_none(sent):
     assert "expected_active_activation_id" not in sent[0] and sent[0]["note"] == "why"
     assert sent[1]["expected_active_activation_id"] is None
     assert sent[2]["expected_active_activation_id"] == "wfa_1" and "note" not in sent[2]
+

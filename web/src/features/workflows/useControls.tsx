@@ -114,9 +114,9 @@ export function useWorkflowControls(
     }
     setSeenBaseline(baseline)
   }, [baseline, seenBaseline])
-  const required = disclosuresOf(dialogReadiness.data)
-  const changes = dialogReadiness.data?.changes
   const judged = probeReport ?? dialogReadiness.data
+  const required = disclosuresOf(judged)
+  const changes = judged?.changes
   const dialogBlocking = (judged?.checks ?? []).filter(isBlocking)
   const shownBlockers = refused.length > 0 ? refused : dialogBlocking
   const blockingCount = readiness.data?.blocking_count ?? 0
@@ -294,7 +294,7 @@ export function useWorkflowControls(
         busyLabel="Activating…"
         busy={activate.isPending}
         confirmDisabled={
-          !dialogReadiness.isSuccess ||
+          (!dialogReadiness.isSuccess && probeReport === null) ||
           dialogReadiness.isFetching ||
           rechecking ||
           needsRecheck ||
@@ -306,7 +306,9 @@ export function useWorkflowControls(
         error={
           recheckError ??
           problem ??
-          (dialogReadiness.isError ? workflowError(dialogReadiness.error) : undefined)
+          (dialogReadiness.isError && probeReport === null
+            ? workflowError(dialogReadiness.error)
+            : undefined)
         }
         onCancel={close}
         onConfirm={() =>

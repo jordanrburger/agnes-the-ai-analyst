@@ -35,7 +35,7 @@ const FlowDiagram = lazy(() =>
 
 const POLL_MS = 4000
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
-const PICKER_RUNS = 6
+const PICKER_RUNS = 5
 const NO_RUN = '__no_run__'
 
 export function overlayStatuses(
@@ -216,7 +216,7 @@ export function RunOverlayDiagram({
     const newest = rows.slice(0, PICKER_RUNS)
     if (!runId || !shown || shown.id !== runId || newest.some((run) => run.id === runId))
       return newest
-    return [...newest, shown]
+    return [...newest.slice(0, PICKER_RUNS - 1), shown]
   }, [rows, runId, shown])
   useEffect(() => {
     if (chosen === null && runId !== null && detail.isError && isForbidden(detail.error))

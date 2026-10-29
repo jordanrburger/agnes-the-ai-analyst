@@ -81,7 +81,10 @@ import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
-import type { Starter } from './starters'
+import { starterAction, type Starter } from './starters'
+import { designerStarters } from './designerStarters'
+import { DesignerLanding } from './DesignerLanding'
+import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { topicErrorMessage } from './topicError'
@@ -660,14 +663,15 @@ export const ChatPage = ({
       () => undefined,
     )
   }, [lifecycle, queryClient, topicView])
-  const showLanding =
-    embeddedAgent === null &&
-    !session.state.items.some(
+  const started =
+    session.state.items.some(
       (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
-    ) &&
-    !session.topNotice &&
-    !session.state.turnInFlight &&
-    runCards.views.length === 0
+    ) ||
+    !!session.topNotice ||
+    session.state.turnInFlight ||
+    runCards.views.length > 0
+  const mode = landingMode({ workflow, embeddedAgent, started })
+  const showLanding = mode !== 'none'
 
   const embeddedGreeting = chatId === null ? (embeddedProfile?.greeting?.trim() ?? '') : ''
   const greetedFor = useRef<string | null>(null)
@@ -695,6 +699,7 @@ export const ChatPage = ({
     eligible:
       chatId === null &&
       embeddedAgent === null &&
+      workflow === undefined &&
       landing.loaded &&
       landing.newcomer &&
       !landing.setupPending,
@@ -707,7 +712,13 @@ export const ChatPage = ({
     const sendToAgent = () => {
       recordAccept(text)
       session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text))
-      if (embeddedAgent === null && landing.greetIfNew()) session.localReply(greetingFor(brand))
+      if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
+        session.localReply(greetingFor(brand))
+      }
+    }
+    if (bypassesOnboarding(workflow)) {
+      sendToAgent()
+      return
     }
     const offerGap = () => {
       if (gapChecked || attachments.count > 0 || !landing.needsStack) {
@@ -751,16 +762,16 @@ export const ChatPage = ({
   }
 
   const pickStarter = (starter: Starter) => {
-    const blank = starter.blank
-    if (!blank) {
-      submit(starter.text)
+    const action = starterAction(starter)
+    if (action.kind === 'send') {
+      submit(action.text)
       return
     }
-    setDraft(starter.text)
+    setDraft(action.text)
     requestAnimationFrame(() => {
       const box = textareaRef.current
       box?.focus()
-      box?.setSelectionRange(blank[0], blank[1])
+      box?.setSelectionRange(action.select[0], action.select[1])
     })
   }
 
@@ -899,7 +910,13 @@ export const ChatPage = ({
       canArtifacts={canArtifacts.data === true}
       dragActive={drop.isDragActive}
       idlePlaceholder={
-        topicClosed ? 'This topic is done' : showLanding ? landing.view.placeholder : null
+        topicClosed
+          ? 'This topic is done'
+          : mode === 'designer'
+            ? 'Describe the change you want…'
+            : showLanding
+              ? landing.view.placeholder
+              : null
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
@@ -970,8 +987,14 @@ export const ChatPage = ({
           {(chatId || embeddedProfile) && (
             <div className="tw:px-4 tw:pt-4">
               <ThreadHeader
-                title={chatId && !embeddedAgent ? title : agent.label}
-                showChip={chatId !== null && !embeddedAgent}
+                title={threadHeaderTitle({
+                  workflow,
+                  chatId,
+                  embeddedAgent,
+                  title,
+                  agentLabel: agent.label,
+                })}
+                showChip={chatId !== null && !embeddedAgent && workflow === undefined}
                 agent={agent}
                 artifactBound={isArtifactBound(row)}
                 shared={sharedAgentLine(pickerAgent)}
@@ -1135,7 +1158,23 @@ export const ChatPage = ({
               )}
             </div>
           )}
-          {showLanding ? (
+          {mode === 'designer' ? (
+            <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+              <DesignerLanding
+                composer={composer}
+                starters={
+                  <StarterList
+                    row={designerStarters}
+                    loading={false}
+                    failure={null}
+                    disabled={readOnly || paused}
+                    onPick={pickStarter}
+                    onRetry={null}
+                  />
+                }
+              />
+            </div>
+          ) : showLanding ? (
             <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
               <ChatLanding
                 view={landing.view}
