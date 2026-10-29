@@ -34,7 +34,6 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [deleteSent, setDeleteSent] = useState(false)
-  const [hidden, setHidden] = useState(false)
   const needsIndex = note.reloaded || note.replaces !== null
   const index = useQuery({
     queryKey: ['chat', 'memories', note.agentId],
@@ -48,7 +47,7 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
     setReconciled(true)
     if (index.isError) {
       const status = errorStatus(index.error)
-      if (status === 403 || status === 404) setHidden(true)
+      if (status === 403 || status === 404) setState('locked')
       else setState('unchecked')
     } else {
       const row = index.data.find((r) => r.id === note.id)
@@ -65,7 +64,6 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
         }))
     }
   }
-  if (hidden) return null
   const oldText = current.replaces
     ? index.data?.find((r) => r.id === current.replaces)?.content
     : undefined

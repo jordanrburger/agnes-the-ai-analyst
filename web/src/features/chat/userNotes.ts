@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import type { MemoryRow } from './api'
+import { SERVERS, bareName } from './artifactResult'
 import type { ChatMessage, ToolPart } from './model'
 
 export type NoteState =
@@ -31,7 +32,6 @@ export interface UserNote {
 }
 
 const ID = /^[A-Za-z0-9_-]+$/
-const REMEMBER = /^(?:mcp__(?:host|agnes)__)?remember$/
 
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -63,8 +63,12 @@ const flagKindsOf = (flags: JsonValue | undefined): string[] =>
     ? flags.flatMap((f) => (isRecord(f) ? [text(f.kind) || 'directive'] : []))
     : []
 
+const isRemember = (tool: string) =>
+  tool === 'remember' ||
+  (SERVERS.some((prefix) => tool.startsWith(prefix)) && bareName(tool) === 'remember')
+
 export const noteFromTool = (part: ToolPart, reloaded: boolean): UserNote | null => {
-  if (!REMEMBER.test(part.tool) || part.state !== 'output-available') return null
+  if (!isRemember(part.tool) || part.state !== 'output-available') return null
   const result = unwrap(part.result)
   if (!isRecord(result) || result.ok !== true) return null
   const id = validId(result.id)
