@@ -2168,6 +2168,7 @@ class TestAdminDoctorSmoke:
             "agent-scope",
             "app-state-backend",
             "support-mirror",
+            "issue-triage",
             "branding",
         ]
         for check in body["checks"]:
