@@ -42,6 +42,7 @@ class WorkflowActivationsPgRepository:
         pins: dict[str, Any],
         execution_snapshot: dict[str, Any],
         acknowledgements: list[Any],
+        note: str | None = None,
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
@@ -65,6 +66,16 @@ class WorkflowActivationsPgRepository:
                 raise NotEligible("only the workflow's owner activates it")
             if int(workflow["authority_epoch"]) != expected_epoch:
                 raise EpochMismatch("the authority epoch moved since the readiness check")
+            for pinned in (pins or {}).get("consents") or []:
+                still = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                        "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                    ),
+                    {"id": pinned["consent_id"]},
+                ).first()
+                if still is None:
+                    raise ActivationConflict("a consent this activation depends on has ended")
             version = (
                 conn.execute(
                     sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),
@@ -94,9 +105,9 @@ class WorkflowActivationsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_activations (id, artifact_id, version_number, definition_digest, "
-                        "owner_user_id, activated_by, authority_epoch, pins, execution_snapshot, acknowledgements) "
+                        "owner_user_id, activated_by, authority_epoch, pins, execution_snapshot, acknowledgements, note) "
                         "VALUES (:id, :artifact_id, :n, :digest, :owner, :by, :epoch, CAST(:pins AS jsonb), "
-                        "CAST(:snapshot AS jsonb), CAST(:acks AS jsonb))"
+                        "CAST(:snapshot AS jsonb), CAST(:acks AS jsonb), :note)"
                     ),
                     {
                         "id": activation_id,
@@ -109,6 +120,7 @@ class WorkflowActivationsPgRepository:
                         "pins": json.dumps(pins),
                         "snapshot": json.dumps(execution_snapshot),
                         "acks": json.dumps(acknowledgements),
+                        "note": note,
                     },
                 )
             except IntegrityError as exc:
@@ -136,6 +148,20 @@ class WorkflowActivationsPgRepository:
                 .first()
             )
 
+    def latest_for_versions(self, artifact_id: str, version_numbers: list[int]) -> dict[int, dict[str, Any]]:
+        if not version_numbers:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT ON (version_number) id, version_number, activated_at, activated_by, note, state "
+                    "FROM workflow_activations WHERE artifact_id = :id AND version_number = ANY(:numbers) "
+                    "ORDER BY version_number, activated_at DESC, id DESC"
+                ),
+                {"id": artifact_id, "numbers": list(version_numbers)},
+            ).mappings()
+            return {int(r["version_number"]): dict(r) for r in rows}
+
     def list_for_artifact(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -144,7 +170,7 @@ class WorkflowActivationsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
-    def retire(self, activation_id: str) -> bool:
+    def retire(self, activation_id: str, by_owner: str | None = None) -> bool:
         with self._engine.begin() as conn:
             artifact_id = conn.execute(
                 sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
@@ -155,6 +181,12 @@ class WorkflowActivationsPgRepository:
             conn.execute(
                 sa.text("SELECT 1 FROM workflows WHERE artifact_id = :id FOR UPDATE"), {"id": artifact_id}
             ).all()
+            if by_owner is not None:
+                owner = conn.execute(
+                    sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id"), {"id": artifact_id}
+                ).scalar()
+                if owner != by_owner:
+                    raise NotEligible("only the workflow's owner can do this")
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'retired', retired_at = CURRENT_TIMESTAMP "

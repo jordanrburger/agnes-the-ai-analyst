@@ -232,7 +232,7 @@ class _Reach:
             raise _invalid(exc) from None
         for table in tables:
             if table not in self.allowed_set:
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, self.user))
 
 
 def can_manage(user: Any, query: dict[str, Any]) -> bool:

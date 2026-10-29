@@ -47,12 +47,14 @@ class WorkflowsPgRepository:
         schema_version: int,
         contract_fingerprints: dict[str, str],
         created_by: str | None,
+        restored_from: int | None = None,
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO workflow_versions (artifact_id, version_number, definition, digest, schema_version, "
-                "contract_fingerprints, created_by) VALUES (:artifact_id, :number, CAST(:definition AS jsonb), "
-                ":digest, :schema_version, CAST(:fingerprints AS jsonb), :created_by)"
+                "contract_fingerprints, created_by, restored_from) VALUES (:artifact_id, :number, "
+                "CAST(:definition AS jsonb), :digest, :schema_version, CAST(:fingerprints AS jsonb), :created_by, "
+                ":restored_from)"
             ),
             {
                 "artifact_id": artifact_id,
@@ -62,6 +64,7 @@ class WorkflowsPgRepository:
                 "schema_version": schema_version,
                 "fingerprints": json.dumps(contract_fingerprints),
                 "created_by": created_by,
+                "restored_from": restored_from,
             },
         )
         conn.execute(
@@ -110,13 +113,21 @@ class WorkflowsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT artifact_id, version_number, digest, schema_version, contract_fingerprints, created_by, "
-                    "created_at FROM workflow_versions WHERE artifact_id = :id "
+                    "restored_from, created_at FROM workflow_versions WHERE artifact_id = :id "
                     "AND (CAST(:before AS INTEGER) IS NULL OR version_number < :before) "
                     "ORDER BY version_number DESC LIMIT :limit"
                 ),
                 {"id": artifact_id, "before": before, "limit": limit},
             ).mappings()
             return [dict(r) for r in rows]
+
+    def restored_from_map(self, artifact_id: str) -> dict[int, int | None]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT version_number, restored_from FROM workflow_versions WHERE artifact_id = :id"),
+                {"id": artifact_id},
+            ).all()
+            return {int(n): (int(r) if r is not None else None) for n, r in rows}
 
     def latest_version(self, artifact_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -147,6 +158,24 @@ class WorkflowsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
+    def list_workflows_after(self, limit: int, after: tuple[Any, str] | None = None) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT w.artifact_id, w.owner_user_id, w.authority_epoch, w.paused_at, w.paused_reason, "
+                    "w.created_at, w.updated_at, "
+                    "(SELECT MAX(v.version_number) FROM workflow_versions v WHERE v.artifact_id = w.artifact_id) "
+                    "AS latest_version, "
+                    "(SELECT a.version_number FROM workflow_activations a WHERE a.artifact_id = w.artifact_id "
+                    "AND a.state = 'active') AS active_version "
+                    "FROM workflows w WHERE (CAST(:ts AS TIMESTAMPTZ) IS NULL "
+                    "OR (w.updated_at, w.artifact_id) < (CAST(:ts AS TIMESTAMPTZ), CAST(:aid AS TEXT))) "
+                    "ORDER BY w.updated_at DESC, w.artifact_id DESC LIMIT :limit"
+                ),
+                {"limit": limit, "ts": after[0] if after else None, "aid": after[1] if after else None},
+            ).mappings()
+            return [dict(r) for r in rows]
+
     def pause_in(self, conn: Connection, artifact_id: str, reason: str) -> bool:
         lock_workflow(conn, artifact_id)
         result = conn.execute(
@@ -162,18 +191,28 @@ class WorkflowsPgRepository:
         with self._engine.begin() as conn:
             return self.pause_in(conn, artifact_id, reason)
 
-    def handover_in(self, conn: Connection, artifact_id: str, new_owner_user_id: str) -> bool:
+    def handover_in(
+        self, conn: Connection, artifact_id: str, new_owner_user_id: str, expected_owner: str | None = None
+    ) -> int | None:
         lock_workflow(conn, artifact_id)
+        if expected_owner is not None:
+            current = conn.execute(
+                sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id"), {"id": artifact_id}
+            ).scalar()
+            if current != expected_owner:
+                from src.workflows.errors import NotEligible
+
+                raise NotEligible("only the workflow's owner hands it over")
         result = conn.execute(
             sa.text(
                 "UPDATE workflows SET owner_user_id = :owner, authority_epoch = authority_epoch + 1, "
                 "paused_at = COALESCE(paused_at, CURRENT_TIMESTAMP), "
                 "paused_reason = COALESCE(paused_reason, 'ownership_transfer'), updated_at = CURRENT_TIMESTAMP "
-                "WHERE artifact_id = :id"
+                "WHERE artifact_id = :id RETURNING authority_epoch"
             ),
             {"id": artifact_id, "owner": new_owner_user_id},
-        )
-        return bool(result.rowcount)
+        ).first()
+        return int(result[0]) if result else None
 
     def bump_epoch_in(self, conn: Connection, artifact_id: str) -> int | None:
         lock_workflow(conn, artifact_id)

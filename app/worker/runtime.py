@@ -131,12 +131,13 @@ from typing import Any
 from app.api.health_probes import to_thread_drain_on_cancel
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
-from app.worker import wakeup
+from app.worker import otlp_inbox_drain, wakeup
 from app.worker.kinds import dispatch_job
 from app.worker.registry import (
     AGENT_LANE,
     EXTRACTION_LANE,
     HEAVY_LANE,
+    INGEST_LANE,
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
@@ -176,6 +177,7 @@ _DURABLE_AGENT_KIND = "agent_run"
 _HEAVY_CONCURRENCY = 1
 _LIGHT_CONCURRENCY = 2
 _AGENT_CONCURRENCY = 4
+_INGEST_CONCURRENCY = 4
 #: Extraction lane concurrency (spec §7.5 / §16 step 7) fallback — this
 #: constant is used only as the STATIC placeholder in `_LANE_CONCURRENCY`
 #: below (kept for the `selected_lanes()` valid-token check); the actual
@@ -210,15 +212,16 @@ _MAX_EXTRACTION_CONCURRENCY = 24
 
 #: Every lane this build knows about, in spawn order — the valid-token set
 #: ``selected_lanes()`` checks an ``AGNES_WORKER_LANES`` token against.
-_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
+_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE, INGEST_LANE)
 
-_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, AGENT_LANE)
+_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, AGENT_LANE, INGEST_LANE)
 
 _LANE_CONCURRENCY: dict[str, int] = {
     HEAVY_LANE: _HEAVY_CONCURRENCY,
     LIGHT_LANE: _LIGHT_CONCURRENCY,
     EXTRACTION_LANE: _EXTRACTION_CONCURRENCY,
     AGENT_LANE: _AGENT_CONCURRENCY,
+    INGEST_LANE: _INGEST_CONCURRENCY,
 }
 
 _INTERACTIVE_CONCURRENCY = 2
@@ -1367,6 +1370,12 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     # connect — the lane slots keep polling regardless.
     tasks.append(asyncio.create_task(wakeup.notify_listener(), name="worker-notify-listener"))
     for lane in lanes:
+        if lane == INGEST_LANE:
+            tasks += [
+                asyncio.create_task(otlp_inbox_drain.drain_slot(i, worker_executor), name=f"worker-{lane}-{i}")
+                for i in range(lane_concurrency[lane])
+            ]
+            continue
         tasks += [
             asyncio.create_task(
                 _lane_slot(lane, worker_id, poll_interval_s, in_flight, worker_executor), name=f"worker-{lane}-{i}"

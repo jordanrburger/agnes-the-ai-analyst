@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -650,9 +650,9 @@ class ClientSessionsPgRepository:
             replaced += outcome == "replaced"
             filled += outcome == "filled"
         refs = sorted({e.ref for e in events if e.ref})
-        if refs:
-            self._anchor(conn, part, sid, refs)
-        changed = bool(inserted + replaced + filled + removed) or resolved != current
+        anchored = self._anchor(conn, part, sid, refs) if refs else 0
+        changed = bool(inserted + replaced + filled + removed + anchored) or resolved != current
+        rebuild = changed and (source == "file" or bool(replaced or removed) or resolved != current)
         revision = conn.execute(
             sa.text(
                 "update client_sessions set last_received_at = greatest(last_received_at, :now), "
@@ -665,12 +665,14 @@ class ClientSessionsPgRepository:
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
                 "last_telemetry_at = greatest(last_telemetry_at, cast(:tel_now as timestamptz)), "
                 "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot), "
-                "folder = case when :priv then null else coalesce(folder, :fd) end "
+                "folder = case when :priv then null else coalesce(folder, :fd) end, "
+                "projection_full = projection_full or :rebuild "
                 "where id = :sid returning revision"
             ),
             {
                 "now": now,
                 "bump": 1 if changed else 0,
+                "rebuild": rebuild,
                 "p": part,
                 "sid": sid,
                 "tel": source == "telemetry",
@@ -707,17 +709,18 @@ class ClientSessionsPgRepository:
         filled = conn.execute(_FILL_EVENT, row).first()
         return "filled" if filled is not None else "kept"
 
-    def _anchor(self, conn: Connection, part: date, sid: str, refs: list[str]) -> None:
-        conn.execute(
+    def _anchor(self, conn: Connection, part: date, sid: str, refs: list[str]) -> int:
+        return conn.execute(
             sa.text(
                 "update client_session_events c set occurred_at = p.occurred_at "
                 "from client_session_events p where c.part = :p and p.part = :p and c.session_id = :sid "
-                "and p.session_id = :sid and c.ref = p.ref and c.ref = any(:refs) and c.source = 'telemetry' "
+                "and p.session_id = :sid and c.ref = p.ref and c.ref = any(:refs) and p.ref = any(:refs) "
+                "and c.source = 'telemetry' "
                 "and c.occurred_at <> p.occurred_at and ((c.kind = 'response' and p.kind = 'usage') "
                 "or (c.kind = 'tool_result' and p.kind = 'tool_call'))"
             ),
             {"p": part, "sid": sid, "refs": refs},
-        )
+        ).rowcount
 
     def get(self, session_id: str) -> dict | None:
         with self._engine.connect() as conn:
@@ -778,7 +781,7 @@ class ClientSessionsPgRepository:
             )
         return dict(row) if row else None
 
-    def events(self, session_id: str) -> list[dict]:
+    def events(self, session_id: str, *, since: datetime | None = None) -> list[dict]:
         with self._engine.connect() as conn:
             part = conn.execute(sa.text("select part from client_sessions where id = :id"), {"id": session_id}).scalar()
             if part is None:
@@ -787,9 +790,10 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "select * from client_session_events where part = :part and session_id = :id "
-                        "order by occurred_at, rank, seq, event_key"
+                        + ("and occurred_at >= :since " if since is not None else "")
+                        + "order by occurred_at, rank, seq, event_key"
                     ),
-                    {"part": part, "id": session_id},
+                    {"part": part, "id": session_id, "since": since},
                 )
                 .mappings()
                 .all()
@@ -831,7 +835,10 @@ class ClientSessionsPgRepository:
         if taken is not None:
             return None
         conn.execute(
-            sa.text("update client_sessions set legacy_key = :k, projected_revision = null where id = :id"),
+            sa.text(
+                "update client_sessions set legacy_key = :k, projected_revision = null, projection_full = true "
+                "where id = :id"
+            ),
             {"k": legacy_key, "id": session_id},
         )
         if held is not None:
@@ -935,7 +942,7 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "update client_sessions set has_file = false, has_telemetry = true, legacy_key = null, "
-                        "projected_revision = null, revision = revision + 1, events = :n, "
+                        "projected_revision = null, revision = revision + 1, projection_full = true, events = :n, "
                         "first_event_at = (select min(occurred_at) from client_session_events "
                         "where part = :p and session_id = :sid), "
                         "last_event_at = (select max(occurred_at) from client_session_events "
@@ -969,6 +976,7 @@ class ClientSessionsPgRepository:
             if not sessions:
                 return PrivateMark(0, 0)
             stripped = 0
+            scrubbed: list[str] = []
             for row in sessions:
                 events = conn.execute(
                     sa.text(
@@ -997,6 +1005,7 @@ class ClientSessionsPgRepository:
                         },
                     )
                     stripped += 1
+                    scrubbed.append(row.id)
                 if row.legacy_key:
                     conn.execute(
                         sa.text("update usage_events set cwd = null where session_file = :k and cwd is not null"),
@@ -1006,6 +1015,11 @@ class ClientSessionsPgRepository:
                 sa.text("update client_sessions set folder = null where id = any(:ids) and folder is not null"),
                 {"ids": [row.id for row in sessions]},
             )
+            if scrubbed:
+                conn.execute(
+                    sa.text("update client_sessions set projection_full = true where id = any(:ids)"),
+                    {"ids": sorted(set(scrubbed))},
+                )
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
@@ -1116,22 +1130,81 @@ class ClientSessionsPgRepository:
             ).scalars()
         )
 
-    def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
+    def claim_projection_in(
+        self, conn: Connection, session_id: str, revision: int, *, marks: tuple[datetime | None, bool] | None = None
+    ) -> bool:
         current = conn.execute(
-            sa.text("select revision from client_sessions where id = :id for update"), {"id": session_id}
-        ).scalar()
-        return current is not None and current == revision
+            sa.text(
+                "select revision, projection_dirty_from, projection_full from client_sessions where id = :id for update"
+            ),
+            {"id": session_id},
+        ).first()
+        if current is None or current.revision != revision:
+            return False
+        return marks is None or (current.projection_dirty_from, current.projection_full) == marks
 
-    def mark_projected_in(self, conn: Connection, session_id: str, revision: int) -> None:
+    def mark_projected_in(self, conn: Connection, session_id: str, revision: int, *, clean: bool = False) -> None:
         conn.execute(
-            sa.text("update client_sessions set projected_revision = :r where id = :id"),
+            sa.text(
+                "update client_sessions set projected_revision = :r"
+                + (", projection_dirty_from = null, projection_full = false" if clean else "")
+                + " where id = :id"
+            ),
             {"r": revision, "id": session_id},
         )
+
+    def projection_checkpoint(self, session_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("select * from client_session_projections where session_id = :id"), {"id": session_id}
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def save_projection_checkpoint_in(self, conn: Connection, session_id: str, checkpoint: Mapping[str, Any]) -> None:
+        conn.execute(
+            sa.text(
+                "insert into client_session_projections (session_id, revision, checkpoint_at, session_file, "
+                "owner_user_id, username, processor_version, lookup_fingerprint, state, updated_at) "
+                "values (:id, :revision, :checkpoint_at, :session_file, :owner_user_id, :username, "
+                ":processor_version, :lookup_fingerprint, cast(:state as jsonb), now()) "
+                "on conflict (session_id) do update set revision = excluded.revision, "
+                "checkpoint_at = excluded.checkpoint_at, session_file = excluded.session_file, "
+                "owner_user_id = excluded.owner_user_id, username = excluded.username, "
+                "processor_version = excluded.processor_version, lookup_fingerprint = excluded.lookup_fingerprint, "
+                "state = excluded.state, updated_at = now()"
+            ),
+            {**checkpoint, "id": session_id},
+        )
+
+    def drop_projection_checkpoint_in(self, conn: Connection, session_id: str) -> None:
+        conn.execute(sa.text("delete from client_session_projections where session_id = :id"), {"id": session_id})
+
+    def has_events_before(self, session_id: str, part: date, event_keys: Iterable[str], before: datetime) -> bool:
+        event_keys = sorted(set(event_keys))
+        if not event_keys:
+            return False
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "select 1 from client_session_events where part = :part and session_id = :id "
+                        "and event_key = any(cast(:keys as text[])) and occurred_at < :before limit 1"
+                    ),
+                    {"part": part, "id": session_id, "keys": event_keys, "before": before},
+                ).first()
+                is not None
+            )
 
     def forget_projections(self) -> list[str]:
         with self._engine.begin() as conn:
             return list(
-                conn.execute(sa.text("update client_sessions set projected_revision = null returning id")).scalars()
+                conn.execute(
+                    sa.text("update client_sessions set projected_revision = null, projection_full = true returning id")
+                ).scalars()
             )
 
     def owners_by_legacy_key(self, legacy_keys: Sequence[str]) -> dict[str, dict]:
@@ -1251,6 +1324,75 @@ class ClientSessionsPgRepository:
             "duplicate_summaries": duplicates,
         }
 
+    def projection_backlog(self) -> dict:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select count(*) as sessions, min(last_received_at) as oldest_received_at "
+                        "from client_sessions where revision > coalesce(projected_revision, 0)"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {"sessions": row["sessions"], "oldest_received_at": row["oldest_received_at"]}
+
+    def senders(self, since: datetime, until: datetime) -> dict:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select count(*) filter (where last_sent >= :since and last_sent < :until) as sent, "
+                        "count(*) filter (where first_seen >= :since and first_seen < :until) as new_senders "
+                        "from (select owner_user_id, max(last_telemetry_at) as last_sent, "
+                        "min(first_received_at) filter (where has_telemetry) as first_seen "
+                        "from client_sessions where owner_user_id is not null group by owner_user_id) owners"
+                    ),
+                    {"since": since, "until": until},
+                )
+                .mappings()
+                .one()
+            )
+        return {"sent": row["sent"], "new_senders": row["new_senders"]}
+
+    def sessions_without_account(self, since: datetime, until: datetime, limit: int) -> dict:
+        window = "last_received_at >= :since and last_received_at < :until"
+        with self._engine.connect() as conn:
+            counts = (
+                conn.execute(
+                    sa.text(
+                        f"select count(*) filter (where {window}) as in_period, count(*) as total, "
+                        f"count(*) filter (where {window} and identity_id is null) as in_period_no_identity "
+                        "from client_sessions where owner_user_id is null"
+                    ),
+                    {"since": since, "until": until},
+                )
+                .mappings()
+                .one()
+            )
+            identities = (
+                conn.execute(
+                    sa.text(
+                        "select i.id, i.kind, i.value, i.last_seen_at, count(*) as sessions "
+                        "from client_identities i join client_sessions s on s.identity_id = i.id "
+                        "where i.user_id is null and s.owner_user_id is null "
+                        "and s.last_received_at >= :since and s.last_received_at < :until "
+                        "group by i.id, i.kind, i.value, i.last_seen_at order by sessions desc, i.last_seen_at desc "
+                        "limit :limit"
+                    ),
+                    {"since": since, "until": until, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            "sessions_in_period": counts["in_period"],
+            "sessions_total": counts["total"],
+            "sessions_in_period_without_identity": counts["in_period_no_identity"],
+            "identities": [dict(row) for row in identities],
+        }
+
     def list_identities(self, *, unassigned_only: bool, limit: int) -> list[dict]:
         with self._engine.connect() as conn:
             rows = (
@@ -1301,7 +1443,8 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "update client_sessions set owner_user_id = :u, owner_source = 'admin', "
-                        "revision = revision + 1, folder = case when exists (select 1 from private_client_sessions p "
+                        "revision = revision + 1, projection_full = true, "
+                        "folder = case when exists (select 1 from private_client_sessions p "
                         "where p.client_session_id = client_sessions.client_session_id and p.user_id = :u) "
                         "then null else folder end "
                         "where identity_id = :id and (owner_source is null or owner_source = 'admin') "
@@ -1329,7 +1472,8 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "update client_sessions set owner_user_id = null, owner_source = null, "
-                        "revision = revision + 1 where identity_id = :id and owner_source = 'admin' returning id"
+                        "revision = revision + 1, projection_full = true "
+                        "where identity_id = :id and owner_source = 'admin' returning id"
                     ),
                     {"id": identity_id},
                 ).scalars()
@@ -1362,6 +1506,7 @@ class ClientSessionsPgRepository:
             if personal:
                 conn.execute(sa.text("delete from client_identities where id = any(:ids)"), {"ids": personal})
             conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
+            conn.execute(sa.text("delete from otlp_inbox where user_id = :u"), {"u": user_id})
             conn.execute(sa.text("delete from private_client_sessions where user_id = :u"), {"u": user_id})
         return len(sessions)
 

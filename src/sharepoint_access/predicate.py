@@ -180,3 +180,21 @@ def collection_has_bound_file_sql(corpus_id_col: str, sets: ReadableSets) -> tup
         f"{corpus_id_col} AND b.acl_set_id = s.id AND b.binding_state = 'verified' LIMIT 1) AS bound LIMIT 1)"
     )
     return text, _sets_param(sets)
+
+
+_SCOPE_PROBE = """
+SELECT DISTINCT
+    b.drive_id,
+    d.depth,
+    array_to_string((string_to_array(COALESCE(f.path, ''), '/'))[1:d.depth], '/') AS prefix
+FROM {files} JOIN sp_file_bindings b ON b.corpus_file_id = f.id
+CROSS JOIN unnest(CAST(:depths AS int[])) AS d(depth)
+WHERE f.corpus_id = :cid
+  AND f.sp_origin = 'sharepoint'
+  AND b.drive_id = ANY(CAST(:drives AS text[]))
+  AND (d.depth = 0 OR cardinality(string_to_array(COALESCE(f.path, ''), '/')) > d.depth)
+"""
+
+
+def scope_probe_sql(files_sql: str) -> str:
+    return _SCOPE_PROBE.format(files=files_sql)

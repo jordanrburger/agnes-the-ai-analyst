@@ -38,6 +38,9 @@ class MemoryItem(Base):
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_note: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_by_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     recheck_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scope_kind: Mapped[str] = mapped_column(String, nullable=False, server_default="all")
@@ -48,6 +51,9 @@ class MemoryItem(Base):
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auto_applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_ref: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    private_source_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("idx_memory_items_status", "status"),

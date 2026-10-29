@@ -34,6 +34,7 @@ _FIX_GAP = (
     "p.target_kind = 'source_gap' AND COALESCE(p.payload ->> 'gap_kind', "
     "CASE WHEN p.payload ->> 'statement_kind' = 'finding' THEN 'fix' ELSE 'knowledge' END) = 'fix'"
 )
+_ISSUE_LINKED = "i.external_key IS NOT NULL AND CAST(:skip_linked AS boolean)"
 _REPORT_ROUTED = "COALESCE(f.metric_id, '') = ANY(CAST(:routed_metric_ids AS text[]))"
 _OWNER_ROUTED_QUEUES = frozenset({"semantic_findings", "semantic_reports"})
 
@@ -107,10 +108,11 @@ _QUEUES: dict[str, _Queue] = {
         source="issue_reports i LEFT JOIN users iu ON iu.id = i.created_by",
         item_id="i.id",
         since="COALESCE(i.created_at, 'epoch'::timestamptz)",
-        waiting="i.status <> 'resolved'",
+        waiting=f"i.status <> 'resolved' AND NOT ({_ISSUE_LINKED})",
         display="i.number AS number, i.title AS title, i.external_key AS external_key, "
         "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
-        state=f"i.status AS state, {_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
+        state=f"CASE WHEN i.status <> 'resolved' AND {_ISSUE_LINKED} THEN 'linked' ELSE i.status END AS state, "
+        f"{_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
     ),
     "semantic_findings": _Queue(
         source="improvement_proposals p",
@@ -141,6 +143,14 @@ _QUEUES: dict[str, _Queue] = {
         state="semantic_feedback.status AS state, semantic_feedback.resolution_kind AS resolution, "
         f"{_actor('semantic_feedback.resolved_by')} AS actor, {_actor_id('semantic_feedback.resolved_by')} AS actor_id",
     ),
+    "data_requests": _Queue(
+        source="improvement_proposals p",
+        item_id="p.id",
+        since="COALESCE(p.created_at, 'epoch'::timestamptz)",
+        waiting=f"p.target_kind = 'data_request' AND p.status IN {_OPEN_PROPOSAL_STATUSES}",
+        display="p.subject AS what, p.support_distinct_users AS people",
+        state=f"p.status AS state, {_actor('p.decided_by')} AS actor, {_actor_id('p.decided_by')} AS actor_id",
+    ),
 }
 
 QUEUE_KEYS: tuple[str, ...] = tuple(_QUEUES)
@@ -165,6 +175,10 @@ class AdminQueueItemsPgRepository:
     def _params(queue_key: str, params: dict[str, Any]) -> dict[str, Any]:
         if queue_key == "store_submissions":
             params["statuses"] = _submission_statuses()
+        if queue_key == "issue_reports":
+            from app.switches import switch_value
+
+            params["skip_linked"] = bool(switch_value("admin_queue_skips_linked_reports"))
         if queue_key in _OWNER_ROUTED_QUEUES:
             from src.semantic.metric_owner_routes import live_owners
 
@@ -177,6 +191,12 @@ class AdminQueueItemsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), self._params(queue_key, {})).all()
         return {str(r[0]) for r in rows}
+
+    def waiting_count(self, queue_key: str) -> int:
+        q = self._queue(queue_key)
+        sql = f"SELECT count(*) FROM {q.source} WHERE {q.waiting}"
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.text(sql), self._params(queue_key, {})).scalar() or 0)
 
     def waiting_items(
         self,

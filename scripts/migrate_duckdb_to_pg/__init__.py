@@ -72,6 +72,10 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "workflow_event_webhooks": ["workflow_artifact_id"],
+    "workflow_triggers": ["workflow_artifact_id"],
+    "workflow_run_inputs": ["run_id"],
+    "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],
     "mcp_client_names": ["credential_key"],
     "admin_queue_notification_state": ["queue_key"],
@@ -94,7 +98,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_owner": ["chat_id"],
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
+    "client_session_projections": ["session_id"],
     "telemetry_batches": ["received_on", "id"],
+    "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
+    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason"],
+    "otlp_lock_wait_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
@@ -115,6 +123,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "workflow_event_keys": ["artifact_id", "source", "event_key"],
     "workflow_event_revisions": ["artifact_id", "source", "event_key", "revision"],
     "workflow_cursors": ["artifact_id", "source", "scope"],
+    "workflow_watch_items": ["run_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_pauses": ["agent_id"],
@@ -131,6 +140,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "metric_reference_links": ["metric_id"],
     "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],
+    "mcp_source_instructions": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
@@ -151,7 +161,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_extraction_state": ["session_file"],
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
-    "usage_turn_days": ["session_file", "user_id", "day"],
+    "usage_turn_days": ["session_file", "user_id", "day", "model"],
     "usage_marketplace_item_daily": ["day", "source", "type", "parent_plugin", "name"],
     "usage_marketplace_item_window": ["period_label", "source", "type", "parent_plugin", "name"],
     "marketplace_plugins": ["marketplace_id", "name"],

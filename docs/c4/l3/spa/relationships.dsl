@@ -4,6 +4,10 @@ spaShell -> caddy "Same-origin JSON REST with the session cookie and X-CSRF-Toke
 spaWallet -> apiWalletApi "/api/v1/wallet and /api/v1/wallet/finance" "HTTPS"
 spaWallet -> spaPatterns "Page patterns" "in-process"
 
+spaWorkflows -> apiWorkflows "Workflows, their versions, readiness, activation, consents, deputies and handover" "HTTPS"
+spaWorkflows -> apiArtifacts "Searches people to name as deputy or new owner" "HTTPS"
+spaWorkflows -> spaPatterns "Page patterns" "in-process"
+
 spaAdminData -> apiInstanceAdmin "Registry, database state and jobs" "HTTPS"
 spaAdminData -> apiManifest "Sync status and trigger" "HTTPS"
 spaAdminData -> apiStackApi "Data packages" "HTTPS"

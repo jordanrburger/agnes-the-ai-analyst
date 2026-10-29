@@ -24,6 +24,7 @@ from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat.agent_conversations import refuse_agent_thread
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.workflow_designer import is_designer_session
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
@@ -185,7 +186,7 @@ def invite(
     if s0 is None or s0.user_email != user["email"]:
         raise HTTPException(403, "only the owner can invite")
     refuse_agent_thread(s0)
-    if is_artifact_bound(s0):
+    if is_artifact_bound(s0) or is_designer_session(s0):
         # An `artifact-companion` transcript — and an artifact-bound Discuss
         # conversation's (#2983) — is private to the reader who
         # opened it (Ask Agnes phase 2, B10): no invite and no co-session

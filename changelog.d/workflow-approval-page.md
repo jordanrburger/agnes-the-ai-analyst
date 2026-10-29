@@ -1,0 +1,5 @@
+### Added
+- **A person asked to approve a workflow action can now do it without access to the workflow** (behind the `agent_workflows` switch). The approval in the Inbox opens its own page, `/workflow-approvals/<id>`, showing the workflow's title, where the action goes and exactly what would be sent, with Approve and Reject. Only the person the step names can open it (for an approval routed to the workflow's owner: the owner and the active deputies); anyone else gets "not found". Once the approval is decided, expired or cancelled the page says how it ended and no longer shows the content, and a link to the workflow appears only for people who may open it. Existing Inbox items open the new page too. `GET /api/workflow-approvals/{id}` returns the same detail.
+
+### Fixed
+- **A decision on a workflow approval is refused after its deadline even when the request had to wait for a lock**, and a deputy of a nested workflow now sees and can answer the approvals that workflow asks, the same as the notification they receive.

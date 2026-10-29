@@ -18,6 +18,7 @@ from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
@@ -79,7 +80,14 @@ from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
-from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
+from src.models.client_sessions import (
+    ClientIdentity,
+    ClientSession,
+    ClientSessionEvent,
+    ClientSessionProjection,
+    OtlpInboxRow,
+    TelemetryBatch,
+)
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
@@ -150,6 +158,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
@@ -195,6 +204,7 @@ from src.models.personal_agent import (
     PersonalAgentSpend,
 )
 from src.models.ops_export import OpsExportState
+from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -268,6 +278,7 @@ from src.models.voice import (
     VoiceDtmfFailure,
 )
 from src.models.vault import SystemSecret
+from src.models.voice_outbound import VoiceOutboundCall
 from src.models.wallet import (
     Merchant,
     SpendingMandate,
@@ -291,12 +302,18 @@ from src.models.workflows import (
     WorkflowDeputy,
     WorkflowDeputyEvent,
     WorkflowEventKey,
+    WorkflowEventOutbox,
     WorkflowEventRevision,
+    WorkflowEventWebhook,
     WorkflowInvocation,
     WorkflowReceipt,
     WorkflowReceiptEvent,
     WorkflowRun,
+    WorkflowRunEventSequence,
+    WorkflowRunInput,
     WorkflowStepRun,
+    WorkflowTrigger,
+    WorkflowTriggerDelivery,
     WorkflowVersion,
 )
 from src.models.ui_preview_feedback import UiPreviewFeedback
@@ -314,12 +331,18 @@ __all__ = [
     "WorkflowDeputy",
     "WorkflowDeputyEvent",
     "WorkflowEventKey",
+    "WorkflowEventOutbox",
     "WorkflowEventRevision",
+    "WorkflowEventWebhook",
     "WorkflowInvocation",
     "WorkflowReceipt",
     "WorkflowReceiptEvent",
     "WorkflowRun",
+    "WorkflowRunEventSequence",
+    "WorkflowRunInput",
     "WorkflowStepRun",
+    "WorkflowTrigger",
+    "WorkflowTriggerDelivery",
     "WorkflowVersion",
     "AgentInstructionRevision",
     "AccessCredential",
@@ -343,6 +366,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentQuestion",
+    "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
     "AgentJobBinding",
@@ -406,6 +430,7 @@ __all__ = [
     "ClientIdentity",
     "ClientSession",
     "ClientSessionEvent",
+    "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
     "ConnectionSecret",
@@ -449,6 +474,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
     "MaterializedResultBases",
@@ -473,6 +499,7 @@ __all__ = [
     "MCPSecret",
     "MCPSource",
     "MCPSourceMemberAccess",
+    "MCPSourceInstructions",
     "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
@@ -603,6 +630,9 @@ __all__ = [
     "McpClientName",
     "ProductEvent",
     "OpsExportState",
+    "OtlpLockWaitMinute",
+    "OtlpOutcomeMinute",
+    "OtlpRejectedTokenMinute",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",
@@ -616,4 +646,5 @@ __all__ = [
     "AgentVoiceExtension",
     "UserPhonePin",
     "VoiceDtmfFailure",
+    "VoiceOutboundCall",
 ]

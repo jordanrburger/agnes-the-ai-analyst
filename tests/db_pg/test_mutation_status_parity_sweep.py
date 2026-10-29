@@ -270,6 +270,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/voice/twilio/extension": (
         "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
     ),
+    "POST /api/voice/twilio/outbound/opening": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
     "POST /api/voice/twilio/pin": (
         "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
     ),

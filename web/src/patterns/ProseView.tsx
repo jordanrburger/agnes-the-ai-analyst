@@ -1,4 +1,5 @@
-import { Card, CopyField, DIAGRAM_LANGUAGES, Markdown, TooltipProvider } from '@keboola/design'
+import { Card, CopyField, Markdown, TooltipProvider } from '@keboola/design'
+import { DIAGRAM_LANGUAGES } from './diagramLanguages'
 import { Children, isValidElement, useMemo, type ComponentProps, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import { Note } from './Note'

@@ -592,6 +592,12 @@ def request_credential_anchor_claims(request: Request) -> dict[str, Any]:
     return credential_anchor_claims(authenticated_payload, request_credential_token(request))
 
 
+def request_credential_lineage_claims(request: Request) -> dict[str, Any]:
+    from app.auth.pat_resolver import lineage_claims
+
+    return lineage_claims(getattr(request.state, "token_payload", None) or {})
+
+
 def request_credential_token(request: Request) -> str | None:
     token, _payload = _request_credential(request)
     return token
@@ -675,14 +681,6 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     scheduler shared secret, local-dev bypass, no credential at all) returns
     None: there is no row to bind to, so a token minted from one is
     unconstrained exactly as it was before.
-
-    Used by ``app.api.data_apps`` to stamp
-    ``pat_resolver.PARENT_TOKEN_ID_CLAIM`` onto a minted ``data-app-git:``
-    credential, so revoking the PAT that asked for it revokes the credential
-    too. Sibling of ``non_interactive_credential_kind`` in shape and for the
-    same reason: a plain function, not a dependency, so a surface that cannot
-    take a FastAPI ``Depends(...)`` reuses it verbatim instead of growing a
-    hand-rolled copy that silently drifts.
 
     Classifies the CREDENTIAL, not the caller's authority: it says nothing
     about whether the token is valid, live, or authorized. Callers must still

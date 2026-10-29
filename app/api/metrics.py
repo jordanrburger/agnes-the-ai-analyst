@@ -218,7 +218,7 @@ async def get_metric(
     allowed = None if accessible_ids is None else set(accessible_ids)
     denial_id = _first_inaccessible_table(metric, allowed)
     if denial_id is not None:
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
+        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id, user, conn))
     from app.instance_config import get_metric_governance_enabled
 
     if not get_metric_governance_enabled():

@@ -953,7 +953,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "days",
-        "help": "How many days of the daily tables each run re-sends, 1 to 90. Grows by itself after a gap.",
+        "help": "How many days of the daily tables each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
     },
     "ops_export.include_recent": {
         "label": "Include recent rows",
@@ -2063,6 +2063,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.workflow_rework_loops": {
+        "label": "Workflow rework loops",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow return to the start of a declared block when an approval inside it is rejected, "
+        "and lets an approver agent hand an approval to a person. Needs Agentic workflows. Off by default.",
+    },
+    "features.workflow_email_send": {
+        "label": "Workflow email",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow send an email from the instance's mail relay in a named person's name, after that "
+        "person approves the exact text. Needs agentic workflows and a configured mail relay. Off by default.",
+    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
@@ -2070,6 +2086,46 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
+    },
+    "features.workflow_shared_agents": {
+        "label": "Other people's agents in workflows",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a person lend an agent to run or approve steps of a workflow; the workflow's owner runs a copy "
+        "under their own account. Needs Agentic workflows. Off by default.",
+    },
+    "features.workflow_data_reads": {
+        "label": "Data for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
+        "result to an agent step. Needs agentic workflows. Off by default.",
+    },
+    "features.workflow_web_reads": {
+        "label": "Web pages for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read public web pages from domains they bind, and hand the text to an agent "
+        "step. Needs agentic workflows. Off by default.",
+    },
+    "features.workflow_jira_actions": {
+        "label": "Workflow Jira action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
+        "fixed by the workflow. Needs agentic workflows. Off by default.",
+    },
+    "features.workflow_phone_calls": {
+        "label": "Workflow phone calls",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow have an agent ring a number and ask fixed questions, after a person approves "
+        "the exact call. Needs agentic workflows and voice calls. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -2176,6 +2232,33 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
+    },
+    "features.review_status_column": {
+        "label": "Review list worked out for each reviewer",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
+        "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.product_events_unfinished_turns": {
+        "label": "Report chat answers that never finish",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A chat question still unanswered after 30 minutes is reported as not answered, so a crash or a "
+        "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
+        "control": "toggle",
+    },
+    "features.admin_queue_skips_linked_reports": {
+        "label": "Leave reports sent to the support tracker out of Needs you",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
+        "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
+        "control": "toggle",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
@@ -2400,6 +2483,15 @@ FIELDS: dict[str, _Field] = {
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
+    "features.mcp_source_instructions": {
+        "label": "Send MCP Source instructions to the model",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Keeps the instructions each MCP Source's server sends and shows them on the source's page. "
+        "Once an admin approves the text, the model receives it with that source's tools.",
+        "control": "toggle",
+    },
     "features.agnes_private_everywhere": {
         "label": "Mark sessions private in any folder",
         "area": "privacy",
@@ -2410,6 +2502,34 @@ FIELDS: dict[str, _Field] = {
         "agnes update.",
         "control": "toggle",
     },
+    "features.otlp_store_first": {
+        "label": "Store telemetry before processing it",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
+        "database never makes Agnes refuse or lose a batch. Off by default.",
+        "control": "toggle",
+    },
+    "features.table_retirement": {
+        "label": "Retired tables",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets an admin mark a table retired and name the table that replaces it. Every read of a retired "
+        "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
+        "control": "toggle",
+    },
+    "features.cant_answer_reports": {
+        "label": "Can't-Answer Reports and Data Requests",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Lets agents report a question they could not answer because data or a definition is missing. "
+        "Missing data becomes a Data Request that admins see in their Inbox and on the Data requests tab of "
+        "the Improvement page.",
+        "control": "toggle",
+    },
     "features.quiet_telemetry": {
         "label": "Flag people whose telemetry went quiet",
         "area": "privacy",
@@ -2417,6 +2537,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lists people who uploaded sessions but sent no session telemetry within the quiet window on "
         "the Telemetry page, and shows each person when their telemetry last arrived.",
+        "control": "toggle",
+    },
+    "features.telemetry_health": {
+        "label": "Show session telemetry health",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
+        "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.session_projection_incremental": {
+        "label": "Project long telemetry sessions incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
+        "of the whole session on every batch, with the same result. Each projection job names the path it took.",
         "control": "toggle",
     },
     "features.directory": {
@@ -2722,6 +2860,14 @@ FIELDS: dict[str, _Field] = {
         "control": "chips",
         "essential": 2,
     },
+    "auth.max_rescope_ancestors": {
+        "label": "Admin CLI token rescope limit",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "How many times in a row (0-32) a token from `agnes init --as-admin` can be rescoped again "
+        "before the server refuses and the person has to sign in with `agnes auth login`. Default 8.",
+    },
     "auth.keboola.stack_url": {
         "label": "Keboola address for sign-in",
         "area": "access",
@@ -2841,6 +2987,42 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.facts_exclude_paths": {
+        "label": "Exclude paths from fact extraction",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Each SharePoint connection can list folders whose documents never reach fact extraction, "
+        "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
+        "control": "toggle",
+    },
+    "features.memory_curator_tools": {
+        "label": "Curator review tools",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Curators get an Inbox item per domain they curate, Improvement in the main navigation, their "
+        "domains' open questions read-only, and can co-sign proposals that name two domains. Off by default.",
+        "control": "toggle",
+    },
+    "features.improvement_five_tabs": {
+        "label": "Show Improvement in five tabs",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Conflicts becomes a view of Review, and Loop health and Impact become one Health & impact "
+        "page. Off by default: the seven tabs.",
+        "control": "toggle",
+    },
+    "features.improvement_review_counts": {
+        "label": "Review filters and counts cover every proposal",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
+        "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
+        "control": "toggle",
+    },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
@@ -2870,6 +3052,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_repository": {
+        "label": "Repository part of the personal share",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
+        "to 1. The rest stays for the notes they saved themselves.",
     },
     "company_decisions.enabled": {
         "label": "Company decision log",
@@ -2969,6 +3159,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
     },
+    "features.store_review_gates": {
+        "label": "Fairer AI check of large uploads",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "The AI check reads up to 256 KB of an upload, sends an upload it could not read in full to an "
+        "admin, gets a second opinion before blocking for security, and tells the uploader which check stopped "
+        "it. Off by default.",
+    },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
         "area": "knowledge",
@@ -3012,6 +3211,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Shares collections an admin creates with everyone when they "
         "are made. Off by default. It can still be revoked per "
         "collection.",
+    },
+    "features.connection_agent_tool_grants": {
+        "label": "Show which connection tools agents get",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "The Library and a connection's page tell an admin which tools their agents can use: agents run "
+        "under their owner's group grants, so a tool granted to none of the admin's groups is marked as not "
+        "reaching them. Off by default.",
+        "control": "toggle",
     },
     "library.rail_bands": {
         "label": "Show Library sections in sidebar",
@@ -3249,8 +3458,19 @@ FIELDS: dict[str, _Field] = {
             "anthropic": ["Anthropic", "Claude models, direct"],
             "vertex": ["Google Cloud (Vertex AI)", "Claude through your Google Cloud account"],
             "openai_compat": ["Other compatible service", "A gateway that speaks the OpenAI format"],
+            "google": ["Google Gemini", "Gemini models with the AI key"],
+            "openai": ["OpenAI", "GPT models with the AI key"],
         },
         "essential": 4,
+    },
+    "features.inprocess_llm_runtime_enabled": {
+        "label": "Run AI calls on any provider",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
+        "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
     },
     "ai.model": {
         "label": "AI model",
@@ -3487,6 +3707,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_knowledge_spaces": {
+        "label": "Artifact knowledge for agents",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
+        "queries in one call, limited to what the person it works for may see.",
+        "control": "toggle",
+    },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",
         "area": "access",
@@ -3719,6 +3948,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The phone number (in international format, e.g. +15551234567) that calls people to verify their number. Empty turns phone verification off.",
     },
+    "voice.outbound.max_calls_per_day": {
+        "label": "Workflow calls per day",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "calls",
+        "help": "The most calls workflows may start in 24 hours, counting unanswered ones.",
+    },
+    "voice.outbound.telephony_usd_per_minute": {
+        "label": "Telephony allowance per minute",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "What a workflow call reserves per minute for the phone line before it is placed; the real price "
+        "replaces it once the phone provider reports it.",
+    },
     "voice.connect_timeout_s": {
         "label": "Wait for the voice service",
         "area": "server",
@@ -3770,7 +4016,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "control": "number",
-        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "help": "From 0 to 1. A passage that has every query word once scores 0.5, so keep it below 0.5. "
+        "Lower it if people miss documents they expect; raise it if unrelated results show up. "
         "Only used while Hide weak search results is on.",
     },
     "knowledge.retrieval.min_cosine": {
@@ -4098,6 +4345,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
     },
+    "features.knowledge_repository_capture": {
+        "label": "Deliver notes drawn from repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
+        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "control": "toggle",
+    },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
         "area": "server",
@@ -4304,6 +4560,38 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
     },
+    "workflows.approval_ttl_hours": {
+        "label": "Workflow approvals stay open for",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long a workflow approval waits for an answer before it expires. An expired approval never approves.",
+    },
+    "workflows.email_reply_address_template": {
+        "label": "Workflow email reply address",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Where replies to workflow emails arrive, with {token} where the per-email token goes, such as "
+        "agnes-replies+{token}@example.com. Empty means replies are not collected.",
+    },
+    "workflows.email_trusted_authserv_id": {
+        "label": "Trusted mail server id for replies",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The server id in Authentication-Results that vouches for a reply's sender domain. A reply is "
+        "accepted only with a DMARC pass from this server.",
+    },
+    "workflows.approver_budget_usd": {
+        "label": "Most one approver check may cost",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "The ceiling for one approver-agent check of a workflow action. A longer action is denied unchecked.",
+    },
     "agent_runtime.file_link_ttl_s": {
         "label": "Agent file links work for",
         "area": "ai",
@@ -4326,8 +4614,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Removals and conflicts always wait for a person. Automatic approval applies "
-        "nothing yet, because the memory checks it relies on aren't built.",
+        "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
+        "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
+        "Removals and every other conflict wait for a person.",
         "option_labels": {
             "review": ["A person reviews each one", ""],
             "auto": ["Automatic when enough people agree", ""],
@@ -4358,6 +4647,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "features.memory_decision_effects": {
+        "label": "Show what memory decisions do",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The approve dialog shows who an item will reach and what it retires, edited text is approved "
+        "as Approve without checks, and retired items say who retired them and why. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

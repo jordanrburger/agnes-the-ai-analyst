@@ -82,6 +82,11 @@ class GraphModeChoice(StrEnum):
     none = "none"
 
 
+class RuntimeChoice(StrEnum):
+    sandbox = "sandbox"
+    tools = "tools"
+
+
 class MemoryWriteModeChoice(StrEnum):
     off = "off"
     propose = "propose"
@@ -317,6 +322,12 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
     typer.echo(f"graph_mode:        {row.get('graph_mode') or 'all'}")
+    runtime = row.get("runtime") or "sandbox"
+    effective = row.get("effective_runtime") or runtime
+    typer.echo(
+        f"runtime:           {runtime}"
+        + ("" if effective == runtime else f" (runs use {effective}: the tools runtime is off on this instance)")
+    )
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
     )
@@ -724,6 +735,11 @@ def create_agent(
         "--graph-mode",
         help="Knowledge graph access: all (default) or none",
     ),
+    runtime: RuntimeChoice | None = typer.Option(
+        None,
+        "--runtime",
+        help="Where unattended runs execute: sandbox (default) or tools (Agnes tools only, no sandbox)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -746,6 +762,7 @@ def create_agent(
         "status": status,
         "template_entity_id": template,
         "graph_mode": graph_mode,
+        "runtime": runtime,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
     if prompt_file is not None:
@@ -785,6 +802,11 @@ def update_agent(
         "--graph-mode",
         help="Knowledge graph access: all (default) or none",
     ),
+    runtime: RuntimeChoice | None = typer.Option(
+        None,
+        "--runtime",
+        help="Where unattended runs execute: sandbox or tools (Agnes tools only, no sandbox)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings.
@@ -810,6 +832,7 @@ def update_agent(
         "tables_mode": tables_mode,
         "memory_mode": memory_mode,
         "graph_mode": graph_mode,
+        "runtime": runtime,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
     if description == "":
@@ -824,7 +847,7 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime.",
             err=True,
         )
         raise typer.Exit(2)

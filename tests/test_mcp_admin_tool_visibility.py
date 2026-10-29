@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import functools
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,17 +110,21 @@ def _route_dependencies(dependant) -> set[object]:
     return found
 
 
-def _route_matches(path: str, route_path: str) -> bool:
+@functools.cache
+def _route_pattern(route_path: str) -> re.Pattern[str]:
     parts = re.split(r"(\{[^}]+\})", route_path)
-    pattern = (
+    return re.compile(
         "^"
         + "".join(
             ".*" if part.endswith(":path}") else "[^/]+" if part.startswith("{") else re.escape(part) for part in parts
         )
         + "$"
     )
+
+
+def _route_matches(path: str, route_path: str) -> bool:
     sample = re.sub(r"\{[^}]*\}", "sample", path)
-    return re.match(pattern, sample) is not None
+    return _route_pattern(route_path).match(sample) is not None
 
 
 def _matched_tool_routes(app, tools):

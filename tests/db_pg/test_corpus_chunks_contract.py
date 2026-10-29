@@ -399,6 +399,34 @@ def test_search_by_filename_matches_files_and_is_bounded_by_limit(repo):
     assert len(capped) == 2
 
 
+def test_search_by_filename_keeps_the_file_matching_most_terms_when_the_limit_cuts(repo):
+    files_repo = _files_repo_for(repo)
+    for name in [*(f"report-{i}.md" for i in range(100)), "quarterly-report.md"]:
+        fid = files_repo.add(
+            corpus_id=CORPUS_ID,
+            filename=name,
+            sha256="s",
+            file_type="md",
+            size_bytes=1,
+            storage_path="/x",
+        )
+        repo.add_many([{"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "unrelated body text"}])
+
+    for i in range(30):
+        files_repo.add(
+            corpus_id=CORPUS_ID,
+            filename=f"quarterly-report-pending-{i}.md",
+            sha256="s",
+            file_type="md",
+            size_bytes=1,
+            storage_path="/x",
+        )
+
+    hits = repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly", "report"], limit=1)
+
+    assert [h["file_id"] for h in hits] == [fid]
+
+
 def test_search_by_filename_ignores_non_matching_names(repo):
     files_repo = _files_repo_for(repo)
     fid = files_repo.add(

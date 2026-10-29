@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { COVER_FLOW_WIDTH, captureCover, publishWithCover, type CoverRender } from './coverCapture'
+import { Editor } from '@tiptap/core'
+import { showEdit } from './assistant/editPreview'
+import { editorExtensions } from './extensions'
+import {
+  COVER_FLOW_WIDTH,
+  captureCover,
+  coverBlocked,
+  publishWithCover,
+  type CoverRender,
+} from './coverCapture'
 
 function rect(top: number, width: number, height: number): DOMRect {
   return {
@@ -364,5 +373,22 @@ describe('publishWithCover', () => {
       publishWithCover(publish, body, () => Promise.resolve('data:image/jpeg;base64,AA')),
     ).rejects.toBeInstanceOf(ApiError)
     expect(publish).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('coverBlocked', () => {
+  it('blocks the cover while an unaccepted edit preview marks the document', () => {
+    const editor = new Editor({
+      extensions: editorExtensions(),
+      content: 'One\n\nTwo\n',
+      contentType: 'markdown',
+    })
+    try {
+      expect(coverBlocked(editor)).toBe(false)
+      showEdit(editor, [{ kind: 'delete', index: 1 }], [])
+      expect(coverBlocked(editor)).toBe(true)
+    } finally {
+      editor.destroy()
+    }
   })
 })

@@ -1182,6 +1182,16 @@ every request, so a refresh shows without a restart. It is a file in the state
 directory, not an `.env` variable, because the startup script rewrites `.env` on
 every boot and an `env_file` value is only read when a container is created.
 
+A refreshed `Caddyfile` reaches Caddy through a recreate of the `caddy`
+container, never through a reload. Compose mounts the Caddyfile as a single
+file, and the refresh replaces that file, so a running container keeps reading
+the copy it mounted at start: a reload would load the old file, and a plain
+`docker compose up -d` leaves `caddy` running because its definition did not
+change. At the end of every tick `agnes-auto-upgrade.sh` compares the file
+inside the running `caddy` container with `/opt/agnes/Caddyfile` and recreates
+`caddy` when they differ. Expect a few seconds of refused connections on the
+tick that does it: about 2.5 s measured on a GCE VM.
+
 ### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
 
 Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy

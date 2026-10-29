@@ -36,6 +36,10 @@ import {
   editPayload,
   kbCurrentMode,
   kbRefreshHint,
+  RETIRED_NOTE_MAX,
+  isRetired,
+  retireInitialValues,
+  retirePayload,
   type EditKind,
 } from './editForm'
 import { errorText } from './register'
@@ -367,8 +371,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
     return bqSqlStub(ref)
   }
 
-  const save = async (values: FormValues) => {
-    const payload = editPayload(row, values)
+  const persist = async (payload: EditPayload, done: string) => {
     try {
       await client.update(row.id, payload)
     } catch (error) {
@@ -379,14 +382,46 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
       }
       throw new Error(updateErrorText(error), { cause: error })
     }
-    toast.success('Table updated')
+    toast.success(done)
     void refresh()
     setSaved(true)
   }
 
+  const save = (values: FormValues) => persist(editPayload(row, values), 'Table updated')
+
   useEffect(() => {
     if (saved && !forms.dirty) onClose()
   }, [saved, forms.dirty, onClose])
+
+  const saveRetirement = (values: FormValues) =>
+    persist(retirePayload(values), isRetired(values) ? 'Table retired' : 'Table no longer retired')
+  const retireSection: FormSection = {
+    id: 'retire',
+    title: 'Retirement',
+    intro:
+      'A retired table answers every read with "retired", naming the table that replaces it to anyone who can read that one. Everyone who asks for it sees your note, so keep it free of anything sensitive. Admins keep reading it.',
+    fields: [
+      { kind: 'toggle', name: 'retired', label: 'Retired' },
+      {
+        kind: 'text',
+        name: 'replaced_by',
+        label: 'Replaced by (optional)',
+        placeholder: 'Table id',
+        visibleWhen: isRetired,
+      },
+      {
+        kind: 'multiline',
+        name: 'retired_note',
+        label: 'Note (optional)',
+        maxLength: RETIRED_NOTE_MAX,
+        visibleWhen: isRetired,
+      },
+    ],
+    values: retireInitialValues(row),
+    submitLabel: 'Save retirement',
+    disableSubmitUntilDirty: true,
+    onSubmit: saveRetirement,
+  }
 
   const section: FormSection = {
     id: 'edit',
@@ -438,6 +473,9 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
           </Note>
         ) : null}
         {forms.body(section, row.id)}
+        {context.data?.retirementEnabled && row.source_type !== 'internal'
+          ? forms.body(retireSection, row.id)
+          : null}
         {forms.guard}
         <SidePanelSection
           title="Data packages"

@@ -85,7 +85,7 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
         from src.agent_scope_intersection import agent_is_passthrough, resolve_caller_authority
         from src.repositories import agents_repo, users_repo
 
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             return None
         action_mode = is_action_mode_session(session)

@@ -202,6 +202,8 @@ class UsageTurn(Base):
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     processor_version: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     agent: Mapped[str | None] = mapped_column(String, nullable=True)
+    long_prompt: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    prompts: Mapped[int | None] = mapped_column(Integer, nullable=True)
     extracted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -220,19 +222,26 @@ class UsageTurnDay(Base):
     session_file: Mapped[str] = mapped_column(String, nullable=False)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     day: Mapped[_date | None] = mapped_column(Date, nullable=True)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
     turns: Mapped[int] = mapped_column(BigInteger, nullable=False)
     placed: Mapped[int] = mapped_column(BigInteger, nullable=False)
     input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    long_prompt_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    prompts: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     __table_args__ = (
         UniqueConstraint(
-            "session_file", "user_id", "day", name="uq_usage_turn_days", postgresql_nulls_not_distinct=True
+            "session_file", "user_id", "day", "model", name="uq_usage_turn_days", postgresql_nulls_not_distinct=True
         ),
+        Index("ix_usage_turn_days_unmodelled", "session_file", postgresql_where=text("model IS NULL")),
     )
-    __mapper_args__: ClassVar[dict[str, Any]] = {"primary_key": [session_file, user_id, day]}
+    __mapper_args__: ClassVar[dict[str, Any]] = {"primary_key": [session_file, user_id, day, model]}
 
 
 class UsageToolDaily(Base):

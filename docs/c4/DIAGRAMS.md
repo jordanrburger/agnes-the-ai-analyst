@@ -31,6 +31,8 @@ flowchart TB
   e_oidcIdp["OIDC identity provider<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
+  e_geminiApi["Google Gemini API<br/>[Software System]"]
+  e_openaiApi["OpenAI API<br/>[Software System]"]
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
   e_geminiLive["Gemini Live API<br/>[Software System]"]
@@ -49,6 +51,8 @@ flowchart TB
   e_twilio["Twilio<br/>[Software System]"]
   e_apns["Apple Push Notification service<br/>[Software System]"]
   e_smtpRelay["SMTP relay<br/>[Software System]"]
+  e_publicWeb["Public web sites<br/>[Software System]"]
+  e_replyMailbox["Reply mailbox<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_supportTracker["Support tracker<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
@@ -87,6 +91,8 @@ flowchart TB
   e_agnes -->|"Sends prompts through the broker and server-side components"| e_anthropic
   e_agnes -->|"Sends prompts, keyless"| e_vertex
   e_agnes -->|"Sends prompts to a configured base URL"| e_openaiCompat
+  e_agnes -->|"Sends prompts with the AI key"| e_geminiApi
+  e_agnes -->|"Sends prompts with the AI key"| e_openaiApi
   e_agnes -->|"Optionally forwards model calls"| e_llmDispatcher
   e_agnes -->|"Realtime voice sessions"| e_geminiLive
   e_agnes -->|"Downloads model weights not baked into the image"| e_huggingFaceHub
@@ -97,9 +103,11 @@ flowchart TB
   e_agnes -->|"Materializes and passes through upstream MCP tools"| e_externalMcpServers
   e_agnes -->|"Socket Mode connection; threaded replies and digests"| e_slack
   e_agnes -->|"Notifications and verification codes"| e_telegram
-  e_agnes -->|"Enrolment calls"| e_twilio
+  e_agnes -->|"Enrolment calls and workflow phone calls"| e_twilio
   e_agnes -->|"Push notifications to the iPhone app"| e_apns
   e_agnes -->|"Sends email"| e_smtpRelay
+  e_agnes -->|"Reads replies to workflow emails, read-only"| e_replyMailbox
+  e_agnes -->|"Reads public pages named by a workflow, only from its bound domains"| e_publicWeb
   e_agnes -->|"Signed webhook deliveries and conversation export"| e_webhookReceivers
   e_agnes -->|"Mirrors problem reports"| e_supportTracker
   e_agnes -->|"Exports LLM traces and artifact usage"| e_otlpCollector
@@ -117,7 +125,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -576,6 +584,7 @@ flowchart LR
   e_spaCatalog["Catalog, connections and docs pages<br/>[Component in Web SPA: React]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
   e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
+  e_spaWorkflows["Workflow pages<br/>[Component in Web SPA: React]"]
   e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
   subgraph b2["Agnes"]
@@ -589,6 +598,7 @@ flowchart LR
   e_spaShell -->|"Bootstrap JSON (user, CSRF token, routes) and the hashed bundle [HTML + JSON]"| e_apiWeb
   e_spaShell -->|"Same-origin JSON REST with the session cookie and X-CSRF-Token [HTTPS]"| e_caddy
   e_spaWallet -->|"Page patterns [in-process]"| e_spaPatterns
+  e_spaWorkflows -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaAdminData -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaAdminStore -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaImprovement -->|"Page patterns [in-process]"| e_spaPatterns
@@ -597,7 +607,7 @@ flowchart LR
   e_spaPersonal -->|"Page patterns [in-process]"| e_spaPatterns
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaShell,e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaImprovement,e_spaPersonal,e_apiWeb component
+  class e_spaShell,e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaImprovement,e_spaWorkflows,e_spaPersonal,e_apiWeb component
   class e_caddy infra
 ```
 
@@ -618,6 +628,7 @@ flowchart LR
   e_apiAgentsApi["Agent profiles API<br/>[Component in role: api: FastAPI]"]
   e_apiMcpSources["MCP sources<br/>[Component in role: api: FastAPI, MCP]"]
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiStackApi["Stack and library API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
   e_apiDataApps["Hosted data apps<br/>[Component in role: api: FastAPI]"]
@@ -638,12 +649,16 @@ flowchart LR
         e_spaCatalog["Catalog, connections and docs pages<br/>[Component: React]"]
         e_spaArtifacts["Artifacts pages<br/>[Component: React]"]
         e_spaImprovement["Improvement page<br/>[Component: React]"]
+        e_spaWorkflows["Workflow pages<br/>[Component: React]"]
         e_spaPersonal["Personal pages<br/>[Component: React]"]
       end
     end
   end
   e_spaWallet -->|"/api/v1/wallet and /api/v1/wallet/finance [HTTPS]"| e_apiWalletApi
   e_spaWallet -->|"Page patterns [in-process]"| e_spaPatterns
+  e_spaWorkflows -->|"Workflows, their versions, readiness, activation, consents, deputies and…"| e_apiWorkflows
+  e_spaWorkflows -->|"Searches people to name as deputy or new owner [HTTPS]"| e_apiArtifacts
+  e_spaWorkflows -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaAdminData -->|"Registry, database state and jobs [HTTPS]"| e_apiInstanceAdmin
   e_spaAdminData -->|"Sync status and trigger [HTTPS]"| e_apiManifest
   e_spaAdminData -->|"Data packages [HTTPS]"| e_apiStackApi
@@ -683,7 +698,7 @@ flowchart LR
   e_spaAdminData -->|"Avatar images of the people listed in a share request, on the admin People and…"| e_gravatar
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaImprovement,e_spaPersonal,e_apiIdentityApi,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiAgentsApi,e_apiMcpSources,e_apiArtifacts,e_apiStackApi,e_apiMarketplaceApi,e_apiDataApps,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiIssues,e_apiWalletApi,e_gwChatApi,e_gwAgentSessions component
+  class e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaImprovement,e_spaWorkflows,e_spaPersonal,e_apiIdentityApi,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiAgentsApi,e_apiMcpSources,e_apiArtifacts,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceApi,e_apiDataApps,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiIssues,e_apiWalletApi,e_gwChatApi,e_gwAgentSessions component
   class e_gravatar external
 ```
 
@@ -1061,6 +1076,7 @@ flowchart LR
   e_apiBuilders["Builder assistants<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiMcpConnector["Universal MCP connector<br/>[Component in role: api: Python, MCP]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsLiveData["Artifacts live data<br/>[Component in role: api: Python, DuckDB]"]
   e_apiLibraryModels["Library read models<br/>[Component in role: api: Python]"]
   e_apiWorkspaceTemplates["Workspace templates and prompts<br/>[Component in role: api: Python, Jinja2]"]
@@ -1179,6 +1195,7 @@ flowchart LR
   e_apiJiraConnector -->|"Jira token and webhook secret from the vault [SQL]"| e_appState
   e_apiBuilders -->|"Reads a candidate table's RBAC-checked columns for the semantic-model builder…"| e_apiCatalog
   e_apiMcp -->|"Substitutes the table's access policy in the per-table SELECT [in-process]"| e_apiPolicies
+  e_apiWorkflows -->|"Runs a workflow's fixed agnes.query statement as the workflow owner through…"| e_apiQuery
   e_apiArtifactsLiveData -->|"run_catalog_query with RBAC, policies and engine caps [in-process]"| e_apiQuery
   e_apiArtifactsLiveData -->|"Validates remote references in a manifest [in-process]"| e_apiRemoteEngines
   e_apiArtifactsLiveData -->|"Refuses passthrough BigQuery in shared mode and view-as; withholds rows the…"| e_apiSourceAccess
@@ -1212,7 +1229,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpConnector,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpConnector,e_apiWorkflows,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_googleWorkspace,e_objectStore external
   class e_coordination infra
@@ -1288,6 +1305,7 @@ flowchart LR
   e_apiRepositories["App-state repositories<br/>[Component in role: api: Python, SQLAlchemy, DuckDB]"]
   e_apiSourceConnections["Source connections<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiLibraryModels["Library read models<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
@@ -1361,6 +1379,7 @@ flowchart LR
   e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics, glossary and the asking person's past…"| e_apiRepositories
   e_apiKnowledgeSearch -->|"Active decisions in the caller's audience as binding results [in-process]"| e_apiDecisions
   e_apiKnowledgeSearch -->|"BM25 indexes on the DuckDB backend [DuckDB]"| e_appState
+  e_apiWorkflows -->|"Searches one pinned collection as the workflow owner for…"| e_apiKnowledgeSearch
   e_apiSharepointAccess -->|"corpus_files origin, content dependencies and the read model's inputs [SQL]"| e_appState
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Takes the human caller and the admin bypass from the authenticated request…"| e_apiPatResolver
@@ -1411,7 +1430,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiMcp,e_apiWorkflows,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint,e_entra external
   class e_coordination infra
@@ -1447,18 +1466,20 @@ flowchart LR
   e_apiSourceConnections["Source connections<br/>[Component in role: api: FastAPI]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component in role: api: FastAPI]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiStackApi["Stack and library API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceServer["Aggregated marketplace server<br/>[Component in role: api: FastAPI, git]"]
   e_apiDataApps["Hosted data apps<br/>[Component in role: api: FastAPI]"]
   e_apiLlmObservability["LLM observability and cost<br/>[Component in role: api: Python]"]
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiWalletAccess["Paid access adapters<br/>[Component in role: api: Python]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwAgentSessions["Agent sessions API<br/>[Component in role: gateway: FastAPI, SSE]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
   e_gwChatChannels["Chat Channels<br/>[Component in role: gateway: FastAPI, Python]"]
   e_gwProvider["Sandbox providers<br/>[Component in role: gateway: Python]"]
   e_gwAgentRuns["Agent runs<br/>[Component in role: gateway: Python]"]
+  e_gwToolRuntime["Tools runtime<br/>[Component in role: gateway: Python, Pydantic AI]"]
   e_gwTurnHandoff["Turn handoff and model credentials<br/>[Component in role: gateway: Python]"]
   e_wkPersonalAgent["Personal artifact agent<br/>[Component in role: worker: Python]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
@@ -1542,6 +1563,8 @@ flowchart LR
   e_apiMcpConnector -->|"mcp_sources, tool_registry and per-user OAuth tokens [SQL]"| e_appState
   e_apiMcpConnector -->|"Runs keboola-mcp-server with the connection's token in its environment [MCP…"| e_keboola
   e_apiMcpConnector -->|"uv fetches the pinned keboola-mcp-server on first use [HTTPS]"| e_packageIndex
+  e_apiWorkflows -->|"Reads whether a connection is enabled, granted and connected, and probes it…"| e_apiMcpSources
+  e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
   e_apiMarketplaceServer -->|"Narrows an agent caller to its scope [in-process]"| e_apiAgentAuthority
   e_apiChatClient -->|"Runnable agents and agent memories [HTTPS]"| e_apiAgentsApi
   e_apiMcp -->|"Scopes the graph tools [in-process]"| e_apiSharepointAccess
@@ -1551,6 +1574,7 @@ flowchart LR
   e_gwChatChannels -->|"The channel agent's own resolved authority [in-process]"| e_apiAgentAuthority
   e_gwChatManager -->|"Checks the token budget; mints kai-agent engine session tokens [in-process]"| e_apiBroker
   e_gwProvider -->|"Mints the engine session token; consumes the broker's run-budget refusal…"| e_apiBroker
+  e_gwToolRuntime -->|"Calls the agent's Agnes MCP tools with the run session's credential [HTTP]"| e_apiMcp
   e_wkPersonalAgent -->|"Reads the person's standing instructions for the wake's system prompt, copying…"| e_apiStandingInstructions
   e_wkMemoryChecks -->|"Check turns, drafting and grading are labelled memory_check_run…"| e_apiBroker
   e_cliMcp -->|"Passthrough tools and the caller's own source credentials [HTTPS]"| e_apiMcpSources
@@ -1565,7 +1589,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwProvider,e_gwAgentRuns,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiWorkflows,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiProductEvents,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
   class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_mcpClients external
@@ -1579,11 +1603,16 @@ Components of `api` in the group Artifacts.
 ```mermaid
 flowchart LR
   e_gcp["Google Cloud<br/>[Software System]"]
+  e_jira["Atlassian Jira<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_smtpRelay["SMTP relay<br/>[Software System]"]
+  e_publicWeb["Public web sites<br/>[Software System]"]
+  e_replyMailbox["Reply mailbox<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
+  e_clientApp["Client application<br/>[Software System]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
+  e_spaWorkflows["Workflow pages<br/>[Component in Web SPA: React]"]
   e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiPatResolver["Caller resolution<br/>[Component in role: api: Python]"]
@@ -1594,6 +1623,9 @@ flowchart LR
   e_apiPolicies["Table access policies<br/>[Component in role: api: Python, DuckDB]"]
   e_apiSourceAccess["BigQuery enforcement modes<br/>[Component in role: api: Python]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
+  e_apiKnowledgeSearch["Knowledge search<br/>[Component in role: api: Python, Postgres FTS]"]
+  e_apiMcpSources["MCP sources<br/>[Component in role: api: FastAPI, MCP]"]
+  e_apiMcpConnector["Universal MCP connector<br/>[Component in role: api: Python, MCP]"]
   e_apiStackApi["Stack and library API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
   e_apiStore["Store guardrails<br/>[Component in role: api: Python]"]
@@ -1601,11 +1633,12 @@ flowchart LR
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwArtifactChat["Ask Agnes in artifacts<br/>[Component in role: gateway: Python]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkPersonalAgent["Personal artifact agent<br/>[Component in role: worker: Python]"]
+  e_wkWorkflowWatcher["Workflow watcher<br/>[Component in role: worker: Python]"]
   e_wkDeliveries["Outbound deliveries<br/>[Component in role: worker: Python, HTTPS]"]
   e_wkMirror["Object store and distribution mirror<br/>[Component in role: worker: Python, S3]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
@@ -1629,13 +1662,24 @@ flowchart LR
       end
     end
   end
+  e_clientApp -->|"Signed webhook deliveries that start a live workflow run [HTTPS + HMAC]"| e_apiWorkflows
+  e_jira -->|"Signed issue-created webhooks that start a live workflow run [HTTPS + HMAC]"| e_apiWorkflows
   e_apiCollectionsApi -->|"Publishes a Library .html or .md file as an artifact [in-process]"| e_apiArtifactsService
   e_apiArtifacts -->|"Editor assistant turn on the configured provider [in-process]"| e_wkLlmClient
   e_apiArtifacts -->|"Publishes, versions, comments, decisions, watches and settings [in-process]"| e_apiArtifactsService
   e_apiWorkflows -->|"Creates the workflow Artifact and its versions; the version row is written in…"| e_apiArtifactsService
   e_apiWorkflows -->|"Workflow definitions, activations, runs, approvals and receipts [SQL]"| e_appState
   e_apiWorkflows -->|"Artifact level checks: Reader to show, Editor to save a version [in-process]"| e_apiAccess
+  e_apiWorkflows -->|"Tells owners, deputies and new owners about consents, deputy actions and…"| e_apiNotify
+  e_apiWorkflows -->|"Reads whether a connection is enabled, granted and connected, and probes it…"| e_apiMcpSources
   e_apiArtifactsService -->|"Pauses a trashed workflow and refuses to delete or purge what an activation…"| e_apiWorkflows
+  e_apiWorkflows -->|"Sends the email of an approved email.send step in the named sender's name [SMTP]"| e_smtpRelay
+  e_apiWorkflows -->|"Reads the direct replies to a sent workflow email, read-only (EXAMINE…"| e_replyMailbox
+  e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
+  e_apiWorkflows -->|"Runs a workflow's fixed agnes.query statement as the workflow owner through…"| e_apiQuery
+  e_apiWorkflows -->|"Places an approved phone.call through the voice service and observes, cancels…"| e_apiVoice
+  e_apiWorkflows -->|"Reads the pages of a workflow's web.fetch step from its bound domains, over…"| e_publicWeb
+  e_apiWorkflows -->|"Searches one pinned collection as the workflow owner for…"| e_apiKnowledgeSearch
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs
   e_apiArtifacts -->|"Usage telemetry test send [HTTPS]"| e_otlpCollector
   e_apiArtifacts -->|"Artifacts tables, and the editor assistant's per-day spend reservations [SQL]"| e_appState
@@ -1692,26 +1736,30 @@ flowchart LR
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
   e_apiChatClient -->|"Artifact picker and comment folds [HTTPS]"| e_apiArtifacts
   e_gwChatApi -->|"Saves a session file as an artifact [in-process]"| e_apiArtifacts
+  e_gwChatApi -->|"Checks the workflow designer chat's workflow and the person's Editor level…"| e_apiWorkflows
   e_gwArtifactChat -->|"Reads the published version to ground a selection [in-process]"| e_apiArtifactsService
   e_gwArtifactChat -->|"Previews comment and publish payloads [in-process]"| e_apiArtifacts
   e_gwArtifactChat -->|"Reads the selected queries' results to ground a selection [in-process]"| e_apiArtifactsLiveData
   e_gwArtifactChat -->|"Checks the reader's role on the artifact [in-process]"| e_apiArtifacts
   e_wkRuntime -->|"artifacts-refresh under a per-artifact lease [in-process]"| e_apiArtifactsLiveData
   e_wkPersonalAgent -->|"Reads the event feed and artifact text, diffs, comments and versions as the…"| e_apiArtifactsService
+  e_wkWorkflowWatcher -->|"Validates and saves an inert draft version through the normal update path…"| e_apiWorkflows
   e_wkDeliveries -->|"Watch merge rules and share_notify email and chat sends [in-process]"| e_apiArtifactsSharing
   e_wkArtifactsJobs -->|"Deletes and lists artifact objects [in-process]"| e_apiArtifactsBlobStore
   e_wkArtifactsJobs -->|"Reads version content and records review state [in-process]"| e_apiArtifactsService
   e_cliPublish -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_cliAdminContent -->|"Artifacts administration [HTTPS]"| e_apiArtifacts
+  e_spaWorkflows -->|"Workflows, their versions, readiness, activation, consents, deputies and…"| e_apiWorkflows
+  e_spaWorkflows -->|"Searches people to name as deputy or new owner [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcpSources,e_apiMcpConnector,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
-  class e_gcp,e_objectStore,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
+  class e_gcp,e_jira,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
   class e_coordination infra
 ```
 
@@ -1743,7 +1791,7 @@ flowchart LR
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMarketplaceSync["Marketplace sync<br/>[Component in role: worker: Python, git]"]
@@ -1845,6 +1893,7 @@ flowchart LR
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiMiddleware["HTTP middleware<br/>[Component in role: api: Python, Starlette]"]
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
+  e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
   e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component in role: worker: Python, DuckDB]"]
   e_appsRunner["apps-runner<br/>[Container in Agnes: Python]"]
@@ -1874,9 +1923,11 @@ flowchart LR
   e_apiDataApps -->|"Data app registry and linked apps [SQL]"| e_appState
   e_apiDataApps -->|"App-owned table routes; applies the tables file on deploy [in-process]"| e_apiDataAppTables
   e_apiDataAppTables -->|"Atomic publish [in-process]"| e_wkExtractContract
-  e_apiDataAppTables -->|"Rebuilds the source after a write [in-process]"| e_wkOrchestrator
+  e_apiDataAppTables -->|"Rebuilds the source a write left owed [in-process]"| e_wkOrchestrator
+  e_apiDataAppTables -->|"Queues data-app-tables-rebuild [job queue]"| e_wkRuntime
   e_apiDataAppTables -->|"Parquet parts and the extract.duckdb view [File]"| e_extracts
   e_apiDataAppTables -->|"Table declarations and audit rows [SQL]"| e_appState
+  e_wkRuntime -->|"data-app-tables-rebuild runs the owed view rebuild [in-process]"| e_apiDataAppTables
   e_cliMcp -->|"Data app tools [HTTPS]"| e_apiDataApps
   e_cliPublish -->|"Hosted data apps [HTTPS]"| e_apiDataApps
   e_spaCatalog -->|"Hosted data apps [HTTPS]"| e_apiDataApps
@@ -1884,7 +1935,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiBroker,e_apiDataApps,e_apiDataAppTables,e_wkOrchestrator,e_wkExtractContract,e_cliMcp,e_cliPublish component
+  class e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiBroker,e_apiDataApps,e_apiDataAppTables,e_wkRuntime,e_wkOrchestrator,e_wkExtractContract,e_cliMcp,e_cliPublish component
   class e_appState,e_extracts,e_stateDisk datastore
   class e_dataApp ephemeral
   class e_appsRunner,e_coordination infra
@@ -1920,6 +1971,7 @@ flowchart LR
   e_apiBuilders["Builder assistants<br/>[Component in role: api: FastAPI]"]
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsReader["Artifacts reader host<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiArtifactsSharing["Artifacts sharing<br/>[Component in role: api: Python]"]
@@ -1931,7 +1983,7 @@ flowchart LR
   e_apiWalletPayments["Agent wallet payments<br/>[Component in role: api: Python, x402]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_apiWebAssets["Web UI static assets<br/>[Component in role: api: JavaScript, CSS]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
@@ -1939,6 +1991,7 @@ flowchart LR
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkProductJobs["Agent, support, voice and wallet jobs<br/>[Component in role: worker: Python]"]
   e_wkPersonalAgent["Personal artifact agent<br/>[Component in role: worker: Python]"]
+  e_wkWorkflowWatcher["Workflow watcher<br/>[Component in role: worker: Python]"]
   e_wkDeliveries["Outbound deliveries<br/>[Component in role: worker: Python, HTTPS]"]
   e_wkPush["Push delivery<br/>[Component in role: worker: Python, HTTPS]"]
   e_wkKeboola["Keboola connector<br/>[Component in role: worker: Python, DuckDB Keboola extension]"]
@@ -2003,6 +2056,7 @@ flowchart LR
   e_apiBuilders -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiBroker -->|"One record per model call; scrubs relayed sandbox OTLP [in-process]"| e_apiLlmObservability
   e_apiMcp -->|"Records product events [in-process]"| e_apiProductEvents
+  e_apiWorkflows -->|"Tells owners, deputies and new owners about consents, deputy actions and…"| e_apiNotify
   e_apiArtifactsReader -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiArtifactsService -->|"Mention and decision notifications [in-process]"| e_apiNotify
   e_apiArtifactsService -->|"Records product events [in-process]"| e_apiProductEvents
@@ -2100,6 +2154,8 @@ flowchart LR
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability
   e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send, or the standard…"| e_apiNotify
+  e_wkWorkflowWatcher -->|"One trace per explanation call [in-process]"| e_apiLlmObservability
+  e_wkWorkflowWatcher -->|"One in-app notification per person and batch [in-process]"| e_apiNotify
   e_wkDeliveries -->|"In-app notifications for mentions, expiry and agent results [in-process]"| e_apiNotify
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
@@ -2132,7 +2188,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiAudit,e_apiAuthProviders,e_apiIdentityApi,e_apiRepositories,e_apiPolicies,e_apiSourceAccess,e_apiManifest,e_apiJiraConnector,e_apiDecisions,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiMcp,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiLlmObservability,e_apiProductEvents,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletPayments,e_apiVoice,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkDeliveries,e_wkPush,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAuth,e_cliKnowledge,e_cliConverge,e_cliClients,e_cliMcp,e_cliAdminData,e_cliAdminContent,e_cliSupport component
+  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiAudit,e_apiAuthProviders,e_apiIdentityApi,e_apiRepositories,e_apiPolicies,e_apiSourceAccess,e_apiManifest,e_apiJiraConnector,e_apiDecisions,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiLlmObservability,e_apiProductEvents,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletPayments,e_apiVoice,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAuth,e_cliKnowledge,e_cliConverge,e_cliClients,e_cliMcp,e_cliAdminData,e_cliAdminContent,e_cliSupport component
   class e_claudeCode container
   class e_appState,e_analytics,e_stateDisk datastore
   class e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver external
@@ -2154,6 +2210,7 @@ flowchart LR
   e_spaWallet["Wallet pages<br/>[Component in Web SPA: React]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiAgentAuthority["Agent authority and runs<br/>[Component in role: api: Python]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
@@ -2176,6 +2233,7 @@ flowchart LR
     end
   end
   e_apiAgentAuthority -->|"Classifies wallet-access MCP sources [in-process]"| e_apiWalletAccess
+  e_apiWorkflows -->|"Places an approved phone.call through the voice service and observes, cancels…"| e_apiVoice
   e_apiOnboarding -->|"Phone-number enrolment call and verification [in-process]"| e_apiVoice
   e_apiWalletApi -->|"Purchases, mandates and reconciliation [in-process]"| e_apiWalletPayments
   e_apiWalletApi -->|"Purchased access and its tool calls [in-process]"| e_apiWalletAccess
@@ -2194,7 +2252,7 @@ flowchart LR
   e_apiWalletAccess -->|"Tool calls with the purchased credential [MCP over HTTPS]"| e_externalMcpServers
   e_apiWalletAccess -->|"Access credentials and usage [SQL]"| e_appState
   e_apiVoice -->|"Bidirectional audio and text [WebSocket]"| e_geminiLive
-  e_apiVoice -->|"Enrolment calls and hang-ups [HTTPS]"| e_twilio
+  e_apiVoice -->|"Enrolment calls, workflow phone calls with their status callbacks, and…"| e_twilio
   e_apiVoice -->|"The agent reads artifacts during a call [in-process]"| e_apiArtifactsService
   e_apiVoice -->|"Queues the post-call summary and the sweep [job queue]"| e_wkProductJobs
   e_apiVoice -->|"Stop requests and call presence [Redis]"| e_coordination
@@ -2212,7 +2270,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaWallet,e_apiConfig,e_apiAgentAuthority,e_apiArtifactsService,e_apiOnboarding,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentRuns,e_gwVoice,e_wkProductJobs,e_wkLlmClient,e_cliAgents,e_cliAdminContent component
+  class e_spaWallet,e_apiConfig,e_apiAgentAuthority,e_apiWorkflows,e_apiArtifactsService,e_apiOnboarding,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentRuns,e_gwVoice,e_wkProductJobs,e_wkLlmClient,e_cliAgents,e_cliAdminContent component
   class e_appState datastore
   class e_geminiLive,e_externalMcpServers,e_twilio,e_smtpRelay,e_evmChain,e_x402Network external
   class e_coordination infra
@@ -2246,7 +2304,7 @@ flowchart LR
     subgraph b1["role: api"]
       subgraph b3["Web UI"]
         e_apiWeb["Web pages<br/>[Component: Jinja2, FastAPI]"]
-        e_apiChatClient["Chat browser client<br/>[Component: JavaScript]"]
+        e_apiChatClient["Chat browser client<br/>[Component: TypeScript (React)]"]
         e_apiWebAssets["Web UI static assets<br/>[Component: JavaScript, CSS]"]
       end
     end
@@ -2263,7 +2321,6 @@ flowchart LR
   e_apiWeb -->|"/admin/prompts links the CodeMirror editor the browser loads [HTTPS]"| e_cdnjs
   e_apiChatClient -->|"Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket…"| e_gwChatApi
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
-  e_apiChatClient -->|"Sanitizes markdown through markdown_safe.js [in-process]"| e_apiWebAssets
   e_apiChatClient -->|"Posts web-chat journey timings; loads admin session transcripts [HTTPS]"| e_apiUsage
   e_apiChatClient -->|"Runnable agents and agent memories [HTTPS]"| e_apiAgentsApi
   e_apiChatClient -->|"Artifact picker and comment folds [HTTPS]"| e_apiArtifacts
@@ -2303,11 +2360,12 @@ flowchart LR
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
   e_apiAgentAuthority["Agent authority and runs<br/>[Component in role: api: Python]"]
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiUsage["Usage and sessions admin API<br/>[Component in role: api: FastAPI]"]
   e_apiSessionPipeline["Session pipeline<br/>[Component in role: api: Python]"]
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwProvider["Sandbox providers<br/>[Component in role: gateway: Python]"]
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
   e_gwFileIntake["File intake and previews<br/>[Component in role: gateway: Python]"]
@@ -2363,6 +2421,7 @@ flowchart LR
   e_gwChatApi -->|"Lists, previews and downloads session files from the engine sandbox [in-process]"| e_gwProvider
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwChatApi -->|"Records product events [in-process]"| e_apiProductEvents
+  e_gwChatApi -->|"Checks the workflow designer chat's workflow and the person's Editor level…"| e_apiWorkflows
   e_gwAgentSessions -->|"create_session, turns, cancel and handle_delegation [in-process]"| e_gwChatManager
   e_gwChatManager -->|"Mints the capture context at turn admission, writes the instructions into the…"| e_apiStandingInstructions
   e_gwAgentSessions -->|"Per-session turn lease [Redis]"| e_coordination
@@ -2412,7 +2471,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaPersonal,e_apiAppFactory,e_apiTelemetry,e_apiAccess,e_apiIdentityApi,e_apiSemanticApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiUsage,e_apiSessionPipeline,e_apiProductEvents,e_apiNotify,e_apiChatClient,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwRouting,e_gwReplay,e_gwNotifications,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_gwSlackBot,e_wkRuntime,e_wkProductJobs,e_wkMemoryChecks,e_cliSharedContracts,e_cliMcp,e_cliAgents component
+  class e_spaArtifacts,e_spaPersonal,e_apiAppFactory,e_apiTelemetry,e_apiAccess,e_apiIdentityApi,e_apiSemanticApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiWorkflows,e_apiUsage,e_apiSessionPipeline,e_apiProductEvents,e_apiNotify,e_apiChatClient,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwRouting,e_gwReplay,e_gwNotifications,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_gwSlackBot,e_wkRuntime,e_wkProductJobs,e_wkMemoryChecks,e_cliSharedContracts,e_cliMcp,e_cliAgents component
   class e_appState,e_stateDisk datastore
   class e_anthropic,e_vertex,e_objectStore,e_clientApp external
   class e_coordination infra
@@ -2489,6 +2548,7 @@ flowchart LR
   e_apiCatalog["Catalog and table metadata API<br/>[Component in role: api: FastAPI, Arrow]"]
   e_apiAgentsApi["Agent profiles API<br/>[Component in role: api: FastAPI]"]
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
+  e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiArtifactsLiveData["Artifacts live data<br/>[Component in role: api: Python, DuckDB]"]
@@ -2512,6 +2572,7 @@ flowchart LR
         e_gwAgentRuns["Agent runs<br/>[Component: Python]"]
         e_gwGrounding["Answer grounding and suggestions<br/>[Component: Python]"]
         e_gwArtifactChat["Ask Agnes in artifacts<br/>[Component: Python]"]
+        e_gwToolRuntime["Tools runtime<br/>[Component: Python, Pydantic AI]"]
         e_gwArtifacts["Artifact harvest<br/>[Component: Python]"]
         e_gwTurnHandoff["Turn handoff and model credentials<br/>[Component: Python]"]
       end
@@ -2533,6 +2594,11 @@ flowchart LR
   e_gwAgentRuns -->|"Per-job pub/sub channel [Redis]"| e_coordination
   e_gwAgentRuns -->|"Spend mandates for agent runs [in-process]"| e_apiWalletPayments
   e_gwAgentRuns -->|"Harvests a one-shot run's outputs before the sandbox pauses [in-process]"| e_gwArtifacts
+  e_gwAgentRuns -->|"Runs a tools agent's turn without a sandbox [in-process]"| e_gwToolRuntime
+  e_gwToolRuntime -->|"Calls the agent's Agnes MCP tools with the run session's credential [HTTP]"| e_apiMcp
+  e_gwToolRuntime -->|"Run session messages, turn outcomes, usage and the llm_calls ledger [SQL]"| e_appState
+  e_gwToolRuntime -->|"Sends the agent's model requests [HTTPS]"| e_anthropic
+  e_gwToolRuntime -->|"Sends the agent's model requests when the chat provider is Vertex [HTTPS]"| e_vertex
   e_gwAgentRuns -->|"Writes webhook and relay deliveries to the outbox when a job ends [job queue]"| e_wkDeliveries
   e_gwAgentRuns -->|"Notifies the owner when a run needs attention [in-process]"| e_apiNotify
   e_gwAgentRuns -->|"Evaluates untrusted JSON Schemas in the JSON-over-stdin subprocess runner…"| e_wkProfiler
@@ -2559,7 +2625,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAccess,e_apiGrants,e_apiCatalog,e_apiAgentsApi,e_apiBroker,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiNotify,e_apiWalletPayments,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwProvider,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkDeliveries,e_wkProfiler component
+  class e_apiAccess,e_apiGrants,e_apiCatalog,e_apiAgentsApi,e_apiBroker,e_apiMcp,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiNotify,e_apiWalletPayments,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwProvider,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwToolRuntime,e_gwArtifacts,e_gwTurnHandoff,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkDeliveries,e_wkProfiler component
   class e_appState,e_stateDisk datastore
   class e_anthropic,e_vertex,e_objectStore external
   class e_coordination infra
@@ -2574,7 +2640,7 @@ flowchart LR
   e_slack["Slack<br/>[Software System]"]
   e_twilio["Twilio<br/>[Software System]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
-  e_apiChatClient["Chat browser client<br/>[Component in role: api: JavaScript]"]
+  e_apiChatClient["Chat browser client<br/>[Component in role: api: TypeScript (React)]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
@@ -2638,9 +2704,11 @@ flowchart LR
   e_apiCollectionsIngest["Collections ingestion<br/>[Component in role: api: Python]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiStandingInstructions["Standing instructions<br/>[Component in role: api: Python]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiArtifactsSharing["Artifacts sharing<br/>[Component in role: api: Python]"]
   e_apiArtifactsLiveData["Artifacts live data<br/>[Component in role: api: Python, DuckDB]"]
+  e_apiDataAppTables["Data app tables write-back<br/>[Component in role: api: Python, DuckDB]"]
   e_apiInstanceAdmin["Instance admin and operations<br/>[Component in role: api: FastAPI]"]
   e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
   e_apiLlmObservability["LLM observability and cost<br/>[Component in role: api: Python]"]
@@ -2677,6 +2745,7 @@ flowchart LR
         e_wkRuntime["Job runtime<br/>[Component: Python]"]
         e_wkProductJobs["Agent, support, voice and wallet jobs<br/>[Component: Python]"]
         e_wkPersonalAgent["Personal artifact agent<br/>[Component: Python]"]
+        e_wkWorkflowWatcher["Workflow watcher<br/>[Component: Python]"]
         e_wkDeliveries["Outbound deliveries<br/>[Component: Python, HTTPS]"]
         e_wkPush["Push delivery<br/>[Component: Python, HTTPS]"]
         e_wkProductEventsJobs["Product-event jobs<br/>[Component: Python]"]
@@ -2693,6 +2762,7 @@ flowchart LR
   e_apiArtifactsSharing -->|"Watch digests and relays [job queue]"| e_wkDeliveries
   e_apiArtifactsSharing -->|"Sends grant and access-request notices to linked Telegram or Slack; delivers a…"| e_wkDeliveries
   e_apiArtifactsLiveData -->|"Queues artifacts-refresh [job queue]"| e_wkRuntime
+  e_apiDataAppTables -->|"Queues data-app-tables-rebuild [job queue]"| e_wkRuntime
   e_apiInstanceAdmin -->|"Queues analytics-rebuild, knowledge-packaging and other registered kinds [job…"| e_wkRuntime
   e_apiOnboarding -->|"Refresh my access marks the caller's Membership Snapshot due now and queues…"| e_wkRuntime
   e_apiOpsExport -->|"Queues the first run and manual runs as ops-export jobs [job queue]"| e_wkRuntime
@@ -2722,7 +2792,7 @@ flowchart LR
   e_wkRuntime -->|"Claim, failure, duration and running-job metrics [in-process]"| e_apiTelemetry
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [Redis]"| e_coordination
   e_wkRuntime -->|"agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]"| e_wkProductJobs
-  e_wkRuntime -->|"Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs…"| e_wkDeliveries
+  e_wkRuntime -->|"Webhook, artifact watch, mention, expiry, agent-job-deliveries and…"| e_wkDeliveries
   e_wkRuntime -->|"push-deliver jobs [in-process]"| e_wkPush
   e_wkPush -->|"One push request per device, signed with an ES256 provider token [HTTPS]"| e_apns
   e_wkPush -->|"Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]"| e_appState
@@ -2730,9 +2800,11 @@ flowchart LR
   e_wkRuntime -->|"product-events flush, prune and backfill jobs [in-process]"| e_wkProductEventsJobs
   e_wkRuntime -->|"ops-export jobs [in-process]"| e_wkOpsExport
   e_wkRuntime -->|"personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]"| e_wkPersonalAgent
+  e_wkRuntime -->|"workflow-sweep counts failures, workflow-watch explains and notifies…"| e_wkWorkflowWatcher
   e_wkRuntime -->|"session-facets, session-topics, session-taxonomy-name, session-failure-issues…"| e_wkSessionAnalysis
   e_wkRuntime -->|"analytics-rebuild materializes the BigQuery extract [in-process]"| e_apiInstanceAdmin
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
+  e_wkRuntime -->|"data-app-tables-rebuild runs the owed view rebuild [in-process]"| e_apiDataAppTables
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
   e_wkRuntime -->|"jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]"| e_apiJiraConnector
   e_wkRuntime -->|"admin-queue-notifications and sharepoint-crawl-watch [in-process]"| e_apiNotify
@@ -2756,6 +2828,13 @@ flowchart LR
   e_wkPersonalAgent -->|"Opens and closes the agent run of a wake [in-process]"| e_gwAgentRuns
   e_wkPersonalAgent -->|"Reads the person's standing instructions for the wake's system prompt, copying…"| e_apiStandingInstructions
   e_wkPersonalAgent -->|"personal_agents, batches, intents, outbox, digest items, digests, the…"| e_appState
+  e_wkWorkflowWatcher -->|"Reuses the personal agent binding, model policy, spend reservation and model…"| e_wkPersonalAgent
+  e_wkWorkflowWatcher -->|"One tool-less explanation call per owner batch [HTTPS]"| e_anthropic
+  e_wkWorkflowWatcher -->|"One tool-less explanation call per owner batch on Vertex [HTTPS]"| e_vertex
+  e_wkWorkflowWatcher -->|"One trace per explanation call [in-process]"| e_apiLlmObservability
+  e_wkWorkflowWatcher -->|"One in-app notification per person and batch [in-process]"| e_apiNotify
+  e_wkWorkflowWatcher -->|"Validates and saves an inert draft version through the normal update path…"| e_apiWorkflows
+  e_wkWorkflowWatcher -->|"Watch items, the failure streak reset, workflow pause and deputy lookups [SQL]"| e_appState
   e_wkDeliveries -->|"HMAC-signed POST to an owner-registered URL, IP pinned after a public-address…"| e_webhookReceivers
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_slack
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_telegram
@@ -2779,7 +2858,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
+  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
   class e_appState datastore
   class e_keboola,e_anthropic,e_vertex,e_slack,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_usageReceiver,e_evmChain,e_x402Network external
   class e_coordination infra
@@ -2858,7 +2937,7 @@ flowchart LR
   e_apiCollectionsIngest -->|"Rebuilds the collection's source after a tabular ingest [in-process]"| e_wkOrchestrator
   e_apiArtifactsBlobStore -->|"ObjectStore interface and S3 client [in-process]"| e_wkMirror
   e_apiDataAppTables -->|"Atomic publish [in-process]"| e_wkExtractContract
-  e_apiDataAppTables -->|"Rebuilds the source after a write [in-process]"| e_wkOrchestrator
+  e_apiDataAppTables -->|"Rebuilds the source a write left owed [in-process]"| e_wkOrchestrator
   e_apiInstanceAdmin -->|"Discovery and test-connection [in-process]"| e_wkBigQuery
   e_apiInstanceAdmin -->|"Discovery, test-connection and the remote extract rebuild on register…"| e_wkKeboola
   e_apiInstanceAdmin -->|"Discovery and extract init on register [in-process]"| e_wkDatabricks

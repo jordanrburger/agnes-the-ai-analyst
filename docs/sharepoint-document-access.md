@@ -71,8 +71,10 @@ from a readable document), digests, corporate memory delivered to a person,
 agent memory notes, the workspace prompt, and `agnes pull` (which ships no
 SharePoint content in document mode). REST, CLI, MCP and the web chat agent
 reach documents through the same check. A collection in which the person can
-read no document is **not listed at all**, and every count covers only
-documents they can read. The admin guide has the full list.
+read no document is **not listed at all**, every count covers only
+documents they can read, and the SharePoint folders a collection's source
+names are only those that hold a document they can read. The admin guide has
+the full list.
 
 The check is in `src/sharepoint_access/predicate.py` and
 `src/sharepoint_access/scope.py`. Readable ACL Sets are cached per person for
@@ -115,14 +117,10 @@ not yet follow each person's SharePoint permissions in every case:
   Transcript access instead), and they show tool results with document
   passages without the document check, also to a reader whose credential is
   limited to the data stack.
-- **Collection details** — #5243 "SharePoint: collection details and file actions check
-  documents". A person who can read one document of a collection
-  sees its name, description and the full list of SharePoint folders it
-  covers, including folders with no document they can read.
-- **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
-  the collection, not to the document, for a person who knows the file's id.
-  Reindexing a folder is different: it needs a readable file in the folder
-  and access to the folder in SharePoint.
+- **Collection name and description** — #5243. A person who can read one document of a
+  collection sees its name and description in full. For a collection an admin created
+  from a SharePoint scope they carry that scope's folder path, and a collection fed
+  by several scopes can carry another scope's.
 
 In the `collection` model, Library entity facets and typeahead can show names
 from collections the person cannot read and ignore corrections — #4341

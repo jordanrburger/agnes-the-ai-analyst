@@ -1,0 +1,2 @@
+### Added
+- **Go back to an older version of a workflow.** An Editor can save an older version's definition as a new version (`POST /api/workflows/{id}/versions/{k}/restore`, `agnes workflow restore`, `workflow_restore`). The old definition is checked again under today's rules, a newer head refuses the restore, and the active version does not change. The workflow now reports which version "back" goes to (`undo_target`) and which version each restore came from (`restored_from`). Behind the `agent_workflows` switch.

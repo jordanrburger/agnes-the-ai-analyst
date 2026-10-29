@@ -50,6 +50,12 @@ _RECIPE_OUTCOME = (
     "you proposed the note and that the user can approve it under the answer. "
 )
 
+_RETRY_EXCEPTION = (
+    "The one exception: when a fact for everyone sent with `replaces` is refused with "
+    "`invalid_organization_note`, call `remember` once more with the same fact and `scope=\"organization\"` "
+    "and without `replaces`, as its `hint` says.\n"
+)
+
 _PROPOSE_RECIPE = (
     "\n## Proposing a note\n\n"
     + _RECIPE_OPENING
@@ -62,7 +68,8 @@ _PROPOSE_RECIPE = (
     "above.\n\n"
     "Propose a note for:\n"
     + _RECIPE_SCOPE
-    + "- At most one proposal per answer. If the tool refuses, say so in one sentence and do not retry.\n"
+    + "- At most one proposal per answer. If the tool refuses, say so in one sentence and do not retry. "
+    + _RETRY_EXCEPTION
 )
 
 _AUTO_RECIPE = (
@@ -77,7 +84,8 @@ _AUTO_RECIPE = (
     "nothing into later conversations except the notes above.\n\n"
     "Save a note for:\n"
     + _RECIPE_SCOPE
-    + "- At most one note per answer. If the tool refuses, say so in one sentence and do not retry.\n"
+    + "- At most one note per answer. If the tool refuses, say so in one sentence and do not retry. "
+    + _RETRY_EXCEPTION
 )
 
 

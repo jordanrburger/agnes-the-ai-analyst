@@ -6941,8 +6941,10 @@ def test_install_runner_retires_pending_questions(manager: ChatManager):
         ws = FakeWS()
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
         live.pending_questions["ques-9"] = {"type": "question_request", "request_id": "ques-9"}
+        live.approvals_shadowed = True
         await manager._install_runner(live, FakeHandle())
         assert live.pending_questions == {}
+        assert live.approvals_shadowed is False
         resolved = [f for f in ws.sent if f.get("type") == "question_resolved"]
         assert resolved and resolved[0]["request_id"] == "ques-9"
         assert resolved[0]["decision"] == "cancelled"

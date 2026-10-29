@@ -493,7 +493,7 @@ def _memory_domain_curation_blocks() -> list[Block]:
                     "resource_id": r["id"],
                     "name": f"Curate {r['name']}",
                     "category": "memory_domain_curation",
-                    "description": "Decide memory proposals and retire items in this domain.",
+                    "description": "Review memory proposals and retire items in this domain.",
                     "slug": r.get("slug"),
                 }
                 for r in rows
@@ -1366,7 +1366,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         family=ResourceFamily.KNOWLEDGE,
         display_name="Memory domain curation",
         description=(
-            "Who may decide corporate-memory proposals and retire items in a domain without "
+            "Who may review corporate-memory proposals and retire items in a domain without "
             "being an admin. The holder reads every proposal and item touching the domain, "
             "including other users' verbatim conversation quotes and user and thread ids in "
             "proposal evidence, and items whose audience is a group they are not in. With no "

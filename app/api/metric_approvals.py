@@ -143,7 +143,7 @@ def _authorize(user: Any, metric: dict[str, Any], owner: dict[str, Any] | None, 
     accessible = get_accessible_tables(user, conn)
     denial = _first_inaccessible_table(metric, None if accessible is None else set(accessible))
     if denial is not None:
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial))
+        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial, user, conn))
 
 
 def _may_see_reference_values(user: Any, cert: dict[str, Any]) -> bool:

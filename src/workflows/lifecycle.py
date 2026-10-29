@@ -57,7 +57,29 @@ def pause_on_trash_in(conn: Connection, artifact_id: str) -> None:
         repo.pause_in(conn, artifact_id, "trashed")
 
 
-def handover_in(conn: Connection, artifact_id: str, new_owner_user_id: str) -> None:
+def handover_in(
+    conn: Connection, artifact_id: str, new_owner_user_id: str, expected_owner: str | None = None
+) -> dict[str, int]:
     repo = _repo()
-    if repo is not None:
-        repo.handover_in(conn, artifact_id, new_owner_user_id)
+    if repo is None or not repo.is_workflow(artifact_id):
+        return {}
+    from src.repositories import workflow_authority_repo
+
+    authority = workflow_authority_repo()
+    roots = authority.lock_approval_roots_in(conn, artifact_id)
+    epoch = repo.handover_in(conn, artifact_id, new_owner_user_id, expected_owner)
+    if not epoch:
+        return {}
+    from src.repositories.workflow_event_webhooks_pg import drop_for_handover_in
+
+    drop_for_handover_in(conn, artifact_id)
+    from src.repositories.workflow_triggers_pg import drop_for_handover_in as drop_trigger_in
+
+    drop_trigger_in(conn, artifact_id)
+    return {
+        "authority_epoch": epoch,
+        "approvals_voided": authority.void_open_approvals_in(conn, artifact_id, roots),
+        "tasks_voided": authority.void_open_tasks_in(conn, artifact_id, roots),
+        "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
+        "deputies_removed": authority.clear_deputies_in(conn, artifact_id),
+    }

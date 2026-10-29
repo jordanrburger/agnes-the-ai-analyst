@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import duckdb
 import jinja2
@@ -614,6 +614,15 @@ def _issue_reporting_available() -> bool:
     return bool(switch_value("issue_reports")) and pg
 
 
+def _cant_answer_reports_available() -> bool:
+    from app.web.spa import _cant_answer_reports_available as available
+
+    try:
+        return available()
+    except Exception:
+        return False
+
+
 def _company_decisions_available() -> bool:
     from src.repositories import use_pg
 
@@ -622,6 +631,21 @@ def _company_decisions_available() -> bool:
     except Exception:
         pg = False
     return get_company_decisions_enabled() and pg
+
+
+def _workflows_available() -> bool:
+    from app.instance_config import get_agent_workflows_enabled
+
+    return get_agent_workflows_enabled() and _artifacts_enabled() and _app_state_is_pg()
+
+
+def _app_state_is_pg() -> bool:
+    from src.repositories import use_pg
+
+    try:
+        return bool(use_pg())
+    except Exception:
+        return False
 
 
 def _artifacts_enabled() -> bool:
@@ -973,16 +997,12 @@ templates.env.globals["admin_nav_holder_entries"] = _admin_nav_holder_entries
 @jinja2.pass_context
 def _admin_nav_attention(ctx) -> dict[str, int]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_counts(
-            (urlsplit(item.signal.href).path, item.count)
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_counts((item.path, item.count) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention counts unavailable", exc_info=True)
         return {}
@@ -994,23 +1014,31 @@ templates.env.globals["admin_nav_attention"] = _admin_nav_attention
 @jinja2.pass_context
 def _admin_nav_attention_hints(ctx) -> dict[str, str]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
-        from app.services.admin_queue_notify import waiting_phrase
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_hints(
-            (urlsplit(item.signal.href).path, waiting_phrase(item.key, item.count, item.title))
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_hints((item.path, item.phrase) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention hints unavailable", exc_info=True)
         return {}
 
 
 templates.env.globals["admin_nav_attention_hints"] = _admin_nav_attention_hints
+
+
+def _admin_nav_labelled() -> bool:
+    try:
+        from app.services.improvement_waiting import one_count_on
+
+        return one_count_on()
+    except Exception:
+        logger.warning("rail: admin attention labels unavailable", exc_info=True)
+        return False
+
+
+templates.env.globals["admin_nav_labelled"] = _admin_nav_labelled
 
 
 @jinja2.pass_context
@@ -1640,17 +1668,6 @@ def _compute_data_stats() -> dict:
     }
 
 
-def _time_of_day_greeting(hour: int | None = None) -> str:
-    """Salutation for the rail chat-dashboard greeting ("Good morning" /
-    "Good afternoon" / "Good evening"). Server-clock based; chat_dashboard.js
-    re-derives it from the browser clock after load so users in a different
-    timezone than the server see the right salutation."""
-    h = datetime.now().hour if hour is None else hour
-    if 5 <= h < 12:
-        return "Good morning"
-    if 12 <= h < 18:
-        return "Good afternoon"
-    return "Good evening"
 
 
 @router.get("/how-it-works", response_class=HTMLResponse)
@@ -2867,6 +2884,7 @@ async def agents_page(
     # The builder's Triggers section warns when the public fire route is off:
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
+    from app.chat.tool_runtime import tools_runtime_available
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
 
@@ -2878,6 +2896,7 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        tools_runtime=tools_runtime_available(),
         # Which cards to mark "N schedules need you" — the rail badge's number,
         # split by agent (decision D2 of the scheduled-agents UX plan: the
         # badge lands here, so this page has to show where the problem is).
@@ -4004,7 +4023,7 @@ def library_detail(
         # split's siblings share one collection, and a page built from the
         # first sibling alone would drop the others' folders and disagree
         # with the API and the Library index (Devin Review on #2577).
-        collection_source=collection_source(col["id"]) if managing else None,
+        collection_source=collection_source(col["id"], scope) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)
@@ -4336,6 +4355,34 @@ def _memory_review_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
+    if not user:
+        return None
+    try:
+        from app.auth.access import is_admin_session
+        from app.services.memory_queue_counts import cached_count
+        from src.corporate_memory.curation import (
+            curator_tools_on,
+            explicit_curated_domain_ids,
+            memory_review_reachable,
+            metric_owner_scope,
+        )
+        from src.corporate_memory.curator_queue import open_memory_proposals, ready_count
+
+        if not curator_tools_on() or is_admin_session(user):
+            return None
+        if memory_review_reachable(user):
+            curated = frozenset(explicit_curated_domain_ids(user))
+            count = cached_count(f"curator_ready:{user['id']}", lambda: ready_count(open_memory_proposals(), curated))
+            return {"ready": count or 0}
+        if metric_owner_scope(user):
+            return {"ready": 0}
+        return None
+    except Exception:
+        logger.warning("memory review main nav could not be resolved", exc_info=True)
+        return None
+
+
 def _agent_panel_nav_enabled() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -4459,12 +4506,14 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         **rail_capabilities(user),
+        "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
+        "can_cant_answer_reports": _cant_answer_reports_available(),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -4485,6 +4534,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
         "can_company_decisions": _company_decisions_available(),
+        "can_workflows": _workflows_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -7645,132 +7695,6 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/chat", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/chat", response_class=HTMLResponse)
-async def chat_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Web chat UI — streams Claude Code sessions over WebSocket.
-
-    Goes through ``_build_context`` so the page inherits the standard
-    Agnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),
-    ``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,
-    ``session.user.is_admin`` for the admin dropdown, footer copyright.
-    Without this, the head's four ``<link rel="stylesheet" href="">``
-    tags render with empty href and the nav block short-circuits on
-    ``{% if session.user %}``.
-    """
-    return await run_in_threadpool(_chat_page_response, request, user, conn)
-
-
-def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
-    from app.api.agents_admin import _phase_clock, _PhaseClock
-    from src.request_memo import request_memo
-
-    with request_memo():
-        clock = _PhaseClock() if is_user_admin(user["id"], conn) else None
-        token = _phase_clock.set(clock)
-        try:
-            response = _chat_page_render(request, user, conn)
-        finally:
-            _phase_clock.reset(token)
-    if clock is not None:
-        response.headers["Server-Timing"] = clock.header()
-    return response
-
-
-def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
-    from app.api.agents_admin import _lap
-
-    chat_config = getattr(request.app.state, "chat_config", None)
-    if chat_config is None or not chat_config.enabled:
-        return RedirectResponse("/")
-    # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
-    # everyone but admins until a grant exists) are bounced to home — the nav
-    # link is hidden for them too, this guards a direct URL hit.
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-
-    if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
-        return RedirectResponse("/")
-    upgraded = _upgrade_discuss_to_bound(request, user)
-    if upgraded is not None:
-        return RedirectResponse(upgraded, status_code=302)
-    to_agents = _agent_conversation_redirect(request, user)
-    if to_agents is not None:
-        return RedirectResponse(to_agents, status_code=302)
-    # No Stack counts here any more. They fed one line under the composer
-    # ("Using N knowledge sources and M capabilities from your Stack"), which is
-    # retired — it reported a number the reader could not act on. Nothing else
-    # consumed them, and they were not free: two StackResolver reads plus an
-    # RBAC plugin resolve on every /chat render. The helpers went with them; git
-    # history holds the "actual Stack, not the whole catalog" reasoning if the
-    # line ever comes back.
-
-    # Admin first landing — ONE line, not a checklist.
-    #
-    # A six-step setup panel lived here and was removed as misleading: it read
-    # as onboarding (hero slot, "0 of 6 done"), it only existed before the first
-    # message, and being gated on "chain incomplete" it vanished for good at 6
-    # of 6 — the moment an admin might still want another source. Setup is
-    # recurring work and its home is /admin, where the chain is one collapsible
-    # card among many.
-    #
-    # What is left is the single claim that is a FACT about the instance rather
-    # than a milestone in a sequence: with nothing registered, no answer can be
-    # grounded in company data. Note the scope — asking still WORKS in this
-    # state and the answer arrives from general knowledge, which is why the copy
-    # this gates says "answers from general knowledge rather than your company's
-    # data" and not "it can answer nothing" (it could, and a reader would find
-    # that out on their first question). So the gate is "no tables registered",
-    # not "chain unfinished" — true whenever it is true, and silent as soon as
-    # there is data, without ever implying the work is finished.
-    #
-    # Still read off resolve_journey() rather than a new query, so the notice
-    # and the /admin chain cannot disagree about what "registered" means; the
-    # `tables` step already carries exactly that boolean, and the first
-    # unfinished step supplies the action to offer. Best-effort: the journey
-    # does six areas' worth of repo reads and none is worth taking chat down
-    # for.
-    #
-    # `?preview=member` is a LOCAL-DEV-ONLY switch for looking at the other
-    # audience's landing page without a second account: it suppresses the panel
-    # so an admin sees exactly what a member sees. Gated on
-    # ``is_local_dev_mode()`` — under LOCAL_DEV_MODE the whole auth layer is
-    # already bypassed, so this adds no reachable surface to a real deployment,
-    # and on any instance without it the parameter is inert rather than
-    # half-honoured. It changes only which hero renders: no authority, no grant
-    # and no other page behaviour is faked, so it must not be read as a
-    # role-switcher (`_dev_preview` is passed to the template purely so the
-    # toggle can render and say which view you are looking at).
-    #
-    # `_resolve_dev_preview` applies that gate — this route no longer imports
-    # `is_local_dev_mode` itself, since the only thing that used it was the
-    # duplicate `dev_preview_available` below.
-
-    # `empty` is the third value: it forces the "nothing registered" notice on
-    # so the state can be reviewed without registering or deleting real tables
-    # to reach it. It fakes only the RENDER — no repo read is bypassed, nothing
-    # is written, and the instance keeps whatever data it has.
-    #
-    # Resolved by the shared helper, not re-derived here: this used to be the
-    # only page that understood `?preview=`, which is exactly why the switch
-    # worked nowhere else.
-    _lap("gate")
-    landing = _chat_landing(request, user, conn)
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        current_user=user,
-        greeting=_time_of_day_greeting(),
-        **landing,
-    )
-    return _chat_page_finish(request, user, ctx)
-
-
 def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None) -> dict:
     from app.api.agents_admin import _lap
 
@@ -8096,76 +8020,6 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     return ctx
 
 
-def _chat_page_finish(request: Request, user: dict, ctx: dict):
-    from app.api.agents_admin import _lap
-
-    ctx["initial_session_id"] = request.query_params.get("session")
-    from app.auth.identity_fingerprint import fingerprint, identity_parts
-
-    chat_parts = identity_parts(user) or ("", "", False)
-    ctx["chat_identity"] = {
-        "viewer": chat_parts[0],
-        "reader": chat_parts[1],
-        "view_as": chat_parts[2],
-        "ident": fingerprint(user) or "",
-    }
-    from app.api.chat_uploads import MAX_CHAT_UPLOAD_BYTES
-    from app.api.store import MAX_ZIP_SIZE
-    from src.chat_upload_types import picker_accept, picker_hint
-
-    ctx["upload_accept"] = picker_accept("image", "document")
-    ctx["upload_hint"] = picker_hint("image", "document")
-    ctx["chat_upload_max_mb"] = MAX_CHAT_UPLOAD_BYTES // (1024 * 1024)
-    ctx["store_upload_max_mb"] = MAX_ZIP_SIZE // (1024 * 1024)
-    # The streaming painter's kill switch (`features.chat_stream_block_sealing`),
-    # stamped on <body> for chat.js. Resolved per request, not at import, so an
-    # admin's flip in /admin/server-config reaches the next page load.
-    from app.switches import switch_value
-
-    ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
-
-    from app.chat.user_memory import composer_state
-    from src.source_access.principal import is_view_as
-
-    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
-    # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
-    # BOTH the kill switch and the app-state backend being Postgres, since
-    # the ingest route and its storage are PG-only (A3) — on a DuckDB
-    # instance the switch alone must not make chat.js send a request that
-    # can only 501. Resolved per request, same reasoning as the sealing flag
-    # above. Extracted into its own function (rather than inlined here) so a
-    # test can exercise the switch x backend combinations directly, without
-    # faking ``use_pg()`` for the WHOLE render — every other repo read in
-    # this function and in ``_build_context`` above also resolves its
-    # backend through the same global selector, so flipping it here would
-    # otherwise send them all after a real Postgres engine that does not
-    # exist in a test environment.
-    ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
-    ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
-    ctx["artifact_public_links"] = _artifact_public_links_enabled()
-    ctx["chat_pin_to_home"] = _chat_pin_to_home_enabled()
-    ctx["voice_presence"] = _voice_enabled()
-    ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
-    _lap("ctx_rest")
-    ctx["chat_inline_open"] = _chat_inline_open(request, user)
-    _lap("inline_open")
-    response = templates.TemplateResponse(request, "chat.html", ctx)
-    _lap("template")
-    return response
-
-
-def _chat_inline_open(request: Request, user: dict) -> dict | None:
-    from app.middleware.frame_embedding import embedded_page
-
-    params = request.query_params
-    agent_ref = params.get("agent")
-    if not agent_ref or params.get("session") or params.get("artifact") or embedded_page(request.scope) is None:
-        return None
-    from app.web.chat_inline_open import inline_agent_open
-
-    return inline_agent_open(request, user, agent_ref)
-
-
 def _chat_pin_to_home_enabled() -> bool:
     from app.instance_config import artifacts_config, get_home_dashboard_enabled
     from src.repositories import use_pg
@@ -8181,21 +8035,6 @@ def _artifact_public_links_enabled() -> bool:
     from app.instance_config import artifacts_config
 
     return artifacts_config().get("external_access") != "deny"
-
-
-def _chat_artifact_reader_origin() -> str:
-    from app.instance_config import artifacts_config
-
-    try:
-        cfg = artifacts_config() or {}
-    except Exception:
-        logger.warning("chat: could not read the artifacts config for the docked artifact", exc_info=True)
-        return ""
-    if not cfg.get("enabled"):
-        return ""
-    from app.instance_config import artifacts_origin
-
-    return artifacts_origin(str(cfg.get("host") or ""))
 
 
 def _web_journey_metrics_enabled() -> bool:
@@ -9371,6 +9210,8 @@ def _chat_agent_reach(
             except Exception:
                 logger.debug("chat empty state: connection states unavailable", exc_info=True)
                 _viewer_connections["by_id"] = {}
+        from urllib.parse import quote
+
         from app.services.per_user_connections import connection_fix_href
 
         issues = []
@@ -9382,7 +9223,11 @@ def _chat_agent_reach(
                 {
                     "name": found.get("name") or source_id,
                     "state": "expired" if found.get("stored") else "not_connected",
-                    "href": connection_fix_href(source_id),
+                    "href": (
+                        f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize"
+                        if found.get("auth_kind") == "oauth" and not found.get("stored")
+                        else connection_fix_href(source_id)
+                    ),
                 }
             )
         return issues

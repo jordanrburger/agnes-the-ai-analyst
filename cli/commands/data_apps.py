@@ -115,10 +115,10 @@ from urllib.parse import quote
 import httpx
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
-from src.data_apps import sizes
+from src.data_apps import sizes, tables
 from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
 
 SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
@@ -538,11 +538,12 @@ def list_apps(
         )
         return
 
-    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} URL")
+    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} {'VISIBILITY':16s} URL")
     for a in apps:
         typer.echo(
             f"{a.get('slug', ''):20s} {a.get('name', ''):20s} "
-            f"{a.get('kind', ''):8s} {_state_word(a):13s} {a.get('url', '')}"
+            f"{a.get('kind', ''):8s} {_state_word(a):13s} "
+            f"{'Visible as admin' if a.get('visible_as_admin') else '':16s} {a.get('url', '')}"
         )
 
 
@@ -1933,6 +1934,10 @@ def tables_show(
     typer.echo(f"Rows:        {t.get('row_count', 0)}")
     typer.echo(f"Size:        {t.get('size_bytes', 0)} bytes")
     typer.echo(f"Parts:       {t.get('part_count', 0)}")
+    if t.get("rebuild") == "pending":
+        typer.echo(
+            "Catalog:     refresh pending for this app's tables (appends work; queries catch up when it finishes)"
+        )
     if t.get("primary_key"):
         typer.echo(f"Primary key: {', '.join(t['primary_key'])}")
     if t.get("description"):
@@ -1961,6 +1966,10 @@ def tables_declare(
     Evolution is additive-only: a type change or a column removal fails with
     ``schema_incompatible`` rather than being silently applied. Owner/Admin,
     or the app's own service token.
+
+    Answers once the declaration is stored; appends work right away and the
+    table becomes queryable when its catalog view refresh finishes
+    (``agnes app tables show`` reports it).
     """
     if schema_file and column:
         typer.echo("Use --schema-file OR --column, not both.", err=True)
@@ -2002,21 +2011,46 @@ def tables_declare(
     if description is not None:
         payload["description"] = description
 
-    resp = api_put(f"/api/data-apps/{slug}/tables/{table}", json=payload)
-    if resp.status_code not in (200, 201):
-        _handle_table_errors(resp, slug)
-
-    body = resp.json()
+    body = _declare_table(slug, table, payload)
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
 
-    verb = "Created" if body.get("created") else "Updated"
+    verb = "Declared" if body.get("read_back") else "Created" if body.get("created") else "Updated"
     typer.echo(f"{verb} {table} (view={body.get('view', '')})")
     if body.get("columns_added"):
         typer.echo(f"Columns added: {', '.join(body['columns_added'])}")
     if body.get("rebuild") == "pending":
-        typer.echo("Note: the catalog view refresh is pending (it is retried automatically).", err=True)
+        typer.echo(
+            "Note: appends work now; the table becomes queryable once its catalog view refresh finishes "
+            f"(`agnes app tables show {slug} {table}` reports it).",
+            err=True,
+        )
+
+
+def _declare_table(slug: str, table: str, payload: dict) -> dict:
+    path = f"/api/data-apps/{slug}/tables/{table}"
+    try:
+        resp = api_put(path, json=payload)
+    except AgnesTransportError as exc:
+        if not isinstance(exc.__cause__, httpx.ReadTimeout):
+            raise
+        typer.echo("The server is slow to answer; checking whether the declaration landed...", err=True)
+        landed = tables.wait_for_declaration(lambda: _read_table(path), payload)
+        if landed is None:
+            raise
+        return landed
+    if resp.status_code not in (200, 201):
+        _handle_table_errors(resp, slug)
+    return resp.json()
+
+
+def _read_table(path: str) -> dict | None:
+    try:
+        resp = api_get(path)
+    except AgnesTransportError:
+        return None
+    return resp.json() if resp.status_code == 200 else None
 
 
 @tables_app.command("append")

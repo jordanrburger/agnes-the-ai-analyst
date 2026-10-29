@@ -1360,12 +1360,13 @@ _BUILTIN_RBAC_SEEDS = [
     ("Everyone", "artifact-publisher", SCOPE_EVERYONE),
     ("Everyone", "agent-wallet", SCOPE_EVERYONE),
     ("Everyone", "data-app-builder", SCOPE_EVERYONE),
+    ("Everyone", "workflow-designer", SCOPE_EVERYONE),
 ]
 
 #: Built-in plugins whose seeded grant starts as ``required`` (always in the
 #: stack). Applied only when the grant is first created, so an admin who later
 #: relaxes it to ``available`` is not overridden on the next boot.
-_BUILTIN_REQUIRED = {"artifact-publisher", "agent-wallet", "data-app-builder"}
+_BUILTIN_REQUIRED = {"artifact-publisher", "agent-wallet", "data-app-builder", "workflow-designer"}
 
 def seed_builtin_marketplace() -> None:
     """Idempotently seed the built-in marketplace on boot or upgrade.

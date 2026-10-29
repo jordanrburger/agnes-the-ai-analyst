@@ -101,10 +101,13 @@ from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
 from cli.commands.artifact import artifact_app
 from cli.commands.workflow import workflow_app
+from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
+from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
 from cli.commands.certification_request import certification_request_app
+from cli.commands.report import report_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.version import version_app
@@ -563,9 +566,11 @@ app.add_typer(auth_app, name="auth", rich_help_panel=_PANEL_GETTING_STARTED)
 # implementation, two names, exactly like self-upgrade / self-update above
 # (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
 # under `auth`).
+from cli.commands.auth import super_admins as _super_admins
 from cli.commands.auth import whoami as _whoami
 
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
+app.command("super-admins", rich_help_panel=_PANEL_GETTING_STARTED)(_super_admins)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)
@@ -588,6 +593,7 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(report_app, name="report", rich_help_panel=_PANEL_DATA_QUERIES)
 app.command("schema", help="Show column metadata for a table", rich_help_panel=_PANEL_DATA_QUERIES)(schema)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.

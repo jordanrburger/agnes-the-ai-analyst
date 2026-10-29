@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
+from src.repositories.workflow_engine_pg import (
+    iteration_retiring_in,
+    require_rework_switch,
+    settle_pending_in,
+)
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -13,6 +19,7 @@ from src.workflows.errors import (
     ApprovalNotValid,
     AttemptsExhausted,
     DryRunWrite,
+    IterationRetired,
     OutcomeUnknown,
     PayloadConflict,
     RunCancelled,
@@ -20,7 +27,10 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import (
+    chain_gates,
+    chain_problem,
     lock_root,
     root_of_invocation,
     run_chain_ids,
@@ -30,6 +40,37 @@ from src.workflows.locks import (
 _RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown"}
 _RECONCILED_STATES = {"reconciled_accepted": "succeeded", "reconciled_not_sent": "failed"}
 _UNKEYED_ATTEMPTS = 1
+
+
+def rework_scoped_in(conn: Any, invocation_id: str, step_run_id: str) -> bool:
+    from src.workflows.approval_policy import uses_escalation
+    from src.workflows.rework import in_rework_branch
+    from src.workflows.validator import iter_steps
+
+    found = (
+        conn.execute(
+            sa.text(
+                "SELECT s.branch, s.step_path, v.definition FROM workflow_step_runs s "
+                "JOIN workflow_runs r ON r.id = s.run_id "
+                "JOIN workflow_activations a ON a.id = r.activation_id "
+                "JOIN workflow_versions v ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
+                "WHERE s.id = :id"
+            ),
+            {"id": step_run_id},
+        )
+        .mappings()
+        .first()
+    )
+    if found is None:
+        return False
+    if in_rework_branch(found["branch"]):
+        return True
+    for name, body in iter_steps((found["definition"] or {}).get("do") or []):
+        if name == found["step_path"] and isinstance(body, dict) and uses_escalation(body.get("approval")):
+            return True
+    return False
+
+
 _RETRYABLE_ATTEMPTS = 3
 
 
@@ -72,10 +113,12 @@ class WorkflowDispatchPgRepository:
         evidence_digest: str | None = None,
         policy_digest: str | None = None,
         step_run_id: str | None = None,
+        fence: Fence | None = None,
     ) -> tuple[dict[str, Any], bool]:
         max_attempts = _UNKEYED_ATTEMPTS if retry == "once" else _RETRYABLE_ATTEMPTS
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_invocations (id, root_run_id, run_id, invocation_key, step_run_id, "
@@ -130,8 +173,22 @@ class WorkflowDispatchPgRepository:
                 .first()
             )
 
-    def claim_attempt(self, invocation_id: str, *, worker: str, approval_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+    def claim_attempt(
+        self,
+        invocation_id: str,
+        *,
+        worker: str,
+        approval_ids: tuple[str, ...] = (),
+        fence: Fence | None = None,
+        in_claim: Callable[[Any, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         attempt_id = new_id("wfp")
+        from src.workflows.authority import claim_precheck
+
+        first = self.get_invocation(invocation_id)
+        if first is None:
+            raise WorkflowError("no such invocation")
+        claim_precheck(first)
         with self._engine.begin() as conn:
             head = (
                 conn.execute(
@@ -144,6 +201,7 @@ class WorkflowDispatchPgRepository:
             if head is None:
                 raise WorkflowError("no such invocation")
             lock_root(conn, head["root_run_id"])
+            assert_fence(conn, fence)
             chain_ids = run_chain_ids(conn, head["run_id"])
             share_chain_workflows(conn, chain_ids)
             inv = (
@@ -153,37 +211,23 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
-            gates = (
-                conn.execute(
-                    sa.text(
-                        "SELECT r.id, r.state AS run_state, r.mode, r.authority_epoch AS run_epoch, "
-                        "r.cancel_requested_at, w.authority_epoch AS current_epoch, w.paused_at, "
-                        "a.state AS activation_state, a.authority_epoch AS activation_epoch "
-                        "FROM workflow_runs r JOIN workflows w ON w.artifact_id = r.artifact_id "
-                        "JOIN workflow_activations a ON a.id = r.activation_id "
-                        "WHERE r.id = ANY(CAST(:ids AS VARCHAR[]))"
-                    ),
-                    {"ids": chain_ids},
-                )
-                .mappings()
-                .all()
-            )
+            gates = chain_gates(conn, chain_ids)
             gate = next(g for g in gates if g["id"] == inv["run_id"])
-            if any(g["cancel_requested_at"] is not None or g["run_state"] == "cancelled" for g in gates):
+            problem = chain_problem(gates)
+            if problem == "cancel":
                 raise RunCancelled("the run is being cancelled")
             if gate["run_state"] != "running":
                 raise ActivationInactive(f"the run is {gate['run_state']}, not running")
-            if any(g["paused_at"] is not None for g in gates):
+            if problem == "paused":
                 raise WorkflowPaused("the workflow or one of its parents is paused")
-            if any(
-                g["current_epoch"] != g["run_epoch"]
-                or g["activation_epoch"] != g["run_epoch"]
-                or g["activation_state"] != "active"
-                for g in gates
-            ):
+            if problem == "authority":
                 raise ActivationInactive("the run's authority epoch is no longer current")
             if inv["effect"] == "write" and gate["mode"] == "test":
                 raise DryRunWrite("a test run sends nothing")
+            if inv["step_run_id"] is not None and iteration_retiring_in(conn, inv["step_run_id"]):
+                raise IterationRetired("the round of this invocation is being retired")
+            if inv["step_run_id"] is not None and rework_scoped_in(conn, inv["id"], inv["step_run_id"]):
+                require_rework_switch()
             if inv["state"] in ("claimed", "sent"):
                 raise AlreadyInFlight("an attempt of this invocation is already in flight")
             if inv["state"] == "succeeded":
@@ -200,6 +244,9 @@ class WorkflowDispatchPgRepository:
             )
             if used >= inv["max_attempts"]:
                 raise AttemptsExhausted("no attempts are left for this invocation")
+            from src.workflows.authority import claim_check
+
+            claim_check(conn, inv)
             approval_link = None
             if inv["approvals_required"]:
                 already = (
@@ -252,6 +299,8 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": invocation_id},
             )
+            if in_claim is not None:
+                in_claim(conn, dict(inv))
         attempt = self.get_attempt(attempt_id)
         assert attempt is not None
         return attempt
@@ -264,7 +313,7 @@ class WorkflowDispatchPgRepository:
                 .first()
             )
 
-    def mark_sent(self, attempt_id: str) -> bool:
+    def mark_sent(self, attempt_id: str, *, fence: Fence | None = None) -> bool:
         with self._engine.begin() as conn:
             invocation_id = conn.execute(
                 sa.text("SELECT invocation_id FROM workflow_attempts WHERE id = :id"), {"id": attempt_id}
@@ -272,6 +321,7 @@ class WorkflowDispatchPgRepository:
             if invocation_id is None:
                 return False
             _lock_invocation_path(conn, invocation_id)
+            assert_fence(conn, fence)
             row = conn.execute(
                 sa.text(
                     "UPDATE workflow_attempts SET state = 'sent', sent_at = CURRENT_TIMESTAMP "
@@ -297,6 +347,8 @@ class WorkflowDispatchPgRepository:
         provider_ref: str | None = None,
         response_digest: str | None = None,
         error: str | None = None,
+        fence: Fence | None = None,
+        in_txn: Callable[[Any, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         if outcome not in _RESULT_STATES:
             raise WorkflowError(f"unknown outcome {outcome!r}")
@@ -307,6 +359,7 @@ class WorkflowDispatchPgRepository:
             if owner_invocation is None:
                 raise WorkflowError("no such attempt")
             _lock_invocation_path(conn, owner_invocation)
+            assert_fence(conn, fence)
             attempt = (
                 conn.execute(sa.text("SELECT * FROM workflow_attempts WHERE id = :id FOR UPDATE"), {"id": attempt_id})
                 .mappings()
@@ -362,10 +415,43 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": attempt["invocation_id"], "state": _RESULT_STATES[outcome]},
             )
+            if in_txn is not None:
+                in_txn(conn, dict(receipt))
         return dict(receipt)
 
+    def unknown_receipt_id(self, invocation_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT id FROM workflow_receipts WHERE invocation_id = :id AND state = 'unknown' "
+                    "ORDER BY recorded_at DESC, id DESC LIMIT 1"
+                ),
+                {"id": invocation_id},
+            ).scalar()
+
+    def latest_receipt(self, invocation_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_receipts WHERE invocation_id = :id "
+                        "ORDER BY recorded_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"id": invocation_id},
+                )
+                .mappings()
+                .first()
+            )
+
     def reconcile(
-        self, receipt_id: str, to_state: str, *, actor_user_id: str | None, note: str | None
+        self,
+        receipt_id: str,
+        to_state: str,
+        *,
+        actor_user_id: str | None,
+        note: str | None,
+        in_txn: Callable[[Any, dict[str, Any]], None] | None = None,
+        terminal: bool = False,
     ) -> dict[str, Any] | None:
         if to_state not in _RECONCILED_STATES:
             raise WorkflowError(f"cannot reconcile to {to_state!r}")
@@ -405,12 +491,23 @@ class WorkflowDispatchPgRepository:
                 .mappings()
                 .one()
             )
+            settle_pending_in(conn, receipt["invocation_id"], to_state == "reconciled_accepted")
             conn.execute(
                 sa.text(
                     "UPDATE workflow_invocations SET state = :state, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
                 ),
                 {"id": receipt["invocation_id"], "state": _RECONCILED_STATES[to_state]},
             )
+            if terminal:
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_invocations SET max_attempts = GREATEST(1, "
+                        "(SELECT count(*) FROM workflow_attempts WHERE invocation_id = :id)) WHERE id = :id"
+                    ),
+                    {"id": receipt["invocation_id"]},
+                )
+            if in_txn is not None:
+                in_txn(conn, dict(updated))
         return dict(updated)
 
     def receipt_history(self, receipt_id: str) -> list[dict[str, Any]]:

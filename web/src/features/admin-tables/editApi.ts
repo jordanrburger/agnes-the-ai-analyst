@@ -15,6 +15,7 @@ export interface WidenRefusal {
 export interface EditContext {
   packages: TablePackage[]
   connectedSources: string[]
+  retirementEnabled: boolean
 }
 
 export interface ConnectionTest {
@@ -91,6 +92,7 @@ export function editApi(api: ApiClient) {
           name: p.name || p.id,
         })),
         connectedSources: overview.connected_sources,
+        retirementEnabled: overview.table_retirement_enabled === true,
       }
     },
     removeFromPackage: (pkg_id: string, table_id: string) =>

@@ -54,6 +54,7 @@ from app.api.artifacts_models import (
     ArtifactFacetsResponse,
     ArtifactFilteredRun,
     ArtifactFilteredRunRequest,
+    ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -76,6 +77,7 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
+from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers
@@ -284,11 +286,11 @@ class VersionSubmit(BaseModel):
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
     require_head: bool = Field(
-        default=False,
+        default=True,
         description=(
             "Refuse with 409 base_not_head (naming head_version) when base_version is no "
-            "longer the latest version — for edits that must not overwrite a publish that "
-            "landed meanwhile. Off by default: a non-head base is otherwise accepted."
+            "longer the latest live version, so a publish that landed meanwhile is never "
+            "overwritten. On by default; send false to publish on purpose from an older base."
         ),
     )
 
@@ -450,7 +452,12 @@ def _list_filters(
     made_by_agents: bool,
 ) -> dict:
     scope = pub_access.restricted_principal_scope(user)
-    if view == "instance" and not pub_access.admin_sees_every_artifact(user):
+    sees_every_artifact = pub_access.admin_sees_every_artifact(user)
+    if view == "instance" and not sees_every_artifact:
+        if pub_access.admin_level_withheld(user):
+            raise super_admin_refusal(
+                "With super admin mode on, only a super admin sees every artifact on this instance."
+            )
         raise HTTPException(
             status_code=403,
             detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
@@ -468,7 +475,7 @@ def _list_filters(
     out: dict = {
         "group_ids": pub_access._group_ids(uid),
         "view": view,
-        "is_admin": pub_access.admin_sees_every_artifact(user),
+        "is_admin": sees_every_artifact,
         "tag": _normalized_tag_or_400(tag) if tag else None,
         "keyword": _normalized_keyword_or_400(keyword) if keyword else None,
         "watching": watching,
@@ -551,8 +558,9 @@ def list_artifacts(
 
     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
     Commenter/Editor role or instance-wide visibility, not owned), ``all``
-    (both — the default), ``instance`` (every artifact; admins only, ``403``
-    otherwise). ``q`` searches title, owner name/email, the caller's own
+    (both — the default), ``instance`` (every artifact; admins only, or super
+    admins while super admin mode is on: ``403 super_admin_required`` for a
+    Content admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own
     tags, the head version's summary and keywords and the text of the head
     document, ranked by relevance unless ``sort`` says otherwise (each row
     then carries ``search_snippet``); ``tag`` filters to one
@@ -1183,6 +1191,46 @@ def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service))
     except RequiresPostgresBackend:
         decisions = []
     return links_view.context_graph(svc.repo, user, pub, decisions)
+
+
+def _require_knowledge_spaces() -> None:
+    from app.artifacts import knowledge
+
+    if not knowledge.enabled():
+        raise HTTPException(status_code=404, detail={"error": "artifact_knowledge_spaces_disabled"})
+
+
+@router.get(
+    "/{artifact_id}/knowledge",
+    response_model=ArtifactKnowledgeResponse,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+@read_once_per_request
+def get_knowledge(
+    max_chars: int = Query(default=30_000, ge=5_000, le=200_000),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Everything a reader may see about one artifact, in one read, for an agent.
+
+    The artifact's metadata, the outline of its current version (each heading
+    with the character offset ``GET .../content`` starts it at), its current
+    decisions, its comments (all open threads and the most recent closed ones,
+    as the caller may see them), its links, its latest versions and its live
+    data queries. ``max_chars`` bounds the JSON size: sections are filled in
+    that order and whatever does not fit, or is capped or truncated, is listed
+    in ``omitted`` with the call that reads it. Answers ``404
+    artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+    switch is off.
+    """
+    from app.artifacts import knowledge
+
+    user, pub, level = ctx
+    try:
+        return knowledge.build(svc, user, pub, level, _actor(user, level=level), max_chars=max_chars)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 @router.post(

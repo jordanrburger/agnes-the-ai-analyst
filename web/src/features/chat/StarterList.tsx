@@ -1,6 +1,5 @@
-import { Badge, SuggestedPrompt } from '@keboola/design'
-import { MessageCircle } from '@keboola/design/icons'
-import { StateView } from '../../patterns'
+import { Badge } from '@keboola/design'
+import { ChatStarterChips, StateView } from '../../patterns'
 import { Note } from '../../patterns/Note'
 import type { Starter, StarterRow } from './starters'
 
@@ -28,25 +27,30 @@ export const StarterList = ({
   const empty = !row || (!row.starters.length && !row.note)
   if (empty && !failure) return null
   return (
-    <section aria-label="Starter questions" className="tw:flex tw:w-full tw:flex-col tw:gap-1.5">
-      {row?.starters.map((starter) => (
-        <SuggestedPrompt
-          key={starter.id}
-          label={starter.label}
-          description={starter.reason || undefined}
-          trailing={
-            starter.blank ? (
+    <section
+      aria-label="Starter questions"
+      className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-2"
+    >
+      {row && row.starters.length > 0 && (
+        <ChatStarterChips
+          items={row.starters.map((starter) => ({
+            id: starter.id,
+            label: starter.label,
+            reason: starter.reason || undefined,
+            ariaLabel: spoken(starter),
+            trailing: starter.blank ? (
               <Badge variant="pill" color="gray-inverse">
                 Fill in
               </Badge>
-            ) : undefined
-          }
-          aria-label={spoken(starter)}
-          icon={<MessageCircle aria-hidden size={16} />}
+            ) : undefined,
+          }))}
           disabled={disabled}
-          onClick={() => onPick(starter)}
+          onPick={(id) => {
+            const starter = row.starters.find((item) => item.id === id)
+            if (starter) onPick(starter)
+          }}
         />
-      ))}
+      )}
       {row?.note && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{row.note}</p>}
       {failure && (
         <Note

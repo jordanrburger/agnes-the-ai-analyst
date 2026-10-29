@@ -58,6 +58,8 @@ STREAM_KEY_PREFIX = "voice-stream:"
 STREAM_TOKEN_TTL_SECONDS = 60
 STREAM_START_TIMEOUT_S = 10.0
 STREAM_PATH = "/api/voice/twilio/stream"
+OPENING_PATH = "/api/voice/twilio/outbound/opening"
+OPENING_HEARD_MAX_CHARS = 200
 EXTENSION_PATH = "/api/voice/twilio/extension"
 PIN_PATH = "/api/voice/twilio/pin"
 MAX_GATHERS = 20
@@ -705,6 +707,19 @@ def _apply_status(params: dict[str, str]) -> tuple[str, str, str] | None:
     return live
 
 
+def _handle_status(correlation: str | None, params: dict[str, str]) -> tuple[str, str, str] | None:
+    from src.voice.outbound import is_outbound_sid, on_status
+
+    if correlation or is_outbound_sid(params.get("CallSid", "")):
+        try:
+            if on_status(correlation or "", params) == "quarantined":
+                return None
+        except Exception:
+            logger.exception("voice call %s: the outbound call status was not applied", params.get("CallSid"))
+            return None
+    return _apply_status(params)
+
+
 @router.post(
     "/api/voice/twilio/status",
     status_code=204,
@@ -721,7 +736,7 @@ async def twilio_status(request: Request) -> Response:
     if isinstance(signed, JSONResponse):
         return signed
     params, _ = signed
-    live = await asyncio.to_thread(_apply_status, params)
+    live = await asyncio.to_thread(_handle_status, request.query_params.get("oc"), params)
     if live is not None:
         call_id, state, reason = live
         try:
@@ -730,6 +745,54 @@ async def twilio_status(request: Request) -> Response:
             logger.warning("voice call %s: stop request not stored", call_id, exc_info=True)
         _stop_local_session(call_id, state, reason)
     return Response(status_code=204)
+
+
+def _handle_opening(correlation: str | None, params: dict[str, str], stage: str = "") -> str:
+    from src.voice.outbound import on_opening
+
+    return on_opening(correlation or "", params, stage)
+
+
+def _known_correlation(correlation: str) -> bool:
+    from src.voice.outbound import _repo
+
+    return _repo().get_by_correlation(correlation) is not None
+
+
+async def _quarantine_rejected(request: Request, rejection: JSONResponse) -> None:
+    from src.voice.outbound import quarantine
+
+    try:
+        error = json.loads(bytes(rejection.body)).get("error")
+    except ValueError:
+        return
+    if error not in ("invalid_signature", "account_mismatch"):
+        return
+    correlation = request.query_params.get("oc") or ""
+    if not correlation or not await asyncio.to_thread(_known_correlation, correlation):
+        return
+    form = await request.form()
+    params = {key: value for key, value in form.items() if isinstance(value, str)}
+    await asyncio.to_thread(quarantine, "bad_signature", params)
+
+
+@router.post(
+    OPENING_PATH,
+    response_class=TwiMLResponse,
+    responses=_TWIML_RESPONSES,
+)
+async def twilio_outbound_opening(request: Request) -> Response:
+    """Twilio Gather callback of a workflow phone call: answers with the opening and the stream."""
+    voice_calls_repo()
+    signed = await _signed_params(request)
+    if isinstance(signed, JSONResponse):
+        await _quarantine_rejected(request, signed)
+        return signed
+    params, _ = signed
+    twiml = await asyncio.to_thread(
+        _handle_opening, request.query_params.get("oc"), params, request.query_params.get("stage") or ""
+    )
+    return TwiMLResponse(content=twiml)
 
 
 def _handshake_signed(ws: WebSocket, auth_token: str) -> bool:
@@ -772,6 +835,22 @@ def _consume_stream_token(token: str) -> dict[str, str] | None:
     return claims
 
 
+OUTBOUND_BIND_ATTEMPTS = 20
+OUTBOUND_BIND_POLL_S = 0.25
+
+
+async def _outbound_stream_call(call_id: str, call_sid: str) -> dict | None:
+    from src.voice.outbound import bind_stream
+
+    for attempt in range(OUTBOUND_BIND_ATTEMPTS):
+        call = await asyncio.to_thread(bind_stream, call_id, call_sid)
+        if call is not None:
+            return call
+        if attempt + 1 < OUTBOUND_BIND_ATTEMPTS:
+            await asyncio.sleep(OUTBOUND_BIND_POLL_S)
+    return None
+
+
 def _ringing_phone_call(call_id: str, call_sid: str) -> dict | None:
     call = voice_calls_repo().get(call_id)
     if call is None or call.get("state") != "ringing" or call.get("channel") != "phone":
@@ -779,6 +858,18 @@ def _ringing_phone_call(call_id: str, call_sid: str) -> dict | None:
     if call.get("twilio_call_sid") != call_sid:
         return None
     return call
+
+
+def _opening_facts(message: dict) -> tuple[str, str, bool]:
+    raw_start = message.get("start")
+    start: dict[str, Any] = raw_start if isinstance(raw_start, dict) else {}
+    raw_custom = start.get("customParameters")
+    custom: dict[str, Any] = raw_custom if isinstance(raw_custom, dict) else {}
+    return (
+        str(custom.get("heard") or "")[:OPENING_HEARD_MAX_CHARS],
+        str(custom.get("answer") or "")[:OPENING_HEARD_MAX_CHARS],
+        str(custom.get("silent") or "") == "true",
+    )
 
 
 def _start_fields(message: dict) -> tuple[str, str, str, str]:
@@ -824,13 +915,17 @@ async def twilio_media_stream(ws: WebSocket) -> None:
     if (
         claims is None
         or not stream_sid
-        or claims["call_sid"] != call_sid
+        or not call_sid
+        or (claims["call_sid"] and claims["call_sid"] != call_sid)
         or claims["account_sid"] != start_account_sid
         or start_account_sid != account_sid
     ):
         await ws.close(code=4401, reason="invalid_or_expired_token")
         return
-    call = await asyncio.to_thread(_ringing_phone_call, claims["call_id"], call_sid)
+    if claims["call_sid"]:
+        call = await asyncio.to_thread(_ringing_phone_call, claims["call_id"], call_sid)
+    else:
+        call = await _outbound_stream_call(claims["call_id"], call_sid)
     if call is None:
         await ws.close(code=4401, reason="call_not_ringing")
         return
@@ -840,5 +935,8 @@ async def twilio_media_stream(ws: WebSocket) -> None:
         await ws.close(code=4403, reason=refusal)
         return
     transport = TwilioTransport(ws, stream_sid, call_id=str(call["id"]), call_sid=call_sid)
-    session = VoiceSession(call, transport, make_provider(), process_id=lease_owner())
+    heard, answer, silent = _opening_facts(start) if not claims["call_sid"] else ("", "", False)
+    session = VoiceSession(
+        call, transport, make_provider(), process_id=lease_owner(), heard=heard, answer=answer, silent=silent
+    )
     await session.run()
