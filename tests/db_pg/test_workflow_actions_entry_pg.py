@@ -331,3 +331,63 @@ def test_a_call_that_expires_in_the_queue_is_not_sent_and_makes_no_transport_cal
         assert "write" not in started
     finally:
         gate.set()
+
+
+@pytest.mark.parametrize("revoked", [True, False])
+def test_authority_revoked_while_a_call_waits_in_the_queue_is_refused_in_the_worker_before_the_tool_call(
+    monkeypatch, revoked
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from connectors.mcp import client
+    from src.workflows.actions import mcp
+    from src.workflows.actions.errors import ActionBlocked
+
+    gate = threading.Event()
+    calls: list[str] = []
+    still_granted = threading.Event()
+    still_granted.set()
+
+    async def fake_call_tool_async(source, tool, arguments, *, caller_user_id=None, before_call=None, **kwargs):
+        if before_call is not None:
+            await before_call()
+        calls.append(tool)
+        return SimpleNamespace(text="", data={"ok": True}, is_error=False, error_text=None)
+
+    def recheck() -> None:
+        if not still_granted.is_set():
+            raise ActionBlocked("the grant was removed")
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    queued = threading.Event()
+    submit = pool.submit
+
+    def submit_and_signal(*args, **kwargs):
+        future = submit(*args, **kwargs)
+        queued.set()
+        return future
+
+    monkeypatch.setattr(pool, "submit", submit_and_signal)
+    monkeypatch.setattr(mcp, "_pool", pool)
+    monkeypatch.setattr(client, "call_tool_async", fake_call_tool_async)
+    caught: list[BaseException] = []
+
+    def write() -> None:
+        try:
+            mcp.call_connected_tool({"id": "s"}, "write", {}, subject_user_id="u", recheck=recheck)
+        except BaseException as exc:  # noqa: BLE001
+            caught.append(exc)
+
+    submit(gate.wait, 30)
+    caller = threading.Thread(target=write)
+    caller.start()
+    assert queued.wait(30)
+    if revoked:
+        still_granted.clear()
+    gate.set()
+    caller.join(30)
+    pool.shutdown()
+    if revoked:
+        assert calls == [] and len(caught) == 1 and isinstance(caught[0], ActionBlocked)
+    else:
+        assert calls == ["write"] and not caught

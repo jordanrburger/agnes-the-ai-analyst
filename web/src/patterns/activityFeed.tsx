@@ -23,6 +23,7 @@ export interface ActivityFeedProps<T> {
   tag?: (item: T) => string | undefined
   foldKey?: (item: T) => string | null | undefined
   selectedId?: string | null
+  selectedPanel?: ReactNode
   onActivate: (item: T) => void
   now?: Date
   loading?: boolean
@@ -82,7 +83,8 @@ function FeedRow<T>({
     if (selected) ref.current?.scrollIntoView?.({ block: 'nearest' })
   }, [selected])
   const status = props.status(item)
-  return (
+  const panel = selected && props.selectedPanel ? props.selectedPanel : null
+  const listRow = (
     <ListRow
       ref={ref}
       role="option"
@@ -90,7 +92,7 @@ function FeedRow<T>({
       tabIndex={tabbable ? 0 : -1}
       data-activity-id={id}
       muted={isMutedTone(status.tone) || status.tone === 'stopped'}
-      clamp={props.clamp}
+      clamp={panel ? undefined : props.clamp}
       mark={
         <StatusMark
           tone={status.tone}
@@ -103,7 +105,15 @@ function FeedRow<T>({
       note={props.tag?.(item)}
       meta={withDay ? undefined : momentText(props.moment(item), now)}
       onClick={() => props.onActivate(item)}
+      expanded={props.selectedPanel !== undefined ? selected : undefined}
     />
+  )
+  if (!panel) return listRow
+  return (
+    <div className="activity-feed__open" role="group" aria-label={props.title(item)?.toString()}>
+      {listRow}
+      <div className="activity-feed__panel">{panel}</div>
+    </div>
   )
 }
 

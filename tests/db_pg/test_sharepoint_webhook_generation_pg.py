@@ -73,6 +73,13 @@ def world(state_backend, seeded_app_both, monkeypatch):
     }
 
 
+def _forget_deletion(conn_id: str) -> None:
+    from connectors.sharepoint.webhook_secret import deleted_marker_name
+    from src.repositories import system_secrets_repo
+
+    system_secrets_repo().delete(deleted_marker_name(conn_id))
+
+
 def _set_read_model(world, mode: str) -> None:
     world["monkeypatch"].setattr("src.sharepoint_access.read_model.current", lambda: mode)
 
@@ -265,6 +272,52 @@ def test_switching_to_document_recreates_with_security_and_moves_the_secret_then
     sync_webhook_plumbing([conn_id], document_mode=False)
     assert world["recorder"].create_prefer == ["includesecuritywebhooks", None]
     assert "security" not in {r["drive_id"]: r for r in _config(conn_id)["webhook_subscriptions"]}["drive-managed"]
+
+
+def test_switching_to_document_creates_the_secret_and_subscriptions_of_a_connection_that_had_none(world):
+    from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
+    from connectors.sharepoint.webhook_secret import delete_webhook_secret, has_vault_secret
+
+    conn_id = world["conn_id"]
+    _mark_managed(world, "drive-managed")
+    delete_webhook_secret(conn_id)
+    _forget_deletion(conn_id)
+    _patch_config(conn_id, {"webhook_subscriptions": []})
+    _set_read_model(world, "collection")
+    sync_webhook_plumbing([conn_id], document_mode=False)
+    assert not has_vault_secret(conn_id) and world["recorder"].creates == []
+
+    _set_read_model(world, "document")
+    sync_webhook_plumbing([conn_id], document_mode=True)
+    sync_webhook_plumbing([conn_id], document_mode=True)
+    assert has_vault_secret(conn_id)
+    records = _config(conn_id)["webhook_subscriptions"]
+    assert {r["drive_id"]: r.get("security") for r in records} == {"drive-managed": True, "drive-legacy": None}
+    assert len(world["recorder"].creates) == 2
+
+
+@pytest.mark.parametrize("walked", [False, True])
+def test_a_deleted_webhook_secret_stays_deleted_until_a_new_one_is_rotated_in(world, walked):
+    from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
+    from connectors.sharepoint.webhook_secret import (
+        delete_webhook_secret,
+        has_vault_secret,
+        store_rotated_secret,
+        webhook_secret,
+    )
+
+    conn_id = world["conn_id"]
+    if walked:
+        _mark_managed(world, "drive-managed")
+    delete_webhook_secret(conn_id)
+    _patch_config(conn_id, {"webhook_subscriptions": []})
+    sync_webhook_plumbing([conn_id], document_mode=True)
+    assert not has_vault_secret(conn_id) and world["recorder"].creates == []
+
+    if not store_rotated_secret(conn_id, SECRET):
+        _patch_config(conn_id, {"webhook_secret": SECRET})
+    sync_webhook_plumbing([conn_id], document_mode=True)
+    assert webhook_secret(conn_id) == SECRET and len(world["recorder"].creates) == 2
 
 
 def test_rotating_after_a_rollback_to_collection_stays_in_the_vault(world):

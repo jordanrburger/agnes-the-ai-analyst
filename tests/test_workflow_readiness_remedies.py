@@ -221,3 +221,131 @@ def test_each_kind_of_consent_names_its_own_action():
     assert "agent" in agent.text and "agnes workflow consent grant" in agent.text and "Settings tab" not in agent.text
     assert "agnes-mail" in sender.text and "Settings tab" not in sender.text
     assert "--operation email.send" in sender.text and "--operation run:<step>" in agent.text
+
+
+def _shown(code, **viewer):
+    fix = fixes.default_fix(code, "wf-1")
+    assert fix is not None
+    return Check(code, "red", "local", "m", fix=fix).public(**viewer)
+
+
+@pytest.mark.parametrize(
+    ("viewer", "link", "asks_owner"),
+    [
+        ({"owner": True, "manage": True}, "/workflows/wf-1?designer=1", False),
+        ({"manage": False}, None, True),
+        ({"admin": True, "manage": False, "settings": False}, None, True),
+    ],
+)
+@pytest.mark.parametrize("code", ["budget_cap_missing", "template_unmapped", "agent_other_owner"])
+def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(code, viewer, link, asks_owner):
+    fix = fixes.default_fix(code, "wf-1")
+    assert fix is not None
+    shown = _shown(code, **viewer)
+    assert shown["fix_link"] == link
+    assert (shown["fix_text"] in (fix.manage_ask_text, fix.admin_manage_ask_text)) is asks_owner
+
+
+@pytest.mark.parametrize(
+    ("viewer", "link", "ask"),
+    [
+        ({"admin": True, "settings": True}, "/admin/server-config", None),
+        ({"admin": True, "settings": False}, None, fixes.ask_super_admin),
+        ({"admin": False}, None, fixes.ask_admin),
+        ({"admin": False, "settings": False}, None, fixes.ask_super_admin),
+    ],
+)
+def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(viewer, link, ask):
+    action = fixes.DEFAULT_REMEDIES["email_switched_off"].text
+    shown = _shown("email_switched_off", **viewer)
+    assert shown["fix_link"] == link
+    assert shown["fix_text"] == (ask(action) if ask else action[:1].upper() + action[1:])
+
+
+@pytest.mark.parametrize(
+    ("code", "named"),
+    [
+        ("mail_not_configured", "SMTP_HOST"),
+        ("mail_insecure", "SMTP_USE_TLS=true"),
+        ("network_not_enforced", "chat.docker_egress_mode to none in"),
+    ],
+)
+@pytest.mark.parametrize("viewer", [{"admin": True, "settings": True}, {"admin": True, "settings": False}, {}])
+def test_a_setting_only_the_operator_can_change_names_it_and_has_no_link(code, named, viewer):
+    shown = _shown(code, **viewer)
+    assert shown["fix_actor"] == "operator" and shown["fix_link"] is None
+    assert named in shown["fix_text"]
+
+
+@pytest.mark.parametrize(
+    ("source", "destination", "expected"),
+    [
+        (
+            ("agnes_table", "demo_customers"),
+            ("linear_issue", "TEAG-889"),
+            (
+                "Data from the table demo_customers may be shared in the Linear issue TEAG-889. "
+                "Anyone who can see that issue could read the shared data."
+            ),
+        ),
+        (
+            ("collection", "docs"),
+            ("slack_channel", "#alerts"),
+            (
+                "Data from the collection docs may be shared in the Slack channel #alerts. "
+                "Anyone who can read that channel could see the shared data."
+            ),
+        ),
+        (
+            ("linear_project", "TEAG"),
+            ("jira_project", "OPS"),
+            (
+                "Data from the Linear project TEAG may be shared in the Jira project OPS. "
+                "Anyone who can see that project could read the shared data."
+            ),
+        ),
+        (
+            ("web", "https://example.com"),
+            ("artifact", "art-1"),
+            (
+                "Content from the web page https://example.com may be shared in the artifact art-1. "
+                "Anyone who can open that artifact could read the shared data."
+            ),
+        ),
+        (
+            ("email_reply", "a@example.com"),
+            ("email", "b@example.com"),
+            (
+                "Email replies from a@example.com may be shared by email to b@example.com. "
+                "That recipient would receive the shared data."
+            ),
+        ),
+        (
+            ("agnes_table", None),
+            ("phone", "+420123456789"),
+            (
+                "Data from the table (unspecified) may be shared in a phone call to +420123456789. "
+                "Whoever answers that call could hear the shared data."
+            ),
+        ),
+        (
+            ("mystery", "x"),
+            ("linear_issue", None),
+            "linear_issue (unspecified) may see mystery x",
+        ),
+        (
+            ("agnes_table", "t"),
+            ("mystery", "y"),
+            "mystery y may see agnes_table t",
+        ),
+    ],
+)
+def test_a_disclosure_pair_is_described_in_plain_words_per_kind(source, destination, expected):
+    from src.workflows.readiness import _describe_pair, pair_id
+
+    pair = {
+        "source": {"kind": source[0], "value": source[1]},
+        "destination": {"kind": destination[0], "value": destination[1]},
+    }
+    assert _describe_pair(pair) == expected
+    assert pair_id(pair).startswith("pair_")

@@ -23,6 +23,7 @@ MAX_EXPRESSION_CHARS = 300
 MAX_SHORTHAND_DEPTH = 6
 MAX_SHORTHAND_PROPERTIES = 50
 MIN_SCHEDULE_MINUTES = 15
+MAX_SCHEDULE_MINUTES = 366 * 24 * 60
 
 INTERPOLATION_NOTE = (
     "References: a string input may mix text and references, such as "
@@ -184,6 +185,7 @@ def workflow_json_schema() -> dict[str, Any]:
             "for": {
                 "type": "object",
                 "additionalProperties": False,
+                "oneOf": [{"required": ["in"]}, {"required": ["while"]}],
                 "properties": {
                     "max_iterations": {"type": "integer"},
                     "in": _string(300),
@@ -200,7 +202,7 @@ def workflow_json_schema() -> dict[str, Any]:
                     "do": step_list,
                 },
             },
-            "approval": {"type": ["string", "array"], "items": {"type": "string"}, "maxItems": 3},
+            "approval": {"type": ["string", "array"], "items": {"type": "string"}, "minItems": 1, "maxItems": 3},
             "scope": {"enum": ["workflow"]},
             "source": {**_string(100), "pattern": "^(?!agnes:)"},
             "digest": {"type": "string", "pattern": DIGEST_PATTERN},
@@ -321,6 +323,8 @@ def workflow_json_schema() -> dict[str, Any]:
                 "minProperties": 1,
                 "additionalProperties": False,
                 "properties": step_body_properties,
+                "if": {"anyOf": [{"required": ["call"]}, {"required": ["action"]}]},
+                "then": {"not": {"required": ["checks"]}},
             }
         },
     }

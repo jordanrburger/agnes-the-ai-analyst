@@ -1548,6 +1548,10 @@ _EXEMPT: dict[str, str] = {
         "person credential only: the metric owner resolves a report, reached by `agnes metrics reports resolve`; "
         "there is no MCP tool"
     ),
+    "/api/v1/agent-builder/page-context": (
+        "the /agents/build page's own context: the caller's knowledge picker pool, template prefill, switches and "
+        "spend readouts; the agent itself is `agnes agent` and its MCP tools, so it is REST-only"
+    ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
@@ -2345,6 +2349,12 @@ _EXEMPT: dict[str, str] = {
         "standing exemption in CONTRIBUTING.md: an agent-invokable tool that "
         "stores the credential an external system authenticates with is a "
         "privilege-escalation seam, not a convenience"
+    ),
+    "/api/admin/issue-triage/rubric": (
+        "the issue triage rubric decides which issue reports leave the instance for the support tracker; "
+        "CLI-reachable via `agnes admin issue rubric show|set` and deliberately not an MCP tool: a write would let "
+        "a prompt-injected session re-point which reports reach an outside service, and GET and PUT share this one "
+        "path. A read-only tool can join the responder tools of a later wave as its own cohort row"
     ),
     "/api/admin/support-secrets": (
         "support-mirror shared secrets presence/source (never a value) - "

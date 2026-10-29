@@ -240,7 +240,9 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   you want and when, for example "warn me every working day at 9:00". The
   agent writes a proposal in your time zone and gives you a link. Open it to
   see the exact cadence, the next run times and the full prompt, then press
-  **Create schedule**, or **Decline**. Nothing is scheduled until you press
+  **Create schedule**, or **Decline**. Where the chat card is switched on, the
+  same terms appear in a card under the agent's reply and you press the
+  buttons there. The proposal page links back to the conversation. Nothing is scheduled until you press
   Create, only you can do it, and a proposal expires after a day. The agent
   must be ready (not a draft or paused), and proposals work in a web chat
   only, not in Slack or Teams. Your time zone is the one in your personal
@@ -273,8 +275,13 @@ with one next step:
   the agent that sets them; a cause only an admin can fix says so.
 
 **Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. The same tab lists the
-agent's schedules, each with **Run now** to test it once without moving its
+panel, with what happened and its full conversation. With the Agents and
+Inbox workflow switched on, a run's report stays in the chat instead: a long
+one is folded until you choose **Show full report**, and the line at the top
+of the card (the schedule and the time) opens that run's row in the **Runs**
+tab, with how it went, how long it took and its transcript. Clicking a run in
+that list takes the chat to its report. The same tab lists the agent's
+schedules, each with **Run now** to test it once without moving its
 next run, and the agent's run history, which you can filter by schedule.
 
 A run that reaches its run budget stops there: the conversation says the

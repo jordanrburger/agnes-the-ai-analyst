@@ -10,5 +10,6 @@ overrides:
   'ajv>fast-uri': '3.1.9'
   '@rjsf/utils>fast-uri': '4.2.3'
   source-map-js: '>=1.2.2'
+  seroval: '>=1.6.11 <1.7.0'
 patchedDependencies:
   '@keboola/design@16.1.0': patches/@keboola__design@16.1.0.patch
