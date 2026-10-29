@@ -212,11 +212,11 @@ export function ShareDialog({
     const levels =
       model.levelOptions.length > 0
         ? Object.fromEntries(
-          ids
-            .filter((g) => (model.levels[g] || 'read') !== 'read')
-            .map((g) => [g, model.levels[g] ?? 'read']),
-        )
-      : undefined
+            ids
+              .filter((g) => (model.levels[g] || 'read') !== 'read')
+              .map((g) => [g, model.levels[g] ?? 'read']),
+          )
+        : undefined
     setBusy(true)
     setError(null)
     setNotReady(false)

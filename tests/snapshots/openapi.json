@@ -31102,6 +31102,18 @@
       },
       "CreateGrantRequest": {
         "properties": {
+          "access_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Collections only: \"read\" (the default) or \"edit\"; \"reader\" and \"editor\" are accepted too.",
+            "title": "Access Level"
+          },
           "group_id": {
             "title": "Group Id",
             "type": "string"
@@ -48158,6 +48170,12 @@
       },
       "GrantResponse": {
         "properties": {
+          "access_level": {
+            "default": "read",
+            "description": "Collections only: \"read\" (list, open, search, download) or \"edit\" (also upload, replace, move, delete and re-ingest files). Every other resource type is \"read\".",
+            "title": "Access Level",
+            "type": "string"
+          },
           "assigned_at": {
             "anyOf": [
               {
@@ -89474,7 +89492,7 @@
                 "type": "null"
               }
             ],
-            "description": "Artifacts only: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
+            "description": "Artifacts: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Collections: group_id -> \"read\"|\"edit\", or \"reader\"|\"editor\"; a named group is shared with, a granted group left out is set to read, and everyone can only be read. Ignored for every other resource type.",
             "title": "Levels"
           },
           "remove_group_ids": {
@@ -104057,14 +104075,30 @@
       },
       "UpdateGrantRequirementRequest": {
         "properties": {
+          "access_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Collections only: \"read\" or \"edit\" (\"reader\" and \"editor\" are accepted too).",
+            "title": "Access Level"
+          },
           "requirement": {
-            "title": "Requirement",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
           }
         },
-        "required": [
-          "requirement"
-        ],
         "title": "UpdateGrantRequirementRequest",
         "type": "object"
       },
@@ -113134,7 +113168,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {

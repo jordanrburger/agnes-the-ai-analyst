@@ -1933,7 +1933,7 @@ def _reject_required_on_user_published(rt: ResourceType, resource_id: str) -> No
 
 
 class UpdateGrantRequirementRequest(BaseModel):
-    requirement: str | None = None  # 'available' | 'required'
+    requirement: str | None = None
     access_level: str | None = Field(
         None, description='Collections only: "read" or "edit" ("reader" and "editor" are accepted too).'
     )

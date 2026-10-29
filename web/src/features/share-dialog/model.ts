@@ -303,9 +303,9 @@ export function changes(m: Model): Changes {
   const levelChanges =
     m.levelOptions.length > 0
       ? m.granted.filter(
-        (g) => !m.removed[g] && (m.levels[g] || 'read') !== (m.levelsAtOpen[g] || 'read'),
-      )
-    : []
+          (g) => !m.removed[g] && (m.levels[g] || 'read') !== (m.levelsAtOpen[g] || 'read'),
+        )
+      : []
   return {
     asks: m.approval ? m.added.length : 0,
     gives: m.approval ? 0 : m.added.length,
