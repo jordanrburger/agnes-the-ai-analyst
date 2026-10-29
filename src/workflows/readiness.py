@@ -919,6 +919,12 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
     return sources
 
 
+def connection_problems(artifact_id: str, definition: dict[str, Any], owner: str) -> list[Check]:
+    run = _Run(artifact_id, datetime.now(UTC))
+    _connection_checks(run, definition, owner)
+    return [check for check in run.checks if check.status == "red"]
+
+
 def _parse_expiry(value: Any) -> datetime | None:
     if not value:
         return None

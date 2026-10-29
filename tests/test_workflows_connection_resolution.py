@@ -121,3 +121,33 @@ def test_a_probe_failure_names_only_the_error_class_never_the_message():
     assert "hunter2" not in reason
     assert "ExceptionGroup" not in reason
     assert reason == "Other" or reason == "Illegal"
+
+
+def test_a_provider_without_a_binding_resolves_to_the_connection_of_that_name_in_readiness_and_at_runtime(sources):
+    from src.workflows.actions.errors import ActionBlocked
+
+    definition = {"bindings": {}, "do": [{"note": {"call": "linear.create_comment", "input": {"issue": "x"}}}]}
+    ref = view.connection_ref(definition, "linear")
+    assert ref == "linear"
+    runtime = common.find_connection(SimpleNamespace(bindings={}), "linear")
+    assert runtime["id"] == rights.find_connection(ref)["id"] == "lin-1"
+    del sources["lin-1"]
+    assert rights.connection_rights("u", ref).code == "connection_unknown"
+    with pytest.raises(ActionBlocked) as missing:
+        common.find_connection(SimpleNamespace(bindings={}), "linear")
+    assert missing.value.code == "connection_missing"
+
+
+def test_a_blocked_run_gets_the_readiness_remedy_for_each_red_connection(sources, monkeypatch):
+    from src.workflows import readiness
+
+    monkeypatch.setattr(
+        rights, "connection_rights", lambda user, ref: rights.RightsResult(False, "connection_unknown", "no such")
+    )
+    definition = {"bindings": {}, "do": [{"note": {"call": "linear.create_comment", "input": {"issue": "x"}}}]}
+    [check] = readiness.connection_problems("wf-1", definition, "owner-1")
+    admin = check.public(admin=True, owner=False)
+    other = check.public(admin=False, owner=False)
+    assert check.code == "connection_not_configured"
+    assert admin["fix_link"] == "/admin/mcp-sources/new" and "linear" in admin["fix_text"]
+    assert other["fix_link"] is None and other["fix_text"]

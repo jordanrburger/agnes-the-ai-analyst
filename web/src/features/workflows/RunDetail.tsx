@@ -20,6 +20,7 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
 import { RunConsoleView } from './RunConsole'
+import { CheckFix } from './ReadinessFix'
 import { ALL_OF, RUNS_KEY, RUN_KEY } from './keys'
 import {
   attemptWord,
@@ -474,6 +475,7 @@ export function RunDetail({
           : ''
       }`
     : undefined
+  const blockedChecks = detail.console?.blocked_checks ?? []
   const items: CollapsibleListItem[] = steps.map((step) => {
     const mark = stepMark(step)
     return {
@@ -512,13 +514,22 @@ export function RunDetail({
           tone="danger"
           heading={isOpen(run) ? 'This run needs attention' : 'This run did not finish'}
         >
-          {run.error}
+          <div className="tw:flex tw:flex-col tw:gap-2">
+            <span>{run.error}</span>
+            {blockedChecks.map((check) => (
+              <CheckFix key={`${check.code}:${check.subject ?? ''}`} check={check} withMessage={false} />
+            ))}
+            {isOpen(run) && (
+              <AppLink href={`/workflows/${encodeURIComponent(run.artifact_id)}?tab=readiness`}>
+                Check readiness
+              </AppLink>
+            )}
+          </div>
         </Note>
       )}
       <SectionCard
         id="workflow-run"
         title={modeLabel(run)}
-        description={replayNote}
         actions={
           <>
             {canReplay && (
@@ -527,6 +538,7 @@ export function RunDetail({
                 variant="secondary"
                 size="small"
                 disabled={replay.isPending}
+                title={replayNote}
                 onClick={() => replay.mutate()}
               >
                 {replay.isPending ? 'Starting…' : 'Replay as test run'}

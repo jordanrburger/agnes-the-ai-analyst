@@ -62686,6 +62686,11 @@ export interface components {
              * @default false
              */
             activity_truncated: boolean;
+            /**
+             * Blocked Checks
+             * @description While the run is blocked: the readiness checks that are red now, with what to do about each.
+             */
+            blocked_checks?: components["schemas"]["WorkflowCheckOut"][];
             budget: components["schemas"]["RunBudgetOut"];
             /** Definition */
             definition?: {

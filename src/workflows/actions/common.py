@@ -140,13 +140,10 @@ def verify_destinations(
 
 
 def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
+    from src.workflows.definition_view import bound_connection_ref
     from src.workflows.rights import resolve_connection
 
-    value = binding_value(ctx.bindings, provider, ("connection",))
-    if value is None:
-        raise ActionBlocked(
-            f"the workflow needs a binding named {provider!r} of kind connection", code="connection_missing"
-        )
+    value = bound_connection_ref(binding_value(ctx.bindings, provider, ("connection",)), provider)
     source = resolve_connection(value)
     if source is None:
         raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")

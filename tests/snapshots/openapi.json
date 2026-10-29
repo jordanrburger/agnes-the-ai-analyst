@@ -80278,6 +80278,14 @@
             "title": "Activity Truncated",
             "type": "boolean"
           },
+          "blocked_checks": {
+            "description": "While the run is blocked: the readiness checks that are red now, with what to do about each.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowCheckOut"
+            },
+            "title": "Blocked Checks",
+            "type": "array"
+          },
           "budget": {
             "$ref": "#/components/schemas/RunBudgetOut"
           },
