@@ -73,8 +73,7 @@ describe('ScheduleProposalCard', () => {
   it('creates the schedule from the card and then links to it', async () => {
     const { confirm } = renderCard('pending')
     await screen.findByText('Daily report')
-    const [create] = screen.getAllByRole('button')
-    fireEvent.click(create)
+    fireEvent.click(screen.getAllByRole('button')[0] as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
     await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
     expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
