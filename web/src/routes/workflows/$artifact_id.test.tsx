@@ -133,9 +133,7 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
     expect(within(dialog).getByText('Changed step: Notify')).toBeInTheDocument()
     expect(
-      within(dialog).getByText(
-        'Runs still going on version 1 stop; what they already did stays.',
-      ),
+      within(dialog).getByText('Runs still going on version 1 stop; what they already did stays.'),
     ).toBeInTheDocument()
     expect(
       within(dialog).getByText('Future scheduled runs will use this version.'),

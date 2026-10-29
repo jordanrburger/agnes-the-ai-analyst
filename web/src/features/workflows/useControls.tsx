@@ -405,9 +405,7 @@ export function useWorkflowControls(
         </FormGroup>
         {required.length > 0 && (
           <fieldset className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-0 tw:p-0">
-            <legend className="tw:mb-1 tw:text-sm tw:font-semibold">
-              Where data goes
-            </legend>
+            <legend className="tw:mb-1 tw:text-sm tw:font-semibold">Where data goes</legend>
             <FormGroup.Help>Tick each item to confirm you agree.</FormGroup.Help>
             {required.map((pair) => (
               <Checkbox
