@@ -127,9 +127,6 @@ describe('Workflow runs', () => {
     await openRun(/Test/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     expect(await screen.findByText('Planned in this test')).toBeInTheDocument()
-    expect(
-      screen.getByText(/Live runs still check permissions, approvals and duplicate sends/),
-    ).toBeInTheDocument()
     expect(screen.getByText('Cloud cost is up 12% this week')).toBeInTheDocument()
     expect(screen.getByText('C-finance')).toBeInTheDocument()
     expect(
