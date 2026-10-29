@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from connectors.llm.exceptions import LLMTimeoutError
+from connectors.llm.exceptions import LLMQuotaExhaustedError, LLMTimeoutError
 from src.models.issue_triage import TRIAGE_JOB_KIND
 from tests.db_pg._issue_helpers import auth, file_report, repo
 
@@ -74,6 +74,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     llm = _FakeLLM()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", llm.factory)
+    monkeypatch.setattr("src.issue_triage._extractor_cache", {})
     return {**seeded_app_both, "flags": flags, "filed": filed, "llm": llm}
 
 
@@ -194,6 +195,10 @@ def test_an_unsure_decision_goes_to_the_coordinators_with_the_pick_recorded(env)
         "picked `support`: maybe Agnes",
     )
     assert _triage(row["id"])["confidence"] == 0.3
+    thin = file_report(env["client"], env["analyst_token"])
+    env["llm"].answer = {"responder_id": "default", "confidence": 0.2, "reason": "too thin"}
+    _run_triage(thin["id"])
+    assert [m["move"] for m in _moves(thin["id"])] == ["triage"]
 
 
 @pytest.mark.parametrize(
@@ -203,7 +208,7 @@ def test_an_unsure_decision_goes_to_the_coordinators_with_the_pick_recorded(env)
         ({"responder_id": "support", "confidence": 1.5, "reason": "r"}, "TriageAnswerError"),
         ({"responder_id": "support", "confidence": "high", "reason": "r"}, "TriageAnswerError"),
         ({"responder_id": "support", "confidence": 0.9}, "TriageAnswerError"),
-        (LLMTimeoutError("the call budget ran out"), "LLMTimeoutError"),
+        (LLMQuotaExhaustedError("the provider budget is spent"), "LLMQuotaExhaustedError"),
     ],
 )
 def test_a_failed_decision_goes_to_the_coordinators(env, answer, error):
@@ -219,6 +224,27 @@ def test_a_failed_decision_goes_to_the_coordinators(env, answer, error):
         "default",
         f"triage failed: {error}",
     )
+
+
+def test_a_timeout_is_retried_by_the_job_then_goes_to_the_coordinators(env):
+    from src.db_pg import get_engine
+
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+    env["llm"].answer = LLMTimeoutError("the call budget ran out")
+
+    with pytest.raises(LLMTimeoutError):
+        _run_triage(row["id"])
+    assert _triage(row["id"])["state"] == "waiting"
+    assert env["llm"].calls[0]["max_attempts"] == 1
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_triage SET set_at = set_at - interval '10 minutes' WHERE issue_id = :id"),
+            {"id": row["id"]},
+        )
+
+    assert _run_triage(row["id"]) == {"state": "failed", "responder_id": "default"}
+    assert _moves(row["id"])[0]["reason"] == "triage failed: LLMTimeoutError"
 
 
 def test_no_ai_key_fails_triage_to_the_coordinators(env, monkeypatch):

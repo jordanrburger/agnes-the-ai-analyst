@@ -524,23 +524,27 @@ one-sentence reason. A rubric with no responders makes no call. The model is
 `issue_triage.model` in `/admin/server-config`; blank means
 `claude-sonnet-5-5` on Anthropic or Vertex, falling back to the `ai:` block's
 model when the provider lacks it, and the `ai:` block's model on any other
-provider. Retries are the job's: one call per attempt, 60 seconds at most.
+provider. Each job attempt makes one call of at most 60 seconds (two when the
+default model is not available and the fallback model is tried). A rate limit,
+a timeout or a provider 5xx fails the attempt, so the job retries, while the
+report has waited less than five minutes; after that the next such error is a
+failed triage. Any other error is a failed triage at once.
 
 Each outcome is a row in `issue_responder_moves`, so tuning has the data:
 
 | Outcome | `issue_triage.state` | Move | Responder | Reason |
 |---|---|---|---|---|
 | Decided | `decided` | `triage` | the pick | the model's reason |
-| Unsure: confidence below `issue_triage.confidence_threshold` (default 0.6) | `decided` | `triage_unsure` | default | `` picked `<id>`: `` and the model's reason |
+| Unsure: a responder other than `default` picked with confidence below `issue_triage.confidence_threshold` (default 0.6) | `decided` | `triage_unsure` | default | `` picked `<id>`: `` and the model's reason |
 | Failed: no AI key, a timeout, a provider error, or an answer outside the schema | `failed` | `triage_failed` | default | `triage failed: <error type>` |
 | The pick's group is gone | `decided` | `triage` | default | `` the chosen responder is gone: picked `<id>`: `` and the model's reason |
 | Withheld from outside services | `skipped` | `triage` | default | `withheld from outside services` |
 
 The confidence is stored on the move and the triage row in every case the
 model answered. The doctor's `issue-triage` check warns when, over the last
-7 days and at least 10 triaged reports, more than half were unsure or
-failed: triage looks healthy while every report lands with the
-coordinators.
+7 days (or since the rubric was last saved, if later) and at least 10
+triaged reports, more than half were unsure or failed: triage looks healthy
+while every report lands with the coordinators.
 
 **Only a report assigned to the support tracker is sent there**, from the
 immediate send and from the retry worker alike; a report waiting for triage

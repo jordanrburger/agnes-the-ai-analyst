@@ -92,8 +92,8 @@ class DefaultModelExtractor:
         primary: StructuredExtractor,
         fallback: Callable[[], StructuredExtractor],
         *,
-        owner: str = "corporate memory",
-        setting: str = "corporate_memory_v2.model",
+        owner: str,
+        setting: str,
     ) -> None:
         self._active = primary
         self._fallback = fallback

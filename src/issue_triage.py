@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
@@ -286,18 +288,31 @@ def confidence_threshold() -> float:
     return value if 0.0 <= value <= 1.0 else DEFAULT_CONFIDENCE_THRESHOLD
 
 
+_extractor_cache: dict[str, Any] = {}
+_extractor_lock = threading.Lock()
+
+
 def triage_extractor() -> Any:
     from app.instance_config import get_value
+    from connectors.llm.factory import page_ai_key
     from src.corporate_memory.llm_client import ai_block, build_default_model_extractor
 
-    return build_default_model_extractor(
-        ai_block(),
-        pinned=str(get_value("issue_triage", "model", default="") or "").strip(),
-        default_model=TRIAGE_MODEL,
-        fallback_model="",
-        owner="issue triage",
-        setting="issue_triage.model",
-    )
+    ai = ai_block()
+    pinned = str(get_value("issue_triage", "model", default="") or "").strip()
+    vault_key = hashlib.sha256(page_ai_key().encode()).hexdigest()
+    key = json.dumps([ai, pinned, vault_key], sort_keys=True, default=str)
+    with _extractor_lock:
+        if key not in _extractor_cache:
+            _extractor_cache.clear()
+            _extractor_cache[key] = build_default_model_extractor(
+                ai,
+                pinned=pinned,
+                default_model=TRIAGE_MODEL,
+                fallback_model="",
+                owner="issue triage",
+                setting="issue_triage.model",
+            )
+        return _extractor_cache[key]
 
 
 def _fenced(field: str, value: Any, limit: int) -> str:
@@ -356,6 +371,7 @@ def classify(report: Mapping[str, Any], rubric: Rubric) -> Decision:
             "issue_triage",
             _system(rubric),
             timeout_s=TRIAGE_TIMEOUT_S,
+            max_attempts=1,
         )
     picked, confidence, reason = answer.get("responder_id"), answer.get("confidence"), answer.get("reason")
     if picked not in ids:
@@ -365,6 +381,6 @@ def classify(report: Mapping[str, Any], rubric: Rubric) -> Decision:
     if not isinstance(reason, str):
         raise TriageAnswerError("the answer's reason is not text")
     reason = _plain_text(reason, MAX_REASON_CHARS)
-    if confidence < confidence_threshold():
+    if picked != DEFAULT_RESPONDER_ID and confidence < confidence_threshold():
         return Decision(DEFAULT_RESPONDER_ID, float(confidence), f"picked `{picked}`: {reason}", MOVE_UNSURE)
     return Decision(str(picked), float(confidence), reason)
