@@ -25,13 +25,7 @@ creator and private to them); **delete** = owner or admin; file
 ``can_access_collection``). Admins short-circuit every grant check.
 
 Fail-closed: the GET list returns only collections the caller can access
-(granted + owned). A caller who cannot open a collection gets the same answer
-whether or not it exists, so the error cannot confirm that a collection exists:
-``require_collection_access`` routes answer **403** for both, the file preview,
-raw and publish routes answer **404** ``file_not_found`` for both, and the
-owner-level ``PATCH``/``DELETE`` answer **404** ``collection_not_found`` for
-both. A caller who can open the collection but is neither owner nor admin keeps
-``PATCH``/``DELETE``'s **403** ``collection_not_owned``.
+(granted + owned).
 
 The two **preview** endpoints widen the read rule by one case — a grant on the
 ``corpus_file`` itself also grants them — because a file shared out of a folder
