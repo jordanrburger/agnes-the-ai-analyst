@@ -43,7 +43,6 @@ export function ConversationPane({
   agentName,
   agentAliases = [],
   sessionId,
-  sessionIsTopic = false,
   context,
   question,
   fullScreen,
@@ -63,7 +62,6 @@ export function ConversationPane({
   agentName: string
   agentAliases?: string[]
   sessionId?: string
-  sessionIsTopic?: boolean
   context?: {
     agent: AgentIndexRow
     schedules: ScheduleRow[]
