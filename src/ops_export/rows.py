@@ -8,6 +8,8 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+from src.ops_export.change_events import TABLES as CHANGE_EVENT_TABLES
+
 NO_KEY = "n/a"
 TEXT_TYPES = frozenset({"text", "character varying", "character"})
 RECENT_SUFFIXES = ("_recent", "_active")
@@ -19,7 +21,7 @@ SNAPSHOT = "snapshot"
 DAILY = "daily"
 LIST = "list"
 
-INSTANCE_TABLES = ("instance_version", "instance_health", "memory_impact", "memory_impact_nodes")
+INSTANCE_TABLES = ("instance_version", "instance_health", "memory_impact", "memory_impact_nodes", *CHANGE_EVENT_TABLES)
 
 
 def table_kind(primary_key: Sequence[str]) -> str:

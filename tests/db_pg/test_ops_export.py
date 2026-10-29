@@ -79,6 +79,23 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of", "window_days"],
     },
+    "change_events_daily": {
+        "columns": ["instance", "captured_at", "day", "change_kind", "actor_class", "n", "distinct_actors"],
+        "primaryKey": ["instance", "day", "change_kind", "actor_class"],
+    },
+    "change_events_recent": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "id",
+            "created_at",
+            "change_kind",
+            "action",
+            "actor_class",
+            "target_id",
+        ],
+        "primaryKey": ["instance", "id"],
+    },
     "memory_impact_nodes": {
         "columns": [
             "instance",
@@ -327,7 +344,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 3
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 5
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -336,6 +353,48 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
     assert failed["last_success_at"] == first
     assert status["tables"]["users_summary"]["status"] == "ok"
     assert status["tables"]["users_summary"]["last_success_at"] != first
+
+
+def test_change_events_split_actors_and_link_proposal_decisions(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export import change_events
+    from src.repositories import users_repo
+
+    users_repo().create(id="ext1", email="ext@elsewhere.example", name="Ext")
+    monkeypatch.setattr("app.instance_config.get_allowed_domains", lambda: ["test.com"])
+    events = [
+        ("a1", "analyst1", "instance_config.update", None, "success"),
+        ("a2", "ext1", "memory.proposal_decide", "improvement_proposal:prop-1", "success"),
+        ("a3", None, "corporate_memory.reject", None, "success"),
+        ("a4", "analyst1", "instance_config.update", None, "error"),
+        ("a5", "analyst1", "chat.tool_call", None, "success"),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM audit_log"))
+        for event_id, user_id, action, resource, result in events:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, user_id, action, resource, result) "
+                    "VALUES (:id, :user_id, :action, :resource, :result)"
+                ),
+                {"id": event_id, "user_id": user_id, "action": action, "resource": resource, "result": result},
+            )
+
+    daily = change_events.read_rows("change_events_daily")
+    recent = change_events.read_rows("change_events_recent")
+
+    assert {(r["change_kind"], r["actor_class"], r["n"]) for r in daily} == {
+        ("configuration", "own", 1),
+        ("memory_review", "outside", 1),
+        ("memory_review", "service", 1),
+    }
+    assert {r["id"]: (r["actor_class"], r["target_id"]) for r in recent} == {
+        "a1": ("own", None),
+        "a2": ("outside", "prop-1"),
+        "a3": ("service", None),
+    }
 
 
 def test_the_destination_is_fixed_once_provisioned(env):

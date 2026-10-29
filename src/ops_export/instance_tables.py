@@ -3,6 +3,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from src.ops_export.change_events import TABLES as CHANGE_EVENT_TABLES
+from src.ops_export.change_events import read_rows
+
 VERSION_COLUMNS = ("version", "channel", "image_tag", "build_tag", "config_hash", "deployed_at")
 HEALTH_COLUMNS = ("status", "db_schema", "vault_key_configured")
 IMPACT_WINDOW_DAYS = 30
@@ -81,4 +84,7 @@ def read_instance_table(table: str) -> tuple[list[dict[str, str]], list[dict[str
         return _typed(health_summary(), HEALTH_COLUMNS)
     if table in ("memory_impact", "memory_impact_nodes"):
         return _impact_table(table)
+    if table in CHANGE_EVENT_TABLES:
+        rows = read_rows(table)
+        return (_columns(rows[0]) if rows else []), rows
     raise ValueError("not an instance table")
