@@ -319,9 +319,12 @@ def push(args: argparse.Namespace) -> int:
     if sha and pushed is not None and proof is not None:
         body = success_comment(pushed, proof, sha, args.base_sha, args.run_url)
         print(f"#{args.number}: pushed {sha[:9]} onto {args.branch}")
-        if args.number:
-            _run(["gh", "api", f"repos/{args.repo}/issues/{args.number}/comments", "-f", f"body={body}"])
         _summary(body)
+        if args.number:
+            posted = _run(["gh", "api", f"repos/{args.repo}/issues/{args.number}/comments", "-f", f"body={body}"])
+            if posted.returncode != 0:
+                print(f"#{args.number}: pushed, but the comment failed: {posted.stderr.strip()}", file=sys.stderr)
+                return 1
         return 0
     print(f"#{args.number}: {reason}")
     _summary(reason)

@@ -134,8 +134,8 @@ def open_prs(repo: str, base_branch: str) -> list[OpenPr]:
         "--paginate",
         f"repos/{repo}/pulls?state=open&base={base_branch}&per_page=100",
         "--jq",
-        ".[] | select(.draft | not) | [.number, .head.sha, .head.repo.full_name // \"\", .head.ref, "
-        "([.labels[].name] | join(\",\"))] | @tsv",
+        '.[] | select(.draft | not) | [.number, .head.sha, .head.repo.full_name // "", .head.ref, '
+        '([.labels[].name] | join(","))] | @tsv',
     )
     return [
         OpenPr(int(number), sha, head_repo, head_ref, frozenset(filter(None, labels.split(","))))
@@ -200,11 +200,7 @@ def run(
     head = single_head(base_revs, base)
     base_blobs = version_blobs(checkout, base)
     main_reserved = reserved_ids(checkout, base)
-    prs = [
-        pr
-        for pr in open_prs(repo, base_branch)
-        if pr.number not in skip and (only is None or pr.number == only)
-    ]
+    prs = [pr for pr in open_prs(repo, base_branch) if pr.number not in skip and (only is None or pr.number == only)]
     fetched = fetch_heads(checkout, prs)
     for pr in prs:
         if pr.number not in fetched:
@@ -221,6 +217,8 @@ def run(
         posted = latest_notice(repo, pr.number)
         state = head if text is not None else RESOLVED
         action = decide(posted, state, pr.head_sha)
+        if reason and text is not None and action == "skip":
+            action = "edit"
         if text is not None and reason:
             text = f"{reason}\n\n{text}"
         if text is None:
