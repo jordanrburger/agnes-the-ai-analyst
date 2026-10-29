@@ -2834,7 +2834,7 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.query_cost_read": AuditEvent(
         "data_app.query_cost_read",
         "read",
-        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, data scanned and billed, estimated spend and who ran them.",
+        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, how long they ran, data scanned and billed, and who ran them.",
     ),
     "data_app.usage_tracking": AuditEvent(
         "data_app.usage_tracking",

@@ -66,7 +66,7 @@ function QueryCostReport({ cost }: { cost: DataAppQueryCost }) {
   }
   const people = cost.by_user.map((person) => ({
     name: person.name.split(' ')[0],
-    value: Math.round(person.duration_ms / 1000),
+    value: person.duration_ms / 1000,
   }))
   const ownerMode = cost.data_identity === 'owner'
   const title = 'Query time by person'
