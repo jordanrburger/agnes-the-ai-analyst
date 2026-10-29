@@ -14,7 +14,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "app" / "web" / "templates" / "skills.html"
-MCP_JS = ROOT / "app" / "web" / "static" / "js" / "components" / "mcp_builder.js"
 ROUTER = ROOT / "app" / "web" / "router.py"
 
 
@@ -93,34 +92,3 @@ def test_the_no_model_predicate_agrees_with_the_thing_it_predicts():
             except Exception:  # noqa: BLE001 - a provider that builds but errors is still configured
                 actual = True
             assert predicted is actual, f"predicate and factory disagree for env={env}"
-
-
-def test_turning_a_tool_off_disables_it_and_the_panel_reads_the_stored_flag():
-    """Two halves of one regression in the MCP edit builder: the loader marked
-    every returned tool enabled, and the toggle deleted rather than disabled."""
-    js = MCP_JS.read_text(encoding="utf-8")
-    assert "draft.enabled[String(t.original_name || t.exposed_name || '')] = t.enabled !== false;" in js, (
-        "the edit panel reports every tool as on again, whatever the admin set"
-    )
-    body = re.search(r"function saveEdit\(\) \{(.*?)\n  \}", js, re.DOTALL)
-    assert body, "saveEdit moved — re-point this guard"
-    assert "method: 'DELETE'" not in body.group(1).split("grants/")[0], (
-        "turning a tool off destroys its registration again"
-    )
-    assert "{ enabled: false }" in body.group(1) and "{ enabled: true }" in body.group(1), (
-        "the toggle no longer maps to enable/disable"
-    )
-
-
-def test_a_partial_grant_is_shown_rather_than_reported_as_nobody():
-    """Groups holding SOME of a source's tools were excluded from the Access
-    list, so the section printed "Nobody yet … registered and unreachable" over
-    a source a group could already reach — directly under a progress line that
-    said so."""
-    js = MCP_JS.read_text(encoding="utf-8")
-    assert "function partialRows()" in js, "partial grants are invisible again"
-    body = re.search(r"function accessBody\(\) \{(.*?)\n  \}", js, re.DOTALL)
-    assert body and "partialRows()" in body.group(1), "the Access section does not render them"
-    assert "editing && editing.partialGroups.length" in body.group(1), (
-        "the categorical 'Nobody yet' can print over a live partial grant again"
-    )

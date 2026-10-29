@@ -5900,6 +5900,7 @@ owner). Requires Artifacts to be enabled and the Postgres app-state backend
 
 - /api/content-systems
 - /api/content-systems/{ref}
+- /api/content-systems/{ref}/page
 - /api/content-systems/check
 - /api/admin/content-systems/import-examples
 
@@ -5907,7 +5908,13 @@ owner). Requires Artifacts to be enabled and the Postgres app-state backend
 kind, title, purpose, when_to_use, publisher, provenance, digest,
 sections}]}`. `GET /api/content-systems/{ref}` adds `payload`, `brief` (fenced
 as untrusted content unless `raw=true`) and `notice`; `404
-content_system_not_found`, `422 content_system_invalid`. `POST
+content_system_not_found`, `422 content_system_invalid`. `GET
+/api/content-systems/{ref}/page` is the render model of the
+`/artifacts/content-systems/{ref}` page: `ref` may also be a bare built-in slug
+(its latest version), and the answer adds `builtin`, `precedence_rules`, the
+worked `example` and `showcase` Markdown with their artifact links,
+`latest_ref` for an older version and `back_href`; any unresolvable ref is
+`404`. `POST
 /api/content-systems/check` takes `{content_system, markdown, variant?,
 has_earlier_version?, language?}` (ISO 639-1; used when the ref is a writing style, which runs the style check instead of the structure check) and returns `{content_system, digest,
 checker_version, draft_sha256, source: "markdown", note, status: checked |

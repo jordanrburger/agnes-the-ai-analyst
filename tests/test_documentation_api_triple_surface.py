@@ -1577,6 +1577,10 @@ _EXEMPT: dict[str, str] = {
         "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
         "which is also why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
     ),
+    "/api/content-systems/{ref}/page": (
+        "the React content-system page's render model (worked example, showcase, links); a CLI or MCP caller "
+        "reads the same content system through `agnes content-system show` / `content_system_get`"
+    ),
     "/api/library/page": (
         "the React Library page's render model: interactive-session only (a token is refused) and made of "
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"

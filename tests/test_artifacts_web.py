@@ -1241,20 +1241,16 @@ def test_artifact_settings_return_to_the_list_only(web_client, owner_headers, fa
         assert "evil.example" not in page
 
 
-def test_content_system_detail_renders_guide(web_client, owner_headers):
-    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+@pytest.mark.parametrize("path", ["/artifacts/content-systems/data-report", "/artifacts/content-systems/agnes/data-report@1"])
+def test_content_system_detail_serves_the_spa_shell(web_client, owner_headers, monkeypatch, path):
+    monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
+    r = web_client.get(path, headers=owner_headers)
     assert r.status_code == 200
-    assert "Guide" in r.text and "Sections" in r.text and "Checklist" in r.text
-    assert "--content-system agnes/data-report@" in r.text
+    assert 'id="agnes-spa"' in r.text
 
 
-def test_content_system_detail_by_ref(web_client, owner_headers):
-    r = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers)
-    assert r.status_code == 200
-    assert "--content-system agnes/data-report@1" in r.text
-
-
-def test_content_system_detail_unknown_is_404(web_client, owner_headers):
+def test_content_system_detail_unknown_is_404(web_client, owner_headers, monkeypatch):
+    monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
     assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
 
 
