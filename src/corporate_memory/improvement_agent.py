@@ -17,10 +17,12 @@ from src.corporate_memory.conflict_owner import (
     conflict_owner,
     could_settle,
     is_conflict,
+    signal_author,
     statement_author,
 )
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
+    MAX_STATEMENT_CHARS,
     Decision,
     decide_signal,
     fallback_decision,
@@ -335,6 +337,26 @@ class _Run:
         else:
             self.stats["held_findings"] += 1
 
+    def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
+        author = signal_author(signal)
+        statement = redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS))
+        if author is None or not statement or decision.fallback or decision.statement_kind != STATEMENT_RULE:
+            return decision
+        if decision.action != RESOLVE_CONFLICT and not decision.conflict_item_ids:
+            return decision
+        candidate = {
+            "action": decision.action,
+            "target_id": decision.target_id,
+            "target_kind": _target_kind(signal),
+            "payload": {
+                "domain_ids": _domain_ids(decision, signal),
+                "audience_hint": signal.get("audience_hint"),
+                "scope": _proposed_scope(decision),
+                "conflict_item_ids": list(decision.conflict_item_ids),
+            },
+        }
+        return replace(decision, statement=statement) if could_settle(author, candidate) else decision
+
     def _withholds_owner_path(self, proposal_id: str, signal: dict) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         if not is_conflict(proposal):
@@ -429,7 +451,7 @@ class _Run:
                 return candidate.id
             if new_users is not None:
                 reopen = self._reopening(candidate.id, new_users, deliberate)
-        decision = self._decide(signal, _with_reported_item(ranked, signal, self.index))
+        decision = self._in_owner_words(self._decide(signal, _with_reported_item(ranked, signal, self.index)), signal)
         if decision.statement_kind == STATEMENT_FINDING:
             self._write_unless_finding(decision, signal, reopen)
         elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):

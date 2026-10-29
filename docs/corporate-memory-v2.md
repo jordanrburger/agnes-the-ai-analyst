@@ -258,6 +258,16 @@ owner path with them as its author, here or through the same-statement shortcut
 proposal of their own, so the owner path stays open to them. Where the owner
 path is closed anyway, such as a proposal naming two domains, they join.
 
+A contradiction drawn from a person's own confirmed words (a confirmed Memory
+Note, an item report or an open-question answer; any signal
+`conflict_owner.signal_author` credits) carries that statement word for word
+when that person could settle it through the owner path, whatever wording the
+model chose (`_Run._in_owner_words`). The model still picks the action, target,
+domains and title. Without this, a model that rephrased a Decision Owner's
+correction closed the owner path, which counts only the words the owner
+confirmed. Anyone else's statement keeps the model's wording, so two people
+reporting the same correction in different words still join one proposal.
+
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
 that gives no rule to follow). A statement is one sentence, two at most, under
