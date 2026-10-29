@@ -8436,7 +8436,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Sessions */
+        /**
+         * List Sessions
+         * @description One page of sessions across all users.
+         *
+         *     Page with `next_cursor` to walk a whole window: each page resumes after
+         *     the previous page's last row (the sort value, then the session file), so
+         *     a session is returned once however many arrive during the walk. A
+         *     session whose sort value changes mid-walk (a reprocessed `tool_calls`,
+         *     `total_tokens`, `ended_at` or `active_seconds`) can move across the
+         *     cursor; `started_at` and `uploaded_at` do not change. `offset` and
+         *     `next_offset` still work up to an offset of 50000.
+         */
         get: operations["list_sessions_api_admin_sessions_list_get"];
         put?: never;
         post?: never;
@@ -65419,6 +65430,8 @@ export interface components {
             annotations: components["schemas"]["SessionAvailability"];
             /** Limit */
             limit: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Offset */
@@ -92455,7 +92468,10 @@ export interface operations {
                 anchor?: string;
                 sort?: string;
                 limit?: number;
+                /** @description Rows to skip. Capped at 50000: past it `next_offset` is null and `next_cursor` is the way on. */
                 offset?: number;
+                /** @description Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -98288,6 +98304,7 @@ export interface operations {
                 group_by?: string | null;
                 sort?: string;
                 limit?: number;
+                /** @description Rows to skip. Capped at 50000: past it `next_offset` is null. For every raw event in a window, use `GET /api/admin/telemetry/export`. */
                 offset?: number;
             };
             header?: {

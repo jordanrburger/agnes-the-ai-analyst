@@ -88618,6 +88618,17 @@
             "title": "Limit",
             "type": "integer"
           },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -140771,6 +140782,7 @@
     },
     "/api/admin/sessions/list": {
       "get": {
+        "description": "One page of sessions across all users.\n\nPage with `next_cursor` to walk a whole window: each page resumes after\nthe previous page's last row (the sort value, then the session file), so\na session is returned once however many arrive during the walk. A\nsession whose sort value changes mid-walk (a reprocessed `tool_calls`,\n`total_tokens`, `ended_at` or `active_seconds`) can move across the\ncursor; `started_at` and `uploaded_at` do not change. `offset` and\n`next_offset` still work up to an offset of 50000.",
         "operationId": "list_sessions_api_admin_sessions_list_get",
         "parameters": [
           {
@@ -140989,15 +141001,35 @@
             }
           },
           {
+            "description": "Rows to skip. Capped at 50000: past it `next_offset` is null and `next_cursor` is the way on.",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
+              "description": "Rows to skip. Capped at 50000: past it `next_offset` is null and `next_cursor` is the way on.",
               "maximum": 50000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`.",
+              "title": "Cursor"
             }
           },
           {
@@ -150168,11 +150200,13 @@
             }
           },
           {
+            "description": "Rows to skip. Capped at 50000: past it `next_offset` is null. For every raw event in a window, use `GET /api/admin/telemetry/export`.",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
+              "description": "Rows to skip. Capped at 50000: past it `next_offset` is null. For every raw event in a window, use `GET /api/admin/telemetry/export`.",
               "maximum": 50000,
               "minimum": 0,
               "title": "Offset",
