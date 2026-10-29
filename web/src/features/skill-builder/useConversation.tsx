@@ -271,8 +271,8 @@ export function useConversation(builder: SkillBuilder) {
         })
         return
       }
-      builder.setPluginSource('upload')
-      if (builder.takeBundle(file))
+      if (builder.takeBundle(file)) {
+        builder.setPluginSource('upload')
         setRows((now) => ({
           ...now,
           [current]: [
@@ -284,6 +284,7 @@ export function useConversation(builder: SkillBuilder) {
             },
           ],
         }))
+      }
       return
     }
     if (noModel) {
@@ -410,13 +411,14 @@ export function useConversation(builder: SkillBuilder) {
     const current = latest.current.type
     if (!current) return
     if (epoch.reason === 'another') {
+      setFiles((now) => ({ ...now, [current]: null }))
       setRows((now) => ({ ...now, [current]: [] }))
       setTrimmed((now) => ({ ...now, [current]: false }))
       opened.current.delete(current)
     }
     if (epoch.reason === 'edit') setFiles((now) => ({ ...now, [current]: null }))
     const incoming = epoch.incoming
-    if (epoch.reason !== 'edit' && incoming?.pending_file_name) {
+    if (epoch.reason !== 'edit' && incoming?.pending_file_name && !state.current.files[current]) {
       const name = incoming.pending_file_name
       setRows((now) => ({
         ...now,
