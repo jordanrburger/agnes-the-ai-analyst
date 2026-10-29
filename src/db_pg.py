@@ -20,6 +20,8 @@ configuration error, not something to paper over.
 
 from __future__ import annotations
 
+import asyncio
+import collections
 import contextlib
 import contextvars
 import functools
@@ -204,6 +206,90 @@ def _resolve_pool_settings() -> tuple[int, int, int]:
     return pool_size, max_overflow, pool_timeout
 
 
+_LOOP_RESERVED_CONNECTIONS = 2
+_THREAD_SLOT = "agnes_thread_slot"
+
+
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+class _FirstComeSlots:
+    def __init__(self, count: int) -> None:
+        self._free = count
+        self._lock = threading.Lock()
+        self._waiters: collections.deque[threading.Event] = collections.deque()
+
+    def acquire(self, timeout: float) -> bool:
+        with self._lock:
+            if self._free > 0 and not self._waiters:
+                self._free -= 1
+                return True
+            granted = threading.Event()
+            self._waiters.append(granted)
+        if granted.wait(timeout):
+            return True
+        with self._lock:
+            if granted.is_set():
+                return True
+            self._waiters.remove(granted)
+            return False
+
+    def release(self) -> None:
+        with self._lock:
+            if self._waiters:
+                self._waiters.popleft().set()
+            else:
+                self._free += 1
+
+
+class LoopReservedQueuePool(sa.pool.QueuePool):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._thread_slots: _FirstComeSlots | None = None
+        if self._max_overflow >= 0:
+            capacity = self.size() + self._max_overflow
+            self._thread_slots = _FirstComeSlots(max(capacity - _LOOP_RESERVED_CONNECTIONS, 1))
+
+    def connect(self) -> sa.pool.PoolProxiedConnection:
+        slots = self._thread_slots
+        if slots is None or _on_event_loop():
+            return super().connect()
+        if not slots.acquire(timeout=max(self._timeout, 0)):
+            raise sa.exc.TimeoutError(
+                f"no database connection is free for a worker thread; the pool keeps "
+                f"{_LOOP_RESERVED_CONNECTIONS} for the event loop, timed out after {self._timeout}s",
+                code="3o7r",
+            )
+        try:
+            connection = super().connect()
+        except BaseException:
+            slots.release()
+            raise
+        record_info = connection.record_info
+        if record_info is None:
+            slots.release()
+        else:
+            record_info[_THREAD_SLOT] = slots
+        return connection
+
+
+@sa.event.listens_for(LoopReservedQueuePool, "checkin")
+def _release_thread_slot_on_checkin(dbapi_connection, connection_record) -> None:
+    slots = connection_record.record_info.pop(_THREAD_SLOT, None)
+    if slots is not None:
+        slots.release()
+
+
+@sa.event.listens_for(LoopReservedQueuePool, "detach")
+def _release_thread_slot_on_detach(dbapi_connection, connection_record) -> None:
+    _release_thread_slot_on_checkin(dbapi_connection, connection_record)
+
+
 _statement_bound_ms: contextvars.ContextVar[int] = contextvars.ContextVar("agnes_pg_statement_bound_ms", default=0)
 
 
@@ -255,6 +341,7 @@ def get_engine() -> sa.Engine:
             _engine = sa.create_engine(
                 url,
                 future=True,
+                poolclass=LoopReservedQueuePool,
                 pool_size=pool_size,
                 max_overflow=max_overflow,
                 pool_timeout=pool_timeout,

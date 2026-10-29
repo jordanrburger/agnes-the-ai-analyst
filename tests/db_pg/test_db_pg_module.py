@@ -228,3 +228,39 @@ class TestPoolSettings:
             db_pg.get_engine()
         assert "pool_size=17" in caplog.text
         db_pg.dispose()
+
+
+def test_worker_threads_that_drain_the_pool_leave_the_event_loop_a_connection(_pg_url):
+    import asyncio
+    import threading
+
+    from src.db_pg import LoopReservedQueuePool
+
+    engine = sa.create_engine(_pg_url, poolclass=LoopReservedQueuePool, pool_size=1, max_overflow=2, pool_timeout=10)
+    holding = threading.Semaphore(0)
+    release = threading.Event()
+    served: list[int] = []
+
+    def worker() -> None:
+        with engine.connect() as conn:
+            holding.release()
+            release.wait(timeout=30)
+            served.append(conn.execute(sa.text("SELECT 1")).scalar_one())
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    try:
+        assert holding.acquire(timeout=10)
+
+        async def on_the_loop() -> list[int]:
+            with engine.connect() as first, engine.connect() as second:
+                return [first.execute(sa.text("SELECT 1")).scalar_one(), second.execute(sa.text("SELECT 2")).scalar_one()]
+
+        assert asyncio.run(on_the_loop()) == [1, 2]
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(timeout=60)
+        engine.dispose()
+    assert served == [1] * 6

@@ -179,6 +179,48 @@ def test_a_cancelled_wait_still_closes_the_sandbox(executor, fake_manager, monke
     assert "s-stuck" in fake_manager.archived
 
 
+def test_a_check_turn_keeps_its_database_calls_off_the_event_loop(fake_manager, loop, monkeypatch):
+    from app.chat.check_executor import ChatTurnExecutor
+
+    async def turn_of_the_loop() -> None:
+        return None
+
+    def needs_the_loop() -> None:
+        asyncio.run_coroutine_threadsafe(turn_of_the_loop(), loop).result(timeout=5)
+
+    calls: list[str] = []
+
+    def reads(name, value):
+        def call(*_args, **_kwargs):
+            needs_the_loop()
+            calls.append(name)
+            return value
+
+        return call
+
+    async def create_session(**_kwargs):
+        return SimpleNamespace(id="s-1")
+
+    def archive(chat_id):
+        needs_the_loop()
+        fake_manager.archived.append(chat_id)
+
+    def register(session_id):
+        needs_the_loop()
+        calls.append("add_attempt")
+        raise RuntimeError("the attempt row was taken")
+
+    fake_manager.create_session = create_session
+    fake_manager.archive_abandoned_session = archive
+    fake_manager._repo = SimpleNamespace(list_messages=reads("list_messages", [_message("user", "q")]))
+    monkeypatch.setattr("app.chat.check_executor._session_cost", reads("session_cost", 0.25))
+    outcome = ChatTurnExecutor(fake_manager, loop).run(question="q", on_session_created=register, timeout_s=10)
+    assert calls == ["add_attempt", "list_messages", "session_cost"]
+    assert (outcome.session_id, outcome.error, outcome.cost_usd) == ("s-1", "turn_failed", 0.25)
+    assert [m["role"] for m in outcome.messages] == ["user"]
+    assert fake_manager.archived == ["s-1", "s-1"]
+
+
 def test_the_error_codes_are_the_closed_vocabulary():
     from app.chat.check_executor import EXECUTOR_ERRORS
 
