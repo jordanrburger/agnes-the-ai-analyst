@@ -50,11 +50,12 @@ def screen(
     dry_run: bool = typer.Option(False, "--dry-run", help="Archive nothing, even with --archive"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Screen the notes personal capture saved automatically before a time for sensitive topics.
+    """Screen automatically saved personal notes for sensitive topics.
 
-    Notes people typed themselves are never screened. Without --label only the free term
-    screens run, and the answer says how many notes the model would label and what that
-    would cost. Shows counts by category and by owner, never a note's text.
+    Walks the notes personal capture saved before --before; notes people typed
+    themselves are never screened. Without --label only the free term screens run,
+    and the answer says how many notes the model would label and what that would
+    cost. Shows counts by category and by owner, never a note's text.
     """
     resp = api_post(
         "/api/admin/memory/notes/screen",
