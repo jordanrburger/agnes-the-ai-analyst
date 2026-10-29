@@ -3365,7 +3365,32 @@ SWITCHES: tuple[Switch, ...] = (
             "are drawn by the React app instead of the server, from the page bootstrap. Off: every page "
             "renders the server rail exactly as before. Read on every request."
         ),
-    ),)
+    ),
+    Switch(
+        name="scout_runtime",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-10-23",
+        config_keys=("features", "scout_runtime"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Scout Runs in the native sandbox (`chat.provider: docker`): a conversation or run of an agent the "
+            "person owns clones and pushes their own Personal Knowledge Repository through the sandbox repository "
+            "route, with no credential in the sandbox. The server takes the Repository Writer Lease for the run "
+            "(`agnes:<run id>`), renews it while the sandbox is live and gives it up when the run ends; a run "
+            "holding the lease is not respawned after a sandbox crash. A Slack DM conversation, which reads only "
+            "non-private notes, cannot clone. An agent's execution profile may set "
+            "`max_run_minutes`, up to `agents.execution.max_run_minutes_ceiling`. Needs `knowledge_repository`. "
+            "Off: the route answers 404, the sandbox is not told about it, and a saved `max_run_minutes` is kept "
+            "but ignored. Postgres only."
+        ),
+    ),
+)
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
 

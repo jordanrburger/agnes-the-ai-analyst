@@ -32,6 +32,7 @@ from app.api.admin_extraction import (
     request_extraction_stop,
 )
 from app.api.admin_sharepoint import facts_graph_counts
+from app.api.admin import get_data_sources_overview
 from app.api.admin_source_connections import list_connections
 from app.api.broker import require_broker_ticket
 from app.api.catalog import (
@@ -76,7 +77,6 @@ from app.marketplace_server.router import (
 )
 from app.resource_types import ResourceType
 from app.web.router import (
-    admin_data_sources_page,
     library_detail,
     library_facet_search,
     library_file_graph_section,
@@ -155,7 +155,7 @@ _OFFLOADED_API_HANDLERS = [
     # duration, and every OTHER concurrent request (including unrelated
     # ones) queued behind it and looked slow too, even though its own
     # queries were fast in isolation.
-    admin_data_sources_page,
+    get_data_sources_overview,
     list_connections,
     fleet_extraction_runs,
     # /admin/data-sources perf follow-up: the lazy per-connection graph-

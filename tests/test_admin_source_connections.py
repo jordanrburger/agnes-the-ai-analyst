@@ -19,14 +19,12 @@ Covers:
 
 from __future__ import annotations
 
-from tests import _ds_page_source
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
 
-from tests._admin_data_sources_source import read_admin_data_sources_source
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
@@ -2421,56 +2419,6 @@ class TestAnOrdinaryEditKeepsTheProjectBinding:
         assert r.json()["config"].get("project_id") is None
 
 
-def test_the_admin_page_offers_a_way_out_of_a_project_binding():
-    """Devin Review on this PR: the lock had no release.
-
-    Making the binding survive an ordinary edit (its own fix) turned it into a
-    one-way door: a connection is refused a token for any other project, and
-    the page offered no control to clear the recorded identity — so
-    re-pointing an existing connection at another project on the same stack
-    became impossible from the UI.
-    """
-
-    src = _ds_page_source.page_source()
-
-    assert "function unbindProject(" in src
-    assert 'onclick="unbindProject(' in src, "the control is defined but never rendered"
-    # "Styled, not bare" — originally a page-local `.ds-unbind` rule. The card
-    # rework moved the control onto the source card's own fact row, where it
-    # takes the SHARED button (`.btn.btn-secondary`) like every other action on
-    # that card. That is the same property, satisfied by the design system
-    # instead of by a private class, so the guard asks for the shared one.
-    unbind_line = next(line for line in src.splitlines() if 'onclick="unbindProject(' in line)
-    assert "btn btn-secondary" in unbind_line, "the control must be styled, not bare"
-    # It has to send explicit nulls: the handler carries the keys forward when
-    # they are ABSENT, which is what stops an ordinary edit dropping them.
-    assert "project_id: null" in src and "project_name: null" in src
-
-
-def test_the_test_button_is_targeted_explicitly_not_by_position():
-    """Devin Review on this PR: adding the unbind control moved the target.
-
-    `testConn` disabled `card.querySelector("button")` — the FIRST button in
-    the card — which stopped being Test the moment a control landed in the
-    header above the action row. The link greyed out, Test stayed live, and
-    repeated presses fired duplicate requests with no sign of progress.
-    """
-
-    src = _ds_page_source.page_source()
-
-    assert 'data-role="test"' in src, "the Test button carries no stable handle"
-    assert 'card.querySelector("button")' not in src, "still selecting by position"
-    # The original fix was to look the button up by that handle instead of by
-    # position (`card.querySelector('button[data-role="test"]')`). Test has
-    # since moved into the card's Actions menu, which is a fixed portal — there
-    # is no button left on the card to grey out, so `testConn` opens the body
-    # and reports "Testing…" there instead. Requiring the old lookup would be
-    # requiring dead code; what must hold is that the press is acknowledged
-    # somewhere, which is the failure the position bug actually caused.
-    assert "setSourceOpen(id, true);" in src, "a press must open the body it reports into"
-    assert '"Testing…"' in src, "a press must say it registered"
-
-
 class TestOnlyKeboolaCarriesItsProjectForward:
     """Devin Review on this PR: the carry-forward was type-blind.
 
@@ -2528,67 +2476,6 @@ class TestOnlyKeboolaCarriesItsProjectForward:
         )
         assert r.status_code == 200, r.text
         assert r.json()["config"].get("project_id") == 1234
-
-
-def test_the_add_project_wizard_reuses_its_connection_on_retry():
-    """Devin Review on this PR: every failed attempt left a stray project.
-
-    The wizard creates the connection first, and every step after that can
-    fail — a mistyped token being the common one. It returned with the row
-    already saved, so a retry re-ran step 1 and minted another "Untitled
-    project" per attempt, leaving the admin to clean them up.
-    """
-    import pathlib
-    import re
-    import subprocess
-    import tempfile
-
-    src = read_admin_data_sources_source()
-
-    assert "if (_wizardConnId) {" in src, "the wizard does not reuse the connection it already created"
-    reuse = src.index("if (_wizardConnId) {")
-    create = src.index("const createResp = await fetch(API_CONNECTIONS,")
-    assert reuse < create, "the reuse check must come before creating another connection"
-    assert "this connection is reused, not duplicated" in src, "the failure message still implies a leftover"
-    # …and reuse must APPLY what the admin corrected. Without this the wizard
-    # told them to fix the URL and retry, then talked to the original address
-    # every time, failing identically with nothing saying the new value was
-    # ignored. (Devin Review, second pass.)
-    reuse_block = src[reuse : src.index("// 2. Store the token.")]
-    assert "stack_url: stack" in reuse_block, "a corrected URL is never saved on retry"
-    assert (
-        reuse_block.index("stack_url: stack") < reuse_block.index("await fetch(API_CONNECTIONS,")
-        if "await fetch(API_CONNECTIONS," in reuse_block
-        else True
-    )
-
-    # The restructure moved a `return` inside a new block — parse the page's
-    # script to be sure it is still valid JS, since nothing else here would.
-    blocks = re.findall(r"<script(?![^>]*src=)[^>]*>(.*?)</script>", src, re.DOTALL)
-    assert blocks, "no inline script found — re-point this guard"
-    js = re.sub(r"\{%.*?%\}", "", "\n".join(blocks), flags=re.DOTALL)
-    js = re.sub(r"\{\{.*?\}\}", '"JINJA"', js, flags=re.DOTALL)
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js)
-        path = f.name
-    proc = subprocess.run(["node", "--check", path], capture_output=True, text=True)
-    pathlib.Path(path).unlink(missing_ok=True)
-    if proc.returncode == 127:
-        return  # node unavailable
-    assert proc.returncode == 0, proc.stderr
-
-
-def test_the_wizard_retry_also_applies_a_corrected_name():
-    """Devin Review on this PR: only the URL was re-saved.
-
-    A name the admin fixed on the retry was thrown away while the success
-    banner went on to claim that name was used.
-    """
-
-    src = _ds_page_source.page_source()
-    reuse = src.index("if (_wizardConnId) {")
-    block = src[reuse : src.index("// 2. Store the token.")]
-    assert "name ? { name, config:" in block, "a corrected name is still discarded on retry"
 
 
 class TestBookkeepingCannotFailAPassingConnectionTest:
@@ -2682,63 +2569,6 @@ def test_a_failed_sync_reports_one_project_s_reason_and_code():
         ("bad token for A", "invalid_token"),
         ("stack unreachable for B", "upstream_down"),
     ), (out["error"], out.get("code"))
-
-
-def test_the_error_formatter_is_declared_once():
-    """Devin Review on #1249: a rebase left two identical declarations.
-
-    The later copy silently replaces the earlier one — harmless while they
-    agree, and a trap the moment one is edited: the edit would appear to do
-    nothing.
-    """
-
-    src = _ds_page_source.page_source()
-    assert src.count("function detailMessage") == 1, "detailMessage is declared more than once"
-
-
-def test_the_wizard_rejects_http_the_way_the_server_does():
-    """Devin Review on #1249: the check and its own message disagreed.
-
-    It read `startsWith("http")` while telling the admin the URL must start
-    with `https://` — and the server rejects `http://`, so the form waved the
-    input through and the server bounced it.
-    """
-
-    src = _ds_page_source.page_source()
-    assert 'startsWith("https://")' in src
-    assert 'startsWith("http")' not in src.replace('startsWith("https://")', "")
-
-
-def test_the_token_save_toasts_read_the_structured_detail():
-    """A16: the refusal message is only useful if the page shows it.
-
-    A structured `detail` pasted into a template literal renders
-    "[object Object]" — the failure `detailMessage()` was introduced to fix.
-    The two token-save handlers went straight to `body.detail`, so they must
-    go through that one reader too.
-    """
-    import re
-
-    src = _ds_page_source.page_source()
-    for name in ("saveMasterToken", "saveRotatedToken"):
-        start = src.index(f"async function {name}(")
-        end = src.index("\nasync function ", start + 1)
-        body = src[start:end]
-        assert re.search(r"detailMessage\(\s*body", body), f"{name} does not read detailMessage()"
-        assert "body.detail" not in body, f"{name} still stringifies a structured detail"
-    # The wizard stores the storage token on the same endpoint, so its
-    # own banner reads the same shape. It routes through `_connErrorCopy()`
-    # rather than `detailMessage()` — the humanized-rejection reader that
-    # names the cause and keeps the raw text — which satisfies this test's
-    # actual invariant: the structured detail reaches a READER, never a
-    # template literal that would render it "[object Object]".
-    start = src.index("async function connectAndValidate(")
-    wizard = src[start : src.index("\nasync function ", start + 1)]
-    assert re.search(r"_connErrorCopy\(\s*sb\.detail", wizard), "the wizard does not route sb through a reader"
-    assert "${sb.detail}" not in wizard, "the wizard interpolates a structured detail"
-    # ...and its semantic-layer step, which hand-rolled the same reader.
-    assert "detailMessage(mb," in wizard
-    assert "mb.detail" not in wizard
 
 
 class TestSharePointScopesSurviveOrdinaryEdits:

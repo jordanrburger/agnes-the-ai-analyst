@@ -1593,7 +1593,8 @@
       if (bad) { e.msg = bad; refresh('execution'); return Promise.resolve(false); }
       body = {
         sandbox_template: f.template || null, egress_allow: f.hosts.slice(),
-        max_turns: mt.value, tool_timeout_s: tt.value, run_budget_usd: rb.value
+        max_turns: mt.value, tool_timeout_s: tt.value, run_budget_usd: rb.value,
+        max_run_minutes: (e.data && e.data.profile && e.data.profile.max_run_minutes) || null
       };
     }
     e.busy = true; e.msg = ''; refresh('execution');

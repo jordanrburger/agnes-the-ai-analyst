@@ -40915,6 +40915,17 @@
             "title": "Egress Allow",
             "type": "array"
           },
+          "max_run_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Run Minutes"
+          },
           "max_turns": {
             "anyOf": [
               {
@@ -42173,6 +42184,10 @@
             "title": "Egress Warnings",
             "type": "array"
           },
+          "max_run_minutes_ceiling": {
+            "title": "Max Run Minutes Ceiling",
+            "type": "integer"
+          },
           "max_turns_ceiling": {
             "title": "Max Turns Ceiling",
             "type": "integer"
@@ -42191,7 +42206,8 @@
           "allowed_egress_hosts",
           "max_turns_ceiling",
           "tool_timeout_s_ceiling",
-          "run_budget_usd_ceiling"
+          "run_budget_usd_ceiling",
+          "max_run_minutes_ceiling"
         ],
         "title": "ExecutionPolicyOut",
         "type": "object"
@@ -42207,6 +42223,18 @@
             },
             "title": "Egress Allow",
             "type": "array"
+          },
+          "max_run_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long one agent API, schedule or trigger run may take, in minutes, up to agents.execution.max_run_minutes_ceiling; null = the instance default. Applies only while the scout_runtime switch is on.",
+            "title": "Max Run Minutes"
           },
           "max_turns": {
             "anyOf": [
@@ -82102,6 +82130,64 @@
         "title": "SampleInteraction",
         "type": "object"
       },
+      "SandboxLeaseState": {
+        "description": "The Repository Writer Lease as this run or conversation sees it. Never a token.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_here": {
+            "title": "Held Here",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          }
+        },
+        "required": [
+          "held_here",
+          "held",
+          "generation"
+        ],
+        "title": "SandboxLeaseState",
+        "type": "object"
+      },
       "SaveAgentTemplateRequest": {
         "properties": {
           "access": {
@@ -86763,6 +86849,17 @@
                 "type": "null"
               }
             ]
+          },
+          "prune_skipped": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prune Skipped"
           }
         },
         "title": "SemanticSourceSyncReport",
@@ -95468,6 +95565,17 @@
             },
             "title": "Egress Allow",
             "type": "array"
+          },
+          "max_run_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Run Minutes"
           },
           "max_turns": {
             "anyOf": [
@@ -113258,56 +113366,6 @@
         ]
       }
     },
-    "/admin/access": {
-      "get": {
-        "description": "The Access surface \u2014 the third leg of People \u2192 Data \u2192 Access, and\nthe ONE place a group is edited.\n\nThis URL has had four lives. It was a standalone grant matrix; it was\nretired into the group detail page's Access tab (``resource_grants``\nkeys on ``group_id``, so the group's own page looked like where the\neditor belonged); it came back as a two-pane workspace beside that tab;\nand it is now the only one of the three left standing.\n\nThe consolidation is the point. A group is one object with two sides \u2014\nan audience, and a bundle of what that audience can use \u2014 and the\nproduct had grown FOUR editors over that one object: this page, the\ngroup list, the group detail page, and the create drawer's own copies\nof both panes. Four surfaces, one pair of tables\n(``user_group_members``, ``resource_grants``), and every one of them\nfree to drift from the others.\n\nSo this page absorbed what the other three uniquely had, rather than\ndropping it:\n\n  * the list's origin pill and member/grant counts \u2192 the selector rows;\n    its description, created date, rename and delete \u2192 the pane header\n  * the detail page's full roster, with each member's origin and the\n    rule that only admin-added membership can be removed here \u2192 the\n    audience block's \"Show all N\"; its resource filter and its\n    ``#table:`` deep link \u2192 the pane's filter and ``?resource=``\n  * the drawer keeps the one job nothing else does (naming a group)\n    and lost its duplicate people/access steps\n\nWhat stays elsewhere is only the TRANSPOSE \u2014 a resource's Share panel\n(which groups get this package) and a person's memberships on their own\npage. Those answer different questions; they are not second copies of\nthis one.\n\n``?group=<id>`` selects that group \u2014 the shape ``/admin/groups/{id}``\nnow redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how\n/admin/tables' \"Manage access\" arrives) 308 to /admin/access/resources.",
-        "operationId": "admin_access_page_admin_access_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Access Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/agent-prompt": {
       "get": {
         "description": "Superseded by /admin/prompts (#622). 308 keeps bookmarks alive.",
@@ -113773,56 +113831,6 @@
           }
         },
         "summary": "Corporate Memory Admin",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/data-sources": {
-      "get": {
-        "description": "\"Add data source\" wizard (#755): paste a Keboola project's connection\nURL + storage token, validate, then browse buckets/tables and register\nthe ones you want \u2014 no SSH, no config-file edits. Also the home for\nper-project \"Set as default\" and \"Rotate token\" controls \u2014 the single\nplace to manage a Keboola connection end to end.\n\nDistinct from /admin/mcp-sources (MCP tool servers Agnes calls at\nruntime) and from /admin/datasource-credentials (GWS/BQ instance\nsecrets) \u2014 this page owns Keboola project connect/browse/register/\ndefault/rotate. Passes ``vault_key_configured`` so the template can\nrender the same blocking banner as /admin/datasource-credentials when\n``AGNES_VAULT_KEY`` is absent (the wizard can't store a secret without\nit).\n\nPlain ``def`` (not ``async def``, zero ``await``s below): every call\nthis handler makes \u2014 ``_build_context``, ``_source_inventory`` and\neverything it fans out to \u2014 is blocking, synchronous SQLAlchemy I/O, so\nFastAPI dispatches it to the anyio thread pool instead of running it on\nthe single event loop (Tier-1 convention,\n``tests/test_event_loop_offload_guard.py``). On an instance with a large\nSharePoint corpus this handler alone could run for over ten seconds; as\n``async def`` that monopolized the event loop for the whole duration,\nstalling every OTHER concurrent request in the process \u2014 including\nunrelated ones \u2014 for as long as it ran.",
-        "operationId": "admin_data_sources_page_admin_data_sources_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Data Sources Page",
         "tags": [
           "web"
         ]
@@ -160485,6 +160493,183 @@
           }
         },
         "summary": "Git Broker",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/knowledge-repository/lease": {
+      "delete": {
+        "description": "Give back the writer lease this run or conversation holds; nothing happens when it holds none.",
+        "operationId": "broker_knowledge_repository_lease_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Repository Lease Release",
+        "tags": [
+          "broker"
+        ]
+      },
+      "get": {
+        "description": "Whether this run or conversation holds its owner's Repository Writer Lease. Never a token.",
+        "operationId": "broker_knowledge_repository_lease_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Repository Lease Status",
+        "tags": [
+          "broker"
+        ]
+      },
+      "post": {
+        "description": "Take the writer lease for this run (`agnes:<run id>`) or conversation (`201`), or renew it (`200`); the server keeps it.",
+        "operationId": "broker_knowledge_repository_lease_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
+              }
+            },
+            "description": "This run or conversation renewed the lease"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Repository Lease Take",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/knowledge-repository/{path}": {
+      "get": {
+        "description": "Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.",
+        "operationId": "broker_knowledge_repository_git_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-git-receive-pack-advertisement": {},
+              "application/x-git-receive-pack-result": {},
+              "application/x-git-upload-pack-advertisement": {},
+              "application/x-git-upload-pack-result": {}
+            },
+            "description": "git smart-HTTP response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repository Git",
+        "tags": [
+          "broker"
+        ]
+      },
+      "post": {
+        "description": "Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.",
+        "operationId": "broker_knowledge_repository_git_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-git-receive-pack-advertisement": {},
+              "application/x-git-receive-pack-result": {},
+              "application/x-git-upload-pack-advertisement": {},
+              "application/x-git-upload-pack-result": {}
+            },
+            "description": "git smart-HTTP response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repository Git",
         "tags": [
           "broker"
         ]
@@ -219487,56 +219672,6 @@
         "summary": " Data Apps Git"
       }
     },
-    "/data-packages": {
-      "get": {
-        "description": "Data packages \u2014 its own named destination when\n`named_browse_destinations` is on (design doc \u00a73.3): governed\n`data_package` rows plus the `recipe` rows that run on them, narrowed\nout of the Library the same way Marketplace is. 302 to the equivalent\nLibrary band when the switch is off, matching /corporate-memory and\n/apps's own conditional-retirement shape \u2014 except unconditional, since\nthis route did not exist before the switch and so carries no bookmark\nto preserve.",
-        "operationId": "data_packages_listing_data_packages_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Data Packages Listing",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/desktop/macos/{sha256}/{filename}": {
       "get": {
         "description": "Download one macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly a digest and file name pair of the build this server carries is\nserved (the legacy `Agnes-<version>-macOS.zip` name serves the light\npackage); any other pair answers 404 `desktop_app_build_not_found`, never\na different build.",
@@ -221321,56 +221456,6 @@
           }
         },
         "summary": "Me Stats Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/memory": {
-      "get": {
-        "description": "Memory \u2014 its own named destination when `named_browse_destinations`\nis on (design doc \u00a73.4): the `memory_domain` section, narrowed out of\nthe Library the same way Marketplace and Data packages are. Distinct\nfrom `/corporate-memory`, the older per-item Memory browse, which now\n302s HERE (unconditionally) rather than to the Library band \u2014 see that\nroute. Off: this route 302s to the Library band, same shape as the new\n`/data-packages` route above.",
-        "operationId": "memory_listing_memory_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Memory Listing",
         "tags": [
           "web"
         ]

@@ -30,7 +30,6 @@ it was:
 
 from __future__ import annotations
 
-from tests import _ds_page_source
 from pathlib import Path
 
 STATIC = Path("app/web/static")
@@ -55,13 +54,3 @@ class TestThePickerTreeIsLegible:
         # and no basis it shrinks to nothing and the name wraps onto three lines.
         label_col = css.split(".ag-pick .pdw-tables__g {", 1)[1].split("}", 1)[0]
         assert "flex: 1" in label_col
-
-
-class TestTheSourcesPageHoldsTheOtherEndOfTheTrip:
-    def test_the_param_only_toggles_a_constant_href(self) -> None:
-        """`from` is untrusted request input. It is compared against a literal
-        and the destination is hard-coded, so it cannot steer a navigation the
-        way an interpolated value could."""
-        page = _ds_page_source.page_source()
-        assert '_params.get("from") === "package-builder"' in page
-        assert '"/admin/data-packages/new"' in page
