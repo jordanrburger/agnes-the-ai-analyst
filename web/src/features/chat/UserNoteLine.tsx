@@ -2,6 +2,7 @@ import { Button, ButtonInline, ChatNotice, Textarea } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { AppLink } from '../../patterns/AppLink'
+import { PromoteNoteDialog, type PromotionDraftResult } from '../user-memory/PromoteNoteDialog'
 import { errorStatus, type ChatApi, type MemoryRow } from './api'
 import {
   cancelDelete,
@@ -34,6 +35,10 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [deleteSent, setDeleteSent] = useState(false)
+  const [promoting, setPromoting] = useState<{
+    text: string
+    draft: PromotionDraftResult
+  } | null>(null)
   const needsIndex = note.reloaded || note.replaces !== null
   const index = useQuery({
     queryKey: ['chat', 'memories', note.agentId],
@@ -124,18 +129,42 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
     )
   }
 
-  const suggest = () => {
-    const content = contentFromDraft()
-    if (content === null) return
+  const sendSuggestion = (content: string | undefined) =>
     write(
       'suggest',
       content,
-      (row) => setState(row.status === 'suggested' ? 'suggested' : 'gone'),
+      (row) => {
+        setPromoting(null)
+        setState(row.status === 'suggested' ? 'suggested' : 'gone')
+      },
       "Couldn't suggest this note. Try again.",
       true,
       {
         400: "Suggesting for everyone isn't available here.",
         501: "Suggesting for everyone isn't available here.",
+      },
+    )
+
+  const suggest = () => {
+    const content = contentFromDraft()
+    if (content === null) return
+    setBusy(true)
+    setError('')
+    const edited = content !== undefined && content !== current.content ? content : undefined
+    client.promotionDraft(current.agentId, current.id, edited).then(
+      (draft) => {
+        setBusy(false)
+        setPromoting({ text: content ?? current.content, draft })
+      },
+      (failed: unknown) => {
+        setBusy(false)
+        const status = errorStatus(failed)
+        if (status === 404 || status === 501) sendSuggestion(content)
+        else if (status === 403) setState('locked')
+        else if (status === 409) setState('gone')
+        else if (status === 422)
+          setError('This note stays with you; it cannot be suggested for everyone.')
+        else setError("Couldn't suggest this note. Try again.")
       },
     )
   }
@@ -292,6 +321,21 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
         )}
         {error && <span role="status">{error}</span>}
       </div>
+      {promoting && !COLLAPSED.has(state) && (
+        <PromoteNoteDialog
+          noteId={current.id}
+          noteText={promoting.text}
+          leavesNotes
+          loadDraft={() => Promise.resolve(promoting.draft)}
+          busy={busy}
+          error={error || undefined}
+          onCancel={() => {
+            setError('')
+            setPromoting(null)
+          }}
+          onSubmit={sendSuggestion}
+        />
+      )}
     </ChatNotice>
   )
 }

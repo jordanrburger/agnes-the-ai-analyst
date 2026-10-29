@@ -263,6 +263,7 @@ _POSTING_TOOLS = frozenset(
         "ask_contact",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "agent_schedule_list",
     )
 )
 
