@@ -18,9 +18,16 @@ class _Labeller:
 
     def __init__(self) -> None:
         self.calls = 0
+        self.agent: dict | None = None
 
     def extract_json(self, *, prompt: str, **_: object) -> dict:
         self.calls += 1
+        if "brother" in prompt:
+            from src.repositories import memory_notes_repo
+            from tests._notebook import reader_of
+
+            memory_notes_repo().update_content("edited", "The user prefers tables.", reader=reader_of(self.agent))
+            return {"category": "another_persons_life"}
         if "diagnosed" in prompt:
             return {"category": "health"}
         return {"category": "another_persons_life" if "sister" in prompt else "none"}
@@ -76,17 +83,21 @@ def world(state_backend, seeded_app_both, monkeypatch):
         "other": f"The user's sister lives in Lisbon {SECRET}.",
         "token": f"The user's dashboard id is a1b2c3d4e5f6g7h8i9j0k1 {SECRET}.",
         "clean": f"The user prefers short answers {SECRET}.",
+        "edited": f"The user's brother lives in Porto {SECRET}.",
         "late": f"The user takes insulin {SECRET}.",
     }
     for key, text in texts.items():
         add_note(default, key, text, status="active", origin="observed", captured_signal_id=_signal(text))
     add_note(default, "typed", f"The user was diagnosed with asthma, typed {SECRET}.", status="active")
+    waiting = f"The user was diagnosed with asthma, waiting {SECRET}."
+    add_note(default, "waiting", waiting, status="pending", origin="observed", captured_signal_id=_signal(waiting))
     with get_engine().begin() as conn:
         conn.execute(
-            sa.text("UPDATE memory_items SET created_at = :at WHERE id IN ('health', 'other', 'token', 'clean', 'typed')"),
+            sa.text("UPDATE memory_items SET created_at = :at WHERE id IN ('health', 'other', 'token', 'clean', 'edited', 'typed', 'waiting')"),
             {"at": BEFORE},
         )
     labeller = _Labeller()
+    labeller.agent = default
     monkeypatch.setattr(route, "switch_value", lambda name: True)
     monkeypatch.setattr(sensitive_note_screen, "_label_model", lambda: labeller)
     env = seeded_app_both
@@ -117,24 +128,28 @@ def test_a_screen_estimates_first_and_archives_only_notes_the_model_labels_sensi
     free = _screen(world)
     assert free.status_code == 200, free.text
     report = free.json()
-    assert (report["screened"], report["term_hits"], report["flagged"]) == (4, {"health": 1, "secrets": 1}, 0)
-    assert (report["labelling"]["notes"], report["labelling"]["ran"]) == (4, False)
+    assert (report["screened"], report["term_hits"], report["flagged"]) == (5, {"health": 1, "secrets": 1}, 0)
+    assert (report["labelling"]["notes"], report["labelling"]["ran"]) == (5, False)
     assert report["labelling"]["estimated_usd"] > 0
     assert world["labeller"].calls == 0
     assert _screen(world, archive=True).status_code == 422
 
     swept = _screen(world, label=True, archive=True).json()
-    assert world["labeller"].calls == 4
-    assert swept["categories"] == {"another_persons_life": 1, "health": 1}
-    assert (swept["owners"], swept["archived"], swept["notified_owners"]) == ({"analyst1": 2}, 2, 1)
+    assert world["labeller"].calls == 5
+    assert swept["categories"] == {"another_persons_life": 2, "health": 1}
+    assert (swept["archived"], swept["notified_owners"]) == (2, 1)
     assert _statuses(world) == {
         "health": "archived",
         "other": "archived",
         "token": "active",
         "clean": "active",
+        "edited": "active",
         "late": "active",
         "typed": "active",
+        "waiting": "pending",
     }
+    again = _screen(world, label=True, archive=True).json()
+    assert (again["screened"], again["archived"], again["notified_owners"]) == (3, 0, 0)
 
 
 def test_no_output_path_carries_a_notes_text(world, caplog, monkeypatch):

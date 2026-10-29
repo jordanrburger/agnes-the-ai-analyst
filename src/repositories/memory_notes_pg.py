@@ -359,10 +359,15 @@ class MemoryNotesPgRepository:
             self._archive(conn, id)
         return True
 
-    def archive(self, id: str, *, reader: MemoryReader) -> None:
+    def archive(self, id: str, *, reader: MemoryReader, revision: int | None = None) -> bool:
         with self._engine.begin() as conn:
-            if self._target(conn, id, reader) is not None:
-                self._archive(conn, id)
+            item = self._target(conn, id, reader, for_update=revision is not None)
+            if item is None:
+                return False
+            if revision is not None and (item.current_revision != revision or item.status != "active"):
+                return False
+            self._archive(conn, id)
+        return True
 
     def restore(self, id: str, *, reader: MemoryReader) -> bool:
         with self._engine.begin() as conn:
@@ -511,6 +516,7 @@ class MemoryNotesPgRepository:
                 _items.c.scope_kind,
                 _items.c.scope_user_id.label("owner_user_id"),
                 _items.c.scope_agent_id,
+                _items.c.current_revision.label("revision"),
                 current.c.statement.label("content"),
             )
             .select_from(
@@ -522,7 +528,7 @@ class MemoryNotesPgRepository:
             )
             .where(
                 _items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)),
-                _items.c.status.in_(("active", "pending")),
+                _items.c.status == "active",
                 _items.c.created_at < cutoff,
                 first.c.origin == "observed",
                 _signals.c.origin == "personal_capture",

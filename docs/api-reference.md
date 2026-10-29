@@ -1495,7 +1495,7 @@ domain's active items as `{id, title, status, revision, disputed}`.
 - /api/admin/memory/notes/screen
 
 `POST /api/admin/memory/notes/screen` with `{before, label, archive, dry_run}`
-walks the personal notes capture saved automatically before `before` (notes a
+walks the active personal notes capture saved automatically before `before` (notes a
 person typed are never included) and runs personal capture's term screens on
 them; their hits are only counted (`term_hits`), never flagged on their own.
 The answer reports the model and the estimated cost of labelling every

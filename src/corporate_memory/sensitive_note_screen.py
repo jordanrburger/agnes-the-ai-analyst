@@ -47,6 +47,7 @@ class ScreenedNote:
     owner_user_id: str
     scope_kind: str
     scope_agent_id: str | None
+    revision: int
 
     def reader(self) -> MemoryReader:
         if self.scope_kind == KIND_USER:
@@ -156,6 +157,7 @@ def screen(
                 owner_user_id=str(row["owner_user_id"]),
                 scope_kind=str(row["scope_kind"]),
                 scope_agent_id=row["scope_agent_id"],
+                revision=int(row["revision"]),
             ),
             str(row["content"] or ""),
         )
@@ -196,7 +198,8 @@ def archive_flagged(
     notes = memory_notes_repo()
     archived_per_owner: Counter[str] = Counter()
     for flagged in result.flagged:
-        notes.archive(flagged.note.id, reader=flagged.note.reader())
+        if not notes.archive(flagged.note.id, reader=flagged.note.reader(), revision=flagged.note.revision):
+            continue
         archived_per_owner[flagged.note.owner_user_id] += 1
         log_safe(
             user_id=actor_id,
