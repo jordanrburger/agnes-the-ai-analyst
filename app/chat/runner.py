@@ -4839,6 +4839,9 @@ async def _start_relay() -> int:
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
     if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
         _configure_git_broker_env(port)
+    if os.environ.get("AGNES_KNOWLEDGE_REPOSITORY", "").strip() == "1":
+        os.environ["AGNES_KNOWLEDGE_REPOSITORY_URL"] = f"http://127.0.0.1:{port}/knowledge-repository"
+        os.environ["GIT_TERMINAL_PROMPT"] = "0"
     return port
 
 

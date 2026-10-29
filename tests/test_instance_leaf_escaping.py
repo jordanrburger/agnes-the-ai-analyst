@@ -82,7 +82,6 @@ PAGES = (
     ("/login", None),
     ("/privacy", None),
     ("/mcp-connect", "analyst_token"),
-    ("/_legacy/admin/data-sources", "admin_token"),
     ("/admin/mcp-sources", "admin_token"),
 )
 
@@ -435,8 +434,6 @@ HOSTILE_WORKSPACE_DIRS = [
 ]
 
 
-
-
 @pytest.mark.parametrize("value", ["FoundryAI", "agnes-workspace", "a.b_c-d"])
 def test_a_plain_workspace_dir_is_used_as_given(value, tmp_path, monkeypatch):
     _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
@@ -449,8 +446,6 @@ def _guide_command(page: str, element_id: str) -> str:
     match = re.search(rf'id="{element_id}">(.*?)</(?:span|pre)>', page, re.DOTALL)
     assert match, f"{element_id} is not on the page"
     return html_lib.unescape(match.group(1)).strip()
-
-
 
 
 #: Values that could look like a script scheme to a browser: a digit or symbol before the word, invisible characters,

@@ -29,7 +29,7 @@ export function ConversationHistory({
     retry: false,
   })
   const items = list.data?.items ?? []
-  if (items.length < 2) return null
+  if (!items.some((item) => item.id !== currentId)) return null
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>

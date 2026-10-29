@@ -5179,6 +5179,80 @@
         "title": "AgentAvatarLook",
         "type": "object"
       },
+      "AgentBuilderPageContext": {
+        "properties": {
+          "attached_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Attached Names",
+            "type": "object"
+          },
+          "attention_by_agent": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Attention By Agent",
+            "type": "object"
+          },
+          "daily_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DailySpendLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSource"
+            },
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "switches": {
+            "$ref": "#/components/schemas/BuilderSwitches"
+          },
+          "template_prefill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplatePrefill"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/BuilderViewer"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/VoiceState"
+          },
+          "wallet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalletSpending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "viewer",
+          "knowledge",
+          "attached_names",
+          "attention_by_agent",
+          "switches",
+          "voice"
+        ],
+        "title": "AgentBuilderPageContext",
+        "type": "object"
+      },
       "AgentIndexCounts": {
         "properties": {
           "knowledge": {
@@ -19720,6 +19794,50 @@
         "title": "BuilderSlotOut",
         "type": "object"
       },
+      "BuilderSwitches": {
+        "properties": {
+          "artifact_reach": {
+            "title": "Artifact Reach",
+            "type": "boolean"
+          },
+          "inbound_triggers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inbound Triggers"
+          },
+          "instruction_history": {
+            "title": "Instruction History",
+            "type": "boolean"
+          },
+          "report_actions": {
+            "title": "Report Actions",
+            "type": "boolean"
+          },
+          "standing_instructions": {
+            "title": "Standing Instructions",
+            "type": "boolean"
+          },
+          "tools_runtime": {
+            "title": "Tools Runtime",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "report_actions",
+          "standing_instructions",
+          "instruction_history",
+          "artifact_reach",
+          "tools_runtime"
+        ],
+        "title": "BuilderSwitches",
+        "type": "object"
+      },
       "BuilderTurnRequest": {
         "properties": {
           "apply": {
@@ -19771,6 +19889,29 @@
           "message"
         ],
         "title": "BuilderTurnRequest",
+        "type": "object"
+      },
+      "BuilderViewer": {
+        "properties": {
+          "can_chat": {
+            "title": "Can Chat",
+            "type": "boolean"
+          },
+          "chat_enabled": {
+            "title": "Chat Enabled",
+            "type": "boolean"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "is_admin",
+          "chat_enabled",
+          "can_chat"
+        ],
+        "title": "BuilderViewer",
         "type": "object"
       },
       "BulkScopeBody": {
@@ -32498,6 +32639,52 @@
         "title": "CurrentFigures",
         "type": "object"
       },
+      "DailySpendLimit": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "daily_cap_usd": {
+            "title": "Daily Cap Usd",
+            "type": "number"
+          },
+          "limit_reached": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Reached"
+          },
+          "spent_today_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spent Today Usd"
+          }
+        },
+        "required": [
+          "daily_cap_usd"
+        ],
+        "title": "DailySpendLimit",
+        "type": "object"
+      },
       "DailyTrendRow": {
         "properties": {
           "day": {
@@ -35049,6 +35236,28 @@
           "opens"
         ],
         "title": "DataAppUsageViewer",
+        "type": "object"
+      },
+      "DataGap": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "missing",
+              "no_access"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "DataGap",
         "type": "object"
       },
       "DataPackageDetail": {
@@ -40706,6 +40915,17 @@
             "title": "Egress Allow",
             "type": "array"
           },
+          "max_run_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Run Minutes"
+          },
           "max_turns": {
             "anyOf": [
               {
@@ -41964,6 +42184,10 @@
             "title": "Egress Warnings",
             "type": "array"
           },
+          "max_run_minutes_ceiling": {
+            "title": "Max Run Minutes Ceiling",
+            "type": "integer"
+          },
           "max_turns_ceiling": {
             "title": "Max Turns Ceiling",
             "type": "integer"
@@ -41982,7 +42206,8 @@
           "allowed_egress_hosts",
           "max_turns_ceiling",
           "tool_timeout_s_ceiling",
-          "run_budget_usd_ceiling"
+          "run_budget_usd_ceiling",
+          "max_run_minutes_ceiling"
         ],
         "title": "ExecutionPolicyOut",
         "type": "object"
@@ -41998,6 +42223,18 @@
             },
             "title": "Egress Allow",
             "type": "array"
+          },
+          "max_run_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long one agent API, schedule or trigger run may take, in minutes, up to agents.execution.max_run_minutes_ceiling; null = the instance default. Applies only while the scout_runtime switch is on.",
+            "title": "Max Run Minutes"
           },
           "max_turns": {
             "anyOf": [
@@ -48624,6 +48861,11 @@
       },
       "GuardrailThresholds": {
         "properties": {
+          "builder_llm_ready": {
+            "default": false,
+            "title": "Builder Llm Ready",
+            "type": "boolean"
+          },
           "guardrails_enabled": {
             "default": false,
             "title": "Guardrails Enabled",
@@ -53337,6 +53579,69 @@
           "id"
         ],
         "title": "KnowledgeDigestRef",
+        "type": "object"
+      },
+      "KnowledgeSource": {
+        "properties": {
+          "access_policy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Policy"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "data",
+              "memory",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "meta": {
+            "default": "",
+            "title": "Meta",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "policied_tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PoliciedTable"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policied Tables"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ],
+        "title": "KnowledgeSource",
         "type": "object"
       },
       "LandingAdminNotice": {
@@ -72174,6 +72479,41 @@
         "title": "PluginResponse",
         "type": "object"
       },
+      "PoliciedTable": {
+        "properties": {
+          "access_policy": {
+            "default": true,
+            "title": "Access Policy",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "name"
+        ],
+        "title": "PoliciedTable",
+        "type": "object"
+      },
       "PolicyBody": {
         "properties": {
           "filterable_dimensions": {
@@ -80310,6 +80650,14 @@
             "title": "Activity Truncated",
             "type": "boolean"
           },
+          "blocked_checks": {
+            "description": "While the run is blocked: the readiness checks that are red now, with what to do about each.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowCheckOut"
+            },
+            "title": "Blocked Checks",
+            "type": "array"
+          },
           "budget": {
             "$ref": "#/components/schemas/RunBudgetOut"
           },
@@ -81769,6 +82117,64 @@
         "title": "SampleInteraction",
         "type": "object"
       },
+      "SandboxLeaseState": {
+        "description": "The Repository Writer Lease as this run or conversation sees it. Never a token.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_here": {
+            "title": "Held Here",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          }
+        },
+        "required": [
+          "held_here",
+          "held",
+          "generation"
+        ],
+        "title": "SandboxLeaseState",
+        "type": "object"
+      },
       "SaveAgentTemplateRequest": {
         "properties": {
           "access": {
@@ -82082,6 +82488,17 @@
               }
             ],
             "title": "Schedule Label"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           },
           "status": {
             "title": "Status",
@@ -86322,6 +86739,17 @@
                 "type": "null"
               }
             ]
+          },
+          "prune_skipped": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prune Skipped"
           }
         },
         "title": "SemanticSourceSyncReport",
@@ -95028,6 +95456,17 @@
             "title": "Egress Allow",
             "type": "array"
           },
+          "max_run_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Run Minutes"
+          },
           "max_turns": {
             "anyOf": [
               {
@@ -98675,6 +99114,139 @@
         "title": "TelemetryTestResult",
         "type": "object"
       },
+      "TemplateFields": {
+        "properties": {
+          "data_gaps": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DataGap"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Gaps"
+          },
+          "greeting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "knowledge": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "suggested_schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          }
+        },
+        "title": "TemplateFields",
+        "type": "object"
+      },
+      "TemplatePrefill": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplateFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "TemplatePrefill",
+        "type": "object"
+      },
       "TemplatePreviewRequest": {
         "properties": {
           "content": {
@@ -100327,6 +100899,11 @@
               }
             ],
             "title": "Distance"
+          },
+          "is_medoid": {
+            "default": false,
+            "title": "Is Medoid",
+            "type": "boolean"
           },
           "source": {
             "title": "Source",
@@ -106531,6 +107108,24 @@
         "title": "VoiceSettingsResponse",
         "type": "object"
       },
+      "VoiceState": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "ready"
+        ],
+        "title": "VoiceState",
+        "type": "object"
+      },
       "VoiceTicketAgent": {
         "properties": {
           "id": {
@@ -106743,6 +107338,39 @@
           "created_at"
         ],
         "title": "WaitingReportOut",
+        "type": "object"
+      },
+      "WalletAllowance": {
+        "properties": {
+          "daily_usd": {
+            "title": "Daily Usd",
+            "type": "string"
+          },
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "monthly_usd": {
+            "title": "Monthly Usd",
+            "type": "string"
+          },
+          "spent_month_usd": {
+            "title": "Spent Month Usd",
+            "type": "string"
+          },
+          "spent_today_usd": {
+            "title": "Spent Today Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "daily_usd",
+          "monthly_usd",
+          "frozen",
+          "spent_today_usd",
+          "spent_month_usd"
+        ],
+        "title": "WalletAllowance",
         "type": "object"
       },
       "WalletCatalogRefresh": {
@@ -107653,6 +108281,29 @@
           "address"
         ],
         "title": "WalletSecretsStatus",
+        "type": "object"
+      },
+      "WalletSpending": {
+        "properties": {
+          "allowance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalletAllowance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "WalletSpending",
         "type": "object"
       },
       "WalletState": {
@@ -110299,6 +110950,16 @@
             "title": "Probed Connections",
             "type": "integer"
           },
+          "readiness_state": {
+            "description": "needs_attention: a check blocks activation. active_ok: this is the active version, its authority is current, and all performed readiness checks pass with every disclosure already acknowledged at activation. ready_to_activate: nothing blocks activating this version (disclosures may still need confirming, or the activation needs renewing). Use this, not ready, to summarise.",
+            "enum": [
+              "needs_attention",
+              "active_ok",
+              "ready_to_activate"
+            ],
+            "title": "Readiness State",
+            "type": "string"
+          },
           "ready": {
             "title": "Ready",
             "type": "boolean"
@@ -110323,6 +110984,7 @@
         "required": [
           "artifact_id",
           "ready",
+          "readiness_state",
           "checks",
           "disclosure",
           "duration_ms",
@@ -112612,56 +113274,6 @@
         ]
       }
     },
-    "/admin/access": {
-      "get": {
-        "description": "The Access surface \u2014 the third leg of People \u2192 Data \u2192 Access, and\nthe ONE place a group is edited.\n\nThis URL has had four lives. It was a standalone grant matrix; it was\nretired into the group detail page's Access tab (``resource_grants``\nkeys on ``group_id``, so the group's own page looked like where the\neditor belonged); it came back as a two-pane workspace beside that tab;\nand it is now the only one of the three left standing.\n\nThe consolidation is the point. A group is one object with two sides \u2014\nan audience, and a bundle of what that audience can use \u2014 and the\nproduct had grown FOUR editors over that one object: this page, the\ngroup list, the group detail page, and the create drawer's own copies\nof both panes. Four surfaces, one pair of tables\n(``user_group_members``, ``resource_grants``), and every one of them\nfree to drift from the others.\n\nSo this page absorbed what the other three uniquely had, rather than\ndropping it:\n\n  * the list's origin pill and member/grant counts \u2192 the selector rows;\n    its description, created date, rename and delete \u2192 the pane header\n  * the detail page's full roster, with each member's origin and the\n    rule that only admin-added membership can be removed here \u2192 the\n    audience block's \"Show all N\"; its resource filter and its\n    ``#table:`` deep link \u2192 the pane's filter and ``?resource=``\n  * the drawer keeps the one job nothing else does (naming a group)\n    and lost its duplicate people/access steps\n\nWhat stays elsewhere is only the TRANSPOSE \u2014 a resource's Share panel\n(which groups get this package) and a person's memberships on their own\npage. Those answer different questions; they are not second copies of\nthis one.\n\n``?group=<id>`` selects that group \u2014 the shape ``/admin/groups/{id}``\nnow redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how\n/admin/tables' \"Manage access\" arrives) 308 to /admin/access/resources.",
-        "operationId": "admin_access_page_admin_access_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Access Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/agent-prompt": {
       "get": {
         "description": "Superseded by /admin/prompts (#622). 308 keeps bookmarks alive.",
@@ -113127,56 +113739,6 @@
           }
         },
         "summary": "Corporate Memory Admin",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/data-sources": {
-      "get": {
-        "description": "\"Add data source\" wizard (#755): paste a Keboola project's connection\nURL + storage token, validate, then browse buckets/tables and register\nthe ones you want \u2014 no SSH, no config-file edits. Also the home for\nper-project \"Set as default\" and \"Rotate token\" controls \u2014 the single\nplace to manage a Keboola connection end to end.\n\nDistinct from /admin/mcp-sources (MCP tool servers Agnes calls at\nruntime) and from /admin/datasource-credentials (GWS/BQ instance\nsecrets) \u2014 this page owns Keboola project connect/browse/register/\ndefault/rotate. Passes ``vault_key_configured`` so the template can\nrender the same blocking banner as /admin/datasource-credentials when\n``AGNES_VAULT_KEY`` is absent (the wizard can't store a secret without\nit).\n\nPlain ``def`` (not ``async def``, zero ``await``s below): every call\nthis handler makes \u2014 ``_build_context``, ``_source_inventory`` and\neverything it fans out to \u2014 is blocking, synchronous SQLAlchemy I/O, so\nFastAPI dispatches it to the anyio thread pool instead of running it on\nthe single event loop (Tier-1 convention,\n``tests/test_event_loop_offload_guard.py``). On an instance with a large\nSharePoint corpus this handler alone could run for over ten seconds; as\n``async def`` that monopolized the event loop for the whole duration,\nstalling every OTHER concurrent request in the process \u2014 including\nunrelated ones \u2014 for as long as it ran.",
-        "operationId": "admin_data_sources_page_admin_data_sources_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Data Sources Page",
         "tags": [
           "web"
         ]
@@ -159778,6 +160340,183 @@
         ]
       }
     },
+    "/api/broker/knowledge-repository/lease": {
+      "delete": {
+        "description": "Give back the writer lease this run or conversation holds; nothing happens when it holds none.",
+        "operationId": "broker_knowledge_repository_lease_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Repository Lease Release",
+        "tags": [
+          "broker"
+        ]
+      },
+      "get": {
+        "description": "Whether this run or conversation holds its owner's Repository Writer Lease. Never a token.",
+        "operationId": "broker_knowledge_repository_lease_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Repository Lease Status",
+        "tags": [
+          "broker"
+        ]
+      },
+      "post": {
+        "description": "Take the writer lease for this run (`agnes:<run id>`) or conversation (`201`), or renew it (`200`); the server keeps it.",
+        "operationId": "broker_knowledge_repository_lease_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
+              }
+            },
+            "description": "This run or conversation renewed the lease"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxLeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Repository Lease Take",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/knowledge-repository/{path}": {
+      "get": {
+        "description": "Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.",
+        "operationId": "broker_knowledge_repository_git_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-git-receive-pack-advertisement": {},
+              "application/x-git-receive-pack-result": {},
+              "application/x-git-upload-pack-advertisement": {},
+              "application/x-git-upload-pack-result": {}
+            },
+            "description": "git smart-HTTP response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repository Git",
+        "tags": [
+          "broker"
+        ]
+      },
+      "post": {
+        "description": "Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox.",
+        "operationId": "broker_knowledge_repository_git_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-git-receive-pack-advertisement": {},
+              "application/x-git-receive-pack-result": {},
+              "application/x-git-upload-pack-advertisement": {},
+              "application/x-git-upload-pack-result": {}
+            },
+            "description": "git smart-HTTP response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repository Git",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
         "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket\nis refused with the usual scope-mismatch audit. The collector is the\ninstance's own (``observability.otlp.endpoint`` with the ``otlp/headers``\nvault row), reached only through the SSRF-safe client with no redirects:\nhttps to a public address, unless the deployment pins the endpoint with\n``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network\naddress (plain http only to one). Without one \u2014 the endpoint unset, unreadable or\nrefused, or the vault row unreadable or not a safe header set \u2014 the\nbatch is accepted and dropped: ``200`` with the signal's empty OTLP\nsuccess response, nothing sent upstream, and the route logs nothing for\nit. Export off is a runtime setting, and the engine's turn must never\nfail on it.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
@@ -193598,7 +194337,7 @@
     },
     "/api/store/guardrails": {
       "get": {
-        "description": "The content guardrail's floors a submission must clear, whether the automated AI review\ncan run on this instance, and what the upload form needs to preview the published name.",
+        "description": "The content guardrail's floors a submission must clear, whether the automated AI review\ncan run on this instance, what the upload form needs to preview the published name, and\nwhether the Library builder's assistant can answer.",
         "operationId": "guardrail_thresholds_api_store_guardrails_get",
         "parameters": [
           {
@@ -196215,6 +196954,78 @@
         "summary": "Set Password",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/agent-builder/page-context": {
+      "get": {
+        "operationId": "get_agent_builder_page_context_api_v1_agent_builder_page_context_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "template",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Template"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBuilderPageContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Builder Page Context",
+        "tags": [
+          "agents"
         ]
       }
     },
@@ -218759,56 +219570,6 @@
         "summary": " Data Apps Git"
       }
     },
-    "/data-packages": {
-      "get": {
-        "description": "Data packages \u2014 its own named destination when\n`named_browse_destinations` is on (design doc \u00a73.3): governed\n`data_package` rows plus the `recipe` rows that run on them, narrowed\nout of the Library the same way Marketplace is. 302 to the equivalent\nLibrary band when the switch is off, matching /corporate-memory and\n/apps's own conditional-retirement shape \u2014 except unconditional, since\nthis route did not exist before the switch and so carries no bookmark\nto preserve.",
-        "operationId": "data_packages_listing_data_packages_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Data Packages Listing",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/desktop/macos/{sha256}/{filename}": {
       "get": {
         "description": "Download one macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly a digest and file name pair of the build this server carries is\nserved (the legacy `Agnes-<version>-macOS.zip` name serves the light\npackage); any other pair answers 404 `desktop_app_build_not_found`, never\na different build.",
@@ -220602,56 +221363,6 @@
           }
         },
         "summary": "Me Stats Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/memory": {
-      "get": {
-        "description": "Memory \u2014 its own named destination when `named_browse_destinations`\nis on (design doc \u00a73.4): the `memory_domain` section, narrowed out of\nthe Library the same way Marketplace and Data packages are. Distinct\nfrom `/corporate-memory`, the older per-item Memory browse, which now\n302s HERE (unconditionally) rather than to the Library band \u2014 see that\nroute. Off: this route 302s to the Library band, same shape as the new\n`/data-packages` route above.",
-        "operationId": "memory_listing_memory_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Memory Listing",
         "tags": [
           "web"
         ]

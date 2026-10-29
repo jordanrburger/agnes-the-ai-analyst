@@ -17,10 +17,13 @@ for its `Depends(...)`-bound routes.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.api import artifacts
 from app.artifacts.access import human_id
+from app.web import spa
 from tests.artifacts.fakes import FakeObjectStore
 from tests.test_artifacts_api import FakeArtifactsRepo, FakeCommentsRepo, _fake_require_level
 
@@ -374,11 +377,22 @@ def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fa
 # ---------------------------------------------------------------------------
 
 
-def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
+@pytest.mark.parametrize("path", ["/me/artifact-watches", "/_legacy/me/artifact-watches"])
+def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config, path):
     fake_config["enabled"] = False
-    r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
+    r = web_client.get(path, headers=viewer_headers, follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/"
+
+
+def test_my_watches_page_serves_the_spa_shell_and_keeps_its_jinja_twin(web_client, viewer_headers, monkeypatch):
+    monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
+    shell = web_client.get("/me/artifact-watches", headers=viewer_headers)
+    assert shell.status_code == 200
+    assert 'id="agnes-spa"' in shell.text
+    twin = web_client.get("/_legacy/me/artifact-watches", headers=viewer_headers)
+    assert twin.status_code == 200
+    assert 'id="aw-page"' in twin.text
 
 
 # ---------------------------------------------------------------------------
@@ -1272,6 +1286,13 @@ def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(
     denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'data-reach-card="public"' not in denied
     assert 'data-reach-card="everyone"' in denied
+
+
+def test_detail_page_sharing_block_does_not_read_private_for_a_public_link(web_client, owner_headers, fake_service):
+    pub = _make_public_pub(fake_service)
+    html = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    chip = re.search(r'id="pd-vis-chip"[^>]*>(.*?)</span>', html, re.DOTALL).group(1)
+    assert "Private" not in chip
 
 
 def test_detail_page_explains_a_stored_public_artifact_when_links_are_denied(
