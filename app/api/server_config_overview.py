@@ -240,11 +240,11 @@ def compute_pending_restart(
     rows: list[dict[str, Any]], started_at: datetime, acks: bool = False
 ) -> list[PendingRestart]:
     from app.api import admin
-    from app.roles import is_all_in_one
+    from app.startup_guards import is_multi_process
 
     def applied_by_start(at: datetime, section: str) -> bool:
         targets = set(admin._SECTION_RESTART_TARGETS.get(section, ("api",)))
-        covered = targets <= {"api"} or (is_all_in_one() and targets <= {"api", "gateway", "worker"})
+        covered = targets <= {"api"} or (not is_multi_process() and targets <= {"api", "gateway", "worker"})
         return at <= started_at and (not acks or covered)
 
     found: dict[str, tuple[datetime, Any, str]] = {}

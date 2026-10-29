@@ -402,9 +402,9 @@ def test_worker_changes_saved_before_the_api_started_stay_pending_with_restart_a
     assert compute_pending_restart(rows, _STARTED) == []
 
 
-def test_a_section_saved_before_an_all_in_one_restart_is_live_without_an_ack(monkeypatch):
+def test_a_section_saved_before_a_single_process_restart_is_live_without_an_ack(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("app.roles.is_all_in_one", lambda: True)
+    monkeypatch.setattr("app.startup_guards.is_multi_process", lambda: False)
 
     class NoRequests:
         def list_recent(self, *, limit):
@@ -419,7 +419,7 @@ def test_a_section_saved_before_an_all_in_one_restart_is_live_without_an_ack(mon
 
 def test_a_role_split_still_needs_an_ack_for_a_multi_target_section(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("app.roles.is_all_in_one", lambda: False)
+    monkeypatch.setattr("app.startup_guards.is_multi_process", lambda: True)
 
     class NoRequests:
         def list_recent(self, *, limit):
@@ -432,9 +432,24 @@ def test_a_role_split_still_needs_an_ack_for_a_multi_target_section(monkeypatch)
     assert [p.key for p in compute_pending_restart(rows, _STARTED, acks=True)] == ["chat.enabled"]
 
 
-def test_a_scheduler_backed_section_still_needs_an_ack_even_all_in_one(monkeypatch):
+def test_a_redis_backed_multi_replica_cluster_still_needs_an_ack(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("app.roles.is_all_in_one", lambda: True)
+    monkeypatch.setattr("app.startup_guards._coordination_backend", lambda: "redis")
+
+    class NoRequests:
+        def list_recent(self, *, limit):
+            return []
+
+    monkeypatch.setattr("src.repositories.process_restart_requests_repo", lambda: NoRequests())
+    before_start = _STARTED - timedelta(minutes=10)
+    minutes = int((datetime.now(UTC) - before_start).total_seconds() // 60)
+    rows = [_row("instance_config.update", _diff(("chat.enabled", False, True)), minutes_ago=minutes)]
+    assert [p.key for p in compute_pending_restart(rows, _STARTED, acks=True)] == ["chat.enabled"]
+
+
+def test_a_scheduler_backed_section_still_needs_an_ack_even_single_process(monkeypatch):
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("app.startup_guards.is_multi_process", lambda: False)
 
     class NoRequests:
         def list_recent(self, *, limit):
