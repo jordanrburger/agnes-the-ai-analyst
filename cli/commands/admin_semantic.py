@@ -556,6 +556,8 @@ def sync_source(
         f"pruned {len(report.get('models_pruned') or [])}  "
         f"invalid {len(report.get('invalid') or [])}"
     )
+    if report.get("prune_skipped"):
+        typer.echo(f"nothing pruned: {report['prune_skipped']} Stored models were kept.")
     for bad in report.get("invalid") or []:
         errors = bad.get("errors") or []
         typer.echo(f"  skipped a document: {'; '.join(errors)}", err=True)

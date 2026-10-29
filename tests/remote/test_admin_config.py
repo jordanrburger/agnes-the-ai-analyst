@@ -78,9 +78,12 @@ EXCLUDED_FROM_SWEEP = {
     "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
     "workflow_web_reads": "gates a workflow action that only runs inside an activated workflow and reads the public internet, which the shared instance has none of",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
+    "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
+    "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
     "workflow_phone_calls": "turning it on lets a workflow ring real phone numbers through the Twilio account",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
+    "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
 }
 
 
@@ -174,6 +177,10 @@ SWEEP: dict[str, SweptFlag] = {
     "rail_library_bands": SweptFlag(
         ("library", "rail_bands"),
         (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"'),),
+    ),
+    "spa_client_navigation": SweptFlag(
+        ("instance", "client_navigation"),
+        (MarkerProbe("analyst_a", "/settings/profile", 'id="agnes-rail"'),),
     ),
     "named_browse_destinations": SweptFlag(
         ("instance", "named_browse_destinations"),

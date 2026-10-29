@@ -300,14 +300,21 @@
   if (!dialog || !input || !list || typeof dialog.showModal !== "function") return;
 
   const askLabel = dialog.dataset.askLabel || "";
-  const railNav = document.querySelector("nav.rail");
-  const inAdmin = !!railNav && railNav.classList.contains("rail-admin-mode");
   const canChat = dialog.dataset.canChat === "1";
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
   const wantsLibrarySections = dialog.dataset.librarySections === "1";
   const pages = readJSON("agnes-search-pages");
-  const asks = pickAsks(readJSON("agnes-search-asks"), areaFor(location.pathname, inAdmin));
+  const allAsks = readJSON("agnes-search-asks");
+  let inAdmin = false;
+  let asks = [];
+
+  function readPlace() {
+    const railNav = document.querySelector("nav.rail");
+    inAdmin = !!railNav && railNav.classList.contains("rail-admin-mode");
+    asks = pickAsks(allAsks, areaFor(location.pathname, inAdmin));
+  }
+  readPlace();
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
 
   const DEBOUNCE_MS = 200;
@@ -618,6 +625,7 @@
   function open() {
     if (dialog.open) return;
     returnFocus = document.activeElement;
+    readPlace();
     input.value = "";
     server = emptyServer();
     rows = [];

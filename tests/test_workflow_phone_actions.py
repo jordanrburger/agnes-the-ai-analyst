@@ -282,6 +282,23 @@ def test_the_voice_pinned_at_planning_decides_gender_and_disclosure_whatever_the
     assert phone.voice_content({"owner_name": "Jana"}, "cs", "Scout", "Jana") == {}
 
 
+def test_a_plan_approved_under_the_old_template_keeps_its_disclosure_after_the_wording_changes(monkeypatch):
+    legacy_pins = {"owner_name": "Jana", "agent_name": "Scout", "limits": {}, "voice_name": "Kore"}
+    cs = phone.voice_content(legacy_pins, "cs", "Scout", "Jana")["disclosure"]
+    assert "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Hodí se vám teď krátce mluvit?" in cs
+    en = phone.pinned_disclosures({**legacy_pins, "voice_name": None}, "en", "Scout", "Jana")["plain"]
+    assert "This call is transcribed in writing and the written transcript is kept. I have a few questions" in en
+
+    fresh = phone.render_disclosures(legacy_pins, "cs", "Scout", "Jana")
+    assert "přepis" not in fresh["check"] and "přepis" not in fresh["plain"]
+    pinned_now = {**legacy_pins, "disclosure_texts": fresh}
+    monkeypatch.setattr(
+        "src.voice.outbound_prompt.CHECK_DISCLOSURE",
+        {"cs": {"female": "Zcela jiný text. {agent} {owner}"}, "en": {"any": "x"}},
+    )
+    assert phone.voice_content(pinned_now, "cs", "Scout", "Jana")["disclosure"] == fresh["check"]
+
+
 def test_pins_stored_at_the_first_plan_win_over_a_changed_voice_setting(monkeypatch):
     stored = {"owner_name": "Jana", "voice_name": "Kore"}
     repo = SimpleNamespace(get_step=lambda step_run_id: {"decision": {"phone_pins": stored}})

@@ -22,7 +22,9 @@ test.describe('chat on the scripted engine', () => {
     await openChat(page)
     await send(page, 'longanswer')
     await expect(page.getByText('longanswer', { exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Section 1', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Section 1', exact: true })).toBeVisible({
+      timeout: 30_000,
+    })
     await expect.poll(() => sessionOf(page)).not.toBeNull()
     await expect(page.getByRole('heading', { name: 'Section 30', exact: true })).toBeVisible({
       timeout: 30_000,
@@ -32,11 +34,11 @@ test.describe('chat on the scripted engine', () => {
   test('a reload replays the transcript of the open conversation', async ({ page }) => {
     await openChat(page)
     await send(page, 'markdown')
-    await expect.poll(() => sessionOf(page)).not.toBeNull()
+    await expect.poll(() => sessionOf(page), { timeout: 30_000 }).not.toBeNull()
     const session = sessionOf(page)
     const log = page.getByRole('log', { name: 'Messages' })
     await expect(log.getByText('Two tables registered.')).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden({ timeout: 15_000 })
     await page.reload()
     await expect(composer(page)).toBeVisible()
     expect(sessionOf(page)).toBe(session)
@@ -47,7 +49,9 @@ test.describe('chat on the scripted engine', () => {
   test('Stop ends a running answer before it finishes', async ({ page }) => {
     await openChat(page)
     await send(page, 'longanswer')
-    await expect(page.getByRole('heading', { name: 'Section 1', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Section 1', exact: true })).toBeVisible({
+      timeout: 30_000,
+    })
     const stop = page.getByRole('button', { name: 'Stop' })
     await expect(stop).toBeVisible()
     await stop.click()

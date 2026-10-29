@@ -1,0 +1,6 @@
+{
+  "path": "/marketplace/flea/{entity_id}",
+  "status": {
+    "state": "jinja"
+  }
+}

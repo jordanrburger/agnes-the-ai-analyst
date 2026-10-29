@@ -707,6 +707,7 @@ from app.api.agent_triggers import public_router as agent_triggers_public_router
 from app.api.agent_triggers import router as agent_triggers_router
 from app.api.agent_voice import router as agent_voice_router
 from app.api.agent_webhooks import router as agent_webhooks_router
+from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
@@ -3838,6 +3839,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
     app.include_router(agent_instruction_revisions_router)

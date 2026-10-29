@@ -14,6 +14,9 @@ import { AnswerMarkdown } from './AnswerMarkdown'
 import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
 import { artifactResultOf } from './artifactResult'
+import { scheduleProposalOf } from './scheduleProposalResult'
+import { ScheduleProposalCard } from '../schedule-proposals/ScheduleProposalCard'
+import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
@@ -50,6 +53,7 @@ export const AssistantMessage = ({
   decisionHandlers,
   suggest,
   artifactCards,
+  scheduleProposals,
   fileChips,
   citations,
   paneErrored,
@@ -66,6 +70,7 @@ export const AssistantMessage = ({
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
   artifactCards: ArtifactCards | undefined
+  scheduleProposals?: ScheduleProposalsClient
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
   paneErrored: ReadonlySet<string>
@@ -159,6 +164,20 @@ export const AssistantMessage = ({
                       artifact={artifact}
                       artifacts={artifactCards.artifacts}
                       undoable={message.persistedId === undefined}
+                    />,
+                  ]
+                : []
+            })}
+          {scheduleProposals &&
+            steps.flatMap((part) => {
+              const proposal = scheduleProposalOf(part)
+              return proposal
+                ? [
+                    <ScheduleProposalCard
+                      key={part.tool_use_id}
+                      client={scheduleProposals}
+                      proposalId={proposal.id}
+                      confirmUrl={proposal.confirmUrl}
                     />,
                   ]
                 : []

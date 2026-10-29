@@ -581,6 +581,7 @@ class TestOneHeaderSave:
                     "max_turns": 7,
                     "tool_timeout_s": None,
                     "run_budget_usd": None,
+                    "max_run_minutes": None,
                 },
             ],
         ]

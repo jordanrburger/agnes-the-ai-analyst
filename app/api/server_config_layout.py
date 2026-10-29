@@ -2394,6 +2394,14 @@ FIELDS: dict[str, _Field] = {
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
     },
+    "instance.client_navigation": {
+        "label": "Menu drawn by the app",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
+        "between pages. Off by default, which keeps the menu as it is today.",
+    },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
         "area": "knowledge",
@@ -3967,6 +3975,20 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The voice an agent speaks with unless its own settings pick another.",
     },
+    "voice.say_voice_follow_agent": {
+        "label": "Opening in the agent's voice",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Uses Twilio's beta voices; off by default.",
+    },
+    "voice.transcription_language_hint": {
+        "label": "Transcribe in the call's language",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Tells the speech model which language the caller speaks (Czech or English) so short answers are not transcribed in another language. Applies to every voice call; off by default.",
+    },
     "voice.enrolment_from_number": {
         "label": "Number for phone verification",
         "area": "ai",
@@ -4330,6 +4352,25 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "features.scout_runtime": {
+        "label": "Scout Runs in the sandbox",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "A person's own agent can clone and push their repository from its sandbox, with no password in "
+        "the sandbox; Agnes holds the writer lease for the run. Needs Personal Knowledge Repositories and the "
+        "docker chat provider. Off by default.",
+        "control": "toggle",
+    },
+    "agents.execution.max_run_minutes_ceiling": {
+        "label": "Longest run an agent may ask for",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "The most minutes an agent's execution profile may set as its run length (Scout Runs). "
+        "A lower value shortens saved profiles at their next run.",
     },
     "knowledge_repository.include_groups": {
         "label": "Offer a repository to these groups",
