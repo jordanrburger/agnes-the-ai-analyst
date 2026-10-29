@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { DeleteAppDialog } from '../../features/admin-apps/DeleteAppDialog'
 import { CleanupDialog } from '../../features/admin-apps/CleanupDialog'
+import { AppsIntro } from '../../features/admin-apps/intro'
 import { TransferDialog } from '../../features/admin-apps/TransferDialog'
 import {
   APPS_KEY,
@@ -16,7 +17,7 @@ import {
   type TransferResult,
 } from '../../features/admin-apps/api'
 import { COLUMNS, ORDERINGS, searchText, stateWord } from '../../features/admin-apps/model'
-import { IndexPage, ResultDialog, TimeRange, type FacetSelection } from '../../patterns'
+import { IndexPage, ResultDialog, type FacetSelection } from '../../patterns'
 import { toast } from '../../patterns/toast'
 
 interface AppsSearch {
@@ -104,11 +105,11 @@ function AdminAppsRoute() {
         title: 'Apps',
         subtitle: 'Every app on this instance, whoever owns it.',
       }}
-      views={
-        <TimeRange
-          value={days}
-          options={[...WINDOWS]}
-          onChange={(next) => update({ days: next === '30' ? undefined : next })}
+      intro={
+        <AppsIntro
+          apps={apps.data}
+          days={days}
+          onDays={(next) => update({ days: next === '30' ? undefined : next })}
         />
       }
       primaryAction={{ label: 'Remove unused apps', onClick: () => setCleaning(true) }}
