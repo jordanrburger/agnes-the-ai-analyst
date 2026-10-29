@@ -4,6 +4,9 @@ import {
   AppLink,
   ConfirmAction,
   ListRow,
+  LongList,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
   RowActions,
   StateView,
   StatusMark,
@@ -56,19 +59,34 @@ export function ChannelList({
 
   return (
     <>
-      <div className="tw:flex tw:flex-col">
-        {channels.map((channel) => (
-          <ChannelRow
-            key={channel.id}
-            api={api}
-            channel={channel}
-            agentNames={agentNames}
-            agentsAvailable={agentsAvailable}
-            onChanged={onChanged}
-            onRemove={() => setRemoving(channel)}
-          />
-        ))}
-      </div>
+      <LongList
+        rows={channels}
+        noun={{ one: 'channel', other: 'channels' }}
+        searchFrom={QUICK_FILTER_THRESHOLD}
+        matches={(channel, term) =>
+          matchesAllTerms([channel.name ?? '', describeChannel(channel, agentNames)], term)
+        }
+      >
+        {(visible, state) =>
+          state === 'nothing_found' ? (
+            <StateView state="nothing_found" />
+          ) : (
+            <div className="tw:flex tw:flex-col">
+              {visible.map((channel) => (
+                <ChannelRow
+                  key={channel.id}
+                  api={api}
+                  channel={channel}
+                  agentNames={agentNames}
+                  agentsAvailable={agentsAvailable}
+                  onChanged={onChanged}
+                  onRemove={() => setRemoving(channel)}
+                />
+              ))}
+            </div>
+          )
+        }
+      </LongList>
       <ConfirmAction
         open={removing !== null}
         title="Remove this channel?"

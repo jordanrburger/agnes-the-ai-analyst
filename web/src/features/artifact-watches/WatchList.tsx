@@ -1,6 +1,13 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { AppLink, ListRow, StateView } from '../../patterns'
+import {
+  AppLink,
+  ListRow,
+  LongList,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
+  StateView,
+} from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { ArtifactWatchesApi, MyWatch } from './api'
 import { deliveryLine, eventList } from './text'
@@ -25,11 +32,26 @@ export function WatchList({ api, watches, onChanged }: WatchListProps) {
       />
     )
   return (
-    <div className="tw:flex tw:flex-col">
-      {watches.map((watch) => (
-        <WatchRow key={watch.id} api={api} watch={watch} onChanged={onChanged} />
-      ))}
-    </div>
+    <LongList
+      rows={watches}
+      noun={{ one: 'watched artifact', other: 'watched artifacts' }}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(watch, term) =>
+        matchesAllTerms([watch.artifact_title ?? '', watch.channel_name ?? ''], term)
+      }
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView state="nothing_found" />
+        ) : (
+          <div className="tw:flex tw:flex-col">
+            {visible.map((watch) => (
+              <WatchRow key={watch.id} api={api} watch={watch} onChanged={onChanged} />
+            ))}
+          </div>
+        )
+      }
+    </LongList>
   )
 }
 

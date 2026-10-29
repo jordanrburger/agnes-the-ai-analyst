@@ -1,6 +1,6 @@
-import { Alert, Button, FormGroup, Label, RadioGroup, Select } from '@keboola/design'
+import { Alert, Button, Combobox, FormGroup, Label, RadioGroup, Select } from '@keboola/design'
 import { useId } from 'react'
-import { AppLink } from '../../patterns'
+import { AppLink, matchesAllTerms } from '../../patterns'
 import type { ChannelDraft } from './useChannelDraft'
 import {
   AUTH_HEADER_HELP,
@@ -30,6 +30,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
     digest: useId(),
     name: useId(),
   }
+  const agentItems = draft.agentRows.map((a) => ({ value: a.id, label: a.name }))
   const refreshButton = (
     <Button
       type="button"
@@ -74,14 +75,17 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
             <div className="tw:flex tw:flex-wrap tw:items-end tw:gap-2">
               <FormGroup className="tw:min-w-0 tw:flex-1">
                 <Label htmlFor={ids.agent}>Agent</Label>
-                <Select
+                <Combobox<{ value: string; label: string }>
                   id={ids.agent}
-                  items={draft.agentRows.map((a) => ({
-                    value: a.id,
-                    label: a.name,
-                  }))}
-                  value={draft.agentId}
-                  onValueChange={draft.setAgentId}
+                  items={agentItems}
+                  value={agentItems.find((a) => a.value === draft.agentId) ?? null}
+                  allowClear={false}
+                  filter={(item, query) => matchesAllTerms(item.label, query)}
+                  itemToStringLabel={(item) => item.label}
+                  isItemEqualToValue={(a, b) => a.value === b.value}
+                  onValueChange={(next) => {
+                    if (next) draft.setAgentId(next.value)
+                  }}
                 />
               </FormGroup>
               {refreshButton}

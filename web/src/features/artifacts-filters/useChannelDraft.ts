@@ -125,6 +125,8 @@ export function useChannelDraft({
     const made = await api.createChannel(payload())
     setHeaderName('')
     setHeaderValue('')
+    setUrl('')
+    setName(null)
     return made
   }
 
