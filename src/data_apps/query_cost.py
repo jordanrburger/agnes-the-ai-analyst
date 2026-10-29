@@ -81,10 +81,10 @@ def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
         daily.append({"day": day.isoformat(), **found})
         day += timedelta(days=1)
 
-    ranked = sorted(by_user.items(), key=lambda item: (-item[1]["duration_ms"], -item[1]["queries"]))
+    measure = "bytes_billed" if totals["bytes_billed"] else "duration_ms"
+    ranked = sorted(by_user.items(), key=lambda item: (-item[1][measure], -item[1]["duration_ms"], -item[1]["queries"]))
     people = []
     for user_id, figures in ranked[:MAX_USERS_LISTED]:
-        measure = "bytes_billed" if totals["bytes_billed"] else "duration_ms"
         share = figures[measure] / totals[measure] if totals[measure] else 0.0
         people.append(
             {
