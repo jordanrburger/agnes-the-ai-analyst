@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.voice import session as session_module
 from src.voice.provider import (
     AudioOut,
     FunctionCall,
@@ -15,6 +16,33 @@ from src.voice.provider import (
     TurnComplete,
 )
 from src.voice.session import VoiceSession, _Turn
+
+
+class VirtualClock:
+    def __init__(self):
+        self.now = 0.0
+        self.real_sleep = asyncio.sleep
+
+    async def sleep(self, seconds):
+        deadline = self.now + seconds
+        while self.now < deadline:
+            await self.real_sleep(0)
+
+    async def advance(self, seconds):
+        self.now += seconds
+        for _ in range(8):
+            await self.real_sleep(0)
+
+
+CLOCK = VirtualClock()
+
+
+@pytest.fixture(autouse=True)
+def virtual_clock(monkeypatch):
+    CLOCK.now = 0.0
+    monkeypatch.setattr(session_module, "call_clock", lambda: CLOCK.now)
+    monkeypatch.setattr(session_module.asyncio, "sleep", CLOCK.sleep)
+
 
 GOODBYE = "Děkuji za váš čas, na shledanou."
 QUESTION = "Kolik lidí máte v týmu?"
@@ -81,7 +109,7 @@ async def say_turn(s: VoiceSession, text: str) -> None:
 
 
 async def settle(s: VoiceSession) -> None:
-    await asyncio.sleep(0.2)
+    await CLOCK.advance(5)
     task = s._hangup_task
     if task is not None:
         await asyncio.wait_for(task, 1)
@@ -181,7 +209,7 @@ def test_caller_speech_on_the_uplink_cancels_the_timer_before_any_transcript_arr
     async def scenario(s):
         await after_a_question(s)
         await say_turn(s, GOODBYE)
-        await asyncio.sleep(0.02)
+        await CLOCK.advance(0.02)
         for _ in range(3):
             s._watch_caller_speech(loud())
 
@@ -226,7 +254,7 @@ def test_the_grace_starts_only_after_the_goodbye_audio_has_played():
     async def scenario(s):
         await after_a_question(s)
         await say_turn(s, GOODBYE)
-        await asyncio.sleep(0.3)
+        await CLOCK.advance(0.3)
         assert s.outcome is None
         s.played = {1}
         s._poll_agent_hangup()
@@ -269,7 +297,7 @@ def test_a_goodbye_whose_last_audio_plays_after_a_long_delay_still_hangs_up_once
     async def scenario(s):
         await after_a_question(s)
         await say_turn(s, GOODBYE)
-        await asyncio.sleep(0.5)
+        await CLOCK.advance(0.5)
         assert s.outcome is None and s._goodbye_armed
         s.played = {1}
         s._poll_agent_hangup()
@@ -304,7 +332,7 @@ def test_unconfirmed_noise_pauses_the_hangup_and_the_quiet_line_rearms_it():
         assert s._hangup_task is None
         for _ in range(3):
             s._watch_caller_speech(quiet())
-        await asyncio.sleep(0.15)
+        await CLOCK.advance(0.15)
         s._poll_agent_hangup()
         assert s._hangup_task is not None
 
@@ -322,10 +350,10 @@ def test_noise_that_keeps_coming_back_stops_rearming_after_two_tries():
             for _ in range(3):
                 s._watch_caller_speech(loud())
             s._watch_caller_speech(quiet())
-            await asyncio.sleep(0.15)
+            await CLOCK.advance(0.15)
             s._poll_agent_hangup()
         assert not s._goodbye_armed
-        await asyncio.sleep(0.6)
+        await CLOCK.advance(0.6)
 
     assert run((s, scenario)).outcome is None
 
@@ -338,7 +366,7 @@ def test_a_confirmed_caller_transcript_ends_the_pending_hangup_for_good():
         await say_turn(s, GOODBYE)
         await s._on_event(InputTranscript("Moment"))
         assert not s._goodbye_armed
-        await asyncio.sleep(0.2)
+        await CLOCK.advance(0.2)
         s._poll_agent_hangup()
 
     assert run((s, scenario)).outcome is None
@@ -363,13 +391,13 @@ def test_speech_before_the_agents_turn_does_not_delay_the_hangup_but_speech_duri
         await after_a_question(s)
         for _ in range(3):
             s._watch_caller_speech(loud())
-        await asyncio.sleep(0.02)
+        await CLOCK.advance(0.02)
         await say_turn(s, GOODBYE)
 
     async def speech_after_first_audio(s):
         await after_a_question(s)
         await s._on_event(AudioOut(b"\x00\x00"))
-        await asyncio.sleep(0.02)
+        await CLOCK.advance(0.02)
         for _ in range(3):
             s._watch_caller_speech(loud())
         await s._on_event(OutputTranscript(GOODBYE))
