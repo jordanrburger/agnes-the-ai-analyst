@@ -232,7 +232,7 @@ let painted = !openedByLink()
 const waiting: (() => void)[] = []
 
 function openedByLink(): boolean {
-  if (window.parent !== window) return false
+  if (typeof window === 'undefined' || window.parent !== window) return false
   if (window.location.pathname.replace(/\/$/, '') !== '/agents') return false
   const params = new URLSearchParams(window.location.search)
   return (
