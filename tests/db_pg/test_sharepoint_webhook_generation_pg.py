@@ -296,18 +296,26 @@ def test_switching_to_document_creates_the_secret_and_subscriptions_of_a_connect
     assert len(world["recorder"].creates) == 2
 
 
-def test_a_deleted_webhook_secret_stays_deleted_until_a_new_one_is_rotated_in(world):
+@pytest.mark.parametrize("walked", [False, True])
+def test_a_deleted_webhook_secret_stays_deleted_until_a_new_one_is_rotated_in(world, walked):
     from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
-    from connectors.sharepoint.webhook_secret import delete_webhook_secret, has_vault_secret, webhook_secret
+    from connectors.sharepoint.webhook_secret import (
+        delete_webhook_secret,
+        has_vault_secret,
+        store_rotated_secret,
+        webhook_secret,
+    )
 
     conn_id = world["conn_id"]
-    _mark_managed(world, "drive-managed")
+    if walked:
+        _mark_managed(world, "drive-managed")
     delete_webhook_secret(conn_id)
     _patch_config(conn_id, {"webhook_subscriptions": []})
     sync_webhook_plumbing([conn_id], document_mode=True)
     assert not has_vault_secret(conn_id) and world["recorder"].creates == []
 
-    _patch_config(conn_id, {"webhook_secret": SECRET})
+    if not store_rotated_secret(conn_id, SECRET):
+        _patch_config(conn_id, {"webhook_secret": SECRET})
     sync_webhook_plumbing([conn_id], document_mode=True)
     assert webhook_secret(conn_id) == SECRET and len(world["recorder"].creates) == 2
 
