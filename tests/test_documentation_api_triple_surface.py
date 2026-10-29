@@ -2346,6 +2346,12 @@ _EXEMPT: dict[str, str] = {
         "stores the credential an external system authenticates with is a "
         "privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/issue-triage/rubric": (
+        "the issue triage rubric decides which issue reports leave the instance for the support tracker; "
+        "CLI-reachable via `agnes admin issue rubric show|set` and deliberately not an MCP tool: a write would let "
+        "a prompt-injected session re-point which reports reach an outside service, and GET and PUT share this one "
+        "path. A read-only tool can join the responder tools of a later wave as its own cohort row"
+    ),
     "/api/admin/support-secrets": (
         "support-mirror shared secrets presence/source (never a value) - "
         "CLI-reachable via `agnes admin support-secret status`, deliberately "

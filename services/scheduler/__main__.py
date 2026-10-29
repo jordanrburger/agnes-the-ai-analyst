@@ -904,6 +904,20 @@ def _session_failure_issues_schedule() -> "str | None":
     return "daily 06:30"
 
 
+def _issue_triage_sweep_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+        triage_on = bool(switch_value("issue_triage"))
+    except Exception:
+        logger.exception("scheduler: failed to read the issue_triage switch")
+        return None
+    return "every 10m" if triage_on else "every 1h"
+
+
 def _session_topic_findings_schedule() -> "str | None":
     try:
         from app.instance_config import get_session_analysis_findings_config
@@ -1135,6 +1149,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-failure-issues": {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
+    },
+    "issue-triage-sweep": {
+        "kind": "issue-triage-sweep",
+        "idempotency_key": "issue-triage-sweep",
     },
     "session-topic-findings": {
         "kind": "session-topic-findings",
@@ -1756,6 +1774,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-failure-issues"],
+            )
+        )
+
+    triage_sweep_sched = _issue_triage_sweep_schedule()
+    if triage_sweep_sched is not None:
+        jobs.append(
+            (
+                "issue-triage-sweep",
+                triage_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["issue-triage-sweep"],
             )
         )
 

@@ -302,6 +302,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_triage",
+        purpose="rollout",
+        issue=5835,
+        introduced="2026-10-28",
+        config_keys=("features", "issue_triage"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Issue triage: an admin defines a rubric of responders (an instance group, or the support "
+            "tracker) and a coordinators group (`agnes admin issue rubric`). While the rubric is "
+            "on, a new issue report waits for triage from the moment it is filed, a background job "
+            "assigns it a responder, and only a report assigned to the support tracker is sent there. "
+            "A report the instance withholds from outside services goes straight to the coordinators. "
+            "Reports filed before the rubric was switched on are sent as before. Off: a new report is sent "
+            "to the support tracker as before, a report already assigned keeps its responder, and the rubric "
+            "routes answer 404. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,

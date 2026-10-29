@@ -1575,3 +1575,19 @@ _Avoid_: Reopened ticket (the closed ticket stays closed), new report (the repor
 **Ignored Change**:
 A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
 _Avoid_: Stale change (a stale change is merely older than what the report holds), skipped change, rejected change (a rejected change failed validation)
+
+## Issue Triage
+
+Who answers each issue report, decided when it is filed.
+
+**Issue Responder**:
+Who answers a given kind of issue report: one of the instance's groups, or the support tracker. Each report has one responder at a time once triage has run.
+_Avoid_: Assignee (that is a person, a responder is a group or the tracker), owner, queue
+
+**Rubric**:
+The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
+_Avoid_: Routing rules, triage config
+
+**Default Responder**:
+The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
+_Avoid_: Fallback queue, catch-all

@@ -2260,6 +2260,16 @@ FIELDS: dict[str, _Field] = {
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
         "control": "toggle",
     },
+    "features.issue_triage": {
+        "label": "Triage issue reports before the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
+        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",

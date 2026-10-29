@@ -482,6 +482,59 @@ agnes admin issue reply ID "some text"
 agnes admin issue resolve ID [--note "fixed in 0.99.0"]
 ```
 
+## Triage: who answers a report
+
+Behind the `issue_triage` rollout switch. An admin defines the instance's
+**rubric**: its **responders**, each an id, a name, a description of what it
+takes, and who answers (an instance group, or the support tracker), plus the
+**coordinators** group behind the **default responder**, which takes every
+report nobody else does. With no coordinators group named, the default
+responder is the system `Admin` group.
+
+```bash
+agnes admin issue rubric show [--json]
+agnes admin issue rubric set rubric.json
+```
+
+`rubric.json` holds `responders` (`id`, `name`, `description`, `kind` of
+`group` or `support_tracker`, and `group_id` for a group), an optional
+`coordinators_group_id`, and `enabled`. Saving refuses a responder naming a
+group that does not exist (`400`), and a coordinators group with no active
+members (`409 coordinators_empty`), because reports nobody else takes would
+reach nobody. The new-instance doctor's `issue-triage` check warns when that
+group empties later. Switching the rubric on records the moment; switching it
+off clears it.
+
+**While the rubric is on**, a new report is written as waiting for triage in
+the transaction that files it, together with an `issue-triage` job. The job
+assigns the report a responder once: a responder whose group is gone, and a
+decision that fails, both fall back to the default responder. Until a
+classifier is added, every decision is the default responder. A report the
+instance withholds from outside services (filed from a transcript or audit
+log page, or by session analysis, while super admin mode is on) skips the
+job and goes straight to the default responder.
+
+**Only a report assigned to the support tracker is sent there**, from the
+immediate send and from the retry worker alike; a report waiting for triage
+is never sent, across a restart too. A report filed before the rubric was
+switched on is sent as before. A report filed after that with no triage
+record is not sent: it is given one, and its job, on the next send attempt.
+Switching the rubric or the switch off changes only reports filed afterwards:
+a report already assigned keeps its responder, and one still waiting is
+released when its job runs and sent as before. A report waiting more than ten
+minutes, because its job was lost or ran out of attempts, gets a new job from
+the `issue-triage-sweep` job, which the scheduler runs every ten minutes while
+the switch is on, with or without a support tracker, and hourly while it is
+off, so a report left waiting when triage was switched off is still released
+and sent. A rubric that is off saves even when its
+coordinators group has no active members, so it can always be switched off.
+
+The triage state and every assignment (with its reason, who made it and
+when) live in tables of their own, `issue_triage` and
+`issue_responder_moves`, never on the report: the reporter's analyst agent
+reads `agnes_issues` with every column, and a reporter's SQL cannot reach
+either table.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the

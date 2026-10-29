@@ -3734,6 +3734,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issue-triage/rubric": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Rubric
+         * @description The issue triage rubric: the responders, the coordinators group and whether it is on.
+         */
+        get: operations["get_rubric_api_admin_issue_triage_rubric_get"];
+        /**
+         * Put Rubric
+         * @description Replace the issue triage rubric.
+         *
+         *     Refused with 400 when a responder is malformed or names a group that does
+         *     not exist, and with 409 `coordinators_empty` when the group behind the
+         *     default responder has no active members. Switching it on records the
+         *     moment: reports filed before it are sent to the support tracker as before.
+         */
+        put: operations["put_rubric_api_admin_issue_triage_rubric_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issues": {
         parameters: {
             query?: never;
@@ -62214,6 +62243,38 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * ResponderBody
+         * @description One responder: who answers a kind of issue report.
+         */
+        ResponderBody: {
+            /**
+             * Description
+             * @description What this responder takes; triage reads it.
+             */
+            description: string;
+            /**
+             * Group Id
+             * @description The group, for a `group` responder.
+             */
+            group_id?: string | null;
+            /**
+             * Id
+             * @description Stable id, lowercase letters, digits, `-` or `_`; `default` is reserved.
+             */
+            id: string;
+            /**
+             * Kind
+             * @description `group`: an instance group answers in Agnes. `support_tracker`: sent to the support tracker.
+             * @enum {string}
+             */
+            kind: "group" | "support_tracker";
+            /**
+             * Name
+             * @description Display name.
+             */
+            name: string;
+        };
         /** RestartAck */
         RestartAck: {
             /** Acknowledged At */
@@ -62423,6 +62484,45 @@ export interface components {
         RotateSecretRequest: {
             /** Secret */
             secret?: string | null;
+        };
+        /**
+         * RubricBody
+         * @description The rubric an admin saves.
+         */
+        RubricBody: {
+            /**
+             * Coordinators Group Id
+             * @description The group behind the default responder. Empty: the system Admin group.
+             */
+            coordinators_group_id?: string | null;
+            /**
+             * Enabled
+             * @description Whether new reports wait for triage.
+             * @default false
+             */
+            enabled: boolean;
+            /** Responders */
+            responders?: components["schemas"]["ResponderBody"][];
+        };
+        /**
+         * RubricView
+         * @description The instance's rubric and its default responder.
+         */
+        RubricView: {
+            /** Coordinators Group Id */
+            coordinators_group_id: string | null;
+            /** Default Group Id */
+            default_group_id: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Enabled At */
+            enabled_at: string | null;
+            /** Responders */
+            responders: components["schemas"]["ResponderBody"][];
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string | null;
         };
         /** RuleCreate */
         RuleCreate: {
@@ -80878,6 +80978,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_rubric_api_admin_issue_triage_rubric_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RubricView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_rubric_api_admin_issue_triage_rubric_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RubricBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RubricView"];
                 };
             };
             /** @description Not authenticated */

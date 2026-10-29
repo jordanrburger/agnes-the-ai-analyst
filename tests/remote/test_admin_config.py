@@ -338,6 +338,10 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
+    "issue_triage": SweptFlag(
+        ("features", "issue_triage"),
+        (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
+    ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
