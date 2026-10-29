@@ -66,7 +66,7 @@ from src.repositories.improvement_proposals_pg import (
     TARGET_KIND_SOURCE_GAP,
     normalise_statement,
 )
-from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_EXPLICIT_CAPTURE
 from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -337,6 +337,8 @@ class _Run:
             self.stats["held_findings"] += 1
 
     def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
+        if signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+            return decision
         statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
         author = authored_by(signal, statement)
         if author is None or decision.fallback or decision.action != RESOLVE_CONFLICT:
