@@ -38,7 +38,9 @@ export function AppsIntro({
   return (
     <>
       <TimeRange label="Window" value={days} options={[...WINDOWS]} onChange={onDays} />
-      {apps && measured && <KpiTiles label="Opens in the selected window" tiles={tiles(apps, title)} columns={3} />}
+      {apps && measured && (
+        <KpiTiles label="Opens in the selected window" tiles={tiles(apps, title)} columns={3} />
+      )}
     </>
   )
 }
