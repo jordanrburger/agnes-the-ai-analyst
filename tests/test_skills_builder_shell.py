@@ -1,6 +1,3 @@
-"""/agents keeps the preview and Create-turn rules the Library builder shared
-with it while both were Jinja pages."""
-
 from __future__ import annotations
 
 import re
