@@ -42,6 +42,20 @@ export const NavSchema = z.object({
     label: z.string(),
   }),
   agent_attention: z.number(),
+  memory_review: z.object({ ready: z.number() }).nullable().optional(),
+  holders: z
+    .array(
+      z.object({
+        label: z.string(),
+        href: z.string(),
+        icon: z.string(),
+        match: z.array(z.string()),
+      }),
+    )
+    .optional(),
+  footer: z
+    .object({ copyright: z.string().nullable(), privacy_url: z.string().nullable() })
+    .optional(),
   logout: z.string(),
   admin: z
     .object({

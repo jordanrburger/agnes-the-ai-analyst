@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Nav } from '../bootstrap'
 import { AppLink } from '../patterns/AppLink'
+import { RailFooter } from './RailFooter'
 import { Glyphs, MenuIcon, ThemeGlyphs } from './railIcons'
 import type { useRailMenu } from './useRailMenu'
 
@@ -365,6 +366,12 @@ export function RailAccount({
             <MenuIcon name="keyboard" />
             <span>Keyboard shortcuts</span>
           </button>
+          {nav.can.look_next ? (
+            <>
+              <div className="rail-help-sep rail-help-foot-sep" role="separator" />
+              <RailFooter nav={nav} />
+            </>
+          ) : null}
         </div>
       </div>
     </div>

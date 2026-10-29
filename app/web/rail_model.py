@@ -4,12 +4,23 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from app.instance_config import get_instance_logo_mark_svg, get_instance_logo_svg, get_instance_name
+from app.instance_config import (
+    get_artifacts_apps_merged_enabled,
+    get_home_dashboard_enabled,
+    get_instance_copyright,
+    get_instance_logo_mark_svg,
+    get_instance_logo_svg,
+    get_instance_name,
+    get_plugins_destination_enabled,
+    get_privacy_policy_url,
+)
 from app.switches import switch_value
-from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, visible_sections
+from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, ADMIN_NAV_SECTIONS, visible_sections
+from app.web.look import look_next
 from app.web.router import (
     _admin_nav_attention,
     _admin_nav_attention_hints,
+    _admin_nav_holder_entries,
     _data_apps_nav_enabled,
     _onboarding_enabled,
     _static_url,
@@ -28,6 +39,7 @@ CAPABILITIES: tuple[str, ...] = (
     "can_news",
     "named_browse_destinations",
     "rail_library_bands",
+    "can_workflows",
 )
 
 
@@ -71,6 +83,31 @@ def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
     }
 
 
+def _entry_matches(href: str) -> list[str]:
+    for section in ADMIN_NAV_SECTIONS:
+        for entry in section.get("tabs") or section.get("items") or []:
+            if entry["href"] == href:
+                return list(entry.get("match") or [])
+    return [href]
+
+
+def _holders(ctx: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "label": entry["label"],
+            "href": entry["href"],
+            "icon": entry["icon"],
+            "match": _entry_matches(entry["href"]),
+        }
+        for entry in _admin_nav_holder_entries(ctx)
+    ]
+
+
+def _memory_review(ctx: Mapping[str, Any]) -> dict[str, int] | None:
+    review = ctx.get("memory_review_nav")
+    return {"ready": int(review.get("ready") or 0)} if review else None
+
+
 def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, Any]:
     user = (ctx.get("session") or {}).get("user") or {}
     admin = bool(user.get("is_admin")) and "member" not in (ctx.get("dev_preview_on") or [])
@@ -99,6 +136,16 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             **{key: bool(ctx.get(key)) for key in CAPABILITIES},
             "data_apps": _data_apps_nav_enabled(),
             "onboarding": _onboarding_enabled(),
+            "home_dashboard": bool(get_home_dashboard_enabled()),
+            "plugins_destination": bool(get_plugins_destination_enabled()),
+            "apps_in_artifacts": bool(get_artifacts_apps_merged_enabled()),
+            "look_next": look_next(ctx.get("request")),
+        },
+        "memory_review": _memory_review(ctx),
+        "holders": _holders(ctx),
+        "footer": {
+            "copyright": get_instance_copyright() or None,
+            "privacy_url": get_privacy_policy_url() or None,
         },
         "bell": {
             "needs_you": int(bell.get("needs_you") or 0),

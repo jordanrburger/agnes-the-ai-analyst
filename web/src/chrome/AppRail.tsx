@@ -5,9 +5,17 @@ import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
 import { AdminRailNav } from './AdminRailNav'
 import { RailAccount } from './RailAccount'
-import { activeRows, isAdminMode, isAdminPage, railPlace, type RailRow } from './railActive'
+import {
+  activeRows,
+  holderActiveHref,
+  isAdminMode,
+  isAdminPage,
+  railPlace,
+  type RailRow,
+} from './railActive'
 import { Glyphs, UiIcon } from './railIcons'
 import { useRailMenu } from './useRailMenu'
+import { useRailTab } from './useRailTab'
 
 const COLLAPSED_KEY = 'agnes.rail.collapsed'
 const LAST_APP_URL_KEY = 'agnes.rail.lastAppUrl'
@@ -92,6 +100,8 @@ export function AppRail({ nav }: { nav: Nav }) {
   const is = (row: RailRow) => on.has(row)
   const navRef = useRef<HTMLElement>(null)
   const menus = useRailMenu(navRef)
+  const tabRef = useRef<HTMLSpanElement>(null)
+  useRailTab(navRef, tabRef)
   const [collapsed, setCollapsed] = useState(storedCollapsed)
   const [held, setHeld] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
@@ -99,6 +109,12 @@ export function AppRail({ nav }: { nav: Nav }) {
   const named = can.named_browse_destinations === true
   const bell = nav.bell
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
+  const lookNext = can.look_next === true
+  const review = nav.memory_review ?? null
+  const reviewHint = review
+    ? `${review.ready} ${plural(review.ready, 'proposal', 'proposals')} ready to decide`
+    : ''
+  const holderOn = holderActiveHref(nav.holders, pathname)
 
   const toggleCollapsed = () => {
     setHeld(false)
@@ -235,6 +251,17 @@ export function AppRail({ nav }: { nav: Nav }) {
       ) : null}
     </Row>
   )
+  const chatsRow = can.can_chat ? (
+    <Row
+      id="nav-chats"
+      href="/chats"
+      on={is('chats')}
+      icon={icon('chats', is('chats'))}
+      label="Chats"
+      className={named ? undefined : 'rail-i--collapsed-only'}
+      extra={{ 'data-chats-flyout-trigger': '' }}
+    />
+  ) : null
   const searchRow = (
     <button
       type="button"
@@ -413,22 +440,23 @@ export function AppRail({ nav }: { nav: Nav }) {
                   </kbd>
                 </Row>
               ) : null}
-              {inboxRow}
+              {lookNext ? null : inboxRow}
               {searchRow}
-              {can.can_chat ? (
+              {can.home_dashboard ? (
                 <Row
-                  id="nav-chats"
-                  href="/chats"
-                  on={is('chats')}
-                  icon={icon('chats', is('chats'))}
-                  label="Chats"
-                  className={named ? undefined : 'rail-i--collapsed-only'}
-                  extra={{ 'data-chats-flyout-trigger': '' }}
+                  id="nav-home"
+                  href="/dashboard"
+                  on={is('home')}
+                  icon={icon('home', is('home'))}
+                  label="Home"
                 />
               ) : null}
+              {lookNext ? inboxRow : null}
+              {named || !lookNext ? chatsRow : null}
               {named && can.can_agent_profiles ? agentsRow : null}
             </div>
             <div className="rail-nav rail-nav-browse">
+              {lookNext && can.can_agent_profiles && !named ? agentsRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -438,7 +466,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Artifacts"
                 />
               ) : null}
-              {can.data_apps ? (
+              {can.data_apps && !(can.can_artifacts && can.apps_in_artifacts) ? (
                 <Row
                   id="nav-apps"
                   href="/apps"
@@ -456,7 +484,32 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Decisions"
                 />
               ) : null}
-              {can.can_agent_profiles && !named ? agentsRow : null}
+              {review ? (
+                <Row
+                  id="nav-improvement"
+                  href="/admin/improvement"
+                  on={is('improvement')}
+                  icon={icon('memory', is('improvement'))}
+                  label="Improvement"
+                  ariaLabel={review.ready ? `Improvement, ${reviewHint}` : undefined}
+                >
+                  {review.ready ? (
+                    <span className="rail-i-count" aria-hidden="true" title={reviewHint}>
+                      {count(review.ready, 100)}
+                    </span>
+                  ) : null}
+                </Row>
+              ) : null}
+              {can.can_workflows ? (
+                <Row
+                  id="nav-workflows"
+                  href="/workflows"
+                  on={is('workflows')}
+                  icon={<Glyphs.workflows />}
+                  label="Workflows"
+                />
+              ) : null}
+              {!lookNext && can.can_agent_profiles && !named ? agentsRow : null}
               {named ? (
                 <>
                   <Row
@@ -523,6 +576,16 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Wallet"
                 />
               ) : null}
+              {can.plugins_destination && !named ? (
+                <Row
+                  id="nav-plugins"
+                  href="/plugins"
+                  on={is('plugins')}
+                  icon={icon('plugin', is('plugins'))}
+                  label="Plugins"
+                />
+              ) : null}
+              {lookNext && !named ? chatsRow : null}
               {named ? (
                 <>
                   <div className="rail-divider" aria-hidden="true" />
@@ -557,7 +620,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 </AppLink>
               </div>
             ) : null}
-            {can.can_review_memory ? (
+            {can.can_review_memory && !review ? (
               <div className="rail-admin">
                 <Row
                   id="nav-improvement"
@@ -568,12 +631,23 @@ export function AppRail({ nav }: { nav: Nav }) {
                 />
               </div>
             ) : null}
+            {(nav.holders ?? []).map((holder) => (
+              <div className="rail-admin" key={holder.href}>
+                <Row
+                  href={holder.href}
+                  on={holderOn === holder.href}
+                  icon={<UiIcon name={holder.icon} size={18} />}
+                  label={holder.label}
+                />
+              </div>
+            ))}
           </>
         )}
       </div>
       <div className="rail-foot">
         <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} />
       </div>
+      <span className="rail-tab" ref={tabRef} aria-hidden="true" hidden />
     </nav>
   )
 }

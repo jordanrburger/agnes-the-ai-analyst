@@ -32,12 +32,15 @@ export function isAdminMode(nav: Nav, place: RailPlace): boolean {
 
 export type RailRow =
   | 'new-chat'
+  | 'home'
   | 'inbox'
   | 'chats'
   | 'agents'
   | 'artifacts'
   | 'apps'
   | 'decisions'
+  | 'workflows'
+  | 'plugins'
   | 'marketplace'
   | 'data-packages'
   | 'memory'
@@ -67,6 +70,19 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     ? path.startsWith('/data-packages') || path.startsWith('/catalog') || definitions
     : bands && bandPackages
   const memory = named ? path.startsWith('/memory') : bands && bandMemory
+  const showPlugins = nav.can.plugins_destination === true && !named
+  const plugins =
+    showPlugins &&
+    (path.startsWith('/plugins') ||
+      path.startsWith('/marketplace') ||
+      path === '/skills' ||
+      path.startsWith('/store/') ||
+      path.startsWith('/connections/'))
+  const apps = under(path, '/apps')
+  const appsInArtifacts =
+    nav.can.can_artifacts === true &&
+    nav.can.data_apps === true &&
+    nav.can.apps_in_artifacts === true
   const library =
     (path.startsWith('/library') ||
       path === '/artefacts' ||
@@ -74,16 +90,19 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
       (!named &&
         (path.startsWith('/catalog') ||
           path.startsWith('/memory/d') ||
-          path.startsWith('/marketplace')))) &&
-    !(marketplace || dataPackages || memory)
+          (!showPlugins && path.startsWith('/marketplace'))))) &&
+    !(marketplace || dataPackages || memory || plugins)
   const on: Array<[RailRow, boolean]> = [
     ['new-chat', path === '/chat' && !query.get('session')],
+    ['home', path === '/dashboard'],
     ['inbox', path === '/inbox'],
     ['chats', path.startsWith('/chats')],
     ['agents', under(path, '/agents')],
-    ['artifacts', path.startsWith('/artifacts')],
-    ['apps', under(path, '/apps')],
+    ['artifacts', path.startsWith('/artifacts') || (apps && appsInArtifacts)],
+    ['apps', apps],
     ['decisions', under(path, '/decisions')],
+    ['workflows', under(path, '/workflows')],
+    ['plugins', plugins],
     ['marketplace', marketplace],
     ['data-packages', dataPackages],
     ['memory', memory],
@@ -129,6 +148,13 @@ export function adminActiveSection(admin: AdminNav, path: string): string | null
         s.key,
       ]),
     ),
+    path,
+  )
+}
+
+export function holderActiveHref(holders: Nav['holders'], path: string): string | null {
+  return longest(
+    (holders ?? []).flatMap((h) => h.match.map((m): [string, string] => [m, h.href])),
     path,
   )
 }

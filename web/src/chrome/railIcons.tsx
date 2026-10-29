@@ -185,6 +185,13 @@ export const Glyphs = {
       <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" {...line} />
     </Glyph>
   ),
+  workflows: () => (
+    <Glyph>
+      <rect x="3.5" y="4" width="6" height="5" rx="1.4" {...line} />
+      <rect x="14.5" y="15" width="6" height="5" rx="1.4" {...line} />
+      <path d="M9.5 6.5H13a2 2 0 0 1 2 2v1.5M12 9.5v3.5a2 2 0 0 0 2 2h.5" {...round} />
+    </Glyph>
+  ),
   decisions: () => (
     <Glyph>
       <path d="M5 21V4M5 4h12l-2.5 4.5L17 13H5" {...round} />
