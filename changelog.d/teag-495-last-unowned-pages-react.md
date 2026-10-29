@@ -9,7 +9,8 @@
 
 ### Internal
 - Their Jinja handlers, templates and page-only scripts (`mcp_builder.js`,
-  `linked_apps_panel.js`, `artifacts_content_systems.js`) are deleted, with the
+  `linked_apps_panel.js`, `artifacts_content_systems.js`, and `chat_errors.js` and
+  `chat.css`, which only the old gallery still loaded) are deleted, with the
   tests that drove those scripts. New typed `GET /api/content-systems/{ref}/page`
   feeds the content-system page. Opening the edit builder for a source that
   belongs to a Purchased Access now answers `403` from the shell (was `409`).

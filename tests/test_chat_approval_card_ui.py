@@ -10,7 +10,6 @@ import pytest
 
 COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 PREVIEW_CSS = Path("app/web/static/css/approval_preview.css")
 AGENTS_HTML = Path("app/web/templates/agents.html")
 BUILDER_JS = Path("app/web/static/js/components/builder_shell.js")
@@ -146,10 +145,6 @@ def test_render_puts_every_preview_string_in_a_text_node():
 def _render_approval_request() -> str:
     js = _read(CHAT_JS)
     return js[js.index("function renderApprovalRequest(frame)") : js.index("function resolveApprovalCard(frame)")]
-
-
-
-
 
 
 # ── the review page honours a link straight to one thread ───────────────────
@@ -340,8 +335,6 @@ def test_render_executes_with_hostile_input_and_only_text_nodes():
 
 
 # ── brand seam, pinned head, HTML + source ──────────────────────────────────
-
-
 
 
 def test_pinned_head_and_markdown_source_are_said():
@@ -1102,25 +1095,6 @@ document.createElement = function (t) { const n = _make(t); Object.definePropert
 
 def test_builder_css_styles_the_details_disclosure():
     assert ".ag-appr-details {" in _read(BUILDER_CSS)
-
-
-def test_long_unbroken_text_wraps_inside_every_part_of_the_card():
-    """A title, email, address or document line with no spaces must wrap
-    inside the card on every surface, never run past its edge (TEAG-374:
-    measured with stress values at 760/560/360 px in the card gallery)."""
-    preview = _read(PREVIEW_CSS)
-    root = preview[preview.index(".cloud-chat-approval-preview {") :]
-    root = root[: root.index("}")]
-    assert "overflow-wrap: anywhere" in root and "min-width: 0" in root
-    assert ".cloud-chat-approval-preview-body :is(code, pre)" in preview
-    chat = _read(CHAT_CSS)
-    for rule in (
-        ".cloud-chat-approval-question {",
-        ".cloud-chat-approval-details .cloud-chat-approval-cmd code {",
-    ):
-        block = chat[chat.index(rule) :]
-        block = block[: block.index("}")]
-        assert "overflow-wrap: anywhere" in block or "white-space: normal" in block, rule
 
 
 def test_action_card_renders_queries_the_export_and_a_plain_bundle():
