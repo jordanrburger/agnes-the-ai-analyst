@@ -31,6 +31,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         <Label htmlFor={ids.role}>Role</Label>
         <TextInput
           id={ids.role}
+          data-ag-field="role"
           value={agent.role}
           maxLength={ROLE_MAX}
           readOnly={readOnly}
@@ -47,6 +48,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         </Label>
         <Textarea
           id={ids.instructions}
+          data-ag-field="instructions"
           value={agent.instructions}
           readOnly={readOnly || !!bound}
           minRows={6}
@@ -65,6 +67,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         <ToggleGroup
           type="single"
           aria-labelledby={ids.tone}
+          data-ag-field="tone"
           value={agent.tone}
           disabled={readOnly}
           onValueChange={(value: string) => value && onEdit('tone', value)}
@@ -80,6 +83,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         <Label htmlFor={ids.greeting}>Greeting</Label>
         <TextInput
           id={ids.greeting}
+          data-ag-field="greeting"
           value={agent.greeting}
           readOnly={readOnly}
           placeholder="Hi, I'm …"
@@ -91,6 +95,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         <Label htmlFor={ids.name}>Name</Label>
         <TextInput
           id={ids.name}
+          data-ag-field="name"
           value={agent.name}
           maxLength={NAME_MAX}
           readOnly={readOnly}

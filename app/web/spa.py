@@ -722,6 +722,28 @@ def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _memory_domain_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().get_by_slug(slug) is not None
+
+
+def _memory_domain_denied(slug: str, user: dict[str, Any]) -> str | None:
+    from contextlib import contextmanager
+
+    from app.auth.access import can_access
+    from app.auth.dependencies import _get_db
+    from app.resource_types import ResourceType
+    from src.repositories import memory_domains_repo
+
+    domain = memory_domains_repo().get_by_slug(slug)
+    if domain is None:
+        return None
+    with contextmanager(_get_db)() as conn:
+        allowed = can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
+    return None if allowed else f"not_shared:memory domain:{slug}"
+
+
 def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     from app.api.mcp_passthrough import source_detail_payload
 
@@ -1170,6 +1192,9 @@ ENTITIES: dict[str, EntityLookup] = {
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
+    "memory_domain_by_slug": EntityLookup(
+        exists=_memory_domain_slug_exists, not_found="memory_domain_not_found", denied=_memory_domain_denied
+    ),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied

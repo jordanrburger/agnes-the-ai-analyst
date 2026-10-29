@@ -38,6 +38,12 @@ def _resolve_user_id(user_email: str) -> str:
     return resolved
 
 
+def _names_owner_only_tool(tool: object) -> bool:
+    from src.audit_events import OWNER_ONLY_TOOLS
+
+    return str(tool or "").rsplit("__", 1)[-1] in OWNER_ONLY_TOOLS
+
+
 def write_audit(
     *,
     user_email: str,
@@ -77,6 +83,8 @@ def write_audit(
     DuckDB system connection, silently dropping chat audit rows on
     Postgres-backed instances.
     """
+    if action == "chat.tool_call" and _names_owner_only_tool(details.get("tool")):
+        return
     try:
         from src.repositories import audit_repo
 

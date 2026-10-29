@@ -532,272 +532,272 @@ deletes the template.
 
 #### Starters and opening
 
-- [ ] Opening message for a new agent: "Hi! I will help you build an agent. You can say something like, “an agent that answers pipeline questions for the sales team” or “something that looks up policies from the handbook.”\n\nWhat would you like it to do?" (markdown) — `openingMessage`
-- [ ] Edit opening: "What should change in {name}? Tell me in your own words, like “also cover refunds” or “keep the answers shorter,” and I will update the setup on the right." — `openingMessage`
-- [ ] Brief opening: "I'll draft this agent from your description and fill in the setup on the right. Then tell me what to change." / "Your description is in the box below. Press send to let Agnes draft it." — `openingMessage`
-- [ ] Template opening: "Starting from {name}. Tell me what to change, or save it as it is." — `openingMessage`
-- [ ] Starter chips "An agent for pipeline questions", "Something that answers HR policy questions", "A finance agent for margin and revenue"; only for a new agent, before any user message, not busy, model available; they prefill the composer — `DEFAULT_CHIPS`, `createChips`, `startersApply`
-- [ ] About block "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else's." — `aboutHtml`
+- [x] Opening message for a new agent: "Hi! I will help you build an agent. You can say something like, “an agent that answers pipeline questions for the sales team” or “something that looks up policies from the handbook.”\n\nWhat would you like it to do?" (markdown) — `openingMessage`
+- [x] Edit opening: "What should change in {name}? Tell me in your own words, like “also cover refunds” or “keep the answers shorter,” and I will update the setup on the right." — `openingMessage`
+- [x] Brief opening: "I'll draft this agent from your description and fill in the setup on the right. Then tell me what to change." / "Your description is in the box below. Press send to let Agnes draft it." — `openingMessage`
+- [x] Template opening: "Starting from {name}. Tell me what to change, or save it as it is." — `openingMessage`
+- [x] Starter chips "An agent for pipeline questions", "Something that answers HR policy questions", "A finance agent for margin and revenue"; only for a new agent, before any user message, not busy, model available; they prefill the composer — `DEFAULT_CHIPS`, `createChips`, `startersApply`
+- [x] About block "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else's." — `aboutHtml`
 
 #### Transcript and turn states
 
-- [ ] No model: notice for "configuration on the right", transcript without composer activity — `convHtml`, `BuilderShell.noModelNotice`, `llmUnavailable`
-- [ ] Replies render as sanitized markdown, the owner's rows as escaped text — `convHtml`, `BuilderShell.replies`
-- [ ] Busy row shows streamed prose, else phase label ("Opening a session…", "Starting the agent…") or "Thinking…" — `convHtml`, `BuilderPreview.phaseLabel`
-- [ ] Question and approval cards replace the busy row; text said before the card stays as a row — `convHtml`, `BuilderShell.question/approval`, `qSel`
-- [ ] Fallback notice once after switching to the one-shot builder — `fallbackShown`, `BuilderShell.fallbackNotice`
-- [ ] Engine notice naming the scripted stand-in engine — `createPaneParts`, `BuilderShell.engineNotice`, `convEngine`
-- [ ] "Left {the name, the role and the instructions} as you had it/them." after a reply — `keptNote`, `FIELD_WORDS`
-- [ ] Polite live region holding the turn note and the turn card — `convHtml`, `.sk-turn-out`, `turnCardHtml`
-- [ ] Turn ended with no answer: "That turn ended without an answer — the assistant stopped before it replied. Nothing was changed; try again." or "… What it proposed is in the configuration, unsaved — keep it, or try again." — `builderEngine.onUpdate`
-- [ ] Engine error ends the turn and shows the error — `builderEngine.onUpdate` (`be.err`)
-- [ ] Reply that can't be parsed shown as text with note "The configuration could not be read from this reply." — `engineReplyText`
-- [ ] Server-refused message: owner's text and file handed back to the composer, row removed — `builderEngine.onRefused`, `handBack`
+- [x] No model: notice for "configuration on the right", transcript without composer activity — `convHtml`, `BuilderShell.noModelNotice`, `llmUnavailable`
+- [x] Replies render as sanitized markdown, the owner's rows as escaped text — `convHtml`, `BuilderShell.replies`
+- [x] Busy row shows streamed prose, else phase label ("Opening a session…", "Starting the agent…") or "Thinking…" — `convHtml`, `BuilderPreview.phaseLabel`
+- [x] Question and approval cards replace the busy row; text said before the card stays as a row — `convHtml`, `BuilderShell.question/approval`, `qSel`
+- [x] Fallback notice once after switching to the one-shot builder — `fallbackShown`, `BuilderShell.fallbackNotice`
+- [x] Engine notice naming the scripted stand-in engine — `createPaneParts`, `BuilderShell.engineNotice`, `convEngine`
+- [x] "Left {the name, the role and the instructions} as you had it/them." after a reply — `keptNote`, `FIELD_WORDS`
+- [x] Polite live region holding the turn note and the turn card — `convHtml`, `.sk-turn-out`, `turnCardHtml`
+- [x] Turn ended with no answer: "That turn ended without an answer — the assistant stopped before it replied. Nothing was changed; try again." or "… What it proposed is in the configuration, unsaved — keep it, or try again." — `builderEngine.onUpdate`
+- [x] Engine error ends the turn and shows the error — `builderEngine.onUpdate` (`be.err`)
+- [x] Reply that can't be parsed shown as text with note "The configuration could not be read from this reply." — `engineReplyText`
+- [x] Server-refused message: owner's text and file handed back to the composer, row removed — `builderEngine.onRefused`, `handBack`
 
 #### Composer
 
-- [ ] States: busy (Send becomes Stop, typing allowed), readonly with no model (text selectable), idle — `createComposerState`
-- [ ] Placeholder "Tell me what this agent should do — or attach a file…", "Add a note, or just send it." with a file, "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
-- [ ] New agent hint "Sending a message saves this agent as a draft." or, with a prefilled brief, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts`, `[data-ag-save-hint]`
-- [ ] Draft text survives re-renders from the config panel — `convDraft`
+- [x] States: busy (Send becomes Stop, typing allowed), readonly with no model (text selectable), idle — `createComposerState`
+- [x] Placeholder "Tell me what this agent should do — or attach a file…", "Add a note, or just send it." with a file, "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
+- [x] New agent hint "Sending a message saves this agent as a draft." or, with a prefilled brief, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts`, `[data-ag-save-hint]`
+- [x] Draft text survives re-renders from the config panel — `convDraft`
 
 #### Engine session
 
-- [ ] Session opened as the owner on their default agent (profile `agent-builder`, title "Agent builder · {name or 'New agent'}", context agent id, unsaved config, plugin candidates ≤60) — `builderEngine.sessionExtras`, `pluginCandidates`
-- [ ] Resolve label "Preparing the assistant…", noun "The assistant" — `builderEngine`
-- [ ] `agent_builder_propose` tool calls merged into the panel mid-turn, in call order — `onToolCall`, `engineReplyPatch`, `patchQueue`
-- [ ] Final reply parsed and sanitized by the server, then merged; results for an agent the owner left are dropped — `engineReply`, `engineReplyText`
-- [ ] Owner edits made during a turn stay the owner's for later proposals of that turn — `turnSent`, `mergePatch`
-- [ ] Falls back to the one-shot builder when no session can be opened — `engineTransport`, `sendOneShotTurn`
+- [x] Session opened as the owner on their default agent (profile `agent-builder`, title "Agent builder · {name or 'New agent'}", context agent id, unsaved config, plugin candidates ≤60) — `builderEngine.sessionExtras`, `pluginCandidates`
+- [x] Resolve label "Preparing the assistant…", noun "The assistant" — `builderEngine`
+- [x] `agent_builder_propose` tool calls merged into the panel mid-turn, in call order — `onToolCall`, `engineReplyPatch`, `patchQueue`
+- [x] Final reply parsed and sanitized by the server, then merged; results for an agent the owner left are dropped — `engineReply`, `engineReplyText`
+- [x] Owner edits made during a turn stay the owner's for later proposals of that turn — `turnSent`, `mergePatch`
+- [x] Falls back to the one-shot builder when no session can be opened — `engineTransport`, `sendOneShotTurn`
 
 #### Restore conversation
 
-- [ ] Reopening an agent restores its last builder conversation (newest 2,000 messages, 200-per-page walk, max 200 pages) — `restoreConversation`, `fetchAllMessages`
-- [ ] Restored user rows show only what the owner typed (appended notes and attachment text cut) — `ownWords`
-- [ ] Restored assistant rows strip `builder_patch`, `next_actions`, `sources` fences, including half-open ones — `readerProse`
-- [ ] Tool calls are not replayed as messages — `restoreConversation`
-- [ ] Restore abandoned if the owner already sent, switched agent or a session started — `restorable`
-- [ ] Restore failures are silent (fresh conversation) — `restoreConversation` catch
-- [ ] After restore, the next turn relays the whole configuration once — `convResumed`
+- [x] Reopening an agent restores its last builder conversation (newest 2,000 messages, 200-per-page walk, max 200 pages) — `restoreConversation`, `fetchAllMessages`
+- [x] Restored user rows show only what the owner typed (appended notes and attachment text cut) — `ownWords`
+- [x] Restored assistant rows strip `builder_patch`, `next_actions`, `sources` fences, including half-open ones — `readerProse`
+- [x] Tool calls are not replayed as messages — `restoreConversation`
+- [x] Restore abandoned if the owner already sent, switched agent or a session started — `restorable`
+- [x] Restore failures are silent (fresh conversation) — `restoreConversation` catch
+- [x] After restore, the next turn relays the whole configuration once — `convResumed`
 
 #### Reset on agent switch
 
-- [ ] Switching agents clears transcript, draft, file, offers, undo, notes, tab (back to Create), pending section and About preview; restarts (archives) the preview; resets engine session — `resetBuilderPanes`
+- [ ] Switching agents clears transcript, draft, file, offers, undo, notes, tab (back to Create), pending section and About preview; restarts (archives) the preview; resets engine session — `resetBuilderPanes` — transcript, draft, file, offers, undo, notes and engine reset are done; the tab, About preview and preview restart come with slice 4
 
 ### Attachments
 
-- [ ] Paperclip label "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot); shown even with no model — `createAttach`
-- [ ] Attached file chip with name, meta and note "Opened by the assistant as a picture." / "Read as notes to build from." — `createAttach`, `attachMeta`
-- [ ] Accepted text types: Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML; max 512 KB — `CHAT_FILE_ACCEPT`, `CHAT_FILE_KINDS`, `MAX_CHAT_FILE_BYTES`
-- [ ] Binary formats (pdf, docx, pptx, xlsx, key, pages, numbers, rtf, odt, zip, images as text) refused by extension — `BINARY_EXT_RE`
-- [ ] Images png/jpg/gif/webp up to 640 KB — `IMAGE_ACCEPT`, `MAX_CHAT_IMAGE_BYTES`
-- [ ] Text cut at 20,000 characters so the page can say "the first 20,000 of 84,000 characters" — `MAX_ATTACH_CHARS`
-- [ ] Only the last picked file lands; a removed or switched-away read never lands — `fileReadGen`, `fileEpoch`
-- [ ] A file turn fills empty fields and only offers replacements for fields the owner already has — `turnFile`, `turnOrigin`, `convOffer`
-- [ ] Undo of what a file turn or a Replace wrote — `convUndo`
+- [x] Paperclip label "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot); shown even with no model — `createAttach`
+- [x] Attached file chip with name, meta and note "Opened by the assistant as a picture." / "Read as notes to build from." — `createAttach`, `attachMeta`
+- [x] Accepted text types: Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML; max 512 KB — `CHAT_FILE_ACCEPT`, `CHAT_FILE_KINDS`, `MAX_CHAT_FILE_BYTES`
+- [x] Binary formats (pdf, docx, pptx, xlsx, key, pages, numbers, rtf, odt, zip, images as text) refused by extension — `BINARY_EXT_RE`
+- [x] Images png/jpg/gif/webp up to 640 KB — `IMAGE_ACCEPT`, `MAX_CHAT_IMAGE_BYTES`
+- [x] Text cut at 20,000 characters so the page can say "the first 20,000 of 84,000 characters" — `MAX_ATTACH_CHARS`
+- [x] Only the last picked file lands; a removed or switched-away read never lands — `fileReadGen`, `fileEpoch`
+- [x] A file turn fills empty fields and only offers replacements for fields the owner already has — `turnFile`, `turnOrigin`, `convOffer`
+- [x] Undo of what a file turn or a Replace wrote — `convUndo`
 
 ### Composer
 
 #### Send and stop
 
-- [ ] Enter sends, Shift+Enter new line — keydown handler `[data-ag-comp]`, `submitComposer`
-- [ ] Send while a turn runs does nothing (text stays, nothing queued) — `submitComposer`
-- [ ] Build: a file with no typed text is a complete request — `submitComposer`
-- [ ] Box cleared only once the message is taken; refused message stays — `submitComposer`
-- [ ] Send/Stop click returns focus to the composer (#2823) — `focusComposer`
-- [ ] Composer auto-grows up to 140px — `input` handler `[data-ag-comp]`, `handBack`
-- [ ] Composer draft held as state, survives rerenders — `paneFor().setDraft`, `convDraft`
-- [ ] Failed message handed back into the composer, ahead of newly typed text, without stealing focus — `handBack`
-- [ ] Stop on Build: engine cancel (no "ended without an answer" notice), one-shot abort — `stopBuilderTurn`
-- [ ] Stop on Preview cancels the preview turn — `paneFor('preview').stop`
-- [ ] Restart preview: fresh session, no confirm, works mid-turn, keeps composer text — `restartPreview`, `[data-ag-restart]`
-- [ ] Chips prefill the composer, never send — click `[data-ag-chip]`, `BuilderShell.prefillComposer`
+- [x] Enter sends, Shift+Enter new line — keydown handler `[data-ag-comp]`, `submitComposer`
+- [x] Send while a turn runs does nothing (text stays, nothing queued) — `submitComposer`
+- [x] Build: a file with no typed text is a complete request — `submitComposer`
+- [x] Box cleared only once the message is taken; refused message stays — `submitComposer`
+- [x] Send/Stop click returns focus to the composer (#2823) — `focusComposer`
+- [x] Composer auto-grows up to 140px — `input` handler `[data-ag-comp]`, `handBack` (decided: `PromptInput` grows to `maxRows` 6, about the same height)
+- [x] Composer draft held as state, survives rerenders — `paneFor().setDraft`, `convDraft`
+- [x] Failed message handed back into the composer, ahead of newly typed text, without stealing focus — `handBack`
+- [x] Stop on Build: engine cancel (no "ended without an answer" notice), one-shot abort — `stopBuilderTurn`
+- [ ] Stop on Preview cancels the preview turn — `paneFor('preview').stop` — waits for the Preview tab (slice 4)
+- [ ] Restart preview: fresh session, no confirm, works mid-turn, keeps composer text — `restartPreview`, `[data-ag-restart]` — waits for the Preview tab (slice 4)
+- [x] Chips prefill the composer, never send — click `[data-ag-chip]`, `BuilderShell.prefillComposer`
 
 #### Engine cards
 
-- [ ] Question card: pick option, free-text "other", submit answers, dismiss — click `[data-ag-qopt]`, `[data-ag-qsubmit]`, `[data-ag-qdismiss]`, input `[data-ag-qother]`
-- [ ] Approval card decide — click `[data-ag-approve]`, `decideApproval`
-- [ ] Cards route to the Preview or Build engine by tab — click handler (`onPv`)
+- [x] Question card: pick option, free-text "other", submit answers, dismiss — click `[data-ag-qopt]`, `[data-ag-qsubmit]`, `[data-ag-qdismiss]`, input `[data-ag-qother]`
+- [x] Approval card decide — click `[data-ag-approve]`, `decideApproval`
+- [ ] Cards route to the Preview or Build engine by tab — click handler (`onPv`) — Build half done; the Preview half comes with the tabs (slice 4)
 
 ### Builder conversation turns
 
 #### Sending
 
-- [ ] New agent: first message saves the draft first (shown optimistically), then sends; save failure hands back text and file — `sendBuilderTurn`, `isNewAgent`, `saveAgent`
-- [ ] Message over the limit becomes an attachment (`longTextToFile`) — `sendBuilderTurn`, `BuilderShell.MAX_MSG_CHARS`
-- [ ] Screenshot on one-shot transport refused: toast "The assistant is not running as a chat any more, so a screenshot cannot be sent — remove it and say in words what it shows." — `sendBuilderTurn`
-- [ ] Transcript line for a message with a file "[Attached {name} · {meta}]" — `visibleText`, `attachTranscriptLine`
-- [ ] Engine turn: opening directive on the first turn only (no file), hand-edit note, attached-file block, image block — `sendEngineTurn`, `OPENING_DIRECTIVE`, `handEditNote`, `attachedBlock`, `imageBlock`
-- [ ] Hand-edit relay: "Edited by hand since your last reply" / resumed "Picking this conversation up again; the configuration now holds"; values over 2000 chars not relayed and kept as owner wrote — `handEditNote`, `HAND_EDIT_RELAY_MAX`, `handKept`
-- [ ] Image upload delivery warning shown as info toast — `sendEngineTurn`
-- [ ] Engine failures 401/403/503/429 or 400 profile fall back to the one-shot transport silently (console warn) — `shouldFallBack`, `sendEngineTurn`
-- [ ] Fallback with an image: toast "The assistant cannot run as a chat here, so the screenshot was not sent — say in words what it shows." — `sendEngineTurn`
-- [ ] Other engine failure shows the error in the pane, hands back text and file; Stop before open shows no error — `sendEngineTurn`, `convErr`
-- [ ] Switching agent mid-send drops the result — `sendEngineTurn` (`cancelled`)
-- [ ] One-shot turn: posts history, working config, plugin candidates, attachments with `apply:false`; reply clipped and history trimmed — `sendOneShotTurn`, `BuilderShell.turn`
-- [ ] One-shot `llm_unavailable` latches no-model state, file not handed back — `sendOneShotTurn`, `llmUnavailable`
-- [ ] One-shot failure: error in pane (none for Stop), text handed back, optimistic row removed — `sendOneShotTurn`
-- [ ] Engine name shown from reply — `convEngine`
+- [x] New agent: first message saves the draft first (shown optimistically), then sends; save failure hands back text and file — `sendBuilderTurn`, `isNewAgent`, `saveAgent`
+- [x] Message over the limit becomes an attachment (`longTextToFile`) — `sendBuilderTurn`, `BuilderShell.MAX_MSG_CHARS`
+- [x] Screenshot on one-shot transport refused: toast "The assistant is not running as a chat any more, so a screenshot cannot be sent — remove it and say in words what it shows." — `sendBuilderTurn`
+- [x] Transcript line for a message with a file "[Attached {name} · {meta}]" — `visibleText`, `attachTranscriptLine`
+- [x] Engine turn: opening directive on the first turn only (no file), hand-edit note, attached-file block, image block — `sendEngineTurn`, `OPENING_DIRECTIVE`, `handEditNote`, `attachedBlock`, `imageBlock`
+- [x] Hand-edit relay: "Edited by hand since your last reply" / resumed "Picking this conversation up again; the configuration now holds"; values over 2000 chars not relayed and kept as owner wrote — `handEditNote`, `HAND_EDIT_RELAY_MAX`, `handKept`
+- [x] Image upload delivery warning shown as info toast — `sendEngineTurn`
+- [x] Engine failures 401/403/503/429 or 400 profile fall back to the one-shot transport silently (console warn) — `shouldFallBack`, `sendEngineTurn`
+- [x] Fallback with an image: toast "The assistant cannot run as a chat here, so the screenshot was not sent — say in words what it shows." — `sendEngineTurn`
+- [x] Other engine failure shows the error in the pane, hands back text and file; Stop before open shows no error — `sendEngineTurn`, `convErr`
+- [x] Switching agent mid-send drops the result — `sendEngineTurn` (`cancelled`)
+- [x] One-shot turn: posts history, working config, plugin candidates, attachments with `apply:false`; reply clipped and history trimmed — `sendOneShotTurn`, `BuilderShell.turn`
+- [x] One-shot `llm_unavailable` latches no-model state, file not handed back — `sendOneShotTurn`, `llmUnavailable`
+- [x] One-shot failure: error in pane (none for Stop), text handed back, optimistic row removed — `sendOneShotTurn`
+- [x] Engine name shown from reply — `convEngine`
 
 #### Merging the patch
 
-- [ ] Patch merged into the unsaved working copy, nothing saved until Save — `mergePatch`
-- [ ] Field focused or edited since send is kept (owner's) — `mergePatch`, `convKept`
-- [ ] Bound prompt: instructions patch ignored — `mergePatch` (`prompt_binding`)
-- [ ] File turn never switches a surface off (only additions) — `mergePatch` (`surfaces`)
-- [ ] File turn writing an identical value reports nothing — `mergePatch`
-- [ ] File turn over owner-filled name/role/instructions/greeting/tone/knowledge/plugins becomes an offer; empty replacement kept (except tone) — `mergePatch`, `OFFERABLE`, `ownerHas`
-- [ ] Placeholder "untitled" name, default tone "concise" and stock greeting don't count as owner's — `ownerHas`
-- [ ] File turn that changed nothing: note "Nothing in the configuration changed from {file}. Tell the builder what to take from it, or edit the configuration by hand." — `noteIfFileTurnChangedNothing`
-- [ ] Previous turn's Undo retired only when the next turn answers — `retirePreviousUndo`
+- [x] Patch merged into the unsaved working copy, nothing saved until Save — `mergePatch`
+- [x] Field focused or edited since send is kept (owner's) — `mergePatch`, `convKept`
+- [x] Bound prompt: instructions patch ignored — `mergePatch` (`prompt_binding`)
+- [x] File turn never switches a surface off (only additions) — `mergePatch` (`surfaces`)
+- [x] File turn writing an identical value reports nothing — `mergePatch`
+- [x] File turn over owner-filled name/role/instructions/greeting/tone/knowledge/plugins becomes an offer; empty replacement kept (except tone) — `mergePatch`, `OFFERABLE`, `ownerHas`
+- [x] Placeholder "untitled" name, default tone "concise" and stock greeting don't count as owner's — `ownerHas`
+- [x] File turn that changed nothing: note "Nothing in the configuration changed from {file}. Tell the builder what to take from it, or edit the configuration by hand." — `noteIfFileTurnChangedNothing`
+- [x] Previous turn's Undo retired only when the next turn answers — `retirePreviousUndo`
 
 ### Turn card, diff and undo
 
 #### Card
 
-- [ ] Card hidden while a turn runs; group aria "What this turn did" — `turnCardHtml`
-- [ ] Foot "Changes the configuration on the right. Nothing is saved until you press Save." when an offer is open — `turnCardHtml`
-- [ ] Undo row "Wrote {fields} from {file}." with line shape "−N +M line(s)" (prefixed "instructions" when several fields) — `undoRowHtml`, `diffShape`, `fieldWords`
-- [ ] "Show what changed" / "Hide the changes" toggles a line diff (±2 lines context, ⋯ gaps, aria "What changed") — `undoRowHtml`, `lineDiff`, `diffHtml`, `[data-ag-offer="diff"]`
-- [ ] Diff skipped for very large texts — `lineDiff` (n*m > 400000)
-- [ ] Undo restores the fields, flashes them, note "Put {fields} back." — `actOnTurnCard('undo')`
-- [ ] Undo of a Replace hands the proposal back closed ("Put {fields} back. The version from {file} is still here.") — `actOnTurnCard('undo')`, `shutRowHtml`
-- [ ] Offer row "{file or That file} would rewrite {fields}." + "N lines" + "What’s there now stays until you choose." — `offerRowHtml`
-- [ ] Offer lists each non-instructions field "Label: before → after" (Name, Role, Greeting, Tone, Data & resources, Capabilities; items by name, "(none)", "(empty)", "+N more", 120-char clip) — `offerChangesHtml`, `FIELD_LABEL`, `shortValue`, `itemName`
-- [ ] Proposed instructions shown in a peek; over 8 lines collapsed behind "Show the text" / "Hide the text" — `offerRowHtml`, `OFFER_PEEK_LINES`, `[data-ag-offer="peek"]`
-- [ ] "Replace {field}" / "Replace all" applies the offer with Undo — `actOnTurnCard('take')`
-- [ ] "Keep current" closes the offer: "Kept what was there. The version from {file} is still here." — `actOnTurnCard('keep')`, `shutRowHtml`
-- [ ] "Show it again" reopens; "Discard it" note "Discarded the version from {file or the file}." — `actOnTurnCard('show'|'drop')`
-- [ ] New file's proposal replacing an old one: note "The proposal from {file} was replaced by this one." — `recordFileTurn`
-- [ ] Offer withdrawn when its fields change: "Withdrew the proposal for {fields}: that field has / those fields have changed since it was made." — `settleTurnCard`
-- [ ] Undo dropped silently when its fields changed since — `settleTurnCard`
+- [x] Card hidden while a turn runs; group aria "What this turn did" — `turnCardHtml`
+- [x] Foot "Changes the configuration on the right. Nothing is saved until you press Save." when an offer is open — `turnCardHtml`
+- [x] Undo row "Wrote {fields} from {file}." with line shape "−N +M line(s)" (prefixed "instructions" when several fields) — `undoRowHtml`, `diffShape`, `fieldWords`
+- [x] "Show what changed" / "Hide the changes" toggles a line diff (±2 lines context, ⋯ gaps, aria "What changed") — `undoRowHtml`, `lineDiff`, `diffHtml`, `[data-ag-offer="diff"]`
+- [x] Diff skipped for very large texts — `lineDiff` (n*m > 400000)
+- [x] Undo restores the fields, flashes them, note "Put {fields} back." — `actOnTurnCard('undo')`
+- [x] Undo of a Replace hands the proposal back closed ("Put {fields} back. The version from {file} is still here.") — `actOnTurnCard('undo')`, `shutRowHtml`
+- [x] Offer row "{file or That file} would rewrite {fields}." + "N lines" + "What’s there now stays until you choose." — `offerRowHtml`
+- [x] Offer lists each non-instructions field "Label: before → after" (Name, Role, Greeting, Tone, Data & resources, Capabilities; items by name, "(none)", "(empty)", "+N more", 120-char clip) — `offerChangesHtml`, `FIELD_LABEL`, `shortValue`, `itemName`
+- [x] Proposed instructions shown in a peek; over 8 lines collapsed behind "Show the text" / "Hide the text" — `offerRowHtml`, `OFFER_PEEK_LINES`, `[data-ag-offer="peek"]`
+- [x] "Replace {field}" / "Replace all" applies the offer with Undo — `actOnTurnCard('take')`
+- [x] "Keep current" closes the offer: "Kept what was there. The version from {file} is still here." — `actOnTurnCard('keep')`, `shutRowHtml`
+- [x] "Show it again" reopens; "Discard it" note "Discarded the version from {file or the file}." — `actOnTurnCard('show'|'drop')`
+- [x] New file's proposal replacing an old one: note "The proposal from {file} was replaced by this one." — `recordFileTurn`
+- [x] Offer withdrawn when its fields change: "Withdrew the proposal for {fields}: that field has / those fields have changed since it was made." — `settleTurnCard`
+- [x] Undo dropped silently when its fields changed since — `settleTurnCard`
 
 ### Attachments
 
 #### Picking and dropping
 
-- [ ] Paperclip opens file input; accepts text kinds, plus images on engine transport — click `[data-ag-attach]`, `#ag-chat-file-input`, `CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`
-- [ ] Remove attachment — click `[data-ag-attach-rm]`
-- [ ] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers
-- [ ] Drops elsewhere on the builder don't navigate away — window `dragover`/`drop` guard
-- [ ] Paste a file into the Build composer attaches it; text-with-file paste left to the textarea — `paste` handler
-- [ ] Paste pushing past the message limit becomes notes ("Pasted text"); typed part kept as the message when it fits — `paste` handler, `longTextToFile`, `PASTED_NAME`
-- [ ] Composer meta line "N words", or "first 20,000 of N characters", image size — `attachMeta`, `fmtSize`
+- [x] Paperclip opens file input; accepts text kinds, plus images on engine transport — click `[data-ag-attach]`, `#ag-chat-file-input`, `CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`
+- [x] Remove attachment — click `[data-ag-attach-rm]`
+- [x] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers
+- [x] Drops elsewhere on the builder don't navigate away — window `dragover`/`drop` guard
+- [x] Paste a file into the Build composer attaches it; text-with-file paste left to the textarea — `paste` handler
+- [x] Paste pushing past the message limit becomes notes ("Pasted text"); typed part kept as the message when it fits — `paste` handler, `longTextToFile`, `PASTED_NAME`
+- [x] Composer meta line "N words", or "first 20,000 of N characters", image size — `attachMeta`, `fmtSize`
 
 #### Refusals and toasts
 
-- [ ] Busy: "One moment — the assistant is still answering." — `takeChatFile`
-- [ ] No model: "No AI is configured here, so nothing can read that file. Fill the configuration on the right by hand." — `takeChatFile`
-- [ ] PDF/Word etc.: "{name} can’t be read here yet — the builder reads text files. Export it as Markdown or plain text, or paste the part that matters into the message." — `takeChatFile`
-- [ ] Other binary: "The builder reads Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML files[ and screenshots]. {name} is not one of those — copy the part that matters into a .md file, or paste it into the message." — `takeChatFile`, `CHAT_FILE_KINDS`
-- [ ] Over 512 KB: "That file is {size}, over the 512 KB this takes. Only the first 20,000 characters of a file are read anyway — paste the part that matters instead." — `takeChatFile`, `MAX_CHAT_FILE_BYTES`
-- [ ] Empty: "That file read as empty." — `takeChatFile`
-- [ ] Mojibake: "That file is not UTF-8 text — it reads as garbled characters. Re-save it as UTF-8, or paste the part that matters." — `takeChatFile`
-- [ ] Read error: "Could not read that file." — `takeChatFile`
-- [ ] Several files: "Took {name} — one file at a time, so {others} was/were not attached. Drop another when this one is sent." — `takeChatFile`
-- [ ] Async read discarded if agent changed meanwhile — `takeChatFile` (`fileEpoch`, `fileReadGen`)
-- [ ] Long text over 512 KB: "That text is over 512 KB, too long to attach. Only the first 20,000 characters would be read anyway — paste the part that matters." — `longTextToFile`
-- [ ] Long text with a file attached: "That is too long for a message, and a file is already attached. Send or remove the file first, or shorten the text to 4,000 characters." — `longTextToFile`
-- [ ] Long text converted: info "That text is longer than a message can be, so it is attached as notes instead." — `longTextToFile`
+- [x] Busy: "One moment — the assistant is still answering." — `takeChatFile`
+- [x] No model: "No AI is configured here, so nothing can read that file. Fill the configuration on the right by hand." — `takeChatFile`
+- [x] PDF/Word etc.: "{name} can’t be read here yet — the builder reads text files. Export it as Markdown or plain text, or paste the part that matters into the message." — `takeChatFile`
+- [x] Other binary: "The builder reads Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML files[ and screenshots]. {name} is not one of those — copy the part that matters into a .md file, or paste it into the message." — `takeChatFile`, `CHAT_FILE_KINDS`
+- [x] Over 512 KB: "That file is {size}, over the 512 KB this takes. Only the first 20,000 characters of a file are read anyway — paste the part that matters instead." — `takeChatFile`, `MAX_CHAT_FILE_BYTES`
+- [x] Empty: "That file read as empty." — `takeChatFile`
+- [x] Mojibake: "That file is not UTF-8 text — it reads as garbled characters. Re-save it as UTF-8, or paste the part that matters." — `takeChatFile`
+- [x] Read error: "Could not read that file." — `takeChatFile`
+- [x] Several files: "Took {name} — one file at a time, so {others} was/were not attached. Drop another when this one is sent." — `takeChatFile`
+- [x] Async read discarded if agent changed meanwhile — `takeChatFile` (`fileEpoch`, `fileReadGen`)
+- [x] Long text over 512 KB: "That text is over 512 KB, too long to attach. Only the first 20,000 characters would be read anyway — paste the part that matters." — `longTextToFile`
+- [x] Long text with a file attached: "That is too long for a message, and a file is already attached. Send or remove the file first, or shorten the text to 4,000 characters." — `longTextToFile`
+- [x] Long text converted: info "That text is longer than a message can be, so it is attached as notes instead." — `longTextToFile`
 
 #### Images
 
-- [ ] Images (not HEIC) taken as screenshots, renamed safe (`screenshot-<ts>.ext`), composer focused — `takeImage`, `imageUploadName`, `isImageFile`
-- [ ] No engine: "A screenshot needs the assistant to run as a chat, which is not available here right now — say in words what you see, or paste the text itself." — `takeImage`
-- [ ] Over 640 KB: "That image is {size}, over the 640 KB a conversation turn can carry. Crop it to the part that matters." — `takeImage`, `MAX_CHAT_IMAGE_BYTES`
-- [ ] Upload with 20 s timeout: "Couldn’t attach the image. Try again."; no session "The conversation could not be opened for the image."; 413 "The image is too large to attach."; else "The image could not be uploaded (HTTP N)." or server detail — `uploadImage`
+- [x] Images (not HEIC) taken as screenshots, renamed safe (`screenshot-<ts>.ext`), composer focused — `takeImage`, `imageUploadName`, `isImageFile`
+- [x] No engine: "A screenshot needs the assistant to run as a chat, which is not available here right now — say in words what you see, or paste the text itself." — `takeImage`
+- [x] Over 640 KB: "That image is {size}, over the 640 KB a conversation turn can carry. Crop it to the part that matters." — `takeImage`, `MAX_CHAT_IMAGE_BYTES`
+- [x] Upload with 20 s timeout: "Couldn’t attach the image. Try again."; no session "The conversation could not be opened for the image."; 413 "The image is too large to attach."; else "The image could not be uploaded (HTTP N)." or server detail — `uploadImage`
 
 ### Templates
 
 #### Prefill and picker
 
-- [ ] `?template=<id>` creates a draft from the server prefill (name, role, instructions, tone, greeting, knowledge) — `createAgent`, `templatePrefill`, `#ag-template-prefill`
-- [ ] Unavailable template: persistent toast "Could not open that template: {error or it is not available to you.}" — `createAgent`
-- [ ] Data gaps note: "This template works best with X data, which isn’t/aren’t on this instance. Pick similar data." / "It also uses X data, which you don’t have access to. Ask an admin, or pick similar data." — `dataGapHtml`
+- [x] `?template=<id>` creates a draft from the server prefill (name, role, instructions, tone, greeting, knowledge) — `createAgent`, `templatePrefill`, `#ag-template-prefill`
+- [x] Unavailable template: persistent toast "Could not open that template: {error or it is not available to you.}" — `createAgent` (decided: the builder stays on a blank draft instead of returning to the list)
+- [x] Data gaps note: "This template works best with X data, which isn’t/aren’t on this instance. Pick similar data." / "It also uses X data, which you don’t have access to. Ask an admin, or pick similar data." — `dataGapHtml`
 - [x] Suggested schedule "Suggested: {words} (your time)" with Keep/Remove chips and hint "It’s added when you save the draft." / "It won’t be added. You can add schedules after you save."; Schedules section opened (decided: Keep/Remove as a `ToggleGroup`) — `suggestTemplateSchedule`, `templateScheduleHtml`, `keepTemplateSchedule`, `[data-ag-tpl-sched]`
 - [x] Suggested schedule created on first save (default prompt "Run your usual check and report what you find."); failure toast "Saved, but the suggested schedule could not be added: …" — `createTemplateSchedule`
-- [ ] Template picker modal "Start from a template" / "A template gives your agent its role and instructions. You choose what it can reach.", rows (fallback "Untitled template"), "Start blank", "Cancel" — `openTemplatePicker`, `closeTemplatePicker`
-- [ ] Picking a template navigates to `/agents/build?template=<id>`; Start blank creates a blank draft — click `[data-ag-tpl]`
-- [ ] New agent opens the picker when templates are installed, else a blank draft (waits for plugins) — click `[data-ag-new]`, `installedTemplates`
+- [x] Template picker modal "Start from a template" / "A template gives your agent its role and instructions. You choose what it can reach.", rows (fallback "Untitled template"), "Start blank", "Cancel" — `openTemplatePicker`, `closeTemplatePicker` (decided: the React /agents gallery (D40, `NewAgentGallery`) is the picker; the builder no longer has one)
+- [x] Picking a template navigates to `/agents/build?template=<id>`; Start blank creates a blank draft — click `[data-ag-tpl]` (decided: the gallery navigates to `/agents/build?template=<id>`, and "Start blank" lives there, D40)
+- [x] New agent opens the picker when templates are installed, else a blank draft (waits for plugins) — click `[data-ag-new]`, `installedTemplates` (decided: New agent on /agents opens the gallery (D40); /agents/build has no New button)
 
 #### Brief handoff
 
-- [ ] `?new=1` takes a brief from sessionStorage `agnes.agentBuilder.brief` (removed after read) — `takeBuilderBrief`, `routeFromQuery`
-- [ ] Brief auto-sent as the first turn; with no model it prefills the composer instead — `createAgent`, `opening`, `prefilledDraft`
+- [x] `?new=1` takes a brief from sessionStorage `agnes.agentBuilder.brief` (removed after read) — `takeBuilderBrief`, `routeFromQuery`
+- [x] Brief auto-sent as the first turn; with no model it prefills the composer instead — `createAgent`, `opening`, `prefilledDraft`
 
 ### Builder conversation (Build tab)
 
 #### Transcript
 
-- [ ] Transcript region `#ag-conv` (`role="region"`, `tabindex="0"`, aria "Conversation") — `BuilderShell.conversation`
-- [ ] Opening line as the first assistant row; markdown only for a new agent — `convHtml` (`openingMessage()`, `opening.kind === 'new'`)
-- [ ] "About" block under the opening line: agent icon tile and "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else’s." — `aboutHtml`, `BuilderShell.about`
-- [ ] Assistant rows rendered as sanitized markdown (`AgnesMarkdown.render`) in `.msg-body`; owner rows always escaped plain text — `BuilderShell.message`, `BuilderShell.replies`, `markdown_safe.js`
-- [ ] Owner and assistant told apart by alignment and surface (assistant has a dot), not colour alone — `BuilderShell.message`, `.ag-msg--me`, `.ag-msg-dot`
-- [ ] Per-message page note under an assistant row saying what the turn did to the configuration (muted, smaller) — `BuilderShell.message` `note`, `.ag-msg-note`
-- [ ] Busy row: streamed prose (markdown) once it arrives, else the session phase ("Opening a session…", "Getting the agent ready…", "Thinking…", "Running {tool}…", "Compacting the conversation…") or "Thinking…" on the one-shot transport — `convHtml`, `BuilderPreview.phaseLabel`
-- [ ] Streaming text hides ` ```builder_patch ` / ` ```next_actions ` trailers and a half-open code fence — `BuilderShell.visibleStream`
-- [ ] Text said before a parked card stays as a plain row above the card — `convHtml` (`cards && streamed`)
-- [ ] Error line in the transcript (`.ag-conv-err`) — `BuilderShell.conversation` `err`, `convErr`
-- [ ] "Left {the …} as you had it/them." note after a turn that kept owner-edited fields — `keptNote`, `FIELD_WORDS`
-- [ ] Turn outcome region is `aria-live="polite"` (turn note `.sk-patch-note`, turn card) — `convHtml` `.sk-turn-out`
-- [ ] Engine badge "Scripted stand-in — no AI credential is configured (or `AGNES_BUILDER_STUB` is set), so the replies are canned. The panel and Save work normally." when the turn reports `engine: 'stub'` — `BuilderShell.engineNotice`, `convEngine`
-- [ ] No-model notice "No AI credential is configured, so the assistant cannot draft anything. Fill the configuration on the right by hand — saving works normally." replaces greeting/error — `BuilderShell.noModelNotice`, `convHtml` (`llmUnavailable`)
-- [ ] Fallback notice "Answering without the chat engine — replies will not stream and the assistant cannot ask you questions. Everything else works the same." once the page switched to the one-shot transport — `BuilderShell.fallbackNotice`, `fallbackShown`
-- [ ] New-agent hint under the transcript: "Sending a message saves this agent as a draft." or, with a prefilled brief untouched, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts` (`data-ag-save-hint`)
+- [x] Transcript region `#ag-conv` (`role="region"`, `tabindex="0"`, aria "Conversation") — `BuilderShell.conversation`
+- [x] Opening line as the first assistant row; markdown only for a new agent — `convHtml` (`openingMessage()`, `opening.kind === 'new'`)
+- [x] "About" block under the opening line: agent icon tile and "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else’s." — `aboutHtml`, `BuilderShell.about`
+- [x] Assistant rows rendered as sanitized markdown (`AgnesMarkdown.render`) in `.msg-body`; owner rows always escaped plain text — `BuilderShell.message`, `BuilderShell.replies`, `markdown_safe.js`
+- [x] Owner and assistant told apart by alignment and surface (assistant has a dot), not colour alone — `BuilderShell.message`, `.ag-msg--me`, `.ag-msg-dot` (decided: the design system `MessageBubble` tells them apart by alignment and surface; no dot)
+- [x] Per-message page note under an assistant row saying what the turn did to the configuration (muted, smaller) — `BuilderShell.message` `note`, `.ag-msg-note`
+- [x] Busy row: streamed prose (markdown) once it arrives, else the session phase ("Opening a session…", "Getting the agent ready…", "Thinking…", "Running {tool}…", "Compacting the conversation…") or "Thinking…" on the one-shot transport — `convHtml`, `BuilderPreview.phaseLabel`
+- [x] Streaming text hides ` ```builder_patch ` / ` ```next_actions ` trailers and a half-open code fence — `BuilderShell.visibleStream`
+- [x] Text said before a parked card stays as a plain row above the card — `convHtml` (`cards && streamed`)
+- [x] Error line in the transcript (`.ag-conv-err`) — `BuilderShell.conversation` `err`, `convErr`
+- [x] "Left {the …} as you had it/them." note after a turn that kept owner-edited fields — `keptNote`, `FIELD_WORDS`
+- [x] Turn outcome region is `aria-live="polite"` (turn note `.sk-patch-note`, turn card) — `convHtml` `.sk-turn-out`
+- [x] Engine badge "Scripted stand-in — no AI credential is configured (or `AGNES_BUILDER_STUB` is set), so the replies are canned. The panel and Save work normally." when the turn reports `engine: 'stub'` — `BuilderShell.engineNotice`, `convEngine`
+- [x] No-model notice "No AI credential is configured, so the assistant cannot draft anything. Fill the configuration on the right by hand — saving works normally." replaces greeting/error — `BuilderShell.noModelNotice`, `convHtml` (`llmUnavailable`)
+- [x] Fallback notice "Answering without the chat engine — replies will not stream and the assistant cannot ask you questions. Everything else works the same." once the page switched to the one-shot transport — `BuilderShell.fallbackNotice`, `fallbackShown`
+- [x] New-agent hint under the transcript: "Sending a message saves this agent as a draft." or, with a prefilled brief untouched, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts` (`data-ag-save-hint`)
 
 #### Composer
 
-- [ ] Composer states idle / busy / locked / readonly (unknown state throws) — `BuilderShell.composer`, `COMPOSER_STATES`
-- [ ] Build composer: busy while a turn runs, readonly with no model, else idle — `createComposerState`
-- [ ] Placeholder "Tell me what this agent should do — or attach a file…"; with a file "Add a note, or just send it."; no model "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
-- [ ] Round icon Send (aria "Send", up arrow); while busy it becomes Stop (aria "Stop", square), textarea stays editable — `BuilderShell.composer`, `setComposerBusy` (`data-busy`)
-- [ ] Send disabled in locked/readonly; textarea disabled in locked, `readonly` (still selectable) in readonly — `BuilderShell.composer`
-- [ ] Enter sends, Shift+Enter inserts a newline — page `keydown` (`data-ag-comp`) → `submitComposer`
-- [ ] Textarea auto-grows to max 140px when prefilled — `BuilderShell.prefillComposer`
-- [ ] Starter chips shown only for a new agent, idle, with a model, before a turn; aria "Put “{chip}” in the message box" — `createChips`, `BuilderShell.composerChips`
-- [ ] Clicking a chip fills the composer (cursor at end, focused), never sends — `BuilderShell.prefillComposer`, click `[data-ag-chip]`
-- [ ] Chips row is swapped in place (`data-ag-chips`) without touching the textarea — `renderConvPane`, `BuilderShell.composerChips`
-- [ ] Stop ends the turn in flight; focus returns to the composer — click `[data-ag-stop]` → `paneFor(kind).stop()`, `BuilderShell.abortTurn`, `focusComposer`
+- [x] Composer states idle / busy / locked / readonly (unknown state throws) — `BuilderShell.composer`, `COMPOSER_STATES` (decided: the state is a typed union in `BuildPane`, so there is no unknown state to throw on)
+- [x] Build composer: busy while a turn runs, readonly with no model, else idle — `createComposerState`
+- [x] Placeholder "Tell me what this agent should do — or attach a file…"; with a file "Add a note, or just send it."; no model "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
+- [x] Round icon Send (aria "Send", up arrow); while busy it becomes Stop (aria "Stop", square), textarea stays editable — `BuilderShell.composer`, `setComposerBusy` (`data-busy`)
+- [x] Send disabled in locked/readonly; textarea disabled in locked, `readonly` (still selectable) in readonly — `BuilderShell.composer`
+- [x] Enter sends, Shift+Enter inserts a newline — page `keydown` (`data-ag-comp`) → `submitComposer`
+- [x] Textarea auto-grows to max 140px when prefilled — `BuilderShell.prefillComposer` (decided: `PromptInput` grows to `maxRows` 6)
+- [x] Starter chips shown only for a new agent, idle, with a model, before a turn; aria "Put “{chip}” in the message box" — `createChips`, `BuilderShell.composerChips`
+- [x] Clicking a chip fills the composer (cursor at end, focused), never sends — `BuilderShell.prefillComposer`, click `[data-ag-chip]`
+- [x] Chips row is swapped in place (`data-ag-chips`) without touching the textarea — `renderConvPane`, `BuilderShell.composerChips`
+- [x] Stop ends the turn in flight; focus returns to the composer — click `[data-ag-stop]` → `paneFor(kind).stop()`, `BuilderShell.abortTurn`, `focusComposer`
 
 #### Turn transport and errors (one-shot)
 
-- [ ] Message over 20 000 characters refused locally: "That message is {n} characters and the limit is 20000. Shorten it, or put the long part in the configuration on the right." — `BuilderShell.turn` (`too_long`), `MAX_MSG_CHARS`
-- [ ] History trimmed to the last 40 rows before sending — `BuilderShell.trimHistory`, `MAX_HISTORY`
-- [ ] Reply clipped to 20 000 characters — `BuilderShell.clipMsg`
-- [ ] 60 s timeout: "That turn took longer than 60 seconds and was given up on. Try again." — `BuilderShell.turn` (`timeout`)
-- [ ] Stopped: "Stopped. Nothing was changed." — `BuilderShell.turn` (`stopped`)
-- [ ] 422 / array detail: "This conversation carries more text than one turn can send. Shorten your last message, or start a fresh one — the configuration keeps your work." — `BuilderShell.turn`
-- [ ] `builder_llm_unavailable`: server hint or "No AI credential is configured on this instance." (latches no-model state) — `BuilderShell.turn` (`llm_unavailable`)
-- [ ] Other HTTP failure: hint/message, else "The assistant could not answer (the server said {status}[, {kind}]). Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
-- [ ] Network failure: "Could not reach the server. Nothing was sent, and your message is still here — try again." — `BuilderShell.turn` (`offline`)
-- [ ] Bad response body: "Something went wrong reading the answer. Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
-- [ ] A failed or stopped turn hands the message (and attachment) back to the composer — `sendEngineTurn` catch, `handBack('create', …)`
+- [x] Message over 20 000 characters refused locally: "That message is {n} characters and the limit is 20000. Shorten it, or put the long part in the configuration on the right." — `BuilderShell.turn` (`too_long`), `MAX_MSG_CHARS`
+- [x] History trimmed to the last 40 rows before sending — `BuilderShell.trimHistory`, `MAX_HISTORY`
+- [x] Reply clipped to 20 000 characters — `BuilderShell.clipMsg`
+- [x] 60 s timeout: "That turn took longer than 60 seconds and was given up on. Try again." — `BuilderShell.turn` (`timeout`)
+- [x] Stopped: "Stopped. Nothing was changed." — `BuilderShell.turn` (`stopped`)
+- [x] 422 / array detail: "This conversation carries more text than one turn can send. Shorten your last message, or start a fresh one — the configuration keeps your work." — `BuilderShell.turn`
+- [x] `builder_llm_unavailable`: server hint or "No AI credential is configured on this instance." (latches no-model state) — `BuilderShell.turn` (`llm_unavailable`)
+- [x] Other HTTP failure: hint/message, else "The assistant could not answer (the server said {status}[, {kind}]). Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
+- [x] Network failure: "Could not reach the server. Nothing was sent, and your message is still here — try again." — `BuilderShell.turn` (`offline`)
+- [x] Bad response body: "Something went wrong reading the answer. Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
+- [x] A failed or stopped turn hands the message (and attachment) back to the composer — `sendEngineTurn` catch, `handBack('create', …)`
 
 #### Turn transport (chat engine session)
 
-- [ ] Builder conversation is a real chat session on the caller's default agent with profile `agent-builder`, title "Agent builder · {name|New agent}", context = agent id, unsaved config, up to 60 plugin candidates — `builderEngine = BuilderPreview({…})`, `sessionExtras`, `pluginCandidates`
-- [ ] One session per agent (keyed by agent id), re-adopted when the agent is reopened; not archived on leave — `builderEngine` `sessionKey`, `adopt`
-- [ ] Busy label while resolving: "Preparing the assistant…" — `builderEngine` `resolveLabel`
-- [ ] Each final reply is post-processed server-side before it shows (phase "processing" reads "Thinking…") — `builderEngine` `onAssistant` → `engineReply`
-- [ ] Configuration fills mid-turn from an `agent_builder_propose` tool call — `builderEngine` `onToolCall` → `engineReplyPatch`
-- [ ] Message refused by the server after acceptance: row removed, text and file handed back — `builderEngine` `onRefused`
-- [ ] Session cannot be opened (chat off, no grant, older server) → page falls back to the one-shot transport for the rest of its life — `engineTransport`, `sendOneShotTurn`
-- [ ] A turn that ended on the service's side (error, stop before first token, dropped socket) unlocks the composer — `builderEngine` `onUpdate`
-- [ ] Error copy in the conversation uses noun "The assistant" — `BuilderPreview.errorCopy` (`noun`)
+- [x] Builder conversation is a real chat session on the caller's default agent with profile `agent-builder`, title "Agent builder · {name|New agent}", context = agent id, unsaved config, up to 60 plugin candidates — `builderEngine = BuilderPreview({…})`, `sessionExtras`, `pluginCandidates`
+- [x] One session per agent (keyed by agent id), re-adopted when the agent is reopened; not archived on leave — `builderEngine` `sessionKey`, `adopt`
+- [x] Busy label while resolving: "Preparing the assistant…" — `builderEngine` `resolveLabel`
+- [x] Each final reply is post-processed server-side before it shows (phase "processing" reads "Thinking…") — `builderEngine` `onAssistant` → `engineReply`
+- [x] Configuration fills mid-turn from an `agent_builder_propose` tool call — `builderEngine` `onToolCall` → `engineReplyPatch`
+- [x] Message refused by the server after acceptance: row removed, text and file handed back — `builderEngine` `onRefused`
+- [x] Session cannot be opened (chat off, no grant, older server) → page falls back to the one-shot transport for the rest of its life — `engineTransport`, `sendOneShotTurn`
+- [x] A turn that ended on the service's side (error, stop before first token, dropped socket) unlocks the composer — `builderEngine` `onUpdate`
+- [x] Error copy in the conversation uses noun "The assistant" — `BuilderPreview.errorCopy` (`noun`)
 
 ### Attachments (Build composer)
 
-- [ ] Paperclip inside the input box; aria/title "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot) — `createAttach`, `BuilderShell.composer`
-- [ ] Paperclip disabled while busy or a file is attached; title "One file at a time" — `BuilderShell.composer`
-- [ ] Paperclip shown even with no model (disabled with Send) — `createAttach`
-- [ ] Attached file chip replaces the suggestion chips: name (tooltip), meta, promise "Opened by the assistant as a picture." / "Read as notes to build from.", × (aria "Remove {name}") — `BuilderShell.attachedChip`, `createAttach`
-- [ ] File input accepts chat file types, plus images on the engine transport — click `[data-ag-attach]` (`CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`), `#ag-chat-file-input`
+- [x] Paperclip inside the input box; aria/title "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot) — `createAttach`, `BuilderShell.composer`
+- [x] Paperclip disabled while busy or a file is attached; title "One file at a time" — `BuilderShell.composer`
+- [x] Paperclip shown even with no model (disabled with Send) — `createAttach`
+- [x] Attached file chip replaces the suggestion chips: name (tooltip), meta, promise "Opened by the assistant as a picture." / "Read as notes to build from.", × (aria "Remove {name}") — `BuilderShell.attachedChip`, `createAttach`
+- [x] File input accepts chat file types, plus images on the engine transport — click `[data-ag-attach]` (`CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`), `#ag-chat-file-input`
 
 ### Markdown safety (markdown_safe.js)
 
-- [ ] Assistant markdown sanitised: raw HTML parsed inert, dangerous elements/attributes and unsafe URL schemes stripped, SMIL animation and `foreignObject` removed — `AgnesMarkdown.render`, `isSafeUrl`
-- [ ] Page fails loudly if `marked` is not loaded first — `markdown_safe.js`
+- [x] Assistant markdown sanitised: raw HTML parsed inert, dangerous elements/attributes and unsafe URL schemes stripped, SMIL animation and `foreignObject` removed — `AgnesMarkdown.render`, `isSafeUrl`
+- [x] Page fails loudly if `marked` is not loaded first — `markdown_safe.js` (decided: the React head renders through the design system `Markdown` via `ProseBlock`, bundled, so there is no load order to fail)
 
 ## Slice 4 — preview chat, question and approval cards, recipient About view
 
@@ -1174,182 +1174,182 @@ deletes the template.
 
 ### Boundaries / spending limits
 
-- [ ] Section "Boundaries", note "limits it runs within", sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent's own settings." — `boundariesSection`, `AgentBoundaries.note/sub`
-- [ ] Summary: "Daily limit reached", "$X a day", "$X of $Y today", "N tokens a month", "No daily or monthly cap" or "No monthly cap" — `AgentBoundaries.summary`
-- [ ] Rows Model ("Workspace default"), Monthly tokens ("No cap"), Your daily AI spend ("No daily limit" / "$X a day" / "$X of $Y used today" / "Used up — resets at midnight UTC"), Data access "Your access, narrowed to what you attach above", Sensitive actions "Require confirmation" — `AgentBoundaries.body`
-- [ ] Daily-limit note "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $X, set by your admin. It resets at midnight UTC." plus "The amount used is as of when you opened this page." — `AgentBoundaries.body`
-- [ ] Note "This agent reaches only what you attached under Data & resources, within your permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
-- [ ] Scope warning listing policied tables ("only the N rows you can see" / "filtered by an access policy") and SharePoint collections — `AgentBoundaries.scopeWarning`
-- [ ] Limits come from server-rendered `#ag-limits-data` — `LIMITS`
-- [ ] Gate's `agnes:daily-limit-reached` event marks the limit reached and redraws Boundaries in place — `window` listener, `redrawBoundaries`
-- [ ] Redraw just after each UTC midnight and when the tab becomes visible again (only when a daily cap exists), so yesterday's figure never sticks — `scheduleMidnightRedraw`, `visibilitychange`
-- [ ] Redraw replaces only the summary text and the section body, never the header toggle or other sections (focus and caret kept) — `redrawBoundaries`
+- [x] Section "Boundaries", note "limits it runs within", sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent's own settings." — `boundariesSection`, `AgentBoundaries.note/sub`
+- [x] Summary: "Daily limit reached", "$X a day", "$X of $Y today", "N tokens a month", "No daily or monthly cap" or "No monthly cap" — `AgentBoundaries.summary`
+- [x] Rows Model ("Workspace default"), Monthly tokens ("No cap"), Your daily AI spend ("No daily limit" / "$X a day" / "$X of $Y used today" / "Used up — resets at midnight UTC"), Data access "Your access, narrowed to what you attach above", Sensitive actions "Require confirmation" — `AgentBoundaries.body`
+- [x] Daily-limit note "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $X, set by your admin. It resets at midnight UTC." plus "The amount used is as of when you opened this page." — `AgentBoundaries.body`
+- [x] Note "This agent reaches only what you attached under Data & resources, within your permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
+- [x] Scope warning listing policied tables ("only the N rows you can see" / "filtered by an access policy") and SharePoint collections — `AgentBoundaries.scopeWarning`
+- [x] Limits come from server-rendered `#ag-limits-data` (decided: read from `daily_limit` in `GET /api/v1/agent-builder/page-context`) — `LIMITS`
+- [x] Gate's `agnes:daily-limit-reached` event marks the limit reached and redraws Boundaries in place — `window` listener, `redrawBoundaries`
+- [x] Redraw just after each UTC midnight and when the tab becomes visible again (only when a daily cap exists), so yesterday's figure never sticks — `scheduleMidnightRedraw`, `visibilitychange`
+- [x] Redraw replaces only the summary text and the section body, never the header toggle or other sections (focus and caret kept) (decided: React updates only the changed text) — `redrawBoundaries`
 
 ### Autonomy sections (`agents_autonomy.js`)
 
 #### Host wiring and permissions
 
-- [ ] Five sections render in order Triggers · Unattended approvals · Git access · Execution · Runs, inside "More settings", numbered after Schedules/Surfaces (and Standing instructions when on) — `AgentAutonomy.KEYS`, `sectionsHtml`, `cfgBodyHtml` (`agents.html`)
-- [ ] Sections render only for a saved agent with id and slug that is not shared with the viewer (`card.ownership.kind !== 'shared'`); a recipient never sees them — `appliesTo`, `openBuilder` recipient branch calls `AgentAutonomy.close()`
-- [ ] New unsaved agent: no sections; note "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml` (`agents.html`)
-- [ ] Spending section is slotted right after Execution when the spending switch is on (numbering shifts by one) — `sectionsHtml(..., {after:'execution', render})`, `cfgBodyHtml`
-- [ ] All five sections start collapsed on open — `openBuilder` (`collapsed[k] = true` for `AgentAutonomy.KEYS`)
-- [ ] All panels load in parallel on open; a response for a previously opened agent is dropped (generation token) — `open`, `live`, `gen`
-- [ ] Open after first save (draft → saved) re-opens the sections for the new agent — `createOnServer` → `AgentAutonomy.open` (`agents.html`)
-- [ ] "More settings" auto-opens once loads land when the agent is customized (any trigger, approval, credential, execution profile, or runtime = tools) — `customized`, `advancedCustomized`, `syncMoreOpen` (`agents.html`)
-- [ ] Each panel re-renders only its own body and header summary; typing elsewhere is never interrupted; form values survive a full builder re-render — `refresh`, `bodyOf`, `summaryOf`
-- [ ] Keyboard focus is kept on the same control across a panel re-render (restored by `data-aa-*` attribute + `data-aa-ctx`; retried when the control came back disabled) — `focusMemo`, `focusRestore`, `refresh`
-- [ ] Builder closed or another agent opened drops all state (incl. revealed secrets) — `close`
+- [x] Five sections render in order Triggers · Unattended approvals · Git access · Execution · Runs, inside "More settings", numbered after Schedules/Surfaces (and Standing instructions when on) (decided: numbered from `ConfigPane` `more(first)`; Schedules/Surfaces from slices 2 and 5 take the numbers before them when they land) — `AgentAutonomy.KEYS`, `sectionsHtml`, `cfgBodyHtml` (`agents.html`)
+- [x] Sections render only for a saved agent with id and slug that is not shared with the viewer (`card.ownership.kind !== 'shared'`); a recipient never sees them — `appliesTo`, `openBuilder` recipient branch calls `AgentAutonomy.close()`
+- [x] New unsaved agent: no sections; note "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml` (`agents.html`)
+- [x] Spending section is slotted right after Execution when the spending switch is on (numbering shifts by one) — `sectionsHtml(..., {after:'execution', render})`, `cfgBodyHtml`
+- [x] All five sections start collapsed on open — `openBuilder` (`collapsed[k] = true` for `AgentAutonomy.KEYS`)
+- [x] All panels load in parallel on open; a response for a previously opened agent is dropped (generation token) (decided: one react-query per panel keyed by agent id, so an older agent's response never paints) — `open`, `live`, `gen`
+- [x] Open after first save (draft → saved) re-opens the sections for the new agent — `createOnServer` → `AgentAutonomy.open` (`agents.html`)
+- [x] "More settings" auto-opens once loads land when the agent is customized (any trigger, approval, credential, execution profile, or runtime = tools) — `customized`, `advancedCustomized`, `syncMoreOpen` (`agents.html`)
+- [x] Each panel re-renders only its own body and header summary; typing elsewhere is never interrupted; form values survive a full builder re-render — `refresh`, `bodyOf`, `summaryOf`
+- [x] Keyboard focus is kept on the same control across a panel re-render (restored by `data-aa-*` attribute + `data-aa-ctx`; retried when the control came back disabled) (decided: React keeps the same elements across updates, so focus never moves; no memo needed) — `focusMemo`, `focusRestore`, `refresh`
+- [x] Builder closed or another agent opened drops all state (incl. revealed secrets) (decided: sections are keyed by agent id and unmount with it) — `close`
 
 #### Shared load / error states
 
-- [ ] Load failure on DuckDB backend (501 / `requires_postgres_backend`): note "This section needs the Postgres app-state backend. This instance still runs the DuckDB one, so it is unavailable here — an admin can migrate it."; summary "Needs Postgres" — `loadErr`, `loadErrHtml`, `loadErrSummary`
-- [ ] Agents disabled (`agent_profiles_disabled`): "{Section} is turned off on this instance (agents are disabled) — ask an admin to enable them."; summary "Off for this instance" — `loadErrHtml`
-- [ ] No chat access (`chat_access_denied`): "Run history needs web chat access, and none of your groups has it — ask an admin."; summary "No chat access" — `loadErrHtml`
-- [ ] Other load failure: "Could not load {section} right now — try reloading the page." (error note) — `loadErrHtml`
-- [ ] Generic mutation error mapping, 501 → "This needs the Postgres app-state backend, which this instance does not run."; server message used when no mapped code; validation codes append server detail ("…: {message}") — `errMsg`, `MESSAGES`, `WITH_DETAIL`
-- [ ] Interactive-only error: "This can only be changed from an interactive login." — `MESSAGES.not_available_to_agent_session`
-- [ ] Danger confirms use `confirmModal` (danger, "Cancel"); without it the action is refused — `confirmDanger`
+- [x] Load failure on DuckDB backend (501 / `requires_postgres_backend`): note "This section needs the Postgres app-state backend. This instance still runs the DuckDB one, so it is unavailable here — an admin can migrate it."; summary "Needs Postgres" — `loadErr`, `loadErrHtml`, `loadErrSummary`
+- [x] Agents disabled (`agent_profiles_disabled`): "{Section} is turned off on this instance (agents are disabled) — ask an admin to enable them."; summary "Off for this instance" — `loadErrHtml`
+- [x] No chat access (`chat_access_denied`): "Run history needs web chat access, and none of your groups has it — ask an admin."; summary "No chat access" — `loadErrHtml`
+- [x] Other load failure: "Could not load {section} right now — try reloading the page." (error note) — `loadErrHtml`
+- [x] Generic mutation error mapping, 501 → "This needs the Postgres app-state backend, which this instance does not run."; server message used when no mapped code; validation codes append server detail ("…: {message}") — `errMsg`, `MESSAGES`, `WITH_DETAIL`
+- [x] Interactive-only error: "This can only be changed from an interactive login." — `MESSAGES.not_available_to_agent_session`
+- [x] Danger confirms use `confirmModal` (danger, "Cancel"); without it the action is refused (decided: `ConfirmAction`) — `confirmDanger`
 
 #### Chip list editor (repos, event filter, egress hosts)
 
-- [ ] Chips with "×" remove button (aria-label "Remove {value}"), text input with placeholder, "Add" button — `chipEditor`
-- [ ] Add splits input on whitespace/commas, dedupes, clears draft, refocuses input — `addChip`
-- [ ] Enter in a chip input adds the chip (no form submit) — `keydown` listener
-- [ ] Pending chip draft is folded in automatically on save/create — `addChipSilently`
+- [x] Chips with "×" remove button (aria-label "Remove {value}"), text input with placeholder, "Add" button (decided: `ChipField`, design Badge pills with a remove button) — `chipEditor`
+- [x] Add splits input on whitespace/commas, dedupes, clears draft, refocuses input — `addChip`
+- [x] Enter in a chip input adds the chip (no form submit) — `keydown` listener
+- [x] Pending chip draft is folded in automatically on save/create — `addChipSilently`
 
 #### Copy to clipboard
 
-- [ ] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" — `copyText`
+- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (decided: `CopyValue` (design `CopyField`) copies and says Copied; no execCommand fallback) — `copyText`
 
 ### Triggers (`agents_autonomy.js`)
 
 #### Section chrome
 
-- [ ] Title "Triggers", note "when something happens", sub "Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away." — `DEFS.triggers`
-- [ ] Summary "…" / "None yet" / "{on} of {n} on" — `summaryOf('triggers')`
-- [ ] Loading "Loading triggers…" — `triggersBody`
-- [ ] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. You can still create and edit triggers ahead of time." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
-- [ ] Empty "No triggers yet — add one below to let another system start this agent." — `triggersBody`
-- [ ] Footer note "Each delivery runs as you, like a scheduled run. The sender never gets the answer back — only a run id; you read the result under Runs." — `triggersBody`
+- [x] Title "Triggers", note "when something happens", sub "Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away." — `DEFS.triggers`
+- [x] Summary "…" / "None yet" / "{on} of {n} on" — `summaryOf('triggers')`
+- [x] Loading "Loading triggers…" — `triggersBody`
+- [x] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. You can still create and edit triggers ahead of time." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
+- [x] Empty "No triggers yet — add one below to let another system start this agent." — `triggersBody`
+- [x] Footer note "Each delivery runs as you, like a scheduled run. The sender never gets the answer back — only a run id; you read the result under Runs." — `triggersBody`
 
 #### Trigger rows
 
-- [ ] Row: name, verifier kind chip, "Events: {codes}" or "every event", "· {n}/hour", "Only when: {conditions}" when payload filter set — `triggerRow`, `conditionText`
-- [ ] "Last fired {ts} UTC · {status chip}" or "Has not fired yet"; disabled rows dimmed — `triggerRow`, `DELIVERY_TONE`
-- [ ] On/Off toggle "✓ On" / "Off" (aria-pressed) → PATCH enabled; error toast "Could not update the trigger: {msg}" — `toggleTrigger`
-- [ ] "Delete" → confirm "Delete trigger “{name}”?" / "Its fire URL answers 404 from now on. Runs it already started are unaffected." / "Delete trigger"; error toast "Could not delete the trigger: {msg}" — `deleteTrigger`
-- [ ] "Copy fire URL" — `data-aa-copy-url`, `copyText`
-- [ ] "Rotate secret" → confirm "Rotate the secret of “{name}”?" / "The current secret stops verifying immediately — deliveries fail until the sender has the new one." / "Rotate secret"; reveals new secret; error toast "Could not rotate the secret: {msg}" — `rotateTrigger`
-- [ ] "Recent deliveries" / "Hide deliveries" (aria-expanded) loads last 20 — `toggleDeliveries`
-- [ ] Deliveries: "Loading deliveries…", "Could not load deliveries.", empty "Nothing has arrived yet (deliveries are kept 30 days).", table Received / Status / Delivery (16 chars) / Run (8 chars or "—") — `deliveriesHtml`
+- [x] Row: name, verifier kind chip, "Events: {codes}" or "every event", "· {n}/hour", "Only when: {conditions}" when payload filter set — `triggerRow`, `conditionText`
+- [x] "Last fired {ts} UTC · {status chip}" or "Has not fired yet"; disabled rows dimmed (decided: times through `formatTimestamp` (D28), not raw UTC) — `triggerRow`, `DELIVERY_TONE`
+- [x] On/Off toggle "✓ On" / "Off" (aria-pressed) → PATCH enabled; error toast "Could not update the trigger: {msg}" (decided: the word beside a design `Switch`, as in the agent panel) — `toggleTrigger`
+- [x] "Delete" → confirm "Delete trigger “{name}”?" / "Its fire URL answers 404 from now on. Runs it already started are unaffected." / "Delete trigger"; error toast "Could not delete the trigger: {msg}" — `deleteTrigger`
+- [x] "Copy fire URL" (decided: the fire URL is a `CopyValue` field on the row) — `data-aa-copy-url`, `copyText`
+- [x] "Rotate secret" → confirm "Rotate the secret of “{name}”?" / "The current secret stops verifying immediately — deliveries fail until the sender has the new one." / "Rotate secret"; reveals new secret; error toast "Could not rotate the secret: {msg}" — `rotateTrigger`
+- [x] "Recent deliveries" / "Hide deliveries" (aria-expanded) loads last 20 — `toggleDeliveries`
+- [x] Deliveries: "Loading deliveries…", "Could not load deliveries.", empty "Nothing has arrived yet (deliveries are kept 30 days).", table Received / Status / Delivery (16 chars) / Run (8 chars or "—") (decided: `ResultTable`, status as its word, times through `formatTimestamp`) — `deliveriesHtml`
 
 #### Secret reveal (shown once)
 
-- [ ] Reveal box (role=status): "Signing secret for {name} — shown once", "Store it in the sender now. Agnes keeps it encrypted and will not show it again; rotate the secret if it is lost." — `revealedHtml`
-- [ ] Read-only secret field + "Copy secret"; read-only fire URL field + "Copy URL" — `revealedHtml`
-- [ ] "I have stored it" dismisses the reveal — `data-aa-reveal-done`
-- [ ] Secret is never logged/stored; dropped on Done or when another agent opens — module contract, `close`
+- [x] Reveal box (role=status): "Signing secret for {name} — shown once", "Store it in the sender now. Agnes keeps it encrypted and will not show it again; rotate the secret if it is lost." — `revealedHtml`
+- [x] Read-only secret field + "Copy secret"; read-only fire URL field + "Copy URL" — `revealedHtml`
+- [x] "I have stored it" dismisses the reveal — `data-aa-reveal-done`
+- [x] Secret is never logged/stored; dropped on Done or when another agent opens — module contract, `close`
 
 #### Add a trigger form
 
-- [ ] Heading "Add a trigger" — `triggerFormHtml`
-- [ ] Name "— unique per agent", placeholder "e.g. pr-review", maxlength 64 — `triggerFormHtml`
-- [ ] Verifier select "— how a delivery proves it came from the sender": "Agnes signature (any script)", "GitHub webhook", "Linear webhook"; switching to agnes clears secret — `triggerFormHtml`, change listener
-- [ ] Signing secret (GitHub/Linear only) "— optional; the one you typed into GitHub|Linear", placeholder "Leave empty and Agnes generates one to paste there" — `triggerFormHtml`
-- [ ] Prompt template "— what the agent is asked on every delivery", placeholder "e.g. Review pull request {{ payload.pull_request.html_url }} and comment with findings.", hint "Jinja2, sandboxed. Variables: {{ payload... }} (the JSON body), {{ event }}, {{ delivery_id }}, {{ trigger }}. Every value is fenced as untrusted content before the agent sees it." — `triggerFormHtml`
-- [ ] Event filter chips "— empty accepts every event", verifier-specific placeholder ("e.g. Comment.create" / "e.g. pull_request.opened" / "e.g. ticket.created"), hint "An entry without a dot matches every action of that type (Comment matches Comment.create)." — `triggerFormHtml`
-- [ ] "Run only when" textarea "— one condition per line, all must hold; empty runs on every matching event", placeholder "e.g. data.labels[].name contains bot", ops hint (eq, ne, in, contains, not_contains, exists, missing; `[]` list path) — `triggerFormHtml`, `whenLines`
-- [ ] Rate limit "— deliveries per hour, 1–10000", default 60 — `triggerFormHtml`, `blankTrigForm`
-- [ ] "Enabled" checkbox, default on — `data-aa-trig-enabled`
-- [ ] Button "Add trigger" / "Creating…" / disabled "Limit reached (20)"; fine print "The signing secret is shown once, right after you add it." — `triggerFormHtml`
-- [ ] Client validation: "Name and prompt template are required."; bad rate → "Rate limit must be a whole number from 1 to 10000 per hour." — `createTrigger`
-- [ ] Create success: row appended, form reset, secret revealed; failure "Could not add the trigger — try again." or mapped code — `createTrigger`
-- [ ] Mapped errors: invalid_name, invalid_verifier ("Pick a verifier: agnes, github or linear."), invalid_prompt_template, invalid_event_filter, invalid_payload_filter, secret_not_allowed, invalid_secret ("A supplied secret must be 16–512 characters."), trigger_limit, trigger_name_taken, trigger_not_found, agent_not_found — `MESSAGES`
+- [x] Heading "Add a trigger" — `triggerFormHtml`
+- [x] Name "— unique per agent", placeholder "e.g. pr-review", maxlength 64 — `triggerFormHtml`
+- [x] Verifier select "— how a delivery proves it came from the sender": "Agnes signature (any script)", "GitHub webhook", "Linear webhook"; switching to agnes clears secret — `triggerFormHtml`, change listener
+- [x] Signing secret (GitHub/Linear only) "— optional; the one you typed into GitHub|Linear", placeholder "Leave empty and Agnes generates one to paste there" — `triggerFormHtml`
+- [x] Prompt template "— what the agent is asked on every delivery", placeholder "e.g. Review pull request {{ payload.pull_request.html_url }} and comment with findings.", hint "Jinja2, sandboxed. Variables: {{ payload... }} (the JSON body), {{ event }}, {{ delivery_id }}, {{ trigger }}. Every value is fenced as untrusted content before the agent sees it." — `triggerFormHtml`
+- [x] Event filter chips "— empty accepts every event", verifier-specific placeholder ("e.g. Comment.create" / "e.g. pull_request.opened" / "e.g. ticket.created"), hint "An entry without a dot matches every action of that type (Comment matches Comment.create)." — `triggerFormHtml`
+- [x] "Run only when" textarea "— one condition per line, all must hold; empty runs on every matching event", placeholder "e.g. data.labels[].name contains bot", ops hint (eq, ne, in, contains, not_contains, exists, missing; `[]` list path) — `triggerFormHtml`, `whenLines`
+- [x] Rate limit "— deliveries per hour, 1–10000", default 60 — `triggerFormHtml`, `blankTrigForm`
+- [x] "Enabled" checkbox, default on — `data-aa-trig-enabled`
+- [x] Button "Add trigger" / "Creating…" / disabled "Limit reached (20)"; fine print "The signing secret is shown once, right after you add it." — `triggerFormHtml`
+- [x] Client validation: "Name and prompt template are required."; bad rate → "Rate limit must be a whole number from 1 to 10000 per hour." — `createTrigger`
+- [x] Create success: row appended, form reset, secret revealed; failure "Could not add the trigger — try again." or mapped code — `createTrigger`
+- [x] Mapped errors: invalid_name, invalid_verifier ("Pick a verifier: agnes, github or linear."), invalid_prompt_template, invalid_event_filter, invalid_payload_filter, secret_not_allowed, invalid_secret ("A supplied secret must be 16–512 characters."), trigger_limit, trigger_name_taken, trigger_not_found, agent_not_found — `MESSAGES`
 
 ### Unattended approvals (`agents_autonomy.js`)
 
 #### Section chrome
 
-- [ ] Title "Unattended approvals", note "what it may do alone", sub "A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking." — `DEFS.approvals`
-- [ ] Summary "…" / "{n} approved" / "Always asks", suffix " · not saved" when dirty — `summaryOf('approvals')`
-- [ ] Loading "Loading tools…"; empty "Nothing this agent can reach asks for approval." — `approvalsBody`
+- [x] Title "Unattended approvals", note "what it may do alone", sub "A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking." — `DEFS.approvals`
+- [x] Summary "…" / "{n} approved" / "Always asks", suffix " · not saved" when dirty — `summaryOf('approvals')`
+- [x] Loading "Loading tools…"; empty "Nothing this agent can reach asks for approval." — `approvalsBody`
 
 #### MCP source groups
 
-- [ ] One group per connected MCP source; source-wide toggle "All tools of this source" / "✓ All tools of this source" — `mcpGroupHtml`, `loadSources`
-- [ ] Per-tool toggle "Asks" / "✓ Without asking" / disabled "✓ Via source" (title "Covered by the source-wide approval"); aria-label "Run {tool} without asking in unattended runs" — `apprItemRow`
-- [ ] "Mutating" warn badge (title "Can change state") — `apprItemRow`
+- [x] One group per connected MCP source; source-wide toggle "All tools of this source" / "✓ All tools of this source" — `mcpGroupHtml`, `loadSources`
+- [x] Per-tool toggle "Asks" / "✓ Without asking" / disabled "✓ Via source" (title "Covered by the source-wide approval"); aria-label "Run {tool} without asking in unattended runs" — `apprItemRow`
+- [x] "Mutating" warn badge (title "Can change state") — `apprItemRow`
 
 #### Approved block and Agnes tools
 
-- [ ] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
-- [ ] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
-- [ ] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
-- [ ] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
-- [ ] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
+- [x] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
+- [x] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
+- [x] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" (decided: design `Collapsible` per area) — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
+- [x] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
+- [x] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
 
 #### Dirty, save, stale
 
-- [ ] Toggles change local working set only; foot "Not saved yet. Use Save at the top." + "Revert" — `toggleApproval`, `approvalsBody`, `data-aa-appr-revert`
-- [ ] Saved by the header Save (PUT tool-approvals); failure "Could not save the approvals — try again." in section — `saveApprovals`, `commit`, `pending`
-- [ ] Reload keeps unsaved working set when dirty — `loadApprovals`
-- [ ] Stale approvals note "{n} earlier approval(s) is/are for tools this agent can no longer reach. They stay inert and are kept unless you clear them." + "Clear them" — `approvalsBody`, `data-aa-appr-clear-stale`
-- [ ] Footer note "Approving never widens what the agent can reach — only whether an unattended run may use it without a card. A mutating MCP tool also needs an admin’s allow_mutating grant for this agent; without it the call is still refused." — `approvalsBody`
+- [x] Toggles change local working set only; foot "Not saved yet. Use Save at the top." + "Revert" — `toggleApproval`, `approvalsBody`, `data-aa-appr-revert`
+- [x] Saved by the header Save (PUT tool-approvals); failure "Could not save the approvals — try again." in section — `saveApprovals`, `commit`, `pending`
+- [x] Reload keeps unsaved working set when dirty — `loadApprovals`
+- [x] Stale approvals note "{n} earlier approval(s) is/are for tools this agent can no longer reach. They stay inert and are kept unless you clear them." + "Clear them" — `approvalsBody`, `data-aa-appr-clear-stale`
+- [x] Footer note "Approving never widens what the agent can reach — only whether an unattended run may use it without a card. A mutating MCP tool also needs an admin’s allow_mutating grant for this agent; without it the call is still refused." — `approvalsBody`
 
 #### Deep link `&tool=`
 
-- [ ] `?open=<id>&tool=<name>` focuses that tool (matches label/key, tolerates `mcp__server__` prefix), narrows Agnes search to it, highlights and scrolls row into view — `applyFocusTool`, `revealFocusedTool`, `open(o.focusTool)`, `wantTool` (`agents.html`)
-- [ ] Focus note before save: "A scheduled run was refused {tool} because nobody was there to approve it. Switch it to Without asking below, then press Save at the top." — `approvalsBody`
-- [ ] Focus note after save: "{tool} can now run without asking in unattended runs. The flagged run stays on the Schedules tab until you dismiss it or a later run succeeds." (link `/agents/schedules?show=attention`) — `approvalsBody`
-- [ ] Unknown tool: "This agent can’t use {tool}: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it." — `approvalsBody`
+- [x] `?open=<id>&tool=<name>` focuses that tool (matches label/key, tolerates `mcp__server__` prefix), narrows Agnes search to it, highlights and scrolls row into view (decided: the row is bold with a "The tool the run needed" badge) — `applyFocusTool`, `revealFocusedTool`, `open(o.focusTool)`, `wantTool` (`agents.html`)
+- [x] Focus note before save: "A scheduled run was refused {tool} because nobody was there to approve it. Switch it to Without asking below, then press Save at the top." — `approvalsBody`
+- [x] Focus note after save: "{tool} can now run without asking in unattended runs. The flagged run stays on the Schedules tab until you dismiss it or a later run succeeds." (link `/agents/schedules?show=attention`) — `approvalsBody`
+- [x] Unknown tool: "This agent can’t use {tool}: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it." — `approvalsBody`
 
 ### Git access / credentials (`agents_autonomy.js`)
 
-- [ ] Title "Git access", note "which repositories it may clone and push", sub "A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it." — `DEFS.credentials`
-- [ ] Summary "…" / "{n} held" / "None" — `summaryOf('credentials')`
-- [ ] Loading "Loading credentials…"; empty "No token — this agent cannot reach any repository." — `credentialsBody`
-- [ ] Row: label/ref, kind chip "Git host"/"MCP source", "Repositories: {codes}", "Updated {ts} UTC[ by you]" — `credRow`
-- [ ] "Replace" / "Cancel" toggles inline form: "New value — replaces the stored one" (password), "Allowed repositories — owner/repo or owner/*" chips, hint "Changing the repositories needs the token again — the stored one is never read back.", button "Replace token" / "Replacing…" — `toggleReplace`, `replaceFormHtml`, `saveReplace`
-- [ ] Replace validation "Paste the credential value." / "Keep at least one repository."; success toast "Credential replaced"; failure "Could not replace the credential — try again." (value cleared) — `saveReplace`
-- [ ] "Remove" → confirm "Remove the token for “{label}”?" / "The stored token is deleted. From the next run the agent cannot clone or push these repositories." / "Remove token"; error toast "Could not remove the credential: {msg}" — `removeCredential`
-- [ ] Add form "Add a git token": Host select (github.com only); hint "This agent already holds a github.com token — use Replace above to change it."; "Allowed repositories — owner/repo or owner/*; at least one" chips (placeholder "e.g. acme/api"); "Token — write-only" placeholder "A fine-grained token for these repositories"; button "Store token" / "Saving…" — `credFormHtml`
-- [ ] Add validation "Paste the credential value." / "Add at least one repository the token may be used for."; success toast "Credential stored" and reload; failure "Could not store the credential — try again." (value cleared) — `saveNewCredential`
-- [ ] Footer note "Values are write-only: stored encrypted, never shown again, not even to you. Remove it and the agent loses access to those repositories." — `credentialsBody`
-- [ ] Mapped errors: mcp_source_not_found, oauth_source_not_supported, source_auth_method_not_supported, source_not_in_agent_scope, unknown_git_host, value_required, value_too_long ("…16 KiB at most."), vault_key_not_configured, vault_key_invalid, credential_not_found — `MESSAGES`
+- [x] Title "Git access", note "which repositories it may clone and push", sub "A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it." — `DEFS.credentials`
+- [x] Summary "…" / "{n} held" / "None" — `summaryOf('credentials')`
+- [x] Loading "Loading credentials…"; empty "No token — this agent cannot reach any repository." — `credentialsBody`
+- [x] Row: label/ref, kind chip "Git host"/"MCP source", "Repositories: {codes}", "Updated {ts} UTC[ by you]" — `credRow`
+- [x] "Replace" / "Cancel" toggles inline form: "New value — replaces the stored one" (password), "Allowed repositories — owner/repo or owner/*" chips, hint "Changing the repositories needs the token again — the stored one is never read back.", button "Replace token" / "Replacing…" — `toggleReplace`, `replaceFormHtml`, `saveReplace`
+- [x] Replace validation "Paste the credential value." / "Keep at least one repository."; success toast "Credential replaced"; failure "Could not replace the credential — try again." (value cleared) — `saveReplace`
+- [x] "Remove" → confirm "Remove the token for “{label}”?" / "The stored token is deleted. From the next run the agent cannot clone or push these repositories." / "Remove token"; error toast "Could not remove the credential: {msg}" — `removeCredential`
+- [x] Add form "Add a git token": Host select (github.com only); hint "This agent already holds a github.com token — use Replace above to change it."; "Allowed repositories — owner/repo or owner/*; at least one" chips (placeholder "e.g. acme/api"); "Token — write-only" placeholder "A fine-grained token for these repositories"; button "Store token" / "Saving…" — `credFormHtml`
+- [x] Add validation "Paste the credential value." / "Add at least one repository the token may be used for."; success toast "Credential stored" and reload; failure "Could not store the credential — try again." (value cleared) — `saveNewCredential`
+- [x] Footer note "Values are write-only: stored encrypted, never shown again, not even to you. Remove it and the agent loses access to those repositories." — `credentialsBody`
+- [x] Mapped errors: mcp_source_not_found, oauth_source_not_supported, source_auth_method_not_supported, source_not_in_agent_scope, unknown_git_host, value_required, value_too_long ("…16 KiB at most."), vault_key_not_configured, vault_key_invalid, credential_not_found — `MESSAGES`
 
 ### Execution (`agents_autonomy.js`)
 
-- [ ] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
-- [ ] Summary "…" / "Tools only" / "Customized" / "Defaults", suffix " · not saved" — `summaryOf('execution')`
-- [ ] Loading "Loading execution settings…" — `executionBody`
-- [ ] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
-- [ ] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
-- [ ] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
-- [ ] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
-- [ ] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
-- [ ] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
-- [ ] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`
-- [ ] Saved by the header Save: validation "{Field} must be a positive whole number|number, or empty for the default."; PUT execution-profile then PUT agent runtime; errors "Could not save the execution settings — try again." / "The limits were saved, but the runtime could not be changed — try again."; tools_runtime_unavailable mapped — `saveExecution`, `saveRuntime`, `commit`
+- [x] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
+- [x] Summary "…" / "Tools only" / "Customized" / "Defaults", suffix " · not saved" — `summaryOf('execution')`
+- [x] Loading "Loading execution settings…" — `executionBody`
+- [x] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
+- [x] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
+- [x] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
+- [x] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
+- [x] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
+- [x] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
+- [x] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`
+- [x] Saved by the header Save: validation "{Field} must be a positive whole number|number, or empty for the default."; PUT execution-profile then PUT agent runtime; errors "Could not save the execution settings — try again." / "The limits were saved, but the runtime could not be changed — try again."; tools_runtime_unavailable mapped — `saveExecution`, `saveRuntime`, `commit`
 
 ### Runs (`agents_autonomy.js`)
 
-- [ ] Title "Runs", note "what it did", sub "Every run of this agent, whatever started it — newest first." — `DEFS.runs`
-- [ ] Summary "…" / "None yet" / "{n} need(s) you" / "{n}[+] recent" — `summaryOf('runs')`
-- [ ] Loading "Loading runs…"; empty "No runs yet. Schedules, triggers, the agent API and chat all land here." — `runsBody`
-- [ ] "Refresh" reloads first page (resets details/cancel state) — `data-aa-runs-refresh`
-- [ ] "Show older runs" / "Loading…" cursor paging (20 per page); failure "Could not load older runs. Try again." keeps rows — `loadRuns`
-- [ ] Row: status mark, "Needs you" chip (asks_owner), "Stopped"/"Stop requested" chips, summary, error "{code}: {message}", attention reason, meta trigger kind · started · duration · cost — `runRow`, `fmtTs`, `fmtDuration`, `fmtCost`
-- [ ] "Cleared by a later run" muted label — `runRow`
-- [ ] "Dismiss" (title "Stop this run asking for attention. It keeps its status.") → acknowledge, refresh rail badge count; failure button text "Couldn’t dismiss — try again" — `dismissRun`
-- [ ] "Cancel run" / "Stopping…" → confirm "Request a stop of this run?" / cancel note / "Request stop"; result headlines ("Stopped — it had not started, so nothing ran.", "Already stopped.", "Already finished — it ended on its own before the stop.", "Finished without confirmed completion — stop requested…", "Stop requested — it was already running…") and "Purchases: paid … · signed, not yet settled … · reserved … · refused …"; error "Could not request the stop — try again." — `cancelRun`, `cancelHeadline`, `cancelResultHtml`
-- [ ] "Transcript" link to `/chat?session={id}` — `runRow`
-- [ ] "Details" / "Hide": "Loading…", "Could not load this run.", Outcome (kind · result, URL, recorded ts) or "None reported", Prompt — `toggleRunDetail`, `runDetailHtml`
+- [x] Title "Runs", note "what it did", sub "Every run of this agent, whatever started it — newest first." — `DEFS.runs`
+- [x] Summary "…" / "None yet" / "{n} need(s) you" / "{n}[+] recent" — `summaryOf('runs')`
+- [x] Loading "Loading runs…"; empty "No runs yet. Schedules, triggers, the agent API and chat all land here." — `runsBody`
+- [x] "Refresh" reloads first page (resets details/cancel state) — `data-aa-runs-refresh`
+- [x] "Show older runs" / "Loading…" cursor paging (20 per page); failure "Could not load older runs. Try again." keeps rows — `loadRuns`
+- [x] Row: status mark, "Needs you" chip (asks_owner), "Stopped"/"Stop requested" chips, summary, error "{code}: {message}", attention reason, meta trigger kind · started · duration · cost (decided: `StatusMark` words from `statusWords.ts`; rows are `BuilderItem`) — `runRow`, `fmtTs`, `fmtDuration`, `fmtCost`
+- [x] "Cleared by a later run" muted label — `runRow`
+- [x] "Dismiss" (title "Stop this run asking for attention. It keeps its status.") → acknowledge, refresh rail badge count; failure button text "Couldn’t dismiss — try again" (decided: refreshes the agents index the header reads; the React rail reads its own count) — `dismissRun`
+- [x] "Cancel run" / "Stopping…" → confirm "Request a stop of this run?" / cancel note / "Request stop"; result headlines ("Stopped — it had not started, so nothing ran.", "Already stopped.", "Already finished — it ended on its own before the stop.", "Finished without confirmed completion — stop requested…", "Stop requested — it was already running…") and "Purchases: paid … · signed, not yet settled … · reserved … · refused …"; error "Could not request the stop — try again." — `cancelRun`, `cancelHeadline`, `cancelResultHtml`
+- [x] "Transcript" link to `/chat?session={id}` — `runRow`
+- [x] "Details" / "Hide": "Loading…", "Could not load this run.", Outcome (kind · result, URL, recorded ts) or "None reported", Prompt — `toggleRunDetail`, `runDetailHtml`
 
 ### Save integration (`agents.html` ↔ autonomy)
 
-- [ ] Unsaved approvals/execution count as dirty work (header Save enabled, leave guard) — `sectionWork`, `hasUnsaved`, `AgentAutonomy.pending`
-- [ ] Header Save commits approvals then execution after the agent save; a failed section is expanded, More opened, scrolled to, and toast "Saved everything except {sections}. The section shows why." / "{section} wasn’t saved. The section shows why." — `saveAll` path, `AgentAutonomy.commit` (`agents.html`)
+- [x] Unsaved approvals/execution count as dirty work (header Save enabled, leave guard) — `sectionWork`, `hasUnsaved`, `AgentAutonomy.pending`
+- [x] Header Save commits approvals then execution after the agent save; a failed section is expanded, More opened, scrolled to, and toast "Saved everything except {sections}. The section shows why." / "{section} wasn’t saved. The section shows why." — `saveAll` path, `AgentAutonomy.commit` (`agents.html`)
 
 ### Section placement and ordering
 
@@ -1358,43 +1358,43 @@ deletes the template.
 - [ ] Spending, Instructions from artifact, Voice calls, Action policy and Boundaries all render inside the collapsed "More settings" `<details>`, never in the core sections — `cfgBodyHtml` (`agents.html`), `[data-ag-more]`
 - [ ] Owner's Spending section is inserted by AgentAutonomy right after its `execution` section (numbered in that run) — `cfgBodyHtml` → `AgentAutonomy.sectionsHtml(..., {after: 'execution', render})`
 - [ ] Recipient (shared agent) Spending section is rendered on its own after the autonomy block when autonomy renders nothing and the agent's ownership is `shared` — `cfgBodyHtml` `sharedSpendingHtml`
-- [ ] Section numbers continue in order: autonomy (+spending) → Voice (instructions, voice) → Action policy → Channels → Instruction history → Boundaries last — `cfgBodyHtml` `voiceNo` arithmetic
-- [ ] New (unsaved) agent: no Spending, Instructions-from-artifact, Voice calls or Action policy section; Boundaries still shows — `sectionHtml`/`sectionsHtml` `isNew` guards, `boundariesSection`
+- [x] Section numbers continue in order: autonomy (+spending) → Voice (instructions, voice) → Action policy → Channels → Instruction history → Boundaries last — `cfgBodyHtml` `voiceNo` arithmetic
+- [x] New (unsaved) agent: no Spending, Instructions-from-artifact, Voice calls or Action policy section; Boundaries still shows — `sectionHtml`/`sectionsHtml` `isNew` guards, `boundariesSection`
 - [ ] New agent note "Triggers, approvals, credentials and run limits are here once you save the draft." in More settings — `cfgBodyHtml`
-- [ ] All four sections start collapsed on open (`spending`, `instructions`, `voice`, `actionpolicy`, `boundaries` = true) — `agents.html` `collapsed` init (~1718)
-- [ ] Each section is a `BuilderShell.section` with number, title, note, sub, collapsed summary and body; summary text updates in place without re-rendering the header — `refresh()` in each module (`.ag-sec-sum`)
-- [ ] Modules are opened when an agent opens in the builder and closed (pending fetches dropped via `gen`) on leave/switch — `AgentSpending.open/close`, `AgentVoice.open/close`, `AgentActionPolicy.open/close` (`agents.html` ~821, ~1696, ~1765, ~1814)
+- [x] All four sections start collapsed on open (`spending`, `instructions`, `voice`, `actionpolicy`, `boundaries` = true) — `agents.html` `collapsed` init (~1718)
+- [x] Each section is a `BuilderShell.section` with number, title, note, sub, collapsed summary and body; summary text updates in place without re-rendering the header — `refresh()` in each module (`.ag-sec-sum`)
+- [x] Modules are opened when an agent opens in the builder and closed (pending fetches dropped via `gen`) on leave/switch — `AgentSpending.open/close`, `AgentVoice.open/close`, `AgentActionPolicy.open/close` (`agents.html` ~821, ~1696, ~1765, ~1814)
 - [ ] Stale async results for a previously opened agent never paint (generation counter) — `gen` in all three modules
 
 ### Boundaries
 
 #### Header
 
-- [ ] Title "Boundaries", note "limits it runs within" — `boundariesSection`, `AgentBoundaries.note`
-- [ ] Sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent’s own settings." — `AgentBoundaries.sub`
-- [ ] Collapsed summary with daily cap: "Daily limit reached" / "$X.XX a day" (spend unknown) / "$S.SS of $C.CC today" — `AgentBoundaries.summary`
-- [ ] Collapsed summary without daily cap: "N tokens a month" (en-US grouping) when monthly cap set, else "No daily or monthly cap" (limits known) or "No monthly cap" (no chat config) — `AgentBoundaries.summary`
+- [x] Title "Boundaries", note "limits it runs within" — `boundariesSection`, `AgentBoundaries.note`
+- [x] Sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent’s own settings." — `AgentBoundaries.sub`
+- [x] Collapsed summary with daily cap: "Daily limit reached" / "$X.XX a day" (spend unknown) / "$S.SS of $C.CC today" — `AgentBoundaries.summary`
+- [x] Collapsed summary without daily cap: "N tokens a month" (en-US grouping) when monthly cap set, else "No daily or monthly cap" (limits known) or "No monthly cap" (no chat config) — `AgentBoundaries.summary`
 
 #### Readout rows
 
-- [ ] Row "Model": agent's model or "Workspace default" — `AgentBoundaries.body`
-- [ ] Row "Monthly tokens": formatted `token_budget_monthly` or "No cap" — `AgentBoundaries.body`
-- [ ] Row "Your daily AI spend" (omitted when `ag-limits-data` is null): "No daily limit" / "Used up — resets at midnight UTC" / "$C.CC a day" / "$S.SS of $C.CC used today" — `dailyValue`
-- [ ] Row "Data access": "Your access, narrowed to what you attach above" — `AgentBoundaries.body`
-- [ ] Row "Sensitive actions": "Require confirmation" — `AgentBoundaries.body`
-- [ ] Note (when cap > 0): "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $C.CC, set by your admin. It resets at midnight UTC." plus " The amount used is as of when you opened this page." when a figure is shown and not reached — `AgentBoundaries.body`
-- [ ] Note: "This agent reaches only what you attached under Data & resources, within **your** permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
-- [ ] Warning note when `policied_tables` or `sharepoint_collections_in_scope` non-empty: "A schedule, “run now” or an inbound trigger runs this agent with **your** access. For this data that means:" + list — `scopeWarning`
-- [ ] Policied table item "<name> (table) — only the N row(s) you can see" or "— filtered by an access policy" — `scopeWarning`
-- [ ] SharePoint item "<name> (SharePoint collection) — all documents in the collection" / "— only the documents you can open in SharePoint" — `scopeWarning`
+- [x] Row "Model": agent's model or "Workspace default" — `AgentBoundaries.body`
+- [x] Row "Monthly tokens": formatted `token_budget_monthly` or "No cap" — `AgentBoundaries.body`
+- [x] Row "Your daily AI spend" (omitted when `ag-limits-data` is null): "No daily limit" / "Used up — resets at midnight UTC" / "$C.CC a day" / "$S.SS of $C.CC used today" — `dailyValue`
+- [x] Row "Data access": "Your access, narrowed to what you attach above" — `AgentBoundaries.body`
+- [x] Row "Sensitive actions": "Require confirmation" — `AgentBoundaries.body`
+- [x] Note (when cap > 0): "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $C.CC, set by your admin. It resets at midnight UTC." plus " The amount used is as of when you opened this page." when a figure is shown and not reached — `AgentBoundaries.body`
+- [x] Note: "This agent reaches only what you attached under Data & resources, within **your** permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
+- [x] Warning note when `policied_tables` or `sharepoint_collections_in_scope` non-empty: "A schedule, “run now” or an inbound trigger runs this agent with **your** access. For this data that means:" + list — `scopeWarning`
+- [x] Policied table item "<name> (table) — only the N row(s) you can see" or "— filtered by an access policy" — `scopeWarning`
+- [x] SharePoint item "<name> (SharePoint collection) — all documents in the collection" / "— only the documents you can open in SharePoint" — `scopeWarning`
 
 #### Daily-limit freshness
 
-- [ ] A figure whose `as_of` is from an earlier UTC day is dropped (treated as unknown, not reached) — `today()`
-- [ ] `spent_today_usd: null` means "could not read it", never "nothing spent"; `daily_cap_usd: 0` means no daily limit — `today`, `dailyCap`
-- [ ] `agnes:daily-limit-reached` window event (from the preview's `daily_budget` frame) flips `limit_reached` and redraws Boundaries in place — `agents.html` listener (~2779), `redrawBoundaries`
-- [ ] Redraw just after each UTC midnight and when the tab becomes visible again (only if a cap > 0) — `scheduleMidnightRedraw`, `visibilitychange` listener
-- [ ] In-place redraw replaces only `.ag-sec-sum` text and `.ag-sec-body` HTML, keeping focus on the header toggle and any field being edited — `redrawBoundaries`
+- [x] A figure whose `as_of` is from an earlier UTC day is dropped (treated as unknown, not reached) — `today()`
+- [x] `spent_today_usd: null` means "could not read it", never "nothing spent"; `daily_cap_usd: 0` means no daily limit — `today`, `dailyCap`
+- [x] `agnes:daily-limit-reached` window event (from the preview's `daily_budget` frame) flips `limit_reached` and redraws Boundaries in place — `agents.html` listener (~2779), `redrawBoundaries`
+- [x] Redraw just after each UTC midnight and when the tab becomes visible again (only if a cap > 0) — `scheduleMidnightRedraw`, `visibilitychange` listener
+- [x] In-place redraw replaces only `.ag-sec-sum` text and `.ag-sec-body` HTML, keeping focus on the header toggle and any field being edited (decided: React updates only the changed text) — `redrawBoundaries`
 
 ### Spending
 
@@ -1603,10 +1603,10 @@ deletes the template.
 #### Header Save and toasts
 
 - [ ] Header Save saves the agent first, then commits AgentAutonomy, AgentActionPolicy, AgentVoice in turn — `saveAll`
-- [ ] Partial failure: failed sections are expanded, More settings opened, first failed section scrolled into view — `saveAll`
-- [ ] Toast (error) "Saved everything except <names>. The section shows why." or "<names> wasn’t saved. The section shows why." — `saveAll`
-- [ ] Success toast "Saved." or "Saved. Everyone it's shared with sees the change right away." — `savedToast`
-- [ ] Unexpected failure toast "Could not save. Try again." — `saveAll`
+- [x] Partial failure: failed sections are expanded, More settings opened, first failed section scrolled into view — `saveAll`
+- [x] Toast (error) "Saved everything except <names>. The section shows why." or "<names> wasn’t saved. The section shows why." — `saveAll`
+- [x] Success toast "Saved." or "Saved. Everyone it's shared with sees the change right away." — `savedToast`
+- [x] Unexpected failure toast "Could not save. Try again." — `saveAll`
 - [ ] Pending voice/action-policy work counts as unsaved for the leave guard and Save button — `hasUnsaved`, `sectionWork`
 
 ## API calls
