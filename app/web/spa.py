@@ -321,6 +321,10 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+
+
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
     if user is None:
         return None
@@ -556,6 +560,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "password_setup": _password_setup_redirect,
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
+    "skill_builder": _skill_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,

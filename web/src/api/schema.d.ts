@@ -26773,7 +26773,8 @@ export interface paths {
         /**
          * Guardrail Thresholds
          * @description The content guardrail's floors a submission must clear, whether the automated AI review
-         *     can run on this instance, and what the upload form needs to preview the published name.
+         *     can run on this instance, what the upload form needs to preview the published name, and
+         *     whether the Library builder's assistant can answer.
          */
         get: operations["guardrail_thresholds_api_store_guardrails_get"];
         put?: never;
@@ -51237,6 +51238,11 @@ export interface components {
         };
         /** GuardrailThresholds */
         GuardrailThresholds: {
+            /**
+             * Builder Llm Ready
+             * @default false
+             */
+            builder_llm_ready: boolean;
             /**
              * Guardrails Enabled
              * @default false

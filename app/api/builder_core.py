@@ -158,6 +158,22 @@ def stub_enabled() -> bool:
     return os.getenv("AGNES_BUILDER_STUB") == "1"
 
 
+def builder_llm_ready() -> bool:
+    """Whether a builder turn could reach a model, without building a client.
+
+    The stub answers every turn, so it counts as ready. Never raises: a page
+    must open whatever the config says.
+    """
+    try:
+        if stub_enabled():
+            return True
+        from connectors.llm import llm_configured
+
+        return llm_configured()
+    except Exception:  # noqa: BLE001 - any failure here means "assume not configured"
+        return False
+
+
 # ---------------------------------------------------------------------------
 # The interview
 # ---------------------------------------------------------------------------
