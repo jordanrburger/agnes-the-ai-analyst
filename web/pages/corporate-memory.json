@@ -1,8 +1,5 @@
 {
   "path": "/corporate-memory",
-  "status": {
-    "state": "server"
-  },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
