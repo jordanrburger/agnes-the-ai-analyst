@@ -132,7 +132,9 @@ describe('Workflow runs', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Cloud cost is up 12% this week')).toBeInTheDocument()
     expect(screen.getByText('C-finance')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'What this test would have sent' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'What this test would have sent' }),
+    ).toBeInTheDocument()
     expect(screen.queryByText('Exactly what is sent')).toBeNull()
     expect(screen.queryByText('Simulated receipt')).toBeNull()
   })
@@ -158,18 +160,18 @@ describe('Workflow runs', () => {
     expect(screen.getByText(/abc123/)).toBeInTheDocument()
   })
 
-  it.each([['an array', ['x']], ['a string', 'x']])(
-    'falls back to the old view when planned is %s',
-    async (_name, planned) => {
-      renderAt(RUNS, {
-        [`GET /api/workflow-runs/${RUN_TEST.id}`]: () => json(withPlanned(planned)),
-      })
-      await openRun(/Test/)
-      fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
-      expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
-      expect(screen.queryByText('Planned in this test')).toBeNull()
-    },
-  )
+  it.each([
+    ['an array', ['x']],
+    ['a string', 'x'],
+  ])('falls back to the old view when planned is %s', async (_name, planned) => {
+    renderAt(RUNS, {
+      [`GET /api/workflow-runs/${RUN_TEST.id}`]: () => json(withPlanned(planned)),
+    })
+    await openRun(/Test/)
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
+    expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
+    expect(screen.queryByText('Planned in this test')).toBeNull()
+  })
 
   it('keeps the old view for a test run stored without a planned action', async () => {
     renderAt(RUNS)
