@@ -3506,6 +3506,15 @@ FIELDS: dict[str, _Field] = {
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
         "control": "toggle",
     },
+    "features.llm_model_routing_enabled": {
+        "label": "Route AI calls by task",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Lets each AI call take its model from the routes and tiers you set, so light tasks can use a "
+        "cheaper model and hard ones a stronger one. Off by default.",
+        "control": "toggle",
+    },
     "ai.model": {
         "label": "AI model",
         "area": "ai",

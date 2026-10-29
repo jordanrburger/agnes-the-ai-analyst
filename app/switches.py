@@ -3165,6 +3165,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="llm_model_routing",
+        purpose="rollout",
+        issue=5973,
+        introduced="2026-10-29",
+        config_keys=("features", "llm_model_routing_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Model routing: each server-side LLM call takes its model from `ai.routes` by workload and "
+            "purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` reruns a "
+            "failed structured answer once on a stronger model. Off: every call uses its feature's model "
+            "setting or `ai.model`, as before. Read on every call."
+        ),
+    ),
+    Switch(
         name="session_projection_incremental",
         purpose="rollout",
         issue=5359,

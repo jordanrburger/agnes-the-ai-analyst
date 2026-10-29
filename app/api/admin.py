@@ -6812,6 +6812,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "openai. Turn on only once every API process and worker runs a release that carries it."
             ),
         },
+        "llm_model_routing_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "llm_model_routing_enabled", False),
+            "hint": (
+                "Model routing: each server-side LLM call takes its model from ai.routes by workload and "
+                "purpose, ai.tiers names the light, standard and heavy models, and ai.cascades reruns a failed "
+                "structured answer once on a stronger model. Off: every call uses its feature's model setting "
+                "or ai.model, as before. Turn on only once every API process and worker runs a release that "
+                "carries it."
+            ),
+        },
         "otlp_store_first": {
             "kind": "bool",
             "default": _flag_default("features", "otlp_store_first", False),
