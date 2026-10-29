@@ -131,8 +131,21 @@ def _bodies(items: list[dict[str, Any]], out: dict[str, dict[str, Any]]) -> None
                 _bodies(block["do"], out)
 
 
-def _legacy_problem(bodies: dict[str, dict[str, Any]]) -> str | None:
+def _legacy_problem(bodies: dict[str, dict[str, Any]], visited: set[tuple[str, str]] | None = None) -> str | None:
+    from src.repositories import workflows_repo
+
+    seen = visited if visited is not None else set()
     for name, body in bodies.items():
+        pinned = (body.get("workflow"), body.get("digest"))
+        if isinstance(pinned[0], str) and isinstance(pinned[1], str) and pinned not in seen:
+            seen.add((pinned[0], pinned[1]))
+            version = workflows_repo().get_version_by_digest(pinned[0], pinned[1])
+            if version is not None:
+                child_bodies: dict[str, dict[str, Any]] = {}
+                _bodies((version["definition"] or {}).get("do") or [], child_bodies)
+                found = _legacy_problem(child_bodies, seen)
+                if found is not None:
+                    return f"nested workflow {name}: {found}"
         if (body.get("call") or body.get("action")) and body.get("checks"):
             return (
                 f"step {name}: a call step does not run checks, so this definition cannot be trusted; "

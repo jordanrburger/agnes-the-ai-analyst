@@ -1739,6 +1739,62 @@ do:
     assert [name for name, _ in scripted.delivered] == ["read"]
 
 
+def test_a_run_resumed_with_a_legacy_form_in_a_pinned_child_fails_before_any_write(svc, monkeypatch):
+    import copy
+
+    from src.repositories import workflow_runs_repo, workflows_repo
+
+    child_text = """
+workflow: child-legacy
+goal: "g"
+trigger: {manual: true}
+bindings:
+  channel: {slack_channel: "#alerts"}
+  project: {linear_project: "Desk"}
+do:
+  - read:
+      call: linear.read_comments
+      input: {project: $bindings.project}
+      output_schema: {comments: [{id: string, text: string}]}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-legacy
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  channel: {{slack_channel: "#alerts"}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}", output_schema: {{read: {{comments: [{{id: string, text: string}}]}}}}}}
+  - notify:
+      call: slack.post_message
+      input: {{channel: $bindings.channel, text: "x"}}
+      approval: person
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    gate = ScriptedGate()
+    scripted = Scripted(outputs={"read": READ_OUT, "notify": {}})
+    assert not _tick(root, scripted, gate=gate).done
+    assert [name for name, _ in scripted.delivered] == ["read"]
+    repo = workflows_repo()
+    original = type(repo).get_version_by_digest
+
+    def tampered(self, artifact_id, wanted):
+        row = original(self, artifact_id, wanted)
+        if row is not None and artifact_id == child["artifact_id"]:
+            row = copy.deepcopy(row)
+            row["definition"]["do"][0]["read"]["checks"] = [{"validate": "false"}]
+        return row
+
+    monkeypatch.setattr(type(repo), "get_version_by_digest", tampered)
+    gate.states["notify"] = ApprovalState("ready")
+    assert _tick(root, scripted, gate=gate).state == "failed"
+    assert "nested workflow sub" in (workflow_runs_repo().get(root)["error"] or "")
+    assert [name for name, _ in scripted.delivered] == ["read"]
+
+
 def test_a_nested_workflow_step_whose_checks_fail_fails_the_parent_step(svc):
     child_text = """
 workflow: child-checked
