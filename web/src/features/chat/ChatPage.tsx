@@ -474,7 +474,7 @@ export const ChatPage = ({
     onOpenConversation: onCreated,
   })
   const liveSession = useCallback(
-    (ref: string) => client.agentConversations(ref).then((listed) => listed.live_session_id),
+    (ref: string) => client.agentConversations(ref).then((listed) => listed.live_session_id ?? null),
     [client],
   )
   const showRunHere = useTopicFirstShowRun({
