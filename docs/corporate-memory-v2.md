@@ -930,7 +930,8 @@ the change and the same number with it, then scores the result. It is
 the change. Otherwise it is `unverified`, with a reason: `no_checks`,
 `incomplete`, `error` (an attempt kept failing, or the model provider refused
 the drafting request outright; the worker log names the provider's reason),
-`regression`, `no_lift`, `budget_exhausted`, `stale`
+`regression`, `no_lift`, `checks_redrafted` and `unproven` (both arms failed
+every answer; see `approval_policy`), `budget_exhausted`, `stale`
 (the evaluation's run stopped making progress: its lease expired and nothing
 renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
 proposal carries directive findings, so its text is not run as an agent turn;

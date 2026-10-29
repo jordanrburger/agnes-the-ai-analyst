@@ -18,9 +18,8 @@ from src.corporate_memory.checks import request_item_rechecks, request_memory_ch
 from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
-from src.corporate_memory.policy import already_known
+from src.corporate_memory.policy import already_known, widened_scope
 from src.corporate_memory.policy import policy_decision as decide_policy
-from src.corporate_memory.policy import widened_scope
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.knowledge_directive_scan import scan_for_agent_directives

@@ -19,7 +19,6 @@ from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
-from src.corporate_memory.policy import redrafts_unproven
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
@@ -44,6 +43,7 @@ from src.corporate_memory.check_scoring import (
 from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
+from src.corporate_memory.policy import redrafts_unproven
 from src.corporate_memory.review import auto_apply_if_allowed, close_already_known
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
