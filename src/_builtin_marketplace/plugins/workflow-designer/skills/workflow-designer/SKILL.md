@@ -152,9 +152,10 @@ Give the user, in their language:
 1. A plain description: the goal, when it starts, each step in a sentence, and
    what leaves the process, to where, and who approves it.
 2. A simple diagram of the steps and branches (a Mermaid flowchart is fine).
-3. The definition only when the user asks for it, as a fenced YAML block.
-   Otherwise name the saved version and say it is on the Definition tab. Chat
-   answers are Markdown only: never write HTML tags such as `<details>`.
+3. The definition itself only when the user asks for it, as a fenced YAML
+   block. Chat answers are Markdown only: never write HTML tags such as
+   `<details>`. Once a save has succeeded, name the saved version and say the
+   definition is on the Definition tab.
 
 Ask whether to save it. Apply their changes and validate again.
 

@@ -502,6 +502,14 @@ def _agent_bounds(definition: dict[str, Any], snapshot: dict[str, dict[str, Any]
     return bounds
 
 
+def _has_approval(item: Any) -> bool:
+    from src.workflows.approval_policy import parse_policy
+
+    return any(
+        isinstance(body, dict) and bool(parse_policy(body.get("approval"))) for _, body in view.iter_steps([item])
+    )
+
+
 def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found: list[tuple[str, dict, Any]]) -> Any:
     for item in steps:
         if not isinstance(item, dict):
@@ -521,10 +529,48 @@ def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found:
                 for key in ("do", "default"):
                     if isinstance(case.get(key), list):
                         _rework_blocks(case[key], bounds, prefix, found)
-            for branch in (body.get("fork") or {}).values():
-                if isinstance(branch, dict) and isinstance(branch.get("do"), list):
-                    _rework_blocks(branch["do"], bounds, prefix, found)
+            for branch_name, branch in (body.get("fork") or {}).items():
+                if isinstance(branch, dict):
+                    _rework_blocks([{branch_name: branch}], bounds, prefix, found)
     return prefix
+
+
+class _RoundScan:
+    def __init__(self, bounds: dict[str, Any]) -> None:
+        self.bounds = bounds
+        self.total: Any = 0
+        self.first: str | None = None
+        self.stopped = False
+        self.unresolved = False
+
+    def walk(self, steps: list[Any]) -> None:
+        for item in steps:
+            if self.stopped:
+                return
+            if not isinstance(item, dict):
+                continue
+            for name, body in item.items():
+                if self.stopped:
+                    return
+                if not isinstance(body, dict):
+                    continue
+                if "agent" in body:
+                    if name not in self.bounds:
+                        self.unresolved = True
+                        self.stopped = True
+                        return
+                    self.first = self.first or name
+                    self.total += self.bounds[name]
+                    if _has_approval({name: {k: v for k, v in body.items() if k != "do"}}):
+                        self.stopped = True
+                        return
+                    continue
+                if isinstance(body.get("do"), list):
+                    self.walk(body["do"])
+                    continue
+                if _has_approval({name: body}):
+                    self.stopped = True
+                    return
 
 
 def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[str, dict[str, Any]]) -> None:
@@ -540,22 +586,12 @@ def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[st
     for block_name, block, prefix in blocks:
         if prefix is None:
             continue
-        first_round = Decimal(0)
-        first_agent: str | None = None
-        unresolved = False
-        for item in block.get("do") or []:
-            for name, body in item.items():
-                if "agent" in body:
-                    if name not in bounds:
-                        unresolved = True
-                        continue
-                    first_agent = first_agent or name
-                    first_round += bounds[name]
-            if any("approval" in body for body in item.values()):
-                break
-        if unresolved or first_agent is None:
+        scan = _RoundScan(bounds)
+        scan.walk(block.get("do") or [])
+        if scan.unresolved or scan.first is None:
             continue
-        needed = prefix + first_round + bounds[first_agent]
+        first_agent = scan.first
+        needed = prefix + scan.total + bounds[first_agent]
         if needed > cap:
             run.red(
                 "budget_redo_unfundable",

@@ -8,6 +8,7 @@ import pytest
 from src.workflows import readiness as ready
 from src.workflows import readiness_fix as fixes
 from src.workflows.agent_steps import step_reservation_bound
+from src.workflows.validator import iter_steps, validate_definition
 
 
 def _agent(name, budget=None, approval=False):
@@ -109,7 +110,19 @@ def test_the_bound_function_matches_each_input():
     assert step_reservation_bound(100, None, ceiling) == Decimal(50)
 
 
-@pytest.mark.parametrize("url", ["", "ftp://x.example", "https://x.example/app", "javascript:alert(1)", "//x.example"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "ftp://x.example",
+        "https://x.example/app",
+        "javascript:alert(1)",
+        "//x.example",
+        "https://agnes.example:bogus",
+        "https://agnes.example:99999",
+        "https://agnes.example:0",
+    ],
+)
 def test_a_bad_public_address_gives_no_fix_url(monkeypatch, url):
     monkeypatch.setattr("app.instance_config.get_public_url", lambda: url)
     assert fixes.absolute_url("/admin/server-config") == ""
@@ -129,3 +142,83 @@ def test_a_link_hidden_from_the_caller_gets_no_fix_url(monkeypatch):
     hidden = check.public(manage=False)
     assert hidden["fix_link"] is None and hidden["fix_url"] == ""
     assert ready.Check("x", "ok", "local", "m").public()["fix_url"] == ""
+
+
+BINDINGS = {
+    "writer": {"agent": "writer"},
+    "boss": {"person": "boss@example.com"},
+    "brief": {"artifact": "art_brief"},
+}
+
+
+def _draft(budget=None):
+    body = {"agent": "$bindings.writer", "task": "write", "output_schema": {"text": "string"}}
+    if budget is not None:
+        body["budget"] = {"usd": budget}
+    return body
+
+
+def _publish(approval="person($bindings.boss)", text="$draft.output.text"):
+    return {
+        "call": "artifact.update",
+        "input": {"artifact": "$bindings.brief", "markdown": text},
+        "approval": approval,
+    }
+
+
+def _normalized(do, budget, monkeypatch):
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    raw = {
+        "workflow": "w",
+        "goal": "g",
+        "trigger": "manual",
+        "bindings": BINDINGS,
+        "budget": {"usd": budget},
+        "do": do,
+    }
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    return result.normalized
+
+
+def _snapshot_for(definition):
+    return {
+        name: {"agent_id": "a", "slug": "writer", "profile": {}}
+        for name, body in iter_steps(definition["do"])
+        if isinstance(body, dict) and "agent" in body
+    }
+
+
+def _codes(definition):
+    return [c.code for c in _check(definition, _snapshot_for(definition))]
+
+
+def test_a_nested_sequence_inside_the_block_is_walked_to_its_approval(monkeypatch):
+    nested = {"reviewable": {"do": [{"draft": _draft(0.5)}, {"publish": _publish()}]}}
+    finish = {"finish": {**_draft(4), "task": "close"}}
+    definition = _normalized([{"loop": {"rework": {"max_repeats": 1, "do": [nested, finish]}}}], 5, monkeypatch)
+    assert _codes(definition) == []
+
+
+def test_a_nested_draft_with_the_default_bound_is_red(monkeypatch):
+    nested = {"reviewable": {"do": [{"draft": _draft()}, {"publish": _publish()}]}}
+    definition = _normalized([{"loop": {"rework": {"max_repeats": 1, "do": [nested]}}}], 5, monkeypatch)
+    assert _codes(definition) == ["budget_redo_unfundable"]
+
+
+def test_a_write_with_approval_none_is_not_an_approval_boundary(monkeypatch):
+    block = [
+        {"prepare": _publish(approval="none", text="Preparing")},
+        {"draft": _draft()},
+        {"publish": _publish()},
+    ]
+    definition = _normalized([{"loop": {"rework": {"max_repeats": 1, "do": block}}}], 5, monkeypatch)
+    assert definition["do"][0]["loop"]["rework"]["do"][0]["prepare"]["approval"] == "none"
+    assert _codes(definition) == ["budget_redo_unfundable"]
+
+
+def test_a_rework_used_directly_as_a_fork_branch_is_checked(monkeypatch):
+    editing = {"rework": {"max_repeats": 1, "do": [{"draft": _draft()}, {"publish": _publish()}]}}
+    other = {"confirm": {"do": [{"note": {"agent": "$bindings.writer", "task": "n", "output_schema": {"t": "string"}, "budget": {"usd": 0.1}}}]}}
+    definition = _normalized([{"parallel": {"fork": {"editing": editing, "other": other["confirm"]}}}], 5, monkeypatch)
+    assert _codes(definition) == ["budget_redo_unfundable"]

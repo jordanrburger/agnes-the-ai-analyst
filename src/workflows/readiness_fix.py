@@ -79,6 +79,12 @@ def public_origin() -> str:
         return ""
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return ""
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    if port is not None and not 1 <= port <= 65535:
+        return ""
     if parts.path not in ("", "/") or parts.query or parts.fragment or parts.username or parts.password:
         return ""
     return raw.rstrip("/")
