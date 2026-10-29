@@ -9,12 +9,10 @@ import { toast } from '../patterns/toast'
 import { Glyphs } from './railIcons'
 
 type Journey = components['schemas']['JourneyState']
-type JourneyKey = 'first_asked' | 'stack_setup_done' | 'use_anywhere'
 type PopoverState = 'idle' | 'open' | 'closed'
 
 const JOURNEY_SKIPPED = { key: 'agnes.journey.skipped', attr: 'data-journey-skipped' }
 const SETUP_SKIPPED = { key: 'agnes.setupchain.skipped', attr: 'data-setupchain-skipped' }
-const STEP_KEYS: JourneyKey[] = ['first_asked', 'stack_setup_done', 'use_anywhere']
 const RESTART: components['schemas']['JourneyUpdateBody'] = {
   onboarded: false,
   first_asked: false,
@@ -333,7 +331,7 @@ interface StepMeta {
   tour?: { id: string; step: string }
 }
 
-function stepMeta(key: JourneyKey, brand: string, named: boolean): StepMeta {
+function stepMeta(key: string, brand: string, named: boolean): StepMeta | null {
   switch (key) {
     case 'first_asked':
       return {
@@ -356,6 +354,8 @@ function stepMeta(key: JourneyKey, brand: string, named: boolean): StepMeta {
         href: '/how-it-works#connect',
         tour: { id: 'connect', step: 'connect' },
       }
+    default:
+      return null
   }
 }
 
@@ -377,12 +377,10 @@ function GetStartedCard({ nav, cards }: { nav: Nav; cards: RailCards }) {
     },
   })
 
-  const counts = journey
-    ? {
-        done: STEP_KEYS.filter((k) => journey[k]).length,
-        total: STEP_KEYS.length,
-      }
-    : nav.journey
+  const stepKeys = nav.journey?.steps ?? []
+  const stepDone = (k: string) => !!journey && Reflect.get(journey, k) === true
+  const knownDone = journey ? stepKeys.filter(stepDone).length : (nav.journey?.done ?? null)
+  const counts = knownDone === null ? null : { done: knownDone, total: stepKeys.length }
   const complete = counts ? counts.done >= counts.total : false
   const left = counts ? Math.max(counts.total - counts.done, 0) : null
   const leftText = left === null ? undefined : `${left} ${plural(left, 'step', 'steps')} left`
@@ -396,7 +394,10 @@ function GetStartedCard({ nav, cards }: { nav: Nav; cards: RailCards }) {
     void launchTourAt(meta.tour.id, meta.tour.step).then((ok) => ok || go(meta.href))
   }
 
-  const steps = STEP_KEYS.map((k) => ({ k, done: !!journey?.[k], ...stepMeta(k, brand, named) }))
+  const steps = stepKeys.flatMap((k) => {
+    const meta = stepMeta(k, brand, named)
+    return meta ? [{ k, done: stepDone(k), ...meta }] : []
+  })
   const next = steps.findIndex((s) => !s.done)
 
   return (
@@ -550,7 +551,7 @@ function JourneyStep({
 }: {
   cls: 'done' | 'active' | 'todo'
   meta: StepMeta
-  stepKey: JourneyKey
+  stepKey: string
   onRun: () => void
   sub: ReactNode
 }) {

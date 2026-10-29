@@ -135,10 +135,11 @@ def _setup(admin: bool) -> dict[str, Any] | None:
 def _journey(ctx: Mapping[str, Any], user: Mapping[str, Any]) -> dict[str, Any] | None:
     if not ctx.get("can_chat") or not _onboarding_enabled():
         return None
+    from app.services.journey import JOURNEY_STEP_KEYS
+
     journey = _journey_rail(user.get("id"))
-    if not isinstance(journey, Mapping):
-        return None
-    return {"done": int(journey["done"]), "total": int(journey["total"]), "complete": bool(journey["complete"])}
+    done = int(journey["done"]) if isinstance(journey, Mapping) else None
+    return {"steps": list(JOURNEY_STEP_KEYS), "done": done}
 
 
 def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, Any]:

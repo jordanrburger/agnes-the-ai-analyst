@@ -54,7 +54,7 @@ export const NavSchema = z.object({
     .nullable()
     .optional(),
   journey: z
-    .object({ done: z.number(), total: z.number(), complete: z.boolean() })
+    .object({ steps: z.array(z.string()), done: z.number().nullable() })
     .nullable()
     .optional(),
   holders: z
