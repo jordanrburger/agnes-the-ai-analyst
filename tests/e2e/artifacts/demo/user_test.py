@@ -203,7 +203,6 @@ class Run:
     # -- people --------------------------------------------------------------
 
     def view_as(self, email: str) -> Page:
-        """A private window, Admin -> People -> the person -> View a page as them."""
         ctx = self._new_context()
         self.extra.append(ctx)
         page = ctx.new_page()

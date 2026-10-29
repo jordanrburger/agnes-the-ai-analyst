@@ -49,9 +49,6 @@ def _blocks(text: str, selector: str) -> list[str]:
 
 
 class TestEveryStripUsesIt:
-    """The surfaces, by their markup. A page that keeps its own class but
-    loses the shared one silently goes back to looking like itself."""
-
     @pytest.mark.parametrize(
         "template,marker",
         [

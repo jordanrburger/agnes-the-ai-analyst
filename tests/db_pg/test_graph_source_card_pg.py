@@ -726,12 +726,6 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
 def test_admin_data_sources_page_route_issues_no_claims_statements(
     tmp_path, monkeypatch, pg_engine_at_head, shared_app
 ):
-    """The literal live regression: `GET /api/admin/data-sources/overview`, driven through
-    a real `TestClient` (not just the inner `_source_pipelines()` function),
-    must never touch `claims` — the table the fact/edge visibility CTEs scan
-    — regardless of how many SharePoint connections or scopes exist. Eight
-    connections x 50 scopes each is the shape of the live instance that
-    surfaced this."""
     import sqlalchemy as sa
     from fastapi.testclient import TestClient
 
@@ -768,18 +762,6 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(
 
 
 def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch, pg_engine_at_head, shared_app):
-    """The other half of the same live regression: the response for
-    `GET /api/admin/data-sources/overview` must stay small regardless of scope count.
-
-    Before this fix (measured on the deployed merge commit of the FIRST
-    perf PR, already carrying the 50-scope cap): 8 connections x 50 scopes
-    rendered ~343 KB — ~171 KB of it the inlined `SOURCE_PIPELINES` JSON's
-    per-scope enriched rows (path, collection, group grants), which nothing
-    on first paint reads (`app.web.router._sharepoint_pipeline_cell` only
-    keeps the cheap `scopes_total` count now; the enriched list is fetched
-    lazily by the card on expand, `GET .../scopes`). Target (coordinator,
-    2026-09-03): well under 200 KB.
-    """
     from fastapi.testclient import TestClient
 
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
@@ -1180,10 +1162,6 @@ def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch,
 def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(
     tmp_path, monkeypatch, pg_engine_at_head, shared_app
 ):
-    """#2595, end to end over HTTP: an admin's data sources read on a
-    Postgres-backed instance whose SharePoint connection has one finished
-    crawl and NO configured sweep must carry that crawl, so the card is
-    right before any poll instead of reading "Never run"."""
     from fastapi.testclient import TestClient
 
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
