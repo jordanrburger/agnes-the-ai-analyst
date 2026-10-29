@@ -198,7 +198,7 @@
     "tests/test_compose_hardening.py": 1,
     "tests/test_conversation_export.py": 1,
     "tests/test_copresence_api.py": 1,
-    "tests/test_corpus_allowlist.py": 27,
+    "tests/test_corpus_allowlist.py": 12,
     "tests/test_cover_image_perf_contract.py": 1,
     "tests/test_cowork_bundle.py": 1,
     "tests/test_cowork_dark_theme_tokens.py": 1,

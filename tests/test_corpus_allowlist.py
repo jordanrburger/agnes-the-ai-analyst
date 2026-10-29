@@ -5,61 +5,36 @@ TDD-first: written before the implementation.
 
 from __future__ import annotations
 
+import pytest
 
 from src.corpus_allowlist import MAX_UPLOAD_BYTES, TIER1_EXTENSIONS, TIER2_EXTENSIONS, classify
 
 
 class TestTier1Extensions:
-    def test_pdf_is_tier1(self):
-        assert classify("report.pdf") == "tier1"
-
-    def test_txt_is_tier1(self):
-        assert classify("notes.txt") == "tier1"
-
-    def test_md_is_tier1(self):
-        assert classify("README.md") == "tier1"
-
-    def test_csv_is_tier1(self):
-        assert classify("data.csv") == "tier1"
-
-    def test_json_is_tier1(self):
-        assert classify("config.json") == "tier1"
-
-    def test_jsonl_is_tier1(self):
-        assert classify("events.jsonl") == "tier1"
-
-    def test_xlsx_is_tier1(self):
-        assert classify("spreadsheet.xlsx") == "tier1"
-
-    def test_xlsm_is_tier1(self):
-        assert classify("Model.XLSM") == "tier1"
-
-    def test_vsdx_is_tier1(self):
-        assert classify("process.vsdx") == "tier1"
-
-    def test_parquet_is_tier1(self):
-        assert classify("table.parquet") == "tier1"
-
-    def test_docx_is_tier1(self):
-        assert classify("document.docx") == "tier1"
-
-    def test_pptx_is_tier1(self):
-        assert classify("slides.pptx") == "tier1"
-
-    def test_html_is_tier1(self):
-        assert classify("page.html") == "tier1"
-
-    def test_epub_is_tier1(self):
-        assert classify("book.epub") == "tier1"
-
-    def test_eml_is_tier1(self):
-        assert classify("email.eml") == "tier1"
-
-    def test_rtf_is_tier1(self):
-        assert classify("doc.rtf") == "tier1"
-
-    def test_tsv_is_tier1(self):
-        assert classify("data.tsv") == "tier1"
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            "report.pdf",
+            "notes.txt",
+            "README.md",
+            "data.csv",
+            "config.json",
+            "events.jsonl",
+            "spreadsheet.xlsx",
+            "Model.XLSM",
+            "process.vsdx",
+            "table.parquet",
+            "document.docx",
+            "slides.pptx",
+            "page.html",
+            "book.epub",
+            "email.eml",
+            "doc.rtf",
+            "data.tsv",
+        ],
+    )
+    def test_is_tier1(self, filename):
+        assert classify(filename) == "tier1"
 
     def test_msg_is_not_allowlisted(self):
         """Outlook's ``.msg`` is deliberately absent — no reader exists for it
