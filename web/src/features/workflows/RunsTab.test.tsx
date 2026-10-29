@@ -107,9 +107,7 @@ describe('Workflow runs', () => {
   const withPlanned = (planned: unknown) => ({
     ...RUN_TEST_DETAIL,
     steps: RUN_TEST_DETAIL.steps.map((step) =>
-      step.step_path === 'notify'
-        ? { ...step, decision: { ...step.decision, planned } }
-        : step,
+      step.step_path === 'notify' ? { ...step, decision: { ...step.decision, planned } } : step,
     ),
   })
 
@@ -129,7 +127,9 @@ describe('Workflow runs', () => {
     await openRun(/Test/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     expect(await screen.findByText('Planned in this test')).toBeInTheDocument()
-    expect(screen.getByText(/Live runs still check permissions, approvals and duplicate sends/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Live runs still check permissions, approvals and duplicate sends/),
+    ).toBeInTheDocument()
     expect(screen.getByText('Cloud cost is up 12% this week')).toBeInTheDocument()
     expect(screen.getByText('C-finance')).toBeInTheDocument()
     expect(screen.queryByText('Exactly what is sent')).toBeNull()
@@ -139,7 +139,12 @@ describe('Workflow runs', () => {
     renderAt(RUNS, {
       [`GET /api/workflow-runs/${RUN_TEST.id}`]: () =>
         json(
-          withPlanned({ too_large: true, bytes: 300000, characters: 200000, payload_hash: 'abc123' }),
+          withPlanned({
+            too_large: true,
+            bytes: 300000,
+            characters: 200000,
+            payload_hash: 'abc123',
+          }),
         ),
     })
     await openRun(/Test/)
