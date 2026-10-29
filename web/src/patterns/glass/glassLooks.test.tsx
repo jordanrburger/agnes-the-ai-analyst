@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentAvatar } from '../AgentAvatar'
 import fixture from '../agentAvatarLooks.json'
@@ -82,7 +82,7 @@ describe('gel agent avatars', () => {
     expect(lookFor('a1').colour).toBe('amber')
     const other = new BroadcastChannel('agnes-agent-looks')
     other.postMessage({ seed: 'a1', look: ['cobalt', 'none', glassShapeFor('a1')] })
-    await vi.waitFor(() => expect(lookFor('a1').colour).toBe('cobalt'))
+    await waitFor(() => expect(lookFor('a1').colour).toBe('cobalt'))
     other.close()
   })
 

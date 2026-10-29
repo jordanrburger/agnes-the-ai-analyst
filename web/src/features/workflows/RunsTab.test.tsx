@@ -9,10 +9,15 @@ import {
   SHOW,
   WF_ID,
 } from './testing/fixtures'
+import { RUNS_PAGE } from './keys'
 import { startedBy, stepName } from './runs'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
+vi.mock('./keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./keys')>()),
+  RUNS_PAGE: 5,
+}))
 
 stubFetch()
 
@@ -308,19 +313,19 @@ describe('Workflow runs', () => {
   })
 
   it('loads older runs after the newest page, keyed on the last run shown', async () => {
-    const first = manyRuns(0, 50)
+    const first = manyRuns(0, RUNS_PAGE)
     renderAt(RUNS, {
       [`GET ${RUNS_PATH}`]: (req) =>
         new URL(req.url).searchParams.get('before')
-          ? json({ data: manyRuns(50, 3) })
+          ? json({ data: manyRuns(RUNS_PAGE, 3) })
           : json({ data: first }),
     })
     const list = await runList()
-    expect(within(list).getAllByRole('listitem')).toHaveLength(50)
+    expect(within(list).getAllByRole('listitem')).toHaveLength(RUNS_PAGE)
     fireEvent.click(screen.getByRole('button', { name: 'Load older runs' }))
-    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(53))
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(RUNS_PAGE + 3))
     const asked = requestsTo('GET', RUNS_PATH).map((r) => new URL(r.url).searchParams.get('before'))
-    expect(asked).toContain('run-49')
+    expect(asked).toContain(`run-${RUNS_PAGE - 1}`)
     expect(screen.queryByRole('button', { name: 'Load older runs' })).toBeNull()
   })
 
@@ -331,9 +336,10 @@ describe('Workflow runs', () => {
     })
     const { router } = renderAt(RUNS, {
       [`GET ${RUNS_PATH}`]: async (req) => {
-        if (!new URL(req.url).searchParams.get('before')) return json({ data: manyRuns(0, 50) })
+        if (!new URL(req.url).searchParams.get('before'))
+          return json({ data: manyRuns(0, RUNS_PAGE) })
         await gate
-        return json({ data: manyRuns(50, 3) })
+        return json({ data: manyRuns(RUNS_PAGE, 3) })
       },
     })
     await runList()
@@ -349,33 +355,33 @@ describe('Workflow runs', () => {
     await waitFor(() =>
       expect(
         within(screen.getByRole('list', { name: 'Runs' })).getAllByRole('listitem'),
-      ).toHaveLength(50),
+      ).toHaveLength(RUNS_PAGE),
     )
     await act(async () => {
       release?.()
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
-    expect(within(await runList()).getAllByRole('listitem')).toHaveLength(50)
+    expect(within(await runList()).getAllByRole('listitem')).toHaveLength(RUNS_PAGE)
   })
 
   it('drops loaded older pages when the newest page changes, so no run goes missing', async () => {
-    let newest = manyRuns(100, 50).reverse()
+    let newest = manyRuns(2 * RUNS_PAGE, RUNS_PAGE).reverse()
     renderAt(RUNS, {
       [`GET ${RUNS_PATH}`]: (req) =>
         new URL(req.url).searchParams.get('before')
-          ? json({ data: manyRuns(1, 50).reverse() })
+          ? json({ data: manyRuns(1, RUNS_PAGE).reverse() })
           : json({ data: newest }),
     })
     const list = await runList()
     fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
-    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(100))
-    newest = [{ ...RUN_TEST, id: 'run-150' }, ...newest.slice(0, 49)]
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2 * RUNS_PAGE))
+    newest = [{ ...RUN_TEST, id: `run-${3 * RUNS_PAGE}` }, ...newest.slice(0, RUNS_PAGE - 1)]
     fireEvent.click(within(list).getAllByRole('button', { name: /Test/ })[0]!)
     fireEvent.click(await screen.findByRole('button', { name: 'All runs' }))
     const refreshed = await runList()
-    await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(50))
+    await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(RUNS_PAGE))
     expect(screen.getByRole('button', { name: 'Load older runs' })).toBeInTheDocument()
-  }, 20_000)
+  })
 
   describe('while a run is open', () => {
     afterEach(() => vi.useRealTimers())

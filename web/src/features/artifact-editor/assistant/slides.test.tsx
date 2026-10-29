@@ -1,3 +1,4 @@
+import { waitFor } from '@testing-library/react'
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serializeBody } from '../document'
@@ -71,7 +72,7 @@ describe('splitting into slides', () => {
     const report = vi.fn(async () => undefined)
     ctx.api.assistOutcome = report as unknown as typeof ctx.api.assistOutcome
     store.sendSlides(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    await waitFor(() => expect(store.get().phase).toBe('slides'))
     store.accept(ctx)
     expect(report).toHaveBeenCalledTimes(1)
     expect(report).toHaveBeenCalledWith('wc', 't1', 'accepted', 0)
@@ -80,7 +81,7 @@ describe('splitting into slides', () => {
     const skipped = vi.fn(async () => undefined)
     refused.ctx.api.assistOutcome = skipped as unknown as typeof ctx.api.assistOutcome
     refused.store.sendSlides(refused.ctx)
-    await vi.waitFor(() => expect(refused.store.get().phase).toBe('slides'))
+    await waitFor(() => expect(refused.store.get().phase).toBe('slides'))
     refused.store.accept(refused.ctx)
     expect(refused.store.get().canApply).toBe(false)
     refused.store.reject(refused.ctx)
@@ -92,7 +93,7 @@ describe('splitting into slides', () => {
     const editor = open(DOCUMENT)
     const { ctx, store } = harness(editor, [2, 4])
     store.sendSlides(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    await waitFor(() => expect(store.get().phase).toBe('slides'))
     const entry = store.get().transcript.at(-1)
     expect(entry?.proposal).toBe('3 slides, 2 page breaks')
     expect(entry?.turnId).toBe('t1')
@@ -110,7 +111,7 @@ describe('splitting into slides', () => {
     store.sendSlides(ctx)
     expect(store.get().phase).toBe('pending')
     expect(store.get().startedAt).toBeGreaterThan(0)
-    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    await waitFor(() => expect(store.get().phase).toBe('slides'))
     expect(slideBreaksShown(editor)).toBe(true)
     const starts: number[] = []
     editor.state.doc.forEach((_node, offset) => starts.push(offset))
@@ -132,7 +133,7 @@ describe('splitting into slides', () => {
     const editor = open(DOCUMENT)
     const { ctx, header, store } = harness(editor, [2])
     store.sendSlides(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    await waitFor(() => expect(store.get().phase).toBe('slides'))
     editor.commands.insertContentAt(editor.state.doc.content.size, '<p>late edit</p>')
     const typed = serializeBody(editor)
     expect(slideBreaksShown(editor)).toBe(false)
@@ -160,7 +161,7 @@ describe('splitting into slides', () => {
       }
     })
     store.sendSlides(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    await waitFor(() => expect(store.get().phase).toBe('slides'))
     expect(store.get().canApply).toBe(false)
     expect(slideBreaksShown(editor)).toBe(false)
   })
@@ -170,7 +171,7 @@ describe('splitting into slides', () => {
     const before = serializeBody(editor)
     const { ctx, header, store } = harness(editor, [2], { insert: 'refused' })
     store.sendSlides(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    await waitFor(() => expect(store.get().phase).toBe('slides'))
     store.accept(ctx)
     expect(header.value).toBe('')
     expect(serializeBody(editor)).toBe(before)
@@ -183,7 +184,7 @@ describe('splitting into slides', () => {
     const odd = '---\n&anchor [broken\n---\n'
     const { ctx, header, store } = harness(editor, [2], { frontMatter: odd })
     store.sendSlides(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
+    await waitFor(() => expect(store.get().phase).toBe('slides'))
     store.accept(ctx)
     expect(header.value).toBe(odd)
     expect(serializeBody(editor)).toBe(before)
