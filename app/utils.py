@@ -155,7 +155,7 @@ def resolve_local_parquet(
         if parquet_index is not None
         else extracts.rglob(f"data/{table_id}.parquet")
     )
-    matches = [p for p in candidates if _contained(p, extracts)]
+    matches = [p for p in candidates if (parquet_index is None or p.exists()) and _contained(p, extracts)]
     return matches[0] if matches else None
 
 
