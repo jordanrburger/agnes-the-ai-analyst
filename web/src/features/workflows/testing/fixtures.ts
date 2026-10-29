@@ -149,6 +149,7 @@ export const READINESS_RED: WorkflowReadiness = {
   version_number: 2,
   digest: 'sha256:2',
   ready: false,
+  readiness_state: 'ready_to_activate',
   authority_epoch: 1,
   current_activation_id: 'a-1',
   changes: {

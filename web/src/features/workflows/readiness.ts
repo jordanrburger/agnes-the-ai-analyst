@@ -30,11 +30,14 @@ export interface ReadinessBanner {
 
 export function readinessBanner(report: WorkflowReadiness): ReadinessBanner {
   const version = report.version_number ?? 'the latest'
-  if (report.blocking_count > 0)
+  if (report.blocking_count > 0 || report.readiness_state === 'needs_attention')
     return {
       tone: 'danger',
       heading: 'Not ready yet',
-      body: `${checksNeedAttention(report.blocking_count)} for version ${version}. Activating is blocked until they are fixed.`,
+      body:
+        report.blocking_count > 0
+          ? `${checksNeedAttention(report.blocking_count)} for version ${version}. Activating is blocked until they are fixed.`
+          : `Version ${version} cannot be activated until the check passes.`,
     }
   if (report.to_confirm_count > 0)
     return {
@@ -44,7 +47,7 @@ export function readinessBanner(report: WorkflowReadiness): ReadinessBanner {
     }
   return {
     tone: 'neutral',
-    heading: 'Ready to activate',
+    heading: report.readiness_state === 'active_ok' ? 'Active' : 'Ready to activate',
     body: `Every check passed for version ${version}. Nothing here called a model.`,
   }
 }
