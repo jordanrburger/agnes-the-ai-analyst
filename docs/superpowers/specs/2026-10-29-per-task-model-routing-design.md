@@ -7,9 +7,12 @@ in process on the tools runtime (#5666); the per-agent model pin enforced by
 the secret broker (`app/api/broker_agent_policy.py`).
 **Companion analysis:** Adam Výborný's
 [*LLM autorouting v Agnes*](https://artifacts.agnes.keboola.systems/p/oEvSXt5Hw16r7dWIbm5tVSfC)
-(Agnes artifact, v3: written 2026-10-27, POC results 2026-10-29). It
-supplies the production cost numbers and the POC verdicts this design is
-ordered by (see *Production numbers and the POC*).
+(Agnes artifact, v4: written 2026-10-27, POC results and the step-1
+correction 2026-10-29). It supplies the production cost numbers and the POC
+verdicts this design is ordered by (see *Production numbers and the POC*).
+The POC code is on
+[`claude/llm-routing-poc-a4413b`](https://github.com/keboola/agnes-the-ai-analyst/tree/claude/llm-routing-poc-a4413b/scripts/dev/llm_routing_poc)
+(`ae55008fee`).
 **Prior art:** `keboola/token-arbitrage`, the dispatcher proof of concept
 that routed Agnes chat between model tiers from July 2026 until the Vertex
 cutover (see *Prior art*).
@@ -73,8 +76,8 @@ runs and $17.86 in total.
 The POC's limits, as Adam states them: the tasks are synthetic, over one
 database with three tools, and Haiku 5.5 failed on only 2 of 48 baseline
 tasks, so there were few failures to measure the router and advisor on.
-The POC code is on `claude/llm-routing-poc-a4413b` (commit `ae55008fee`),
-not yet pushed.
+The run records are in the POC branch linked above, and the analysis reruns
+from them without API calls.
 
 ## Prior art: token-arbitrage
 
@@ -345,7 +348,7 @@ model, every tier resolves to it and routing is a no-op.
      so saving it needs explicit acknowledgement.
    - A preview of what a route change would cost, from the last 30 days of
      that workload's tokens at the new price, labelled an estimate.
-3. **Mandatory result review for agent runs.** First a shadow comparison on
+3. **Mandatory result review for agent runs** (Adam's, per ruling 6). First a shadow comparison on
    real read-only agent runs: Haiku 5.5 with a review against today's
    Opus 5.5, and against Sonnet 5.5 without a review. Then the review in the
    tools runtime, as described under *Agent runs*, including non-Claude pins
@@ -391,8 +394,9 @@ model, every tier resolves to it and routing is a no-op.
    carrying an unsupported proof of concept inside its broker. (a) is the
    fallback if no on-prem install depends on the path, which needs checking
    with the operators of each on-prem install first.
-6. **One plan, one owner.** This spec and Adam's analysis cover the same
-   ground. Proposed split: this spec is the code-level design for the
-   analysis's steps 1–2 (tiers, cascade, prices, outcomes) and the config
-   and resolution underneath them. Adam's POC branch carries step 3 (the
-   review). Who builds which slice is Adam's and Jordan's call.
+6. **One plan, one owner** — settled 2026-10-29 with Adam on this PR.
+   This spec owns the analysis's steps 1–2: tiers, routes, the cascade,
+   prices and outcomes, including #5760 (slices 0–2 and 4 here). Adam owns
+   step 3, the mandatory end-of-run review (slice 3 here), building from the
+   POC branch. Slice 3 stays in this spec only to record how the review fits
+   the resolver and the ledger.
