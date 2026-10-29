@@ -27,7 +27,7 @@ export function approvalTitle(
 }
 
 const HIDDEN =
-  /(?![\t\n\r])[\p{Cf}\p{Cc}\u034F\u180E\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0\u2800]/u
+  /(?![\t\n\r])(?:[\p{Cf}\p{Cc}\u180E\u115F\u1160\u3164\uFFA0\u2800]|\u034F|\p{Variation_Selector})/u
 const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu')
 
 export function hasHiddenChars(text: string): boolean {
