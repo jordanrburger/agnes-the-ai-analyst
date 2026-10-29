@@ -4415,6 +4415,7 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/studio/{{domain}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/studio/{domain}", response_class=HTMLResponse)
 async def studio(
     domain: str,
@@ -4434,7 +4435,7 @@ async def studio(
     own guardrail/review pipeline instead.
     """
     if not get_studio_enabled():
-        return _feature_off_page(request, user, "studio") or RedirectResponse("/")
+        return _feature_off_page(request, user, "studio") or RedirectResponse("/", status_code=302)
     spec = get_studio_domain(domain)
     if spec is None:
         raise HTTPException(status_code=404, detail="unknown studio domain")
