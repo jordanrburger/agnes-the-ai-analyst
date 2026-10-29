@@ -10,6 +10,7 @@ import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from '
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
 import { DecisionsSection } from './DecisionsSection'
+import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import { listHref, metaLine, plural, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
@@ -365,6 +366,22 @@ export function useArtifactDetailPage(
               reviewUrl={artifact.review_url}
               liveVersions={liveVersions}
               onChanged={refresh}
+            />
+          ),
+        },
+        {
+          id: 'pd-connections-section',
+          title: 'Knowledge map',
+          meta: 'related artifacts, references and decisions',
+          collapsible: 'open',
+          body: (
+            <KnowledgeSection
+              client={client}
+              artifactId={artifactId}
+              canEdit={can.manage && !can.trashed}
+              onShowDecision={() =>
+                document.getElementById('pd-decisions')?.scrollIntoView({ behavior: 'smooth' })
+              }
             />
           ),
         },

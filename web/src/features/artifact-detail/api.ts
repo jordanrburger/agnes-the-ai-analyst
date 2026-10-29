@@ -20,6 +20,9 @@ export type DecisionDraft = components['schemas']['DecisionDraft']
 export type Outcome = DecisionCreate['outcome']
 export type SettingsUpdate = components['schemas']['SettingsUpdate']
 export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
+export type ContextGraph = components['schemas']['ArtifactContextResponse']
+export type LinksResponse = components['schemas']['ArtifactLinksResponse']
+export type LinkItem = components['schemas']['ArtifactLinkItem']
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -34,6 +37,8 @@ export const KEYS = {
   decisions: (id: string) => ['artifact-detail', id, 'decisions'] as const,
   comments: (id: string, filter: CommentFilter) =>
     ['artifact-detail', id, 'comments', filter] as const,
+  graph: (id: string) => ['artifact-detail', id, 'graph'] as const,
+  links: (id: string) => ['artifact-detail', id, 'links'] as const,
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
@@ -46,6 +51,25 @@ export const artifactDetailApi = (api: ApiClient) => ({
   tagCounts: async (): Promise<TagCount[]> => (await unwrap(api.GET('/api/artifacts/tags'))).data,
   setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/tags', { ...path(id), body })),
+  graph: (id: string): Promise<ContextGraph> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/context', path(id))),
+  links: (id: string): Promise<LinksResponse> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/links', path(id))),
+  addRelated: (id: string, target: string) =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/related', { ...path(id), body: { target } })),
+  removeRelated: async (id: string, target: string) => {
+    await unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/related/{target_id}', {
+        params: { path: { artifact_id: id, target_id: target } },
+      }),
+    )
+  },
+  searchArtifacts: async (q: string) =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts', { params: { query: { q, limit: 25, include_trashed: false } } }),
+      )
+    ).data,
   updateSettings: (id: string, body: SettingsUpdate) =>
     unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body })),
   rename: (id: string, title: string) =>
