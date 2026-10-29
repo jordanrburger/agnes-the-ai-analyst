@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { ContextGraph } from './api'
-import { hasConnections, mapLinks, mapNodes, nodeCaption } from './knowledge'
+import {
+  hasConnections,
+  mapLinks,
+  mapNodes,
+  nodeCaption,
+  rememberView,
+  rememberedView,
+} from './knowledge'
 
 const graph: ContextGraph = {
   nodes: [
@@ -29,5 +36,12 @@ describe('artifact knowledge map', () => {
     expect(nodeCaption(graph, 'b')).toBe('Artifact · Final')
     expect(nodeCaption(graph, 'd')).toBe('Decision · Accepted · superseded')
     expect(hasConnections(graph)).toBe(true)
+  })
+})
+
+describe('rememberedView', () => {
+  it('falls back to the map when storage is unavailable', () => {
+    expect(() => rememberView('list')).not.toThrow()
+    expect(rememberedView()).toBe('map')
   })
 })
