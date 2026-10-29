@@ -924,7 +924,7 @@ the change. Otherwise it is `unverified`, with a reason: `no_checks`,
 the drafting request outright; the worker log names the provider's reason),
 `regression`, `no_lift`, `budget_exhausted`, `stale`
 (the evaluation's run stopped making progress: its lease expired and nothing
-renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
+renewed it for 2 hours), `audience_not_checkable`, `domains_deleted` or `directive_flagged` (the
 proposal carries directive findings, so its text is not run as an agent turn;
 it ends before anything is drafted or spent). An evaluation whose proposal was
 decided while it ran is `abandoned` with reason `decided`, and the proposal
@@ -957,7 +957,14 @@ reader's. That errs toward `no_lift`, which leaves the proposal to a person,
 never toward a false `verified`. It also runs the regression checks of every
 domain the item would join. A proposal whose every named domain
 has been deleted, and is not shared with everyone, ends
-`audience_not_checkable`: no reader would receive it.
+`domains_deleted`: no reader would receive it.
+
+An `audience_not_checkable` verdict is looked at again on every tick. When
+the proposal addressed to everyone can now be checked, for example because it
+was judged before checks reached every memory domain, the tick re-queues it,
+at most three per tick and only while it has fewer than two evaluations. A
+proposal addressed to a group stays `unverified` for a person, and its check
+label says it is shared with a group.
 
 ### Settings
 
@@ -1088,7 +1095,8 @@ a prioritised run for named proposals ahead of that batch.
 Re-queues are bounded so a proposal is not re-run on the same evidence: a
 `budget_exhausted` proposal is re-queued only while budget is left; `error`,
 `stale` and `no_checks` at most twice; `no_lift`, `regression`,
-`audience_not_checkable`, `directive_flagged` and `verified` never. A person can always re-queue
+`audience_not_checkable` only once it can be checked (see above);
+`domains_deleted`, `directive_flagged` and `verified` never. A person can always re-queue
 with `POST /api/memory/proposals/{id}/evaluations` or
 `agnes admin memory checks run --proposal ID`.
 
@@ -1321,10 +1329,12 @@ evidence is never support for a revision.
 An item in a staff-only domain is re-checked like any other, with its domains
 added to the re-check session.
 
-An item addressed to a group, or whose every domain has been deleted and is not
-shared with everyone, is never re-checked: the runner cannot act as the group,
-and no reader receives the item. Such an item gets one `unverified` /
-`audience_not_checkable` evaluation per revision and is never proposed for
+An item addressed to a group, in no domain, or whose every domain has been
+deleted and is not shared with everyone, is never re-checked: the runner cannot act as the group,
+and no reader receives the item. Such an item gets one `unverified`
+evaluation per revision (`audience_not_checkable` for a group item,
+`domains_deleted` when every domain it names was deleted, `no_domain` when it
+names none) and is never proposed for
 update on that basis.
 
 **Staleness.** Each tick also proposes retiring active items that nobody
