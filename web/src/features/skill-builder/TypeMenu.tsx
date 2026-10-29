@@ -41,8 +41,12 @@ export function TypeMenu({
               closeOnSelect
               icon={<KindGlyph kind={GLYPH[key]} size={16} />}
             >
-              {TYPES[key].label}
-              <DropdownMenu.ItemDescription>{TYPES[key].what}</DropdownMenu.ItemDescription>
+              <span className="tw:flex tw:flex-col tw:gap-0.5 tw:py-0.5">
+                <span>{TYPES[key].label}</span>
+                <span className="tw:text-xs tw:whitespace-normal tw:text-muted-foreground">
+                  {TYPES[key].what}
+                </span>
+              </span>
             </DropdownMenu.RadioItem>
           ))}
         </DropdownMenu.RadioGroup>

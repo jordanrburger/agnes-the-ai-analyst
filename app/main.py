@@ -1738,6 +1738,10 @@ async def lifespan(app):
     except Exception as e:
         logger.warning("failed to bump anyio thread pool capacity: %s", e)
 
+    from src.db_pg import reserve_connections_for_running_loop
+
+    reserve_connections_for_running_loop()
+
     from app.api.cache_warmup import maybe_schedule_startup_warmup
     from app.roles import Role, role_enabled
 
