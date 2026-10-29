@@ -3265,7 +3265,7 @@ def _resolve_library_file(
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
+        raise HTTPException(status_code=404, detail="file_not_found")
     row = corpus_files_repo().get(file_id)
     if not row or row.get("corpus_id") != col["id"]:
         raise HTTPException(status_code=404, detail="file_not_found")
@@ -3624,6 +3624,7 @@ def library_folder_peek_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -3670,6 +3671,7 @@ async def library_matching_file_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     q_norm = (q or "").strip()
     if not q_norm:
         return HTMLResponse("")

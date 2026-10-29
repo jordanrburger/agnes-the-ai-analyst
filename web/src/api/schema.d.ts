@@ -17485,9 +17485,9 @@ export interface paths {
          * @description Return a collection's metadata + a bounded preview of its files.
          *
          *     Requires the caller to hold a grant on this collection (admins exempt).
-         *     Returns **404** (not 403) when the collection does not exist, so that
-         *     unprivileged callers cannot probe for existence via the error code
-         *     difference.
+         *     A caller without one gets the gate's **403** whether or not the
+         *     collection exists; a caller who passes the gate gets **404** for a
+         *     missing or soft-deleted one.
          *
          *     ``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the
          *     ordering this endpoint always used) — ``files_total`` is the collection's
@@ -26114,9 +26114,10 @@ export interface paths {
         /**
          * Add Artefact To Stack
          * @description Add an artifact (a ``file_corpora`` collection) to the caller's Stack
-         *     so the default agent can use it. 404 if the collection doesn't exist
-         *     (or is soft-deleted); 403 if the caller cannot access it (not owned, not
-         *     shared with one of their groups, not workspace-published). Idempotent —
+         *     so the default agent can use it. 404 if the collection doesn't exist,
+         *     is soft-deleted, or the caller cannot access it (not owned, not shared
+         *     with one of their groups, not workspace-published): the same answer for
+         *     all three, so the route cannot confirm a collection exists. Idempotent —
          *     adding an already-in-stack artifact just re-confirms membership.
          *
          *     Returns the same catalog-card shape My Stack renders (``card``), so the
