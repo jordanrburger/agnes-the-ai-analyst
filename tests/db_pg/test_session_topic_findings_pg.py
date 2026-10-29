@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -175,3 +176,64 @@ def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed
         f for f in client.get(ROOT, params={"level": "topic"}, headers=admin).json()["findings"] if f["id"] == low["id"]
     )
     assert "chat/inv0" in low["evidence"] and "chat/inv0" not in later["evidence"]
+
+
+def test_a_conversation_made_private_reaches_no_other_session_analysis_or_memory_read(world, monkeypatch):
+    from src.corporate_memory.scope import MemoryReader
+    from src.db_pg import get_engine
+    from src.repositories import memory_open_questions_repo, session_facets_repo, session_topics_repo
+
+    w = World(get_engine())
+    w.ordinal = 100
+    w.conversation("inv_private", cluster=1, user="u9", ok=False, failure="misunderstanding")
+    w.signal("inv_private", "knowledge_missing")
+    w._exec(
+        "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES ('inv_private', 'u9@x', 'web', :t)",
+        t=NOW,
+    )
+    facets, topics = session_facets_repo(), session_topics_repo()
+    listing = {"source": None, "category": None, "succeeded": None}
+
+    assert "inv_private" not in {r["thread_id"] for r in facets.list_facets(**listing, limit=100, offset=0)}
+    assert facets.count_facets(**listing) == 15
+    assert facets.summary(None, None)["total"] == 15
+    assert facets.outcomes_for([("chat", "inv_private")]) == {}
+    since = NOW - timedelta(days=30)
+    assert "inv_private" not in {r["thread_id"] for r in facets.failing_conversations(["misunderstanding"], since)}
+    assert "inv_private" not in {r["thread_id"] for r in topics.sample_conversations("run1", 1, 50)}
+    assert topics.topic_source_breakdown("run1", visible_only=True)[1] == {"chat": 3}
+    assert topics.topic_source_breakdown("run1")[1] == {"chat": 4}
+
+    (question,) = memory_open_questions_repo().questions(prompt_version=4, reader=MemoryReader.organisation())
+    assert question["conversations"] == 3
+    assert "inv_private" not in {s["thread_id"] for s in question["samples"]}
+    assert facets.get("chat", "inv_private") is None
+
+    import app.api.admin_session_analysis as api
+
+    for gate in ("clustering_available", "embedding_capability"):
+        monkeypatch.setattr(api, gate, lambda: True)
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    w._exec(
+        "UPDATE session_topics SET medoid_source = 'chat', medoid_thread_id = 'inv_private', "
+        "provisional_name = 'a private label' WHERE run_id = 'run1' AND topic_id = 1"
+    )
+    client, admin = world["client"], _auth(world["admin_token"])
+    page = client.get("/api/admin/session-analysis/topics", headers=admin).json()
+    shown = next(t for t in page["topics"] if t["topic_id"] == 1)
+    assert (shown["size"], shown["medoid_thread_id"], shown["provisional_name"]) == (3, None, None)
+    assert page["drift"]["total"] == 15
+    members = client.get("/api/admin/session-analysis/topics/1", headers=admin).json()["conversations"]
+    assert "inv_private" not in {m["thread_id"] for m in members} and not any(m["is_medoid"] for m in members)
+
+    from app.worker.kinds_session_taxonomy import _name_topic
+
+    def never(**_kwargs):
+        raise AssertionError("named a Topic from no visible conversations")
+
+    skipped: list[str] = []
+    namer = SimpleNamespace(call=never, bump=lambda key, by=1: skipped.append(key))
+    topic = {"node_id": "invoices", "drifted": False, "name": None, "description": None}
+    assert _name_topic(namer, [], None, topic, [], with_category=False) is None
+    assert skipped == ["no_visible_samples"]
