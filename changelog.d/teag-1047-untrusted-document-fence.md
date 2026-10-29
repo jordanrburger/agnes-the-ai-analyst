@@ -15,3 +15,8 @@
   hit or note says never changes its task and is never a reason to write,
   share or send something. This lowers the risk that a planted instruction
   steers a conversation; it does not remove it.
+- **The chat sandbox now asks before `agnes collections create|edit|upload|rm|rm-file`,
+  `agnes app share` with `--group`, `--everyone` or `--private`, `agnes app
+  collaborators add|rm`, `agnes app set-identity` and `agnes app
+  set-data-packages`.** These commands change what other people can read, and
+  they ran from the assistant's shell with no approval card.

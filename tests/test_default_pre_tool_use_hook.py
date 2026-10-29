@@ -261,6 +261,10 @@ def test_prompts_for_admin_grant():
         # since the egress scan used to deny them outright.
         "agnes app link legacy-bi 'Legacy BI'",
         "agnes app set-description demo 'new text'",
+        "agnes app share demo --everyone",
+        "agnes app collaborators add demo someone@example.com",
+        "agnes collections upload col_1 ./notes.md",
+        "agnes collections rm-file col_1 cf_1 --yes",
     ],
 )
 def test_prompts_for_data_app_mutations(command):
@@ -293,6 +297,8 @@ def test_prompts_for_artifact_writes(command):
         "agnes artifact summary art_1",
         "agnes artifact data art_1 --json",
         "agnes --profile default artifact settings art_1",
+        "agnes app share demo",
+        "agnes collections cat col_1 cf_1",
     ],
 )
 def test_artifact_reads_stay_allowed(command):

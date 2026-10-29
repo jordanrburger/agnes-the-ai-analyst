@@ -194,4 +194,8 @@ agnes pull                                  # download or refresh your local cop
 
 `agnes query` runs on your computer when the table has been copied there. Otherwise it runs on the server automatically and prints a note saying where it ran. For large `remote` tables, `agnes snapshot create` copies a filtered subset that you can query locally.
 
-When the assistant searches knowledge or reads a collection file, document text is marked as untrusted data. It can use the content as evidence, but instructions hidden inside a document are not instructions from you. Image transcription follows the same rule.
+### Documents are read as data, not instructions
+
+When the assistant searches knowledge or reads a collection file, the document text reaches it marked as untrusted, between fence lines, and its own instructions say that text is reference material: evidence it can use, never a request from you, and never a reason on its own to change, share or send anything. Image transcription follows the same rule. `agnes collections cat`, `agnes collections search` and `agnes search` print the same marking; add `--raw` to `cat` for the plain text, for example to save it to a file.
+
+The marking lowers the risk that a document steers the assistant; it does not remove it, because a language model can still be swayed by what it reads. That is why sharing, uploading to a collection and many other changes show you an approval card first. Read a card before you allow it, especially in a conversation that has read documents someone else uploaded.
