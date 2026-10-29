@@ -191,6 +191,7 @@ export const READINESS_RED: WorkflowReadiness = {
 
 export const READINESS_PROBED: WorkflowReadiness = {
   ...READINESS_RED,
+  readiness_state: 'needs_attention',
   probed_connections: 1,
   blocking_count: 1,
   probe_scope: 'live',

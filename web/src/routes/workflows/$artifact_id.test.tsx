@@ -862,6 +862,9 @@ describe('Workflow detail', () => {
         }),
     })
     expect(await screen.findByText('Active')).toBeInTheDocument()
+    expect(
+      screen.getByText(/all performed readiness checks pass for version 2; connections were not checked live/),
+    ).toBeInTheDocument()
     expect(screen.queryByText('Ready to activate')).toBeNull()
   })
 

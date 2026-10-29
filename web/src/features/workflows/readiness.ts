@@ -28,6 +28,12 @@ export interface ReadinessBanner {
   body: string
 }
 
+function probeScopeNote(scope: WorkflowReadiness['probe_scope']): string {
+  if (scope === 'live') return 'connections were checked live'
+  if (scope === 'recent') return 'connections were judged from recent answers'
+  return 'connections were not checked live'
+}
+
 export function readinessBanner(report: WorkflowReadiness): ReadinessBanner {
   const version = report.version_number ?? 'the latest'
   if (report.blocking_count > 0 || report.readiness_state === 'needs_attention')
@@ -45,9 +51,15 @@ export function readinessBanner(report: WorkflowReadiness): ReadinessBanner {
       heading: 'Ready to activate',
       body: `All checks passed. Confirm ${report.to_confirm_count === 1 ? '1 disclosure' : `${report.to_confirm_count} disclosures`} when activating.`,
     }
+  if (report.readiness_state === 'active_ok')
+    return {
+      tone: 'neutral',
+      heading: 'Active',
+      body: `Active: all performed readiness checks pass for version ${version}; ${probeScopeNote(report.probe_scope)}.`,
+    }
   return {
     tone: 'neutral',
-    heading: report.readiness_state === 'active_ok' ? 'Active' : 'Ready to activate',
+    heading: 'Ready to activate',
     body: `Every check passed for version ${version}. Nothing here called a model.`,
   }
 }
