@@ -77,16 +77,18 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const [deleting, setDeleting] = useState(false)
   const [exitTo, setExitTo] = useState<string | null>(null)
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
-  const agentIdRef = useRef<string | null>(null)
+
+  const latest = useRef({ agent, baseline })
+  latest.current = { agent, baseline }
 
   useEffect(() => {
     if (!openId || !loaded.data) return
     const fetched = loaded.data
-    setAgent((current) => (current?.id === fetched.id ? current : fetched))
-    setBaseline((current) =>
-      current !== null && agentIdRef.current === fetched.id ? current : snapshot(fetched),
-    )
-    agentIdRef.current = fetched.id
+    const { agent: held, baseline: agreed } = latest.current
+    const editing = held?.id === fetched.id && agreed !== null && snapshot(held) !== agreed
+    if (editing) return
+    setAgent(fetched)
+    setBaseline(snapshot(fetched))
   }, [openId, loaded.data])
 
   useEffect(() => {
@@ -232,7 +234,7 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const load: BuilderLoad =
     context.error || loaded.error
       ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent && context.data && (!openId || row.isFetched)
+      : agent && context.data && (!openId || (agent.id === openId && row.isFetched))
         ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
         : { kind: 'loading' }
 
