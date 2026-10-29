@@ -64,8 +64,7 @@ def test_the_thresholds_agree(js_rules, entity_type):
         for field, chars in rule["any"]:
             enough = {field: "x" * chars}
             assert slot.known(enough), (
-                f"{entity_type}.{rule['key']}: the page counts {chars} chars of {field} as settled, "
-                f"the server does not"
+                f"{entity_type}.{rule['key']}: the page counts {chars} chars of {field} as settled, the server does not"
             )
             if chars > 1:
                 one_short = {field: "x" * (chars - 1)}

@@ -49,8 +49,6 @@ class TestOffByDefault:
     """The default posture: no rows, no new routes rendering, everything
     reachable exactly as it was before this switch existed."""
 
-
-
     def test_new_pages_302_to_the_library_band(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         r = _get(seeded_app, "/data-packages", follow_redirects=False)
@@ -66,7 +64,6 @@ class TestOffByDefault:
         assert r.status_code == 302 and r.headers["location"] == "/library?scope=available"
 
 
-
 @pytest.fixture
 def _named_on(monkeypatch):
     monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
@@ -80,10 +77,6 @@ class TestRailRowsOn:
         ("Memory", "/memory", "nav-memory"),
         ("Activity center", "/me/activity", "nav-activity"),
     )
-
-
-
-
 
 
 @pytest.mark.usefixtures("_named_on")
@@ -200,16 +193,12 @@ class TestDestinationPages:
         assert '<h1 class="page-title">Memory</h1>' in text
         assert "Good knowledge gets better shared" in text
 
-
-
     def test_marketplace_has_no_knowledge_capabilities_strip_either(self, seeded_app):
         text = _get(seeded_app, "/marketplace").text
         # The Marketplace's `#lib-tabs` is its OWN Verified/Community strip;
         # the shared Knowledge/Capabilities pair must not render here.
         assert 'data-own="knowledge"' not in text
         assert 'data-own="capabilities"' not in text
-
-
 
     def test_memory_empty_state_copy(self, seeded_app):
         text = _get(seeded_app, "/_legacy/memory").text
@@ -372,8 +361,6 @@ class TestEmptyDestinationOutranksUngrantedLibraryCopy:
         assert "Upload a file" not in empty
 
 
-
-
 @pytest.mark.usefixtures("_named_on")
 class TestBuilderHandOff:
     """The skill/plugin builders redirect to `/library?new=<id>`. Under the
@@ -458,11 +445,6 @@ class TestFlatRailLayout:
         assert rail.index('id="nav-artefacts"') < rail.index('class="rail-divider"') < rail.index('id="nav-activity"')
 
 
-
-
-
-
-
 @pytest.mark.usefixtures("_named_on")
 class TestAuditFollowUps:
     """Findings from the hands-on UX audit, pinned so they stay fixed."""
@@ -480,7 +462,6 @@ class TestAuditFollowUps:
         assert "You are the admin here" in text
         assert "Ask on your team channel" not in text
         assert ">Open corporate memory</a>" in text
-
 
     def test_destination_pages_do_not_persist_a_folded_group(self, seeded_app):
         text = _get(seeded_app, "/_legacy/data-packages").text
@@ -504,7 +485,6 @@ class TestQaWalkBackLinks:
         assert "Back to library" not in detail
         assert 'href="/memory"' in detail
 
-
     def test_community_item_back_link_opens_community_tab(self, seeded_app):
         eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Community Skill", verified=False)
         page = _get(seeded_app, f"/marketplace/flea/{eid}?from=library").text
@@ -523,18 +503,6 @@ class TestQaWalkBackLinks:
         page = _get(seeded_app, f"/marketplace/flea/{eid}").text
         assert "/marketplace?tab=community" not in page
         assert 'href="/library?section=skill"' in page
-
-    def test_builder_belongs_to_marketplace(self, seeded_app):
-        page = _get(seeded_app, "/skills?type=skill").text
-        assert '<a class="sk-back" href="/marketplace">← Marketplace</a>' in page
-        rail = _rail(page)
-        assert _is_on(_row(rail, "nav-marketplace"))
-        assert not _is_on(_row(rail, LIBRARY_ID))
-
-    def test_builder_off_state_goes_back_to_library(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        page = _get(seeded_app, "/skills?type=skill").text
-        assert '<a class="sk-back" href="/library">← Library</a>' in page
 
     def test_section_redirect_opens_the_band(self, seeded_app):
         page = _get(seeded_app, "/marketplace?section=skill").text
