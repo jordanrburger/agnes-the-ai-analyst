@@ -1314,11 +1314,12 @@ evidence is never support for a revision.
 An item in a staff-only domain is re-checked like any other, with its domains
 added to the re-check session.
 
-An item addressed to a group, or whose every domain has been deleted and is not
-shared with everyone, is never re-checked: the runner cannot act as the group,
+An item addressed to a group, in no domain, or whose every domain has been
+deleted and is not shared with everyone, is never re-checked: the runner cannot act as the group,
 and no reader receives the item. Such an item gets one `unverified`
-evaluation per revision, `audience_not_checkable` for a group item and
-`domains_deleted` otherwise, and is never proposed for
+evaluation per revision (`audience_not_checkable` for a group item,
+`domains_deleted` when every domain it names was deleted, `no_domain` when it
+names none) and is never proposed for
 update on that basis.
 
 **Staleness.** Each tick also proposes retiring active items that nobody

@@ -47,6 +47,7 @@ const COULD_NOT_CHECK: Record<string, string> = {
   abandoned: 'the run stopped',
   audience_not_checkable: 'it is shared with a group, and checks run only as everyone',
   domains_deleted: 'every memory domain it names was deleted',
+  no_domain: 'it is in no memory domain',
   directive_flagged: 'it reads as an instruction',
 }
 

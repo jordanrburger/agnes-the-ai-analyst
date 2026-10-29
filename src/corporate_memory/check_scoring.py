@@ -15,6 +15,7 @@ REASONS = (
     "stale",
     "audience_not_checkable",
     "domains_deleted",
+    "no_domain",
     "directive_flagged",
     "recheck_passed",
     "recheck_failed",

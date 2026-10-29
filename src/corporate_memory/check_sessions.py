@@ -18,6 +18,7 @@ RECHECK = "recheck"
 ACTIVE = "active"
 AUDIENCE_NOT_CHECKABLE = "audience_not_checkable"
 DOMAINS_DELETED = "domains_deleted"
+NO_DOMAIN = "no_domain"
 
 
 def runner_domain_ids() -> frozenset[str]:
@@ -54,7 +55,7 @@ def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryA
 def not_checkable_reason(subject: Mapping) -> str:
     if str(subject.get("scope") or AUDIENCE_ALL) != AUDIENCE_ALL:
         return AUDIENCE_NOT_CHECKABLE
-    return DOMAINS_DELETED
+    return DOMAINS_DELETED if subject.get("domain_ids") else NO_DOMAIN
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:

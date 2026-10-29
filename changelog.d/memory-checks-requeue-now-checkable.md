@@ -10,5 +10,6 @@
   with a group still waits for a person, and its check label now says so:
   "it is shared with a group, and checks run only as everyone". A proposal
   or item whose every memory domain was deleted ends with its own reason,
-  `domains_deleted` ("every memory domain it names was deleted"), instead of
-  the group text.
+  `domains_deleted` ("every memory domain it names was deleted"), and an item
+  in no domain ends `no_domain` ("it is in no memory domain"), instead of the
+  group text.
