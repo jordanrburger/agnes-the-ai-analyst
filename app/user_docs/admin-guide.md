@@ -1101,6 +1101,9 @@ or unassigned.
   `--source telemetry`, narrow the page to one origin. A merged session
   ("Uploaded + telemetry") appears under the telemetry filter, not the
   upload one.
+- `agnes admin sessions list` ends with the next page's `--cursor`. Pass it
+  to read on through the whole window, however many sessions it holds;
+  `--offset` stops at 50,000.
 - Deleting a telemetry session, through retention or by deleting the
   account, removes it from these overviews together with its tags, note
   and review state. When retention removes the telemetry of a merged

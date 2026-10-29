@@ -149,7 +149,10 @@ def list_sessions(
     ),
     rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
-    offset: int = typer.Option(0, "--offset"),
+    offset: int = typer.Option(0, "--offset", help="Rows to skip (up to 50000)"),
+    cursor: str | None = typer.Option(
+        None, "--cursor", help="Resume after a previous page: the cursor its 'Next page' line printed"
+    ),
     sort: str = typer.Option(
         "tool_errors:desc",
         "--sort",
@@ -173,6 +176,8 @@ def list_sessions(
         "offset": offset,
         "sort": sort,
     }
+    if cursor:
+        params["cursor"] = cursor
     if user:
         params["username"] = user
     if model:
@@ -247,12 +252,9 @@ def list_sessions(
 
     typer.echo("")
     total = data.get("total", 0)
-    shown_lo = offset + 1 if rows else 0
-    shown_hi = offset + len(rows)
-    typer.echo(
-        f"Showing {shown_lo}–{shown_hi} of {total}."
-        + (f"  Next page: --offset {data['next_offset']}" if data.get("next_offset") is not None else "")
-    )
+    shown = f"Showing {len(rows)} of {total}." if cursor else f"Showing {offset + 1}-{offset + len(rows)} of {total}."
+    next_cursor = data.get("next_cursor")
+    typer.echo(shown + (f"  Next page: --cursor {next_cursor}" if next_cursor else ""))
 
 
 @sessions_app.command("annotate")
