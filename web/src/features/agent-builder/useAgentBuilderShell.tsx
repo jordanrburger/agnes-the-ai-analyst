@@ -37,6 +37,7 @@ import { InstructionsArtifactSection, instructionsHidden } from './InstructionsA
 import { SpendingSection } from './SpendingSection'
 import { VoiceSection } from './VoiceSection'
 import { moreKey, useMoreWork } from './useMoreWork'
+import { useBuilderVoice } from './useBuilderVoice'
 import { channelsHidden } from './channels'
 import { historyHidden } from './instructionHistory'
 import { useIngredientSections } from './useIngredientSections'
@@ -160,6 +161,7 @@ export function useAgentBuilderShell(
   const ownerId = ready && !builder.isNew && ready.row?.ownership.kind === 'mine' ? agentId : null
   const voiceOn = !!ready?.context.voice.available
   const more = useMoreWork(api, ownerId, voiceOn)
+  const voiceBar = useBuilderVoice(api, voiceOn)
   const instructionsGone = useHiddenSection(
     moreKey(agentId, 'instruction-artifact'),
     instructionsHidden,
@@ -392,6 +394,7 @@ export function useAgentBuilderShell(
         agent={agent}
         isNew={isNew}
         readOnly={!editable}
+        banner={voiceBar}
         moreOpen={moreOpen}
         onMoreOpenChange={setMoreOpen}
         onEdit={builder.edit}

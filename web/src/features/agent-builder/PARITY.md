@@ -1548,8 +1548,8 @@ deletes the template.
 
 #### In-progress call presence
 
-- [ ] On page load an in-progress phone call is restored as a presence pill (browser calls ignored; terminal state shows end text) — `AgnesVoiceCall.restore` (`agents.html` ~7182), `voice_call.js` `showPresence`, `applyPendingEnd`
-- [ ] Leaving the page hangs up an active browser call — `voice_call.js` `onPageHide`
+- [x] On page load an in-progress phone call is restored as a presence pill (browser calls ignored; terminal state shows end text) (decided: the builder reuses chat's `useVoiceCall` + `VoiceCallBar` at the top of the configuration pane) — `AgnesVoiceCall.restore` (`agents.html` ~7182), `voice_call.js` `showPresence`, `applyPendingEnd`
+- [x] Leaving the page hangs up an active browser call (decided: `useVoiceCall` sends the hang-up on `pagehide` and on unmount) — `voice_call.js` `onPageHide`
 - [x] Call button (`data-ag-call`) appears only on list cards, not in the builder (out of scope; Call availability = `ready` + `voice_enabled` + can_chat) — `callButtonHtml`
 
 ### Action policy
