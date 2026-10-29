@@ -42,6 +42,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import Match, compile_path
 
+from app.api_paths import API_PATH_PREFIXES
 from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
@@ -578,17 +579,7 @@ _SHELL_TEMPLATES: Final = {
     "bare": "spa_shell_bare.html",
 }
 _SHELL_EXCLUDED_PREFIXES: Final = (
-    "/api/",
-    "/auth/",
-    "/cli/",
-    "/desktop/",
-    "/openapi.json",
-    "/webhooks/",
-    "/marketplace.zip",
-    "/marketplace.git",
-    "/marketplace/info",
-    "/marketplace/cowork/",
-    "/admin/chat/",
+    *API_PATH_PREFIXES,
     "/static/",
     "/apps/",
     "/data-apps.git/",

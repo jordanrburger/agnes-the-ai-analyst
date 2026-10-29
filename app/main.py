@@ -941,6 +941,7 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.router import router as web_router
+from app.api_paths import API_PATH_PREFIXES
 from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
@@ -4235,19 +4236,7 @@ def create_app() -> FastAPI:
     # ``"/marketplace/"`` entry once covered the whole subtree and turned
     # every shared plugin deep link into a raw JSON 401 for anyone not
     # signed in.
-    _API_PATH_PREFIXES: tuple[str, ...] = (
-        "/api/",
-        "/auth/",
-        "/cli/",
-        "/desktop/",
-        "/openapi.json",
-        "/webhooks/",
-        "/marketplace.zip",
-        "/marketplace.git",
-        "/marketplace/info",
-        "/marketplace/cowork/",
-        "/admin/chat/",
-    )
+    _API_PATH_PREFIXES = API_PATH_PREFIXES
     _PAGES_UNDER_API_PREFIXES = frozenset({"/cli/auth/start"})
 
     def _is_api_path(request) -> bool:

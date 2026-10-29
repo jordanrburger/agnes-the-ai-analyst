@@ -96,7 +96,8 @@ export function shellKey(
 ): string {
   if (!navigation) return shellSection(path)
   const chrome = serverRouteFor(routes, path.split('?')[0] ?? path)?.chrome ?? 'app'
-  return chrome === 'admin' && !navigation.topbar ? 'app' : chrome
+  if (chrome !== 'admin') return chrome
+  return navigation.topbar ? `admin:${shellSection(path)}` : 'app'
 }
 
 export function shellSection(path: string): string {
