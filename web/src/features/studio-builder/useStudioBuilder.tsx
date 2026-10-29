@@ -43,7 +43,7 @@ const draftIntro = (isAdmin: boolean) =>
   `Fill in the details — or let the assistant propose them — then ${isAdmin ? 'create directly' : 'submit for an admin to review'}.`
 
 const REVIEW_NOTE: Record<StudioMode, string | null> = {
-  publish: 'Published items go through the store’s automated review before they appear.',
+  publish: "Published items go through the store's automated review before they appear.",
   create: null,
   suggest: 'An admin reviews your submission before it goes live.',
 }
@@ -196,7 +196,7 @@ export function useStudioBuilder(
               onChange={(value) => edit(spec.key, value)}
             />
           ))}
-          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground" aria-hidden>
             Validated against your live catalog before anything ships.
           </p>
         </BuilderSection>
@@ -210,6 +210,8 @@ export function useStudioBuilder(
               <LintFindings findings={actions.lint} />
             </>
           )}
+        </BuilderSection>
+        <BuilderSection number={3} title={isAdmin ? 'Publish' : 'Approval'}>
           {actions.outcome && (
             <Note tone={actions.outcome.tone} role="status">
               {actions.outcome.text}
@@ -219,7 +221,7 @@ export function useStudioBuilder(
       </>
     ),
     conversation,
-    intro: `Ask for tables, metrics, or a starting point — grounded in your live instance: catalog, metrics, existing items. Assistant: \`${domain.profile}\`.`,
+    intro: `**Assistant**\n\n\`${domain.profile}\`\n\nGrounding in your instance — catalog, metrics, existing items.`,
     placeholder: 'e.g. a finance package for controlling',
     notes:
       assistant.state.kind === 'unavailable' ? (
