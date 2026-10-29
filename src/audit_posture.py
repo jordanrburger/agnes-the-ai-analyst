@@ -2536,6 +2536,7 @@ READ_POSTURE: dict[str, str] = {
     # as /library either way.
     "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
+    "GET /_legacy/memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /api/news": "exempt:ui_support",

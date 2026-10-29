@@ -89,6 +89,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_recipe())
     if route.entity == "data_app":
         return route.path.replace(match.group(0), _mk_data_app())
+    if route.entity == "memory_domain_by_slug":
+        return route.path.replace(match.group(0), _mk_memory_domain())
     pytest.fail(f"no seed factory for {route.entity!r} — add one")
 
 
@@ -168,6 +170,16 @@ def _mk_data_app() -> str:
 
     slug = f"parity-{uuid.uuid4().hex[:8]}"
     data_apps_repo().create(slug=slug, name="Parity app", owner_user_id="admin1")
+    return slug
+
+
+def _mk_memory_domain() -> str:
+    from src.repositories import memory_domains_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    memory_domains_repo().create(
+        name="Parity domain", slug=slug, description=None, icon=None, color=None, created_by="admin1"
+    )
     return slug
 
 
