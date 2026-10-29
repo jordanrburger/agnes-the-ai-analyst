@@ -100991,6 +100991,11 @@
             ],
             "title": "Distance"
           },
+          "is_medoid": {
+            "default": false,
+            "title": "Is Medoid",
+            "type": "boolean"
+          },
           "source": {
             "title": "Source",
             "type": "string"

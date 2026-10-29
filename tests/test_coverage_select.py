@@ -81,6 +81,25 @@ def test_a_function_change_selects_only_the_tests_covering_that_function(repo):
     assert not selection.full
 
 
+def test_a_data_file_only_a_test_helper_reads_selects_the_tests_importing_that_helper(repo):
+    repo_dir, _ = repo
+    base = _commit(
+        repo_dir,
+        {
+            "config/prompt_template.txt": "Hello {{ name }}\n",
+            "tests/e2e/eval_harness.py": 'TEMPLATE = "config" + "/prompt_template.txt"\n',
+            "tests/test_eval.py": "from tests.e2e.eval_harness import TEMPLATE\n\ndef test_eval(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"config/prompt_template.txt": "Hello {{ name }} {{ extra }}\n"})
+    assert "tests/test_eval.py" in _select(repo_dir, base, head, None).files
+
+    _git(repo_dir, "mv", "config/prompt_template.txt", "config/renamed_prompt.txt")
+    _git(repo_dir, "commit", "-q", "-m", "rename")
+    renamed = _git(repo_dir, "rev-parse", "HEAD")
+    assert "tests/test_eval.py" in _select(repo_dir, head, renamed, None).files
+
+
 def test_a_module_level_binding_change_selects_the_tests_of_the_functions_using_it(repo):
     repo_dir, base = repo
     head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
