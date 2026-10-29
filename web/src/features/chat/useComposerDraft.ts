@@ -70,7 +70,10 @@ export const useComposerDraft = (email: string, chatId: string | null) => {
       const from = draftKey(email, null)
       const text = read(from)
       write(from, '')
-      if (text.trim()) write(draftKey(email, createdId), text)
+      if (!text.trim()) return
+      const to = draftKey(email, createdId)
+      const kept = read(to)
+      write(to, kept.trim() ? `${kept}\n\n${text}` : text)
     },
     [email],
   )
