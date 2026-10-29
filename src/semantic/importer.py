@@ -148,13 +148,13 @@ def allocate_model_slugs(
     existing_rows: List[Dict[str, Any]],
 ) -> List[str]:
     slug_by_upstream_id: Dict[str, str] = {}
-    detached_holder: Dict[str, str] = {}
+    detached_holder: Dict[str, Optional[str]] = {}
     for row in existing_rows:
         upstream = _upstream_id(row.get("document_json"))
         if upstream is not None:
             slug_by_upstream_id.setdefault(upstream, row["slug"])
-            if row.get("sync_mode") == "detached":
-                detached_holder.setdefault(row["slug"], upstream)
+        if row.get("sync_mode") == "detached":
+            detached_holder.setdefault(row["slug"], upstream)
 
     slugs: List[Optional[str]] = [None] * len(candidates)
     claimed: set[str] = set()
@@ -168,8 +168,8 @@ def allocate_model_slugs(
     for index, (name, parsed, content_hash) in enumerate(candidates):
         if slugs[index] is None:
             upstream = _upstream_id(parsed)
-            blocked = {slug for slug, holder in detached_holder.items() if holder != upstream}
-            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed | blocked)
+            blocked = frozenset(slug for slug, holder in detached_holder.items() if holder != upstream)
+            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed, blocked)
             claimed.add(slugs[index])
     return [slug for slug in slugs if slug is not None]
 
@@ -194,7 +194,13 @@ def release_repurposed_access(
     )
 
 
-def _disambiguated_slug(slug: str, parsed: Optional[Dict[str, Any]], content_hash: str, seen_slugs: set[str]) -> str:
+def _disambiguated_slug(
+    slug: str,
+    parsed: Optional[Dict[str, Any]],
+    content_hash: str,
+    seen_slugs: set[str],
+    detached_slugs: frozenset[str] = frozenset(),
+) -> str:
     """``slug`` itself the first time it appears in a batch, ``slug-<stable
     id>`` after that.
 
@@ -207,18 +213,26 @@ def _disambiguated_slug(slug: str, parsed: Optional[Dict[str, Any]], content_has
     row was deleted by ``delete_missing``. The connector composer this
     pipeline replaced disambiguated instead, under exactly this scheme.
     """
-    if slug not in seen_slugs:
+    taken = seen_slugs | detached_slugs
+    if slug not in taken:
         return slug
     candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}"
     suffix = 2
-    while candidate in seen_slugs:
+    while candidate in taken:
         candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}-{suffix}"
         suffix += 1
-    logger.warning(
-        "Semantic import: two documents declare the model name %r; storing the later one as %r so neither is lost.",
-        slug,
-        candidate,
-    )
+    if slug in seen_slugs:
+        logger.warning(
+            "Semantic import: two documents declare the model name %r; storing the later one as %r so neither is lost.",
+            slug,
+            candidate,
+        )
+    else:
+        logger.warning(
+            "Semantic import: %r belongs to a detached model that is not this document's; storing it as %r.",
+            slug,
+            candidate,
+        )
     return candidate
 
 

@@ -1445,12 +1445,10 @@ class TestMultiModelSync:
         ]
         group = user_groups_repo().create(name="Team X", description="", created_by="test")
         gid = group["id"] if isinstance(group, dict) else group
-        resource_grants_repo().create(
-            group_id=gid,
-            resource_type="semantic_model",
-            resource_id="keboola_metastore/_/core",
-            assigned_by="test",
-        )
+        for resource_id in ("keboola_metastore/_/core", "keboola_metastore/_/core-model-2"):
+            resource_grants_repo().create(
+                group_id=gid, resource_type="semantic_model", resource_id=resource_id, assigned_by="test"
+            )
 
         only_second = [_model_item("model-2", "core")]
         self._run(only_second, _per_model("model-2"))
@@ -1459,7 +1457,7 @@ class TestMultiModelSync:
         rows = semantic_model_repo().list_all(source="keboola_metastore")
         assert [m["slug"] for m in rows] == ["core-model-2"]
         granted = {g["resource_id"] for g in resource_grants_repo().list_all(resource_type="semantic_model")}
-        assert "keboola_metastore/_/core" not in granted
+        assert granted == {"keboola_metastore/_/core-model-2"}
 
     def test_a_surviving_model_is_still_reconciled_when_another_is_dropped(self, e2e_env):
         """The partial-composition guard narrows the prune rather than

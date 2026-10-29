@@ -234,11 +234,12 @@ def test_a_same_named_model_keeps_its_id_when_the_one_before_it_is_removed(syste
     it onto `retail` would hand it the grants set on the removed model."""
     import_documents(SOURCE, [_doc_with_upstream_id("m-1"), _doc_with_upstream_id("m-2", "cost")])
     _grant_to_new_group("git/repo-a/retail", "Team X")
+    _grant_to_new_group("git/repo-a/retail-m-2", "Team Y")
 
     import_documents(SOURCE, [_doc_with_upstream_id("m-2", "cost")])
 
     assert [r["slug"] for r in semantic_model_repo().list_all()] == ["retail-m-2"]
-    assert "git/repo-a/retail" not in _granted_ids()
+    assert _granted_ids() == {"git/repo-a/retail-m-2"}
 
 
 def test_a_new_model_taking_a_freed_id_does_not_inherit_the_previous_models_access(system_db):
@@ -304,6 +305,18 @@ def test_a_model_never_lands_on_the_slug_of_a_detached_model_it_is_not():
 
     assert allocate_model_slugs([("retail", incoming, "h" * 64)], rows) == ["retail-m-3"]
     assert allocate_model_slugs([("retail", stored, "h" * 64)], rows) == ["retail"]
+
+
+def test_a_detached_model_without_an_upstream_id_still_blocks_its_slug_for_a_model_with_one():
+    from src.semantic.document_validation import validate_document
+    from src.semantic.importer import allocate_model_slugs
+
+    edited = validate_document(_doc("retail")).parsed
+    incoming = validate_document(_doc_with_upstream_id("m-3", "margin")).parsed
+    rows = [{"slug": "retail", "document_json": edited, "sync_mode": "detached"}]
+
+    assert allocate_model_slugs([("retail", incoming, "h" * 64)], rows) == ["retail-m-3"]
+    assert allocate_model_slugs([("retail", edited, "h" * 64)], rows) == ["retail"]
 
 
 def test_null_source_ref_does_not_read_across_other_refs(system_db):
