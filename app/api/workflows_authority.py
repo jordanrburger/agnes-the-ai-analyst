@@ -256,7 +256,7 @@ def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
         "admin": admin,
         "viewer_id": human_id(user),
         "manage": level is not None and at_least(level, "manage"),
-        "settings": not admin or not super_admin_mode() or is_super_admin_session(user),
+        "settings": not super_admin_mode() or is_super_admin_session(user),
     }
 
 

@@ -43,7 +43,7 @@ class Fix:
             }
         if self.owner_only and not owner:
             return {"fix_text": self.others_text, "fix_link": None, "fix_actor": self.actor, "steps": steps}
-        if admin and self.settings_only and not settings:
+        if self.settings_only and not settings:
             return {
                 "fix_text": self.super_ask_text or self.ask_text or self.text,
                 "fix_link": None,
@@ -370,8 +370,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "phone_daily_cap_zero": _admin("raise the daily call cap above zero"),
     "egress_not_enforced": _designer("remove the unsupported per-step egress_allow setting"),
     "network_not_enforced": _operator(
-        "The operator of this deployment has to set chat.docker_egress_mode to none or allowlist in the instance "
-        "configuration file"
+        "The operator of this deployment has to set chat.docker_egress_mode to none in the instance configuration file"
     ),
     "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
     "replies_template_invalid": _admin("correct the reply address template"),

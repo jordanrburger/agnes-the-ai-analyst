@@ -250,6 +250,7 @@ def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(c
         ({"admin": True, "settings": True}, "/admin/server-config", "Turn on"),
         ({"admin": True, "settings": False}, None, "Ask a super admin to turn on"),
         ({"admin": False}, None, "Ask an admin to turn on"),
+        ({"admin": False, "settings": False}, None, "Ask a super admin to turn on"),
     ],
 )
 def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(viewer, link, text_start):
@@ -262,7 +263,7 @@ def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(view
     [
         ("mail_not_configured", "SMTP_HOST"),
         ("mail_insecure", "SMTP_USE_TLS=true"),
-        ("network_not_enforced", "chat.docker_egress_mode"),
+        ("network_not_enforced", "chat.docker_egress_mode to none in"),
     ],
 )
 @pytest.mark.parametrize("viewer", [{"admin": True, "settings": True}, {"admin": True, "settings": False}, {}])
