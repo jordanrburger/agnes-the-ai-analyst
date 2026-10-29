@@ -366,15 +366,6 @@ def test_chat_approvals_reports_the_value_the_gate_actually_uses(tmp_path, monke
 
 
 def test_no_read_site_restates_the_library_trust_default_as_a_literal():
-    """The registry entry must BE the default, not a fourth opinion about it.
-
-    Two call sites resolve `library.show_unverified_trust` — the Jinja global
-    `_show_unverified_trust` and the /library route — and each once carried its
-    own `default=False`. The docstring asked them not to drift, which is
-    documentation, not a mechanism: flipping the registry entry changed nothing
-    at all, because they overrode it. They now read `_LIBRARY_TRUST_DEFAULT`,
-    which is derived from the registry.
-    """
     import re
     from pathlib import Path
 
