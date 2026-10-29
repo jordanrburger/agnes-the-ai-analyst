@@ -12,6 +12,7 @@ import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemp
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { agentBuilderApi } from './api'
 import { ConfigPane } from './ConfigPane'
+import { plannedSurfaces } from './ingredients'
 import {
   displayName,
   isSharedOrWaiting,
@@ -21,6 +22,7 @@ import {
   type IndexRow,
 } from './model'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
+import { useIngredientSections } from './useIngredientSections'
 
 const BACK = { href: '/agents', label: 'All agents' }
 
@@ -70,6 +72,15 @@ export function useAgentBuilderShell(
   const [templating, setTemplating] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const client = agentBuilderApi(api)
+  const ready = builder.load.kind === 'ready' ? builder.load : null
+  const ingredients = useIngredientSections(api, {
+    agent: ready?.agent ?? null,
+    row: ready?.row ?? null,
+    context: ready?.context ?? null,
+    isNew: builder.isNew,
+    readOnly: !builder.editable,
+    onEdit: builder.edit,
+  })
   const saveTemplate = useMutation({
     mutationFn: async (draft: { name: string; description: string }) => {
       if (builder.load.kind !== 'ready') throw new Error('not loaded')
@@ -239,8 +250,10 @@ export function useAgentBuilderShell(
         agent={agent}
         isNew={isNew}
         readOnly={!editable}
-        moreOpenByDefault={isAdmin && !isNew}
+        moreOpenByDefault={(isAdmin && !isNew) || plannedSurfaces(agent.surfaces) > 0}
         onEdit={builder.edit}
+        sections={ingredients.sections}
+        moreSections={ingredients.moreSections}
       >
         {dialogs}
       </ConfigPane>

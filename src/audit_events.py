@@ -2478,6 +2478,16 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.user_erase": AuditEvent(
         "memory.user_erase", "mutation", "An admin erased one person's personal memory."
     ),
+    "memory.sensitive_notes_screen": AuditEvent(
+        "memory.sensitive_notes_screen",
+        "mutation",
+        "An admin screened automatically saved personal notes for sensitive topics; params hold counts, never text.",
+    ),
+    "memory.sensitive_note_archive": AuditEvent(
+        "memory.sensitive_note_archive",
+        "mutation",
+        "A screen took one automatically saved personal note out of use; params name its category, never its text.",
+    ),
     "knowledge_repository.created": AuditEvent(
         "knowledge_repository.created",
         "mutation",
@@ -2881,7 +2891,7 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.query_cost_read": AuditEvent(
         "data_app.query_cost_read",
         "read",
-        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, data scanned and billed, estimated spend and who ran them.",
+        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, how long they ran, data scanned and billed, and who ran them.",
     ),
     "data_app.usage_tracking": AuditEvent(
         "data_app.usage_tracking",

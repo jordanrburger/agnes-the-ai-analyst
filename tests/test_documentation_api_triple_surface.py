@@ -1392,6 +1392,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/marketplace/flea/{entity_id}/viewer": (
+        "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
+        "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "
+        "`marketplace_detail`, and the actions behind the menu keep their own commands"
+    ),
     "/api/workflows/{artifact_id}/webhook-trigger": (
         "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
         "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "
@@ -1476,6 +1481,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/super-admins/{user_id}": (
         "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
         "never by an agent tool"
+    ),
+    "/api/admin/memory/notes/screen": (
+        "screening every person's automatically saved notes and archiving them is an admin sweep that is never an "
+        "agent tool; it is reached by `agnes admin memory notes screen`"
     ),
     "/api/admin/users/{user_id}/memory/summary": (
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
@@ -4502,6 +4511,18 @@ _EXEMPT: dict[str, str] = {
         "would have nothing to wrap. The credential it relays is managed via "
         "/api/v1/agents/{agent_id}/credentials + `agnes agent credential`, "
         "which carry the triple-surface contract (MCP exempt by design)."
+    ),
+    "/api/broker/knowledge-repository/{path}": (
+        "sandbox repository route (scout_runtime): git smart-HTTP from a sandbox of an agent the person owns "
+        "to that person's own Personal Knowledge Repository, served in-process with no credential in the "
+        "sandbox; ticket-gated like the other /api/broker/* routes. Its consumer is the `git` binary inside "
+        "the sandbox. On a laptop the same repository is /knowledge-repository.git, cloned with the person's "
+        "own token, and `agnes knowledge-repo` carries the triple-surface contract."
+    ),
+    "/api/broker/knowledge-repository/lease": (
+        "the sandbox's view of the Repository Writer Lease the server holds for its run or conversation; "
+        "ticket-gated, never returns a token. The person's own lease is /api/me/knowledge-repository/lease "
+        "with `agnes knowledge-repo lease` and the knowledge_repository_lease MCP tool."
     ),
     # reap-idle is a scheduler-triggered admin maintenance op (Task 9) —
     # mirrors the run-knowledge-digests/run-corporate-memory exemptions

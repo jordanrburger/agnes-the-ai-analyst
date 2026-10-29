@@ -27,6 +27,9 @@ from src.repositories import (
 )
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
+
+MAX_QUERY_OFFSET = 50000
+
 logger = logging.getLogger(__name__)
 
 _GROUP_BY_COLUMNS = {
@@ -280,7 +283,13 @@ def usage_query(
     group_by: Optional[str] = Query(default=None),
     sort: str = Query(default="invocations:desc"),
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0, le=50000),
+    offset: int = Query(
+        default=0,
+        ge=0,
+        le=MAX_QUERY_OFFSET,
+        description=f"Rows to skip. Capped at {MAX_QUERY_OFFSET}: past it `next_offset` is null. "
+        "For every raw event in a window, use `GET /api/admin/telemetry/export`.",
+    ),
     user: dict = Depends(require_admin),
 ):
     """Filtered + optionally grouped read against usage_events.
@@ -318,7 +327,7 @@ def usage_query(
         text_filter=q,
     )
 
-    return usage_repo().usage_query(
+    result = usage_repo().usage_query(
         {
             "since": since,
             "username": username,
@@ -334,3 +343,6 @@ def usage_query(
         limit=limit,
         offset=offset,
     )
+    if (result.get("next_offset") or 0) > MAX_QUERY_OFFSET:
+        result["next_offset"] = None
+    return result

@@ -174,7 +174,7 @@ def test_data_app_query_totals_counts_stamped_queries_per_person(audit_repo):
     repo, _, _ = audit_repo
 
     def log(user_id, action, slug="sales", result="success", billed=None):
-        params = {"data_app_slug": slug}
+        params = {"data_app_slug": slug, "duration_ms": 250}
         if billed is not None:
             params.update({"bytes_scanned": billed, "bytes_billed": billed})
         repo.log(user_id=user_id, action=action, params=params, result=result)
@@ -190,9 +190,12 @@ def test_data_app_query_totals_counts_stamped_queries_per_person(audit_repo):
     rows = repo.data_app_query_totals("sales", now - timedelta(days=2), now + timedelta(days=2))
 
     by_user = {r["user_id"]: r for r in rows}
-    assert {u: (r["calls"], r["failed"], r["bytes_scanned"], r["bytes_billed"]) for u, r in by_user.items()} == {
-        "u1": (2, 1, 100, 100),
-        "u2": (1, 0, 0, 0),
+    assert {
+        u: (r["calls"], r["failed"], r["bytes_scanned"], r["bytes_billed"], r["duration_ms"])
+        for u, r in by_user.items()
+    } == {
+        "u1": (2, 1, 100, 100, 750),
+        "u2": (1, 0, 0, 0, 250),
     }
     assert repo.data_app_query_totals("sales", now + timedelta(days=1), now + timedelta(days=2)) == []
 

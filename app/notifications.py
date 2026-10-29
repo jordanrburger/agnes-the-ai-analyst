@@ -80,6 +80,7 @@ _REASONS: dict[str, str] = {
     "folder_reindex": "You asked to reindex this folder",
     "memory_auto_default": "Your memory setting changed",
     "memory_capture": "You keep notes about yourself",
+    "memory_sensitive_archive": "You keep notes about yourself",
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
@@ -88,6 +89,7 @@ _REASONS: dict[str, str] = {
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "semantic_sync_prune_skipped": "You are an admin on this instance",
     "memory_curator": "You curate this memory domain",
     "memory_curator_role": "Your group was given curation of this memory domain",
 }
@@ -110,6 +112,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "decision_request_draft",
         "metric_owner",
         "memory_curator",
+        "semantic_sync_prune_skipped",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

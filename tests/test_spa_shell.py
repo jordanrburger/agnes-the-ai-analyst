@@ -848,6 +848,17 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
+@pytest.mark.parametrize("switch_on", [True, False], ids=["on", "off"])
+def test_build_bootstrap_tells_chat_whether_agent_conversations_are_on(
+    monkeypatch: pytest.MonkeyPatch, switch_on: bool
+) -> None:
+    monkeypatch.setattr(spa, "conversations_enabled", lambda: switch_on)
+    monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
+    chat = spa.SpaRoute(path="/chat", spa=True, title="Chat", chrome="app", admin=False, guard="chat")
+    data = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat])
+    assert data.get("agent_conversations", False) is switch_on
+
+
 @pytest.mark.parametrize(
     ("user", "switch_on", "view_as", "shown"),
     [

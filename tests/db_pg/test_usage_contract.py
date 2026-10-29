@@ -542,6 +542,26 @@ def test_sessions_listing_puts_sessions_without_a_start_last_and_pages_stably(us
     assert page(0) + page(2) == ["e/real.jsonl", "e/a.jsonl", "e/b.jsonl"]
 
 
+def test_sessions_page_resumes_after_its_key_into_the_null_tail(usage_repo):
+    repo, _, _ = usage_repo
+    now = datetime.now(UTC)
+    for name in ("k/b.jsonl", "k/a.jsonl"):
+        _seed_summary(repo, session_file=name, username="keyed", started_at=None)
+    for name in ("k/y.jsonl", "k/x.jsonl"):
+        _seed_summary(repo, session_file=name, username="keyed", started_at=now)
+    _seed_summary(repo, session_file="k/old.jsonl", username="keyed", started_at=now - timedelta(hours=1))
+    filters = {"since": now - timedelta(days=1), "anchor": "uploaded", "username": "keyed"}
+
+    walked, after = [], None
+    while True:
+        rows, after = repo.sessions_page(filters, sort_col="started_at", direction="DESC", limit=2, after=after)
+        walked += [r["session_file"] for r in rows]
+        if after is None:
+            break
+
+    assert walked == ["k/x.jsonl", "k/y.jsonl", "k/old.jsonl", "k/a.jsonl", "k/b.jsonl"]
+
+
 def _groups(repo, since, user_ids):
     return sorted(
         (g["user_id"], g["session"], g["day"], g["model"], g["basis"], g["input"], g["output"])

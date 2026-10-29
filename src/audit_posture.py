@@ -61,6 +61,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/groups/{group_id}/members/{user_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memberships/{group_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memory": "memory.user_erase",
+    "POST /api/admin/memory/notes/screen": "memory.sensitive_notes_screen",
     "PATCH /api/admin/groups/{group_id}": "user_group.updated",
     "POST /api/admin/grants": "resource_grant.created",
     "POST /api/admin/grants/reconcile-everyone-scope": "resource_grant.everyone_scope_reconciled",
@@ -695,6 +696,9 @@ POSTURE: dict[str, str] = {
     "POST /api/me/knowledge-repository/lease": "knowledge_repository.lease_acquired",
     "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
     "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
+    "POST /api/broker/knowledge-repository/{path:path}": "knowledge_repository.fetched",
+    "POST /api/broker/knowledge-repository/lease": "knowledge_repository.lease_acquired",
+    "DELETE /api/broker/knowledge-repository/lease": "knowledge_repository.lease_released",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -1936,6 +1940,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/knowledge-repository/links": "knowledge_repository.links_read",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
     "GET /api/me/knowledge-repository/lease": "exempt:self",
+    "GET /api/broker/knowledge-repository/lease": "exempt:self",
+    "GET /api/broker/knowledge-repository/{path:path}": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2038,6 +2044,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:static",
     "GET /api/marketplace/flea/{entity_id}/detail": "exempt:ui_support",
     "GET /api/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:static",
+    "GET /api/marketplace/flea/{entity_id}/viewer": "exempt:ui_support",
     "GET /api/marketplace/items": "exempt:ui_support",
     # -- app.api.marketplaces --
     "GET /api/marketplaces": "exempt:ui_support",
@@ -2305,15 +2312,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
-    "GET /_legacy/admin/access": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
-    "GET /_legacy/admin/data-sources": "exempt:ui_support",
-    "GET /_legacy/data-packages": "exempt:ui_support",
     "GET /_legacy/me/artifact-watches": "exempt:ui_support",
-    "GET /_legacy/memory": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -2412,6 +2415,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
     "GET /_legacy/agents/build": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",

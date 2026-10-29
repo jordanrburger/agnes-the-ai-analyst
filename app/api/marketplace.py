@@ -2208,6 +2208,162 @@ async def flea_detail(
     )
 
 
+class FleaViewerBack(BaseModel):
+    href: str
+    label: str
+
+
+class FleaViewerVersion(BaseModel):
+    n: int
+    hash: Optional[str] = None
+    created_at: Optional[str] = None
+    size: Optional[int] = None
+    restorable: bool
+    review_state: Optional[Literal["blocked", "review_error", "in_review"]] = None
+
+
+class FleaViewerSubmission(BaseModel):
+    id: str
+    status: str
+    inline_checks: Optional[Dict[str, Any]] = None
+    llm_findings: Optional[Dict[str, Any]] = None
+    override_reason: Optional[str] = None
+
+
+class FleaViewerResponse(BaseModel):
+    entity_id: str
+    type: str
+    visibility_status: str
+    version_no: Optional[int] = None
+    publisher_kind: str
+    verification_state: str
+    verification_note: Optional[str] = None
+    owner_label: str
+    trust_level: Optional[Literal["org", "verified", "community"]] = None
+    marketplace_tab: Literal["verified", "community"]
+    back: FleaViewerBack
+    is_owner: bool
+    is_admin: bool
+    store_verification_enabled: bool
+    edit_in_flight: bool = False
+    own_private: bool = False
+    owner_may_withdraw: bool = False
+    versions: List[FleaViewerVersion] = []
+    submission: Optional[FleaViewerSubmission] = None
+
+
+_REVIEW_STATE: Dict[str, Literal["blocked", "review_error", "in_review"]] = {
+    "blocked_inline": "blocked",
+    "blocked_llm": "blocked",
+    "review_error": "review_error",
+    "pending_inline": "in_review",
+    "pending_llm": "in_review",
+}
+
+
+def _iso_or_none(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+@router.get("/flea/{entity_id}/viewer", response_model=FleaViewerResponse)
+def flea_viewer(
+    entity_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> FleaViewerResponse:
+    """What the caller may do with a flea entity on its detail page: the
+    owner/admin ladder, the review state, the version history and the
+    publisher row the page renders around the shared detail payload."""
+    from app.api.store import (
+        _enforce_visibility,
+        _resolve_owner_display,
+        entity_has_adverse_verdict,
+        is_own_unflagged_private,
+    )
+    from app.instance_config import get_store_verification_enabled
+    from app.web.router import _detail_back, _show_unverified_trust
+
+    repo = store_entities_repo()
+    base = repo.get(entity_id)
+    if not base:
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    _enforce_visibility(base, user, conn)
+    refuse_principal_read(user)
+
+    user_id = user.get("id") or ""
+    is_owner = base.get("owner_user_id") == user_id
+    from app.auth.elevation import admin_reach
+
+    is_admin = admin_reach(user, conn)
+    entity = (repo.get_with_version_approvals(entity_id) or base) if (is_owner or is_admin) else base
+
+    publisher_kind = entity.get("publisher_kind") or "user"
+    verification_state = entity.get("verification_state") or "none"
+    if publisher_kind == "organization":
+        trust_level: Optional[Literal["org", "verified", "community"]] = "org"
+    elif verification_state == "verified":
+        trust_level = "verified"
+    else:
+        trust_level = "community" if _show_unverified_trust() else None
+    marketplace_tab: Literal["verified", "community"] = (
+        "verified" if publisher_kind == "organization" or verification_state == "verified" else "community"
+    )
+    back = _detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
+
+    response = FleaViewerResponse(
+        entity_id=entity_id,
+        type=entity["type"],
+        visibility_status=entity.get("visibility_status") or "approved",
+        version_no=entity.get("version_no"),
+        publisher_kind=publisher_kind,
+        verification_state=verification_state,
+        verification_note=entity.get("verification_note"),
+        owner_label=_resolve_owner_display(entity["owner_user_id"]) or entity.get("owner_username") or "Someone",
+        trust_level=trust_level,
+        marketplace_tab=marketplace_tab,
+        back=FleaViewerBack(href=back["href"], label=back["label"]),
+        is_owner=is_owner,
+        is_admin=is_admin,
+        store_verification_enabled=get_store_verification_enabled(),
+    )
+    if not (is_owner or is_admin):
+        return response
+
+    sub = store_submissions_repo().latest_for_entity(entity_id)
+    response.edit_in_flight = bool(sub and sub.get("status") in ("pending_inline", "pending_llm"))
+    response.own_private = is_own_unflagged_private(entity, user_id)
+    response.owner_may_withdraw = (
+        is_owner
+        and entity.get("visibility_status") not in ("approved", "archived")
+        and not entity_has_adverse_verdict(entity_id)
+    )
+    versions: List[FleaViewerVersion] = []
+    for v in sorted(entity.get("version_history") or [], key=lambda row: row.get("n") or 0, reverse=True):
+        status = v.get("submission_status") if "submission_status" in v else ""
+        versions.append(
+            FleaViewerVersion(
+                n=int(v.get("n") or 0),
+                hash=v.get("hash") if isinstance(v.get("hash"), str) else None,
+                created_at=_iso_or_none(v.get("created_at")),
+                size=v.get("size") if isinstance(v.get("size"), int) else None,
+                restorable=status in ("approved", None),
+                review_state=_REVIEW_STATE.get(status or ""),
+            )
+        )
+    response.versions = versions
+    if sub:
+        response.submission = FleaViewerSubmission(
+            id=sub["id"],
+            status=sub["status"],
+            inline_checks=sub.get("inline_checks") if isinstance(sub.get("inline_checks"), dict) else None,
+            llm_findings=sub.get("llm_findings") if isinstance(sub.get("llm_findings"), dict) else None,
+            override_reason=sub.get("override_reason"),
+        )
+    return response
+
+
 def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:
     """The mutation body of ``POST /curated/{marketplace_id}/{plugin_name}/
     install`` — see the route's own former docstring. Extracted so

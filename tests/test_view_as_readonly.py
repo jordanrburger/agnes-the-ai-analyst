@@ -24,7 +24,6 @@ import re
 import pytest
 
 from app.auth.view_as import VIEW_AS_COOKIE
-from tests.helpers.access_page import access_js, access_page_source
 
 ANALYST = "analyst1"
 ANALYST_EMAIL = "analyst@test.com"
@@ -87,7 +86,7 @@ def va(monkeypatch, seeded_app):
 def _mint_csrf(client) -> str:
     """Load the Access page (which mints + sets the ``web_csrf`` cookie) and
     return the token, exactly as a browser would have it."""
-    r = client.get("/_legacy/admin/access")
+    r = client.get("/admin/access")
     assert r.status_code == 200, r.status_code
     token = client.cookies.get("web_csrf")
     assert token, "GET /admin/access must set the web_csrf double-submit cookie"
@@ -813,25 +812,6 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
     token and no route back to the lens. Same rule the rest of the product
     follows: never offer what cannot succeed.
     """
-
-    def test_the_page_tells_the_lens_who_is_asking(self, va) -> None:
-        """Withholding the offer needs the caller's id client-side; without
-        it the guard cannot be written at all."""
-        r = va["client"].get("/_legacy/admin/access", headers={"Accept": "text/html"})
-        assert r.status_code == 200
-        # The id travels in the page's boot blob and is read by the module.
-        # Both halves are asserted: the page must SEND it, and the script
-        # must still be the thing that reads it.
-        assert ADMIN in r.text
-        assert '"viewer_user_id"' in r.text
-        assert "const VIEWER_USER_ID = BOOT.viewer_user_id" in access_js()
-
-    def test_the_lens_withholds_the_button_on_the_callers_own_row(self) -> None:
-        src = access_page_source()
-        # The guard, and the reason that takes the button's place.
-        assert "uid === VIEWER_USER_ID" in src
-        assert 'el("ax-sim-self")' in src
-        assert "pick someone else to open a page as them" in src
 
     def test_a_stale_post_of_self_still_gets_a_sentence(self, va) -> None:
         """Defence for the case the guard cannot cover — a cached page, or a

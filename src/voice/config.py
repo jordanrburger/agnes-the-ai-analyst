@@ -66,7 +66,7 @@ def voice_config() -> VoiceConfig:
         enabled=coerce_flag_value(get_value("voice", "enabled", default=False), False),
         provider=_str("provider", "gemini").lower(),
         model=_str("model", "gemini-3.1-flash-live-preview"),
-        api_version=_str("api_version", "v1alpha"),
+        api_version=_str("api_version", "v1beta"),
         max_concurrent_calls=_int("max_concurrent_calls", 20),
         agent_max_concurrent_calls=_int("agent_max_concurrent_calls", 10),
         max_call_minutes=_int("max_call_minutes", 20),
