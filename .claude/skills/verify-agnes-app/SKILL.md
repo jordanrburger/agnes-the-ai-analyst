@@ -22,8 +22,9 @@ Preferred, from the desktop app's Browser pane: `preview_start` with
 
 1. refuses to start if port `9100` is already listening — that instance is
    not yours to drive;
-2. installs and builds the React bundle (`pnpm --dir web install
-   --frozen-lockfile && pnpm --dir web build`, about 10 s; skip with
+2. installs and builds the React bundle (`pnpm install --frozen-lockfile &&
+   pnpm build` in `web/`, through `corepack` when it is on `PATH` so the
+   repository's pinned pnpm runs rather than a global one; about 10 s; skip with
    `AGNES_VERIFY_SKIP_WEB_BUILD=1` only when `web/` is untouched and a bundle
    exists) — without it every React page renders "The web application bundle
    is not built";
@@ -48,7 +49,21 @@ config, artifact blobs, CLI home and token) is disposable, `evidence/` is
 kept. A second, parallel instance: `AGNES_VERIFY_PORT=9101` (Postgres moves to
 `55101`, run dir to `agnes-verify-9101`) on every helper call; the Browser pane
 entry is fixed to `9100`. One launch per port at a time: two launches racing on
-the same port share one run dir. The launcher always sets
+the same port share one run dir. `AGNES_VERIFY_PORT=auto` derives the port
+from the checkout path (`9110`-`9900`, step 10, printed by `scripts/port.sh`),
+so parallel worktrees outside the Browser pane need no bookkeeping; set it the
+same way on every helper call, and if the launcher refuses the port as taken,
+pick one by hand.
+
+Two more switches on `launch.sh`, both stopped by Cleanup:
+
+- `AGNES_VERIFY_CHAT=stub` starts the scripted chat engine
+  (`services.kai_engine_stub`, no model, no key) on the app port + 1, logs to
+  `<run dir>/stub.log`, and points chat at it. The Browser pane entry
+  `agnes-verify-chat` sets it.
+- `AGNES_VERIFY_WEB_WATCH=1` keeps `vite build --watch` running after the
+  first build (`<run dir>/web-watch.log`), so edits under `web/` reach the app
+  on reload. The launcher always sets
 `AGNES_MCP_INTERNAL_URL` to its own port, overriding any value in your shell, so
 MCP tools call back into the instance they run on; a uvicorn you start by hand
 on another port needs its own `AGNES_MCP_INTERNAL_URL=http://127.0.0.1:<port>`.
