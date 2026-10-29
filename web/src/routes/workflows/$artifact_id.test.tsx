@@ -289,6 +289,49 @@ describe('Workflow detail', () => {
     expect(within(dialog).getByRole('textbox')).toBeEnabled()
   })
 
+  describe.each([
+    ['the dialog first, then the version in the Definition tab', true],
+    ['the version in the Definition tab first, then the dialog', false],
+  ])('%s', (_name, dialogFirst) => {
+    it('shows the version and lists what changes without a crash', async () => {
+      renderAt(`${PAGE}?tab=definition`, {
+        [`GET /api/workflows/${WF_ID}`]: () =>
+          json({ ...SHOW, active_version: 2, active_activation_id: 'a-2' }),
+        [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+          json({ ...READINESS_RED, current_activation_id: 'a-2' }),
+      })
+      const openMenu = async (item: string) => {
+        const trigger = await screen.findByRole('button', { name: 'Actions for version 1' })
+        trigger.focus()
+        fireEvent.keyDown(trigger, { key: 'Enter' })
+        fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+      }
+      const listsChanges = async () => {
+        const dialog = await screen.findByRole('dialog')
+        expect(
+          await within(dialog).findByText(/Runs of version 2 that are still going stop/),
+        ).toBeInTheDocument()
+        expect(within(dialog).queryByText(/Could not load version/)).not.toBeInTheDocument()
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      }
+      const showsVersion = async () => {
+        await openMenu('Show this version')
+        expect(await screen.findByLabelText('Definition of version 1')).toBeInTheDocument()
+      }
+      await screen.findByRole('button', { name: 'Actions for version 1' })
+      if (dialogFirst) {
+        await openMenu('Activate this version')
+        await listsChanges()
+        await showsVersion()
+      } else {
+        await showsVersion()
+        await openMenu('Activate this version')
+        await listsChanges()
+      }
+    })
+  })
+
   it('keeps confirm disabled and shows the error when the target version cannot be checked', async () => {
     let calls = 0
     renderAt(PAGE, {

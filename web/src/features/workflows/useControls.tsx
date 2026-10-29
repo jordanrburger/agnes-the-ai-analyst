@@ -6,7 +6,7 @@ import { ConfirmAction, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
-import { ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY, VERSION_KEY } from './keys'
+import { ACTIVATION_VERSION_KEY, ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
 import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
 import { canResume, pauseReasonText, type WorkflowState } from './present'
 import { CheckFix } from './ReadinessFix'
@@ -105,7 +105,7 @@ export function useWorkflowControls(
   })
   const targetShown = target !== null && show?.version?.version_number === target
   const targetFetched = useQuery({
-    queryKey: VERSION_KEY(id, target),
+    queryKey: ACTIVATION_VERSION_KEY(id, target),
     queryFn: () => client.show(id, target),
     enabled: activating && id !== '' && target !== null && !targetShown,
   })
@@ -115,7 +115,7 @@ export function useWorkflowControls(
   const activeNumber = show?.active_version ?? null
   const activeShown = activeNumber !== null && show?.version?.version_number === activeNumber
   const activeFetched = useQuery({
-    queryKey: VERSION_KEY(id, activeNumber),
+    queryKey: ACTIVATION_VERSION_KEY(id, activeNumber),
     queryFn: () => client.show(id, activeNumber),
     enabled: activating && id !== '' && activeNumber !== null && !activeShown,
   })
