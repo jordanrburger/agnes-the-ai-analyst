@@ -241,7 +241,7 @@ user sees there, and when to send them.
   where a user gets their login token onto a machine: step 1 mints one and
   copies a line that writes `~/.agnes/token`, step 2 hands the rest to Claude
   Code. Send anyone asking "how do I set up the CLI / a second machine / where
-  is my token" to `/home#cli`. `/how-it-works` is retired and redirects there.
+  is my token" to `/home#cli`.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
 - `/whats-new` — what changed in the build this instance runs, newest release
