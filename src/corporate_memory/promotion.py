@@ -302,7 +302,7 @@ def draft_statement(note_text: str, *, note_id: str, extractor: StructuredExtrac
     if model is None:
         return Draft(None, "no_model")
     try:
-        with llm_context(workload="corporate_memory", purpose="promotion_draft", subject_id=f"promotion/{note_id}"):
+        with llm_context(workload="corporate_memory", purpose="personal_promotion_draft", subject_id=f"promotion/{note_id}"):
             payload = model.extract_json(
                 prompt=promotion_prompt(note_text),
                 max_tokens=MAX_DRAFT_TOKENS,

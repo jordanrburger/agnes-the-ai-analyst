@@ -751,7 +751,7 @@ pass's own `DEFAULT_POLICY` after a generalise rule. It returns no statement
 (with a reason) when there is no model, the call fails, the statement is empty
 or over 600 characters, or it holds a number the note does not; the note's own
 text is never offered instead. The call is tagged `workload="corporate_memory"`,
-`purpose="promotion_draft"`.
+`purpose="personal_promotion_draft"`, so the ops views fold it into `personal_memory` like the other personal passes.
 
 ## What is out of scope here
 
