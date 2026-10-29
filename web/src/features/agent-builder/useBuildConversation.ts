@@ -180,6 +180,7 @@ export function useBuildConversation(input: BuildConversationInput) {
   const patchQueue = useRef<Promise<void>>(Promise.resolve())
   const fileReadGen = useRef(0)
   const oneShot = useRef<TurnHandle | null>(null)
+  const savingFirst = useRef<{ stopped: boolean } | null>(null)
   const busyRef = useRef(false)
   const setBusyNow = (value: boolean) => {
     busyRef.current = value
@@ -587,13 +588,16 @@ export function useBuildConversation(input: BuildConversationInput) {
     setKept([])
     if (agentRef.current.id === NEW_AGENT_ID) {
       const own = epoch.current
+      savingFirst.current = { stopped: false }
+      const first = savingFirst.current
       setBusyNow(true)
       setRows((prev) => [...prev, { role: 'user', text: visibleText(text, sentFile) }])
       void save().then((saved) => {
+        savingFirst.current = null
         popOptimistic()
         setBusyNow(false)
         if (own !== epoch.current) return
-        if (!saved) {
+        if (!saved || first.stopped) {
           if (text) handBack(text)
           if (sentFile) setFile(sentFile)
           return
@@ -608,6 +612,10 @@ export function useBuildConversation(input: BuildConversationInput) {
   }
 
   const stop = () => {
+    if (savingFirst.current) {
+      savingFirst.current.stopped = true
+      return
+    }
     if (latest.current.engineTransport) {
       turn.current.answered = true
       engine.cancel()

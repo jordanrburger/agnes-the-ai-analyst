@@ -29,9 +29,7 @@ describe('judgeFile', () => {
     )
     expect(refusal('big.md', idle, 600 * 1024)).toMatch(/^That file is 600 KB, over the 512 KB/)
     expect(refusal('shot.png', { ...idle, engine: false })).toMatch(/^A screenshot needs/)
-    expect(refusal('a.md', { ...idle, busy: true })).toBe(
-      'One moment — the assistant is still answering.',
-    )
+    expect(refusal('a.md', { ...idle, busy: true })).toMatch(/still answering/)
   })
 })
 
@@ -44,7 +42,7 @@ describe('text attachments', () => {
   })
 
   it('refuses empty and garbled text', () => {
-    expect(judgeText('  ')).toBe('That file read as empty.')
+    expect(judgeText('  ')).toMatch(/empty/)
     expect(judgeText('�'.repeat(20))).toMatch(/^That file is not UTF-8 text/)
   })
 

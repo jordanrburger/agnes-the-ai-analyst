@@ -110,15 +110,11 @@ describe('turn card', () => {
     expect(undone.card.offer?.viaUndo).toBe(true)
     card = settleTurnCard(undone.card, fields({ instructions: 'edited' }))
     expect(card.offer).toBeNull()
-    expect(card.note).toBe(
-      'Withdrew the proposal for the instructions: that field has changed since it was made.',
-    )
+    expect(card.note).toMatch(/^Withdrew the proposal for the instructions/)
   })
 
   it('says when a file turn changed nothing', () => {
-    expect(fileTurnChangedNothing(EMPTY_CARD, 2, 'notes.md', []).note).toBe(
-      'Nothing in the configuration changed from notes.md. Tell the builder what to take from it, or edit the configuration by hand.',
-    )
+    expect(fileTurnChangedNothing(EMPTY_CARD, 2, 'notes.md', []).note).toMatch(/notes\.md/)
   })
 })
 

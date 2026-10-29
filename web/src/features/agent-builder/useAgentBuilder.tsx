@@ -89,6 +89,7 @@ export function useAgentBuilder(
   const [exitTo, setExitTo] = useState<string | null>(null)
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
   const createdId = useRef<string | null>(null)
+  const handoff = useRef<string | null>(null)
 
   const latest = useRef({ agent, baseline })
   latest.current = { agent, baseline }
@@ -98,7 +99,11 @@ export function useAgentBuilder(
     const fetched = loaded.data
     const { agent: held, baseline: agreed } = latest.current
     const editing = held?.id === fetched.id && agreed !== null && snapshot(held) !== agreed
-    if (editing || (createdId.current === fetched.id && held?.id === fetched.id)) return
+    if (handoff.current === fetched.id && held?.id === fetched.id) {
+      handoff.current = null
+      return
+    }
+    if (editing) return
     setAgent(fetched)
     setBaseline(snapshot(fetched))
   }, [openId, loaded.data])
@@ -176,6 +181,7 @@ export function useAgentBuilder(
       })
       .then((created) => {
         createdId.current = created.id
+        handoff.current = created.id
         setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
         return created
       })
