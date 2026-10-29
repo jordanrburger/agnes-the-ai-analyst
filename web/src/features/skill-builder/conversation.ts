@@ -52,7 +52,8 @@ const FIELD_WORDS: Record<PatchField, string> = {
   body: 'the instructions',
 }
 
-export const fieldWords = (keys: readonly PatchField[]) => listWords(keys.map((k) => FIELD_WORDS[k]))
+export const fieldWords = (keys: readonly PatchField[]) =>
+  listWords(keys.map((k) => FIELD_WORDS[k]))
 
 export function patchNote(applied: readonly PatchField[], kept: readonly PatchField[]): string {
   if (!applied.length && !kept.length) return 'Nothing changed in the panel.'
@@ -68,7 +69,7 @@ export const clipMsg = (text: string) => {
   return points.length > MAX_MSG_CHARS ? points.slice(0, MAX_MSG_CHARS).join('') : text
 }
 
-export const trimHistory = <T,>(rows: readonly T[]): T[] =>
+export const trimHistory = <T>(rows: readonly T[]): T[] =>
   rows.length > MAX_HISTORY ? rows.slice(-MAX_HISTORY) : [...rows]
 
 export function refusalFor(file: File): string {
@@ -107,7 +108,8 @@ export function attachMeta(file: ChatFile): string {
   return `first ${MAX_ATTACH_CHARS.toLocaleString()} of ${file.totalChars.toLocaleString()} characters`
 }
 
-export const attachTranscriptLine = (file: ChatFile) => `[Attached ${file.name} · ${attachMeta(file)}]`
+export const attachTranscriptLine = (file: ChatFile) =>
+  `[Attached ${file.name} · ${attachMeta(file)}]`
 
 export function splitFrontmatter(text: string): [string, string] {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text)

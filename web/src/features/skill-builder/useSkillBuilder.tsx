@@ -594,15 +594,19 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
         }
         latest.current.editing = next
         setEditing(next)
-        reset.current(loaded, {
-          ...makeDraft(),
-          name: body.name,
-          description: body.description,
-          category: body.category,
-          body: body.skill_md,
-          what_it_does: body.what_it_does,
-          try_asking: body.try_asking,
-        }, 'edit')
+        reset.current(
+          loaded,
+          {
+            ...makeDraft(),
+            name: body.name,
+            description: body.description,
+            category: body.category,
+            body: body.skill_md,
+            what_it_does: body.what_it_does,
+            try_asking: body.try_asking,
+          },
+          'edit',
+        )
         if (next.blockedReason)
           setProblems({
             lead: 'Saving is closed for now',
