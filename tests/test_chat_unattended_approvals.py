@@ -173,6 +173,7 @@ def test_a_shadowed_frame_never_gets_a_standing_approval(manager, approvals, sha
         live = await _api_live(manager)
         await _pump_one_frame(manager, live, _mcp_approval_frame(**extra))
         assert _approval_decisions_written(live.handle)[0]["decision"] == decision
+        assert live.approvals_shadowed is shadowed
 
     asyncio.run(_run())
 

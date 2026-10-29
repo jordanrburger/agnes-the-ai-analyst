@@ -1130,6 +1130,7 @@ class LiveSession:
     #: approvals (``app/chat/tool_approvals.py``); set from the session row
     #: at every construction site, never from client input.
     agent_id: str | None = None
+    approvals_shadowed: bool = False
     #: The session row's ``profile`` slug, carried here so the seams that
     #: only hold a LiveSession (delegation, unattended approvals, the
     #: delivery boundary) can tell an ``artifact-companion`` apart without
@@ -6724,6 +6725,8 @@ class ChatManager:
                                 exc_info=True,
                             )
                 continue
+            if frame.get("type") == "approval_request" and frame.pop("shadowed", None):
+                live.approvals_shadowed = True
             if frame.get("type") in ("tool_call", "approval_request"):
                 # A secret argument (a link password) is blanked on EVERY
                 # frame that carries the call's arguments, before anything
@@ -8876,7 +8879,7 @@ class ChatManager:
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool or tool.rsplit("__", 1)[-1] == "ExitPlanMode":
             return False
-        if frame.get("shadowed"):
+        if live.approvals_shadowed:
             return False
         from app.chat import tool_approvals
 
@@ -9099,7 +9102,7 @@ class ChatManager:
             return True
         if not request_id or live.handle is None:
             return False
-        if admission.kind == "allow_read":
+        if admission.kind == "allow_read" and not live.approvals_shadowed:
             live.prompt_free_approvals.add(request_id)
             if not await self._deliver_local_approval(live, request_id, "allow"):
                 live.prompt_free_approvals.discard(request_id)
@@ -9109,7 +9112,7 @@ class ChatManager:
 
     async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")
-        if is_action_mode_session(live):
+        if is_action_mode_session(live) or live.approvals_shadowed:
             return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
