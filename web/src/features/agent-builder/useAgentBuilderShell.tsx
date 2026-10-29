@@ -111,14 +111,26 @@ export function useAgentBuilderShell(
     ready && !builder.isNew && ready.agent.slug && ready.row?.ownership.kind !== 'shared'
       ? { id: ready.agent.id, slug: ready.agent.slug }
       : null
-  const autonomy = useAutonomy(api, target, search.tool)
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
-    approvals: !!search.tool,
+  const autonomy = useAutonomy(
+    api,
+    target,
+    search.tool,
+    ready && !builder.isNew ? ready.agent.id : '',
+  )
+  const [openState, setOpenState] = useState<{ id: string; open: Record<string, boolean> }>({
+    id: '',
+    open: {},
   })
   const [moreChoice, setMoreChoice] = useState<{ id: string; open: boolean } | null>(null)
   const [committing, setCommitting] = useState(false)
   const [scrollTo, setScrollTo] = useState<string | null>(null)
   const agentId = ready?.agent.id ?? ''
+  const openSections = openState.id === agentId ? openState.open : { approvals: !!search.tool }
+  const setOpenSections = (change: (was: Record<string, boolean>) => Record<string, boolean>) =>
+    setOpenState((was) => ({
+      id: agentId,
+      open: change(was.id === agentId ? was.open : { approvals: !!search.tool }),
+    }))
   const moreOpen =
     moreChoice?.id === agentId
       ? moreChoice.open
@@ -406,7 +418,7 @@ export function useAgentBuilderShell(
             )}
             <BoundariesSection
               number={boundariesNumber}
-              facts={target ? autonomy.facts.data : undefined}
+              facts={autonomy.facts.data}
               limits={context.daily_limit}
             />
           </>

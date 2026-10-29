@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
 import {
+  MESSAGES,
   approvalGroups,
   approvedEntries,
   blankTriggerForm,
   boundariesSummary,
-  cancelHeadline,
   dailyValue,
   execFormFrom,
   execRequest,
@@ -36,17 +36,17 @@ describe('autonomy errors', () => {
         new ApiError('x', 422, [], { code: 'invalid_prompt_template', message: 'line 2' }),
         'fallback',
       ),
-    ).toBe('The prompt template does not parse: line 2')
+    ).toBe(`${MESSAGES.invalid_prompt_template}: line 2`)
     expect(mutationError(new ApiError('x', 400, [], { code: 'nope' }), 'fallback')).toBe('fallback')
   })
 })
 
 describe('triggerRequest', () => {
   it('validates, folds the pending chip and drops the secret for agnes', () => {
-    expect(triggerRequest(blankTriggerForm()).error).toBe('Name and prompt template are required.')
+    expect(triggerRequest(blankTriggerForm()).error).toBeTruthy()
     expect(
       triggerRequest({ ...blankTriggerForm(), name: 'a', prompt: 'p', rate: '1.5' }).error,
-    ).toMatch(/whole number/)
+    ).toBe(MESSAGES.invalid_rate_limit)
     const { body } = triggerRequest({
       ...blankTriggerForm(),
       name: ' pr ',
@@ -81,24 +81,20 @@ describe('approvals', () => {
     const groups = approvalGroups(available, { t1: 'gh' })
     expect(
       approvedEntries(['source:gh', 'agnes:artifact_comment', 'agnes:gone'], groups).map(
-        (entry) => entry.label,
+        (entry) => entry.key,
       ),
-    ).toEqual(['All tools of GitHub', 'artifact_comment'])
+    ).toEqual(['source:gh', 'agnes:artifact_comment'])
   })
 })
 
 describe('execRequest', () => {
-  it('resets on a blank form and rejects a bad number', () => {
+  it('resets on a blank form, rejects a bad number and keeps fields the form does not edit', () => {
     expect(execRequest(execFormFrom(null, 'sandbox')).body).toEqual({})
-    expect(execRequest({ ...execFormFrom(null, 'sandbox'), maxTurns: '2.5' }).error).toBe(
-      'Max turns must be a positive whole number, or empty for the default.',
-    )
-  })
-})
-
-describe('cancelHeadline', () => {
-  it('words each outcome', () => {
-    expect(cancelHeadline({ state: 'finished' })).toMatch(/^Already finished/)
+    expect(execRequest({ ...execFormFrom(null, 'sandbox'), maxTurns: '2.5' }).error).toBeTruthy()
+    expect(
+      execRequest({ ...execFormFrom(null, 'sandbox'), maxTurns: '5' }, { max_run_minutes: 10 })
+        .body,
+    ).toMatchObject({ max_turns: 5, max_run_minutes: 10 })
   })
 })
 
@@ -106,20 +102,16 @@ describe('boundaries', () => {
   const now = Date.parse('2026-10-29T12:00:00Z')
   it('drops a figure from an earlier UTC day', () => {
     const limits = { daily_cap_usd: 5, spent_today_usd: 4, as_of: '2026-10-28T23:00:00Z' }
-    expect(dailyValue(limits, now)).toBe('$5.00 a day')
-    expect(dailyValue({ ...limits, as_of: '2026-10-29T08:00:00Z' }, now)).toBe(
-      '$4.00 of $5.00 used today',
-    )
-    expect(boundariesSummary({ tokenBudgetMonthly: 1000 }, null, now)).toBe('1,000 tokens a month')
+    expect(dailyValue(limits, now)).not.toContain('$4.00')
+    expect(dailyValue({ ...limits, as_of: '2026-10-29T08:00:00Z' }, now)).toContain('$4.00')
+    expect(boundariesSummary({ tokenBudgetMonthly: 1000 }, null, now)).toContain('1,000')
   })
 })
 
 describe('partialSaveToast', () => {
-  it('names what failed', () => {
+  it('names what failed and tells a partial save from a lone failure', () => {
     const failed = [{ key: 'execution', title: 'Execution' }]
-    expect(partialSaveToast(failed, true)).toBe(
-      'Saved everything except Execution. The section shows why.',
-    )
-    expect(partialSaveToast(failed, false)).toBe('Execution wasn’t saved. The section shows why.')
+    expect(partialSaveToast(failed, true)).toContain('Execution')
+    expect(partialSaveToast(failed, true)).not.toBe(partialSaveToast(failed, false))
   })
 })

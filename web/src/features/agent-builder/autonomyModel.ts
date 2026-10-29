@@ -445,6 +445,7 @@ function optionalNumber(
 
 export function execRequest(
   form: ExecForm,
+  keep: Pick<ExecutionBody, 'max_run_minutes'> = {},
 ): { body: ExecutionBody; error?: never } | { error: string; body?: never } {
   const hosts = addChips(form.hosts, form.hostsDraft)
   if (execIsBlank({ ...form, hosts, hostsDraft: '' })) return { body: {} }
@@ -460,6 +461,7 @@ export function execRequest(
       max_turns: turns.value ?? null,
       tool_timeout_s: timeout.value ?? null,
       run_budget_usd: budget.value ?? null,
+      ...(keep.max_run_minutes != null ? { max_run_minutes: keep.max_run_minutes } : {}),
     },
   }
 }

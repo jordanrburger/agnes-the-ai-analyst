@@ -153,7 +153,9 @@ function useExecution(
   }
   const save = async (): Promise<boolean> => {
     if (!current) return true
-    const request = execRequest(current)
+    const request = execRequest(current, {
+      max_run_minutes: data.data?.profile?.max_run_minutes ?? null,
+    })
     if (request.error !== undefined) {
       setMessage(request.error)
       return false
@@ -167,7 +169,10 @@ function useExecution(
         try {
           onRuntime(await client.saveRuntime(id, current.runtime))
         } catch (failure) {
-          setFormState(null)
+          setFormState({
+            id,
+            form: { ...execFormFrom(fresh.profile, runtime), runtime: current.runtime },
+          })
           setMessage(
             mutationError(
               failure,
@@ -210,15 +215,20 @@ function useExecution(
   }
 }
 
-export function useAutonomy(api: ApiClient, target: AutonomyTarget | null, focusTool?: string) {
+export function useAutonomy(
+  api: ApiClient,
+  target: AutonomyTarget | null,
+  focusTool?: string,
+  factsId = target?.id ?? '',
+) {
   const client = useMemo(() => autonomyApi(api), [api])
   const queryClient = useQueryClient()
   const id = target?.id ?? ''
   const slug = target?.slug ?? ''
   const facts = useQuery({
-    queryKey: autonomyKey(id, 'facts'),
-    queryFn: () => client.facts(id),
-    enabled: !!target,
+    queryKey: autonomyKey(factsId, 'facts'),
+    queryFn: () => client.facts(factsId),
+    enabled: !!factsId,
   })
   const triggers = useQuery({
     queryKey: autonomyKey(id, 'triggers'),
@@ -242,7 +252,8 @@ export function useAutonomy(api: ApiClient, target: AutonomyTarget | null, focus
   })
   const approvals = useApprovals(client, target, focusTool)
   const execution = useExecution(client, target, facts.data?.runtime, (runtime) => {
-    if (facts.data) queryClient.setQueryData(autonomyKey(id, 'facts'), { ...facts.data, runtime })
+    if (facts.data)
+      queryClient.setQueryData(autonomyKey(factsId, 'facts'), { ...facts.data, runtime })
   })
 
   const pending: FailedSection[] = [
