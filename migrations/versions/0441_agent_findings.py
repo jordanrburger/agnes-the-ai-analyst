@@ -1,7 +1,7 @@
 """session analysis: agent findings on session_topic_findings
 
-Revision ID: 0440_agent_findings
-Revises: 0439_audit_capture_opaque
+Revision ID: 0441_agent_findings
+Revises: 0440_agent_schedule_management
 Create Date: 2026-10-26
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0440_agent_findings"
-down_revision: str | Sequence[str] | None = "0439_audit_capture_opaque"
+revision: str = "0441_agent_findings"
+down_revision: str | Sequence[str] | None = "0440_agent_schedule_management"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

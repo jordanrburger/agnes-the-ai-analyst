@@ -41,7 +41,8 @@
     "0436_usage_session_started_idx",
     "0437_grants_access_level",
     "0438_memory_item_links",
-    "0439_audit_capture_opaque"
+    "0439_audit_capture_opaque",
+    "0440_agent_schedule_management"
   ],
-  "stamp": "0440_agent_findings"
+  "stamp": "0441_agent_findings"
 }
