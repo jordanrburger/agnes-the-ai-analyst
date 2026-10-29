@@ -9,6 +9,8 @@ from xml.sax.saxutils import escape, quoteattr
 
 import httpx
 
+from app.switches import switch_value
+
 TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts"
 TWILIO_TIMEOUT_S = 10.0
 _CALL_SID = re.compile(r"CA[0-9a-fA-F]{32}")
@@ -41,9 +43,56 @@ def validate_signature(url: str, params: Mapping[str, str], signature: str, auth
 
 SAY_VOICES = {"cs-CZ": "Google.cs-CZ-Wavenet-B", "en-US": "Polly.Joanna-Neural"}
 SAY_RATE = "90%"
+CHIRP3_HD_PERSONAS = frozenset(
+    {
+        "Achernar",
+        "Achird",
+        "Algenib",
+        "Algieba",
+        "Alnilam",
+        "Aoede",
+        "Autonoe",
+        "Callirrhoe",
+        "Charon",
+        "Despina",
+        "Enceladus",
+        "Erinome",
+        "Fenrir",
+        "Gacrux",
+        "Iapetus",
+        "Kore",
+        "Laomedeia",
+        "Leda",
+        "Orus",
+        "Puck",
+        "Pulcherrima",
+        "Rasalgethi",
+        "Sadachbia",
+        "Sadaltager",
+        "Schedar",
+        "Sulafat",
+        "Umbriel",
+        "Vindemiatrix",
+        "Zephyr",
+        "Zubenelgenubi",
+    }
+)
+_CHIRP3_HD_BY_KEY = {name.lower(): name for name in CHIRP3_HD_PERSONAS}
 
 
-def _say(text: str, language: str) -> str:
+def chirp3_hd_voice(voice_name: str | None, language: str) -> str | None:
+    if not voice_name or language not in SAY_VOICES:
+        return None
+    if not switch_value("voice_say_voice_follow_agent"):
+        return None
+    persona = _CHIRP3_HD_BY_KEY.get(voice_name.strip().lower())
+    return f"Google.{language}-Chirp3-HD-{persona}" if persona else None
+
+
+def _say(text: str, language: str, voice_name: str | None = None) -> str:
+    chirp = chirp3_hd_voice(voice_name, language)
+    if chirp is not None:
+        return f"<Say voice={quoteattr(chirp)} language={quoteattr(language)}>{escape(text)}</Say>"
     voice = SAY_VOICES.get(language)
     if voice is None:
         return f"<Say language={quoteattr(language)}>{escape(text)}</Say>"
@@ -145,10 +194,15 @@ def twiml_connect_stream(stream_url: str, parameters: dict[str, str], fallback_t
 
 
 def twiml_say_then_stream(
-    spoken: str | tuple[str, ...], stream_url: str, parameters: dict[str, str], fallback_text: str, language: str
+    spoken: str | tuple[str, ...],
+    stream_url: str,
+    parameters: dict[str, str],
+    fallback_text: str,
+    language: str,
+    voice_name: str | None = None,
 ) -> str:
     texts = (spoken,) if isinstance(spoken, str) else spoken
-    says = "".join(_say(text, language) for text in texts)
+    says = "".join(_say(text, language, voice_name) for text in texts)
     params = "".join(
         f"<Parameter name={quoteattr(name)} value={quoteattr(value)}/>" for name, value in parameters.items()
     )
@@ -160,16 +214,17 @@ def twiml_say_then_stream(
 
 
 GATHER_SPEECH_TIMEOUT_S = 3
+HELLO_SPEECH_END_S = "1"
 
 
 ANSWER_SPEECH_TIMEOUT_S = 4
 
 
-def _gather_speech(action: str, language: str, timeout_s: int) -> str:
+def _gather_speech(action: str, language: str, timeout_s: int, speech_end: str = "auto") -> str:
     attrs = {
         "input": "speech",
         "timeout": str(timeout_s),
-        "speechTimeout": "auto",
+        "speechTimeout": speech_end,
         "language": language,
         "actionOnEmptyResult": "true",
         "method": "POST",
@@ -180,12 +235,12 @@ def _gather_speech(action: str, language: str, timeout_s: int) -> str:
 
 
 def twiml_listen_first(action: str, language: str) -> str:
-    gather = _gather_speech(action, language, GATHER_SPEECH_TIMEOUT_S)
+    gather = _gather_speech(action, language, GATHER_SPEECH_TIMEOUT_S, HELLO_SPEECH_END_S)
     return f'<?xml version="1.0" encoding="UTF-8"?><Response>{gather}</Response>'
 
 
-def twiml_say_then_listen(spoken: tuple[str, ...], action: str, language: str) -> str:
-    says = "".join(_say(text, language) for text in spoken)
+def twiml_say_then_listen(spoken: tuple[str, ...], action: str, language: str, voice_name: str | None = None) -> str:
+    says = "".join(_say(text, language, voice_name) for text in spoken)
     gather = _gather_speech(action, language, ANSWER_SPEECH_TIMEOUT_S)
     return f'<?xml version="1.0" encoding="UTF-8"?><Response>{says}{gather}</Response>'
 

@@ -95,43 +95,27 @@ export function digestLabel(minutes: number | null | undefined): string {
   return DIGEST_LABELS[minutes ?? 0] ?? `every ${minutes} min`
 }
 
-export const QUICK_DIGEST = 15
+export type AgentNames = Record<string, string>
 
-export type QuickPlan =
-  | { kind: 'channel'; channelId: string; summary: string }
-  | { kind: 'new'; agentId: string | null; summary: string }
-  | { kind: 'none'; summary: string }
-
-export function quickPlan(
-  channels: WatchChannel[],
-  defaultId: string | null | undefined,
-  agents: WatcherAgent[],
-  agentsFailed: boolean,
-): QuickPlan {
-  const existing = channels.find((c) => c.id === initialChannel(channels, defaultId))
-  if (existing)
-    return {
-      kind: 'channel',
-      channelId: existing.id,
-      summary: `New versions and comments go to “${existing.name ?? 'your channel'}”: ${describeChannel(existing)}.`,
-    }
-  if (agentsFailed)
-    return {
-      kind: 'none',
-      summary: 'Agents can’t run on this instance, so pick a URL under More options.',
-    }
-  const agent = agents.find((a) => /^Artifact watcher( \d+)?$/.test(a.name))
-  return {
-    kind: 'new',
-    agentId: agent?.id ?? null,
-    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}.`,
-  }
+export function agentLabel(
+  row: { agent_id?: string | null; agent_slug?: string | null },
+  names: AgentNames = {},
+): string {
+  const name = row.agent_id ? names[row.agent_id] : undefined
+  if (name) return name
+  const slug = (row.agent_slug ?? '').replace(/[-_]+/g, ' ').trim()
+  return slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : 'your agent'
 }
 
-export function describeChannel(c: WatchChannel): string {
+export function surfaceLabel(deliverTo: string | null | undefined): string {
+  const known = Object.entries(SURFACE_LABELS).find(([key]) => key === deliverTo)
+  return known ? known[1] : (deliverTo ?? '')
+}
+
+export function describeChannel(c: WatchChannel, names: AgentNames = {}): string {
   const target =
     c.target_kind === 'agent'
-      ? `your agent ${c.agent_slug ?? ''} → ${SURFACE_LABELS[c.deliver_to as Surface] ?? c.deliver_to}`
+      ? `${agentLabel(c, names)} → ${surfaceLabel(c.deliver_to)}`
       : `a signed POST to ${c.url || 'your URL'}`
   const header =
     c.auth_header_set && c.auth_header_name ? `, auth header ${c.auth_header_name}` : ''
@@ -261,5 +245,38 @@ export function watchChannelApi(api: ApiClient) {
         }),
       )
     },
+  }
+}
+
+export const QUICK_DIGEST = 15
+
+export type QuickPlan =
+  | { kind: 'channel'; channelId: string; summary: string }
+  | { kind: 'new'; agentId: string | null; summary: string }
+  | { kind: 'none'; summary: string }
+
+export function quickPlan(
+  channels: WatchChannel[],
+  defaultId: string | null | undefined,
+  agents: WatcherAgent[],
+  agentsFailed: boolean,
+): QuickPlan {
+  const existing = channels.find((c) => c.id === initialChannel(channels, defaultId))
+  if (existing)
+    return {
+      kind: 'channel',
+      channelId: existing.id,
+      summary: `New versions and comments go to “${existing.name ?? 'your channel'}”: ${describeChannel(existing)}.`,
+    }
+  if (agentsFailed)
+    return {
+      kind: 'none',
+      summary: 'Agents can’t run on this instance, so pick a URL under More options.',
+    }
+  const agent = agents.find((a) => /^Artifact watcher( \d+)?$/.test(a.name))
+  return {
+    kind: 'new',
+    agentId: agent?.id ?? null,
+    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}.`,
   }
 }

@@ -13,7 +13,7 @@ import {
 import { ChevronRight } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, type LeaveCopy } from './leaveGuard'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { ProseBlock } from './ProseView'
@@ -39,6 +39,7 @@ interface BuilderShellBase {
   configLabel: string
   configHint?: string
   dirty?: boolean
+  leave?: LeaveCopy
   tabParam?: string
   blocked?: BuilderBlocked
 }
@@ -174,6 +175,8 @@ export interface BuilderSectionProps {
   title: string
   summary?: ReactNode
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   actions?: ReactNode
   children: ReactNode
 }
@@ -183,10 +186,17 @@ export function BuilderSection({
   title,
   summary,
   defaultOpen = true,
+  open: controlled,
+  onOpenChange,
   actions,
   children,
 }: BuilderSectionProps) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [own, setOwn] = useState(defaultOpen)
+  const open = controlled ?? own
+  const setOpen = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
       <div className="builder-section__head">
@@ -371,14 +381,14 @@ function Pane({
 }
 
 export function BuilderShell(props: BuilderShellProps) {
-  const { header, config, configLabel, configHint, dirty = false, tabParam, blocked } = props
+  const { header, config, configLabel, configHint, dirty = false, leave, tabParam, blocked } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
   if (blocked)
     return (
       <div className="builder-shell">
         <PageHeader {...header} />
         <Blocked blocked={blocked} />
-        <LeaveGuard dirty={dirty} tabParam={tabParam} />
+        <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
       </div>
     )
   const lead =
@@ -433,7 +443,7 @@ export function BuilderShell(props: BuilderShellProps) {
     <div className={classes.join(' ')}>
       <PageHeader {...header} />
       {chatVariant ? <div className="builder-shell__body">{body}</div> : body}
-      <LeaveGuard dirty={dirty} tabParam={tabParam} />
+      <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
     </div>
   )
 }

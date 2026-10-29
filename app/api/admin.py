@@ -6274,6 +6274,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "Kore",
             "hint": "Voice an agent speaks with unless its own voice settings name another.",
         },
+        "say_voice_follow_agent": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
+        },
+        "transcription_language_hint": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Tell the speech recogniser which language a phone call is in so Czech is transcribed as Czech. Applies to every phone and browser voice call. Turn off if calls fail to connect.",
+        },
         "enrolment_from_number": {
             "kind": "string",
             "default": "",
@@ -7788,6 +7798,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agents and the connect link move behind a \u2026 menu, the setup "
                 "progress collapses to its ring. Below 1024px the rail's "
                 "mobile behaviour applies either way."
+            ),
+        },
+        "client_navigation": {
+            "kind": "bool",
+            "default": _flag_default("instance", "client_navigation", False),
+            "hint": (
+                "Off by default. On: the React app draws the app rail and the admin navigation "
+                "instead of the server. Rollout switch for client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and

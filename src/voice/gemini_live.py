@@ -10,6 +10,7 @@ from typing import Any
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
+from app.switches import switch_value
 from src.voice.provider import (
     END_CALL_DESCRIPTION,
     END_CALL_TOOL,
@@ -45,6 +46,13 @@ def _language_code(language: str) -> str:
     return _LANGUAGE_CODES.get(language.lower(), language)
 
 
+def _input_transcription(language: str) -> dict[str, Any]:
+    if not switch_value("voice_transcription_language_hint"):
+        return {}
+    code = _LANGUAGE_CODES.get(language.lower())
+    return {"languageCodes": [code]} if code else {}
+
+
 def build_setup_message(cfg: ProviderSessionConfig) -> dict[str, Any]:
     resumption: dict[str, Any] = {}
     if cfg.resumption_handle:
@@ -60,7 +68,7 @@ def build_setup_message(cfg: ProviderSessionConfig) -> dict[str, Any]:
                 },
             },
             "systemInstruction": {"parts": [{"text": cfg.system_instruction}]},
-            "inputAudioTranscription": {},
+            "inputAudioTranscription": _input_transcription(cfg.language),
             "outputAudioTranscription": {},
             "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": resumption,

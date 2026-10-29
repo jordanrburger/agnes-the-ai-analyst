@@ -1763,6 +1763,42 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="voice_say_voice_follow_agent",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-29",
+        config_keys=("voice", "say_voice_follow_agent"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow phone calls: speak the opening lines the phone line says before the agent connects in the "
+            "agent's own voice (a Google Chirp 3 HD voice of the same name) instead of the fixed phone voice. "
+            "Needs `workflow_phone_calls`. Off by default. Read on every call."
+        ),
+    ),
+    Switch(
+        name="voice_transcription_language_hint",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-29",
+        config_keys=("voice", "transcription_language_hint"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls: tell the speech recogniser which language the call is in (Czech or English) so a "
+            "Czech call is transcribed as Czech. Applies to every voice call, inbound and outbound. Off by "
+            "default. Read on every call."
+        ),
+    ),
+    Switch(
         name="push_notifications",
         purpose="config",
         config_keys=("push", "apns", "enabled"),
@@ -2277,7 +2313,7 @@ SWITCHES: tuple[Switch, ...] = (
             "that carries only the conversation title and a link, when Slack is set up and the person linked "
             "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
             "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
-            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. Needs "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. A schedule an agent proposes in a web chat is confirmed or declined on a card under its reply. Needs "
             "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
             "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
             "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
@@ -3311,7 +3347,24 @@ SWITCHES: tuple[Switch, ...] = (
             "cleared when the setting is saved or a table is edited."
         ),
     ),
-)
+    Switch(
+        name="spa_client_navigation",
+        purpose="rollout",
+        issue=3132,
+        introduced="2026-10-22",
+        config_keys=("instance", "client_navigation"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Client-side navigation for the React pages: the app rail and the admin navigation "
+            "are drawn by the React app instead of the server, from the page bootstrap. Off: every page "
+            "renders the server rail exactly as before. Read on every request."
+        ),
+    ),)
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
 

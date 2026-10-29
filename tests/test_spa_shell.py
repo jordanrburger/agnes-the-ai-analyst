@@ -164,7 +164,7 @@ def test_artifacts_page_opens_only_where_artifacts_can_run(
 def test_received_memory_page_opens_only_where_memory_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
 ) -> None:
-    import src.corporate_memory.delivery as delivery
+    from src.corporate_memory import delivery
 
     monkeypatch.setattr(delivery, "get_memory_config", lambda: {"enabled": True} if on else None)
     monkeypatch.setattr(delivery, "use_pg", lambda: True)
@@ -1022,6 +1022,25 @@ def test_shell_bootstrap_carries_the_chrome_can_chat(
     monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user, "can_chat": can_chat})
     body = shell_app.get("/me").text
     assert f'"can_chat":{str(can_chat).lower()}' in body
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_shell_bootstrap_carries_the_rail_only_behind_client_navigation(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: on)
+    monkeypatch.setattr(
+        spa,
+        "_build_context",
+        lambda request, user=None, **extra: {"user": user, "session": {"user": user}, "can_chat": True},
+    )
+    body = shell_app.get("/me").text
+    data = json.loads(body.split("|", 2)[2].rsplit("|", 1)[0])
+    assert data.get("client_navigation", False) is on
+    assert ("nav" in data) is on
+    if on:
+        assert data["nav"]["user"]["email"] == "user@example.com"
+        assert data["nav"]["can"]["can_chat"] is True
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:

@@ -9,6 +9,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.api.workflow_approvals import FieldOriginOut
 from app.api.workflows import require_workflows_enabled
+from app.api.workflows_authority import WorkflowCheckOut, _viewer
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user, require_person_credential
@@ -141,6 +142,10 @@ class RunConsoleDetailOut(BaseModel):
     budget: RunBudgetOut
     definition_version: int | None = None
     definition: dict[str, Any] | None = None
+    blocked_checks: list[WorkflowCheckOut] = Field(
+        default_factory=list,
+        description="While the run is blocked: the readiness checks that are red now, with what to do about each.",
+    )
     field_origins: dict[str, list[FieldOriginOut]] = Field(
         default_factory=dict,
         description="Per call step of this run's own pinned definition: where the workflow takes each input from.",
@@ -414,9 +419,32 @@ def runs_summary(
 def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
     try:
-        return engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
+        result = engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
     except RunRefused as exc:
         raise _refused(exc) from exc
+    _add_blocked_checks(result, user)
+    return result
+
+
+def _add_blocked_checks(result: dict, user: Any) -> None:
+    from src.repositories import workflow_activations_repo
+    from src.workflows import readiness
+
+    run = result.get("run") or {}
+    shown = result.get("console")
+    definition = (shown or {}).get("definition")
+    if shown is None or run.get("state") != "blocked" or not definition:
+        return
+    viewer = _viewer(user, run["artifact_id"])
+    viewer_id = viewer.pop("viewer_id")
+    owner = run["owner_user_id"]
+    activation = workflow_activations_repo().get(run["activation_id"]) or {}
+    shown["blocked_checks"] = [
+        check.public(
+            admin=viewer["admin"], owner=viewer_id == owner, manage=viewer["manage"], settings=viewer["settings"]
+        )
+        for check in readiness.pinned_connection_problems(run["artifact_id"], definition, owner, activation)
+    ]
 
 
 @router.post("/api/workflow-runs/{run_id}/cancel", response_model=CancelOut)
