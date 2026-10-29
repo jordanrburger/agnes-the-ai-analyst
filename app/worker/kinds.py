@@ -940,7 +940,7 @@ def _run_distribution_mirror(payload: dict) -> None:
         logger.info("distribution mirror: no object store configured, skipping")
         return
 
-    from app.utils import resolve_local_parquet
+    from app.utils import LocalParquetIndex, resolve_local_parquet
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
@@ -958,6 +958,7 @@ def _run_distribution_mirror(payload: dict) -> None:
     failed = 0
     withdrawn = 0
     mirrored: dict[str, str] = {}
+    parquet_index = LocalParquetIndex()
 
     for state in sync_state_repo().get_all_states():
         raw_table_id = state["table_id"]
@@ -1022,7 +1023,7 @@ def _run_distribution_mirror(payload: dict) -> None:
                 stem,
             )
             continue
-        parquet_path = resolve_local_parquet(stem, reg.get("source_type"))
+        parquet_path = resolve_local_parquet(stem, reg.get("source_type"), parquet_index=parquet_index)
         if parquet_path is None:
             logger.warning("distribution mirror: no on-disk parquet found for %s, skipping", stem)
             continue

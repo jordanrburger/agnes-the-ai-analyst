@@ -24,9 +24,10 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
+from app.utils import LocalParquetIndex
 from src.audit_helpers import client_kind_from_user, identity_for_audit
-from src.registry_view_name import display_name_for_registry_row
 from src.rbac import get_accessible_tables, switched_off_table
+from src.registry_view_name import display_name_for_registry_row
 from src.repositories import (
     audit_repo,
     bq_metadata_cache_repo,
@@ -165,6 +166,7 @@ def _materialized_parquet_size_bucket(
     query_mode: str,
     *,
     registry_name: str | None = None,
+    parquet_index: LocalParquetIndex | None = None,
 ) -> str | None:
     """Size hint for rows whose data is on the server filesystem
     (``local`` or ``materialized``). Cheap ``Path.stat()``; never blocks.
@@ -191,7 +193,7 @@ def _materialized_parquet_size_bucket(
     try:
         from app.utils import local_parquet_size_bytes
 
-        size = local_parquet_size_bytes(table_id, source_type, registry_name=registry_name)
+        size = local_parquet_size_bytes(table_id, source_type, registry_name=registry_name, parquet_index=parquet_index)
         if size is None:
             return None
         return _bucket_size(size)
@@ -204,6 +206,7 @@ def _materialized_parquet_size_bucket(
 def _hint_for_row(
     row: dict[str, Any],
     bq_cache_index: dict[str, dict[str, Any]],
+    parquet_index: LocalParquetIndex | None = None,
 ) -> dict[str, Any]:
     """Resolve the per-row metadata bundle the catalog response surfaces.
 
@@ -228,6 +231,7 @@ def _hint_for_row(
                 source_type,
                 query_mode,
                 registry_name=row.get("name"),
+                parquet_index=parquet_index,
             ),
             "entity_type": None,
             "known_columns": [],
@@ -433,11 +437,12 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
     _accessible_ids = get_accessible_tables(user, conn)
     allowed = None if _accessible_ids is None else set(_accessible_ids)
 
+    parquet_index = LocalParquetIndex()
     visible = []
     for r in rows:
         if not (allowed is None or r["id"] in allowed) or switched_off_table(r["id"]):
             continue
-        hint = _hint_for_row(r, bq_cache_index)
+        hint = _hint_for_row(r, bq_cache_index, parquet_index)
         # Table access policies (§11): `where_examples` / `partition_by` /
         # `clustered_by` are column-NAME-shaped hints sourced from
         # `hint["known_columns"]` — the UNFILTERED `bq_metadata_cache`, a
