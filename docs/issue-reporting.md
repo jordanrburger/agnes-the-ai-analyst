@@ -527,9 +527,11 @@ model when the provider lacks it, and the `ai:` block's model on any other
 provider. Each job attempt makes one call of at most 60 seconds (two when the
 default model is not available and the fallback model is tried). A rate limit,
 a timeout or a provider 5xx fails the attempt, so the job retries a minute
-later, until its last attempt: there the error is a failed triage, so a report
-never waits for the stale-triage sweep because of one. Any other error is a
-failed triage at once.
+later, while the report has waited less than the job's retry delay times its
+attempts minus one (two minutes by default). The job's last attempt always
+starts past that, so there such an error is a failed triage, and a report never
+waits for the stale-triage sweep because of one. Any other error is a failed
+triage at once.
 
 Each outcome is a row in `issue_responder_moves`, so tuning has the data:
 
