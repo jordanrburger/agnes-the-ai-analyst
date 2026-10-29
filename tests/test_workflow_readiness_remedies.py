@@ -324,8 +324,8 @@ def test_a_setting_only_the_operator_can_change_names_it_and_has_no_link(code, n
             ("agnes_table", None),
             ("phone", "+420123456789"),
             (
-                "Data from the table (unspecified) may be shared by text message to +420123456789. "
-                "Whoever uses that phone number would receive the shared data."
+                "Data from the table (unspecified) may be shared in a phone call to +420123456789. "
+                "Whoever answers that call could hear the shared data."
             ),
         ),
         (

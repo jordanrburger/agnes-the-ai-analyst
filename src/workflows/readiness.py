@@ -171,7 +171,7 @@ _DESTINATION_WORDS = {
     "jira_project": ("in the Jira project", "Anyone who can see that project could read the shared data."),
     "artifact": ("in the artifact", "Anyone who can open that artifact could read the shared data."),
     "email": ("by email to", "That recipient would receive the shared data."),
-    "phone": ("by text message to", "Whoever uses that phone number would receive the shared data."),
+    "phone": ("in a phone call to", "Whoever answers that call could hear the shared data."),
 }
 
 
