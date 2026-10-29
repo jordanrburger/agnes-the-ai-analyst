@@ -219688,7 +219688,14 @@
           }
         ],
         "responses": {
-          "307": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful Response"
           },
           "422": {

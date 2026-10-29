@@ -76,7 +76,21 @@ export function McpConnect({ brand, agents, initialTool, onPick }: McpConnectPro
             action={<ButtonInline onClick={() => setFilter('')}>Clear search</ButtonInline>}
           />
         ) : null}
-        {tool ? <ConnectGuide agentId={tool.id} brand={brand} url={url} /> : null}
+        {tool ? (
+          <>
+            <p className="tw:m-0 tw:text-muted-foreground" aria-live="polite">
+              Guide for <strong className="tw:text-foreground">{tool.label}</strong>
+              {shown.some((agent) => agent.id === tool.id) ? null : (
+                <>
+                  {' '}
+                  (hidden by the search ·{' '}
+                  <ButtonInline onClick={() => setFilter('')}>Clear search</ButtonInline>)
+                </>
+              )}
+            </p>
+            <ConnectGuide agentId={tool.id} brand={brand} url={url} />
+          </>
+        ) : null}
       </div>
       <p className="tw:m-0">
         Client can't complete the browser sign-in?{' '}

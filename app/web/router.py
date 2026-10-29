@@ -1683,7 +1683,7 @@ def _compute_data_stats() -> dict:
     }
 
 
-@router.get("/how-it-works", response_class=RedirectResponse)
+@router.get("/how-it-works", response_class=HTMLResponse)
 def how_it_works_page(
     tool: str | None = None,
     user: dict = Depends(get_current_user),
