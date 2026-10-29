@@ -347,8 +347,22 @@ const HOOKED = { trigger: { webhook: true } }
 const MANUAL = { trigger: { manual: true } }
 
 describe.each([
-  ['nothing active, schedule', null, SCHEDULED, null, [/Future scheduled runs/], [/Runs of version/]],
-  ['nothing active, webhook', null, HOOKED, null, [/webhook is turned on in Settings/], [/Runs of version/]],
+  [
+    'nothing active, schedule',
+    null,
+    SCHEDULED,
+    null,
+    [/Future scheduled runs/],
+    [/Runs of version/],
+  ],
+  [
+    'nothing active, webhook',
+    null,
+    HOOKED,
+    null,
+    [/webhook is turned on in Settings/],
+    [/Runs of version/],
+  ],
   ['nothing active, form', null, { trigger: { form: {} } }, null, [], [/./]],
   [
     'active webhook to scheduled',
