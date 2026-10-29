@@ -6257,7 +6257,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "api_version": {
             "kind": "string",
-            "default": "v1alpha",
+            "default": "v1beta",
             "hint": "Gemini Live API version the model is served on.",
         },
         "max_concurrent_calls": {
