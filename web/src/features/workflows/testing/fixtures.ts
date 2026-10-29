@@ -166,6 +166,7 @@ export const READINESS_RED: WorkflowReadiness = {
       message: 'the owner account is active',
       path: '',
       subject: null,
+      fix_url: '',
     },
     {
       code: 'disclosure_unacknowledged',
@@ -174,6 +175,7 @@ export const READINESS_RED: WorkflowReadiness = {
       message: 'the owner has to acknowledge that Support Desk comments reach #support-alerts',
       path: '',
       subject: 'pair-1',
+      fix_url: '',
     },
   ],
   disclosure: {
@@ -204,6 +206,7 @@ export const READINESS_PROBED: WorkflowReadiness = {
       message: 'Slack did not answer',
       path: '',
       subject: 'Slack',
+      fix_url: '',
     },
   ],
 }
