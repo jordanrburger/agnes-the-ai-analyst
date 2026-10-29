@@ -58,7 +58,8 @@
     "0431_source_modified_at",
     "0432_table_retirement",
     "0433_issue_triage",
-    "0434_agent_max_run_minutes"
+    "0434_agent_max_run_minutes",
+    "0435_ops_memory_cost_columns"
   ],
-  "stamp": "0435_memory_item_links"
+  "stamp": "0436_memory_item_links"
 }
