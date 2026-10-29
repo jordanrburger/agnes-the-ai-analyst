@@ -11,6 +11,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
 from cli.config import get_token, resolve_server_url
+from cli.lib.user_input import read_user_text
 from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 
 admin_metrics_app = typer.Typer(help="Manage metric definitions.")
@@ -365,7 +366,7 @@ def metric_approval_preview(
     """
     if draft_file is not None:
         try:
-            loaded = json_lib.loads(draft_file.read_text(encoding="utf-8"))
+            loaded = json_lib.loads(read_user_text(draft_file))
         except (OSError, ValueError) as e:
             typer.echo(f"Error: cannot read the draft file: {e}", err=True)
             raise typer.Exit(2)
@@ -420,7 +421,7 @@ def metric_approve(
 ):
     """Approve a metric under a contract (metric owner or admin)."""
     try:
-        contract_body = json_lib.loads(contract.read_text(encoding="utf-8"))
+        contract_body = json_lib.loads(read_user_text(contract))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read the contract file: {e}", err=True)
         raise typer.Exit(2)

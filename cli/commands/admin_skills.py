@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post
+from cli.lib.user_input import read_user_text
 
 admin_skills_app = typer.Typer(help="Contributed skills management")
 
@@ -74,8 +75,7 @@ def skill_contribute(
         skill_md = sys.stdin.read()
     else:
         try:
-            with open(file, encoding="utf-8") as f:
-                skill_md = f.read()
+            skill_md = read_user_text(file)
         except OSError as e:
             typer.echo(f"Cannot read file: {e}", err=True)
             raise typer.Exit(1)

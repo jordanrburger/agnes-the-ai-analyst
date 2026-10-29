@@ -224,5 +224,5 @@ def test_input_that_is_not_utf8_is_named_not_an_internal_error(iso, monkeypatch,
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b'{"sql": "caf\xe9"}'), encoding="utf-8"))
     code, err = _run(monkeypatch, capsys, "query", "--stdin")
     assert code == 1
-    assert "Error: input is not UTF-8 text (byte 0xe9); save it as UTF-8 and try again." in err
+    assert "Error: text that is not UTF-8 (byte 0xe9); if you passed a file or piped input, save it as UTF-8" in err
     assert "internal CLI error" not in err

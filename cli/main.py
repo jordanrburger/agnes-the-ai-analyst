@@ -82,14 +82,7 @@ _prefer_http_proxy_over_unusable_socks()
 
 import typer
 
-# Force UTF-8 on Windows stdout/stderr at import time. The default Windows
-# console codepage (cp1250 on cs-CZ, cp1252 on en-US, …) cannot encode the
-# Braille spinner glyphs Rich uses for `agnes pull` progress, nor the
-# em-dash / accented chars that show up in skill markdown via
-# `agnes skills list`. Both crash with UnicodeEncodeError /
-# UnicodeDecodeError before any command-level code runs. `reconfigure` is
-# a no-op on non-TextIOWrapper streams (pytest capture, pipes wrapped by
-# other tooling) — swallow the AttributeError there.
+
 def _force_utf8_stdio() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -799,10 +792,12 @@ def main() -> None:
     except (KeyboardInterrupt, SystemExit):
         raise
     except UnicodeDecodeError as exc:
-        log = _log_traceback(exc, context="input is not UTF-8")
+        from cli.lib.user_input import bad_byte
+
+        log = _log_traceback(exc, context="text that is not UTF-8")
         typer.echo(
-            f"Error: input is not UTF-8 text (byte {exc.object[exc.start]:#04x}); "
-            f"save it as UTF-8 and try again. Details logged to {log}.",
+            f"Error: text that is not UTF-8 ({bad_byte(exc)}); if you passed a file or "
+            f"piped input, save it as UTF-8 and try again. Details logged to {log}.",
             err=True,
         )
         sys.exit(1)

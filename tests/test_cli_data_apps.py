@@ -1532,9 +1532,10 @@ def test_tables_input_file_is_utf8_whatever_the_locale(tmp_path, cp1252_locale, 
     assert sent((post if command == "append" else put).call_args) == POLISH
 
 
-def test_tables_append_rows_file_with_a_bom_parses(tmp_path):
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_tables_append_rows_file_with_a_bom_parses(tmp_path, encoding):
     path = tmp_path / "rows.json"
-    path.write_bytes(b"\xef\xbb\xbf" + json.dumps([{"q1": POLISH}], ensure_ascii=False).encode("utf-8"))
+    path.write_bytes(json.dumps([{"q1": POLISH}], ensure_ascii=False).encode(encoding))
     fake = _mock_response(200, {"rows_written": 1})
     with patch("cli.commands.data_apps.api_post", return_value=fake) as post:
         result = runner.invoke(app, ["app", "tables", "append", "demo", "answers", "--rows-file", str(path)])

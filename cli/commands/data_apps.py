@@ -2109,20 +2109,19 @@ def tables_append(
                 typer.echo(f"Invalid --row JSON: {exc}", err=True)
                 raise typer.Exit(1) from exc
     elif not sys.stdin.isatty():
+        rows = []
         try:
-            lines = sys.stdin.readlines()
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json_lib.loads(line))
+                except json_lib.JSONDecodeError as exc:
+                    typer.echo(f"Invalid NDJSON line: {exc}", err=True)
+                    raise typer.Exit(1) from exc
         except UnicodeDecodeError as exc:
             not_utf8("stdin", exc)
-        rows = []
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json_lib.loads(line))
-            except json_lib.JSONDecodeError as exc:
-                typer.echo(f"Invalid NDJSON line: {exc}", err=True)
-                raise typer.Exit(1) from exc
         # An empty pipe reads no different from no `--rows-file`/`--row` at
         # all under a non-interactive stdin (e.g. `CliRunner`'s default empty
         # stream) — proceeding here would silently POST `{"rows": []}`.

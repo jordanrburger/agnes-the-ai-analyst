@@ -54,7 +54,7 @@ def test_no_text_io_in_cli_leaves_the_encoding_to_the_locale():
 
 
 def test_windows_stdin_is_switched_to_utf8(monkeypatch):
-    piped = io.TextIOWrapper(io.BytesIO("﻿Zażółć, Łódź".encode()), encoding="cp1252")
+    piped = io.TextIOWrapper(io.BytesIO("\ufeffZażółć, Łódź".encode()), encoding="cp1252")
     monkeypatch.setattr("sys.stdin", piped)
     monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
     monkeypatch.setattr("sys.stderr", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))

@@ -9,6 +9,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post
+from cli.lib.user_input import read_user_text
 
 workflow_app = typer.Typer(help="Write, check and read workflows.", no_args_is_help=True)
 
@@ -18,7 +19,7 @@ _FILE = typer.Argument(..., metavar="FILE", help="A workflow as YAML or JSON; - 
 def _read(file: str) -> str:
     if file == "-":
         return sys.stdin.read()
-    return Path(file).read_text(encoding="utf-8")
+    return read_user_text(Path(file))
 
 
 def _body(file: str) -> dict[str, Any]:

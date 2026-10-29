@@ -6,6 +6,7 @@ import typer
 
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
+from cli.lib.user_input import read_user_text
 
 CERTIFY_TIMEOUT_S = 90.0
 
@@ -23,7 +24,7 @@ def _fail(resp) -> None:
 
 def _read_json(path: Path, what: str) -> Any:
     try:
-        return json_lib.loads(path.read_text(encoding="utf-8"))
+        return json_lib.loads(read_user_text(path))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
         raise typer.Exit(2)
@@ -31,7 +32,7 @@ def _read_json(path: Path, what: str) -> Any:
 
 def _read_text(path: Path, what: str) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        return read_user_text(path)
     except OSError as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
         raise typer.Exit(2)

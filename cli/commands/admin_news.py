@@ -16,6 +16,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_get, api_post, api_put, error_detail_object
+from cli.lib.user_input import read_user_text
 
 admin_news_app = typer.Typer(help="Edit the content of the home and news pages.")
 
@@ -64,7 +65,7 @@ def _load_from_file(path: str) -> tuple[str, str]:
     if path == "-":
         text = sys.stdin.read()
     else:
-        text = Path(path).read_text(encoding="utf-8")
+        text = read_user_text(Path(path))
     # Try YAML first (it is a superset of JSON). Fall back to JSON only
     # for YAMLError to avoid swallowing unrelated exceptions like
     # ImportError or KeyboardInterrupt.
