@@ -246,14 +246,17 @@ def test_a_whole_value_reference_to_an_object_is_refused_for_a_text_field():
     assert "$count.output.rows.0.0" in refused[0].message
 
 
-def test_a_reference_inside_text_or_to_a_typed_text_field_is_accepted():
-    assert "input_reference_type" not in _codes(_comment_workflow("Count: $count.output.rows.0.0"))
-    assert "input_reference_type" not in _codes(_comment_workflow("$count.output.sources.0"))
-
-
-def test_a_reference_into_an_untyped_or_unknown_path_is_accepted():
-    assert "input_reference_type" not in _codes(_comment_workflow("$count.output.rows.0.0"))
-    assert "input_reference_type" not in _codes(_comment_workflow("$count.output.nothing_declared"))
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Count: $count.output.rows.0.0",
+        "$count.output.sources.0",
+        "$count.output.rows.0.0",
+        "$count.output.nothing_declared",
+    ],
+)
+def test_a_text_reference_or_an_untyped_path_is_accepted(body):
+    assert "input_reference_type" not in _codes(_comment_workflow(body))
 
 
 def test_a_whole_value_reference_to_a_number_or_list_is_refused_for_text():
