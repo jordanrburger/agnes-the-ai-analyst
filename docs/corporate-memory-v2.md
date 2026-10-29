@@ -713,6 +713,61 @@ until it ships these refusals guard only notes that already carry provenance. A
 repository note counts as private for promotion until the repository index can
 confirm its label.
 
+### Promotion: suggesting a note for everyone (M13)
+
+Behind the `memory_promotion` switch (`memory.promotion_enabled`, default off),
+an active note's owner can suggest it for everyone without giving it up.
+`scope_moves.promote(note_id, statement, *, actor_user_id, writes_per_hour, reader)`
+checks the note (`memory_not_shareable` for another caller's note,
+`memory_not_active`, the provenance refusals above) and hands a permit to
+`promotion.submit`, which writes in one transaction:
+
+- an `explicit_capture` signal with `source = 'promotion'`,
+  `thread_id = 'promotion:<link id>'`, `capture_id = <link id>`, no `turn_id`,
+  the owner as `user_id`, `confirmed_by_user = true` and, for an agent's note,
+  the agent's `agent_id`. It holds only the statement the owner submitted
+  (whitespace-normalised, contact details masked, at most 600 characters), never
+  the note's text, id, revisions or conversation;
+- a `memory_item_links` row (`personal_item_id`, `signal_id`, `status =
+  'submitted'`), readable only by the notebook's curator. At most one link per
+  note is `submitted` (a partial unique index); `promotion_pending` otherwise.
+
+The improvement agent records the signal as evidence kind `promotion` (user,
+statement, `agent_id`; no quote and no `signal_kind`, so it counts as
+distinct-user support and stays out of the per-kind judgement metric). A
+proposal holding live promotion evidence never applies by itself: the policy
+answers `review` under `auto`, and `conflict_owner.signal_author` names no
+author for a promotion, so the decision owner's path never resolves one
+either. A reviewer decides.
+
+**Outcomes.** `promotion.settle_promotions()` runs after every
+`review.decide` and at the end of every `run_improvement`, and pages through
+submitted links by `(created_at, id)`. `settle_link` decides each one from the
+proposals that hold its evidence: an open holder keeps it `submitted`; the
+latest applied holder makes it `applied` with `target_kind`, `target_action`
+and `target_ref` (the item it created or revised, or the semantic address);
+a rejection makes it `not_applied`, except a rejection that only moved the
+evidence (`retargeted`, `promoted`); a signal consumed with no proposal, or
+given up after three attempts, is `not_applied`. A trigger on
+`memory_signals` sets every `submitted` link of a signal `withdrawn` in the
+same transaction as any delete or `withdrawn_at` update, so a chat purge, an
+account erase or an operator's `DELETE` never leaves a link waiting with
+nothing behind it. Erasing the note deletes its links. An account erase
+deletes the person's promotion signals and their evidence.
+
+**Withdrawing.** `scope_moves.withdraw(note_id, *, reader)` sets the promotion
+signal's `withdrawn_at` and withdraws its evidence rows in one transaction;
+the trigger withdraws the link. `promotion_settled` once decided,
+`promotion_not_submitted` when nothing waits.
+
+**The draft.** `promotion.draft_statement(note_text, *, note_id)` asks the
+memory model for one generalised statement, with the organisation signal
+pass's own `DEFAULT_POLICY` after a generalise rule. It returns no statement
+(with a reason) when there is no model, the call fails, the statement is empty
+or over 600 characters, or it holds a number the note does not; the note's own
+text is never offered instead. The call is tagged `workload="corporate_memory"`,
+`purpose="personal_promotion_draft"`, so the ops views fold it into `personal_memory` like the other personal passes.
+
 ## What is out of scope here
 
 - **M6** — the admin page for review (check results, run detail, loop

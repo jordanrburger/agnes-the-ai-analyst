@@ -3191,6 +3191,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
     "/api/v1/agents/{agent_id}/memories": _AGENT_MEMORY_ADMIN_REASON,
     "/api/v1/agents/{agent_id}/memories/{memory_id}": _AGENT_MEMORY_ADMIN_REASON,
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": _AGENT_MEMORY_ADMIN_REASON,
     # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
     # design). CLI-reachable (`agnes agent approvals list|set|add|remove`),
     # no MCP analogue, permanently: an approval lets the agent run a write

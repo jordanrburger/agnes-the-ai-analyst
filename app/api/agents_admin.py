@@ -72,6 +72,8 @@ from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
+from src.corporate_memory.scope_moves import promote as scope_promote
+from src.corporate_memory.scope_moves import withdraw as scope_withdraw
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.product_events import emit as product_events
@@ -2824,7 +2826,9 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare"})
+_MEMORY_ACTIONS = frozenset(
+    {"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare", "promote", "withdraw"}
+)
 
 _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
@@ -2838,6 +2842,13 @@ _SCOPE_MOVE_REFUSALS = {
     "memory_not_shareable": "Only an agent's notes can be shared with its callers; a note about you stays yours",
     "repository_derived_note": "A note from your knowledge repository stays with you; it cannot be shared",
     "private_source_note": "This note's source is private, or can't be confirmed as not private, so it stays with you",
+    "memory_not_active": "Only an active note can be suggested for everyone this way",
+    "empty_content": "The statement to suggest cannot be empty",
+    "statement_too_long": "The statement to suggest is too long",
+    "memory_rate_limited": "Too many suggestions in the last hour; try again later",
+    "promotion_pending": "This note was already suggested for everyone and is waiting for review",
+    "promotion_settled": "The suggestion was already decided, so there is nothing to withdraw",
+    "promotion_not_submitted": "This note has no suggestion waiting for review",
 }
 
 
@@ -2863,6 +2874,17 @@ class MemoryCreateRequest(BaseModel):
     content: str
 
 
+class MemoryPromotion(BaseModel):
+    status: str
+    target_kind: str | None = None
+    mark: str | None = None
+
+
+class MemoryPromotionDraft(BaseModel):
+    statement: str | None = None
+    reason: str | None = None
+
+
 class MemoryRow(BaseModel):
     id: str
     agent_id: str
@@ -2882,12 +2904,14 @@ class MemoryRow(BaseModel):
     added_automatically: bool = False
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
+    promotion: MemoryPromotion | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_in_budget(self, handler):
         data = handler(self)
-        if data.get("in_budget") is None:
-            data.pop("in_budget", None)
+        for key in ("in_budget", "promotion"):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
 
@@ -2895,6 +2919,14 @@ class MemoryListResponse(BaseModel):
     data: list[MemoryRow]
     has_more: bool = False
     next_cursor: str | None = None
+    can_suggest: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_can_suggest(self, handler):
+        data = handler(self)
+        if data.get("can_suggest") is None:
+            data.pop("can_suggest", None)
+        return data
 
 
 def _refuse_note_text(content: str) -> None:
@@ -2928,7 +2960,21 @@ def _in_budget_ids(agent: dict[str, Any], reader: MemoryReader) -> set:
     return {m["id"] for m in within_share(active_rows, PERSONAL if agent.get("is_default") else AGENT)}
 
 
-def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]:
+def _promotion_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("memory_promotion"))
+
+
+def _promotions(rows: list[dict[str, Any]], reader: MemoryReader) -> dict[str, Any]:
+    from src.repositories import memory_item_links_repo
+
+    return memory_item_links_repo().latest_for_items([str(r["id"]) for r in rows], reader=reader)
+
+
+def _serialize_memory(
+    row: dict[str, Any], in_budget_ids: set, promotions: dict[str, Any] | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": row["id"],
         "agent_id": row["agent_id"],
@@ -2953,6 +2999,10 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     # rather than misleadingly reporting `false`.
     if row["status"] == "active":
         out["in_budget"] = row["id"] in in_budget_ids
+    if promotions is not None:
+        from src.corporate_memory.promotion import promotion_state
+
+        out["promotion"] = promotion_state(promotions, str(row["id"]))
     return out
 
 
@@ -3031,11 +3081,18 @@ async def list_agent_memories(
         [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
     )
     in_budget_ids = _in_budget_ids(agent, reader)
-    return {
-        "data": [_serialize_memory(r, in_budget_ids) for r in rows],
+    curator = not viewing_as and str(agent["owner_user_id"]) == str(user["id"]) and _promotion_on()
+    promotions = _promotions(rows, reader) if curator else None
+    body: dict[str, Any] = {
+        "data": [_serialize_memory(r, in_budget_ids, promotions) for r in rows],
         "has_more": False,
         "next_cursor": None,
     }
+    if curator:
+        from src.corporate_memory.explicit_capture import organization_capture_available
+
+        body["can_suggest"] = organization_capture_available()
+    return body
 
 
 @router.post("/{agent_id}/memories", status_code=201, response_model=MemoryRow)
@@ -3088,8 +3145,14 @@ async def update_agent_memory(
     if target["status"] == "suggested":
         raise _err(409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook")
 
-    if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
-        raise _err(400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action")
+    if payload.action == "promote":
+        _require_promotion()
+    if payload.content is not None and payload.action not in ("approve", "edit", "suggest", "promote"):
+        raise _err(
+            400, "content_not_allowed", "content can only be sent with the approve, edit, suggest or promote action"
+        )
+    if payload.action == "promote" and payload.content is None:
+        raise _err(400, "content_required", "The promote action needs the statement to suggest")
     if payload.action == "edit" and payload.content is None:
         raise _err(400, "content_required", "The edit action needs the new text")
     if payload.action == "approve" and payload.content is not None and target["status"] != "pending":
@@ -3098,7 +3161,7 @@ async def update_agent_memory(
         raise _err(409, "memory_not_active", "Only an active note can be edited")
     if payload.action == "restore" and target["status"] != "archived":
         raise _err(409, "memory_not_archived", "Only a removed note can be restored")
-    if payload.content is not None:
+    if payload.content is not None and payload.action != "promote":
         _refuse_note_text(payload.content)
 
     if payload.action == "approve" and agent.get("is_default"):
@@ -3141,6 +3204,25 @@ async def update_agent_memory(
             move(memory_id, "share" if payload.action == "share" else "unshare", reader=reader)
         except ScopeMoveRefused as exc:
             raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
+    elif payload.action == "promote":
+        from app.api.agent_memory import current_memory_config
+
+        try:
+            promoted = scope_promote(
+                memory_id,
+                str(payload.content),
+                actor_user_id=str(user["id"]),
+                writes_per_hour=current_memory_config().agent_memory_writes_per_hour,
+                reader=reader,
+            )
+        except ScopeMoveRefused as exc:
+            raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
+        audit_params["statement_length"] = promoted["statement_length"] if promoted else 0
+    elif payload.action == "withdraw":
+        try:
+            scope_withdraw(memory_id, reader=reader)
+        except ScopeMoveRefused as exc:
+            raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
     elif payload.action == "suggest":
         from app.api.agent_memory import current_memory_config
 
@@ -3175,7 +3257,51 @@ async def update_agent_memory(
 
     updated = repo.get(memory_id, reader=reader)
     assert updated is not None
-    return _serialize_memory(updated, _in_budget_ids(agent, reader))
+    promotions = _promotions([updated], reader) if _promotion_on() else None
+    return _serialize_memory(updated, _in_budget_ids(agent, reader), promotions)
+
+
+def _require_promotion() -> None:
+    from src.corporate_memory.explicit_capture import organization_capture_available
+
+    if not _promotion_on():
+        raise _err(404, "promotion_unavailable", "Suggesting a note for everyone is not turned on on this instance")
+    if not organization_capture_available():
+        raise _err(501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance")
+
+
+@router.post("/{agent_id}/memories/{memory_id}/promotion-draft", response_model=MemoryPromotionDraft)
+def draft_agent_memory_promotion(
+    agent_id: str,
+    memory_id: str,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Draft a generalised statement from an active note, for its owner to edit before suggesting it for everyone.
+
+    `statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never
+    offered in its place. Needs an interactive sign-in and the `memory_promotion` switch.
+    """
+    from src.corporate_memory.promotion import check_promotable, draft_statement
+    from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, refuse_leaving
+
+    _require_promotion()
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    reader = _notebook_reader(agent, user)
+    target = _load_agent_memory(agent, memory_id, reader)
+    try:
+        check_promotable(target, str(user["id"]))
+        refuse_leaving(target, ORGANISATION_REVIEW)
+    except ScopeMoveRefused as exc:
+        raise _scope_move_refused(user["id"], "promotion_draft", memory_id, agent_id, exc) from exc
+    draft = draft_statement(str(target["content"]), note_id=memory_id)
+    _audit(
+        user["id"],
+        "agent.memory.promotion_draft",
+        memory_id,
+        {"agent_id": agent_id, "drafted": draft.statement is not None, "reason": draft.reason},
+    )
+    return {"statement": draft.statement, "reason": draft.reason}
 
 
 @router.delete("/{agent_id}/memories/{memory_id}", status_code=204)

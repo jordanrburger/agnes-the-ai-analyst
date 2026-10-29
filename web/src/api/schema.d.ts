@@ -28821,6 +28821,29 @@ export interface paths {
         patch: operations["update_agent_memory_api_v1_agents__agent_id__memories__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft Agent Memory Promotion
+         * @description Draft a generalised statement from an active note, for its owner to edit before suggesting it for everyone.
+         *
+         *     `statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never
+         *     offered in its place. Needs an interactive sign-in and the `memory_promotion` switch.
+         */
+        post: operations["draft_agent_memory_promotion_api_v1_agents__agent_id__memories__memory_id__promotion_draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/panel": {
         parameters: {
             query?: never;
@@ -56543,6 +56566,8 @@ export interface components {
         };
         /** MemoryListResponse */
         MemoryListResponse: {
+            /** Can Suggest */
+            can_suggest?: boolean | null;
             /** Data */
             data: components["schemas"]["MemoryRow"][];
             /**
@@ -56587,6 +56612,22 @@ export interface components {
             entries: components["schemas"]["MemoryOverviewEntry"][];
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryPromotion */
+        MemoryPromotion: {
+            /** Mark */
+            mark?: string | null;
+            /** Status */
+            status: string;
+            /** Target Kind */
+            target_kind?: string | null;
+        };
+        /** MemoryPromotionDraft */
+        MemoryPromotionDraft: {
+            /** Reason */
+            reason?: string | null;
+            /** Statement */
+            statement?: string | null;
         };
         /** MemoryProposalDecisionIn */
         MemoryProposalDecisionIn: {
@@ -57192,6 +57233,7 @@ export interface components {
             in_budget?: boolean | null;
             /** Origin */
             origin?: string | null;
+            promotion?: components["schemas"]["MemoryPromotion"] | null;
             /** Reason */
             reason?: string | null;
             /** Replaces Id */
@@ -134154,6 +134196,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryRow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_agent_memory_promotion_api_v1_agents__agent_id__memories__memory_id__promotion_draft_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPromotionDraft"];
                 };
             };
             /** @description Not authenticated */

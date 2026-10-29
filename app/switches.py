@@ -3394,6 +3394,27 @@ SWITCHES: tuple[Switch, ...] = (
             "but ignored. Postgres only."
         ),
     ),
+    Switch(
+        name="memory_promotion",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-21",
+        config_keys=("memory", "promotion_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Suggest for everyone on an active memory note: Agnes drafts a generalised statement, the note's "
+            "owner edits and submits it, and only that statement reaches the organisation's reviewers, linked "
+            "back to the note privately. Owners see the outcome on the note and can withdraw while it waits. "
+            "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
+            "sent, and promotions already submitted keep settling. Needs corporate memory and session "
+            "analysis. Postgres only. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
