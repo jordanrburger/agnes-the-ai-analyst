@@ -774,3 +774,29 @@ def test_a_refused_activation_leaves_no_copy_of_any_lent_agent(world, shared, mo
     for clone_id in clone_ids:
         assert agents_repo().get_by_id(clone_id, include_managed=True) is None
     assert "workflow_agent_borrowed" not in [n["kind"] for n in notifications_inbox_repo().list_for_user(LENDER)]
+
+
+@pytest.mark.parametrize("egress", [[], ["api.example.com", "hooks.example.com"]], ids=["no hosts", "hosts"])
+def test_a_lent_agent_with_a_saved_execution_profile_activates_and_its_copy_carries_the_profile(
+    world,  # noqa: F811
+    shared,  # noqa: F811
+    egress,
+):
+    from src.repositories import agent_execution_profiles_repo
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    agent_execution_profiles_repo().upsert(
+        "wfa-analyst",
+        sandbox_template=None,
+        egress_allow=egress,
+        max_turns=10,
+        tool_timeout_s=None,
+        run_budget_usd=None,
+        updated_by=LENDER,
+    )
+    aid = _save_raw(world, _lent_definition(approver=False, step_agent=True))
+    _grant(aid)
+    _lend(aid, connection="agent:analyst", operations=["run:assess"])
+    clone_id = _activate(aid)["execution_snapshot"]["agents"]["assess"]["agent_id"]
+    copied = agent_execution_profiles_repo().get(clone_id)
+    assert copied["max_turns"] == 10 and copied["egress_allow"] == egress
