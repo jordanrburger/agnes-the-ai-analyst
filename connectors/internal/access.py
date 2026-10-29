@@ -101,6 +101,13 @@ def _personal_purpose_rows() -> str:
     return f"CAST(purpose AS VARCHAR) IN ({listed})"
 
 
+def _owner_only_audit_rows() -> str:
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
+    listed = ", ".join("'" + action.replace("'", "''") + "'" for action in sorted(OWNER_ONLY_ACTIONS))
+    return f"CAST(action AS VARCHAR) IN ({listed})"
+
+
 def _ops_table(name: str, display_name: str, summary: str, columns: dict[str, str]) -> InternalTable:
     return InternalTable(
         registry_id=f"agnes_ops_{name}",
@@ -276,8 +283,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "instance — API calls, queries, syncs, admin operations. You see "
             "your own rows; everyone's rows need the audit log access right on "
             "a full-surface credential (an admin holds it unless the instance "
-            "reserves it to named people). Server-side only; query with `agnes query`."
+            "reserves it to named people), except the rows recording what went into "
+            "another person's own memory, which only that person sees. "
+            "Server-side only; query with `agnes query`."
         ),
+        owner_only_rows=_owner_only_audit_rows(),
         column_descriptions={
             "timestamp": "When the action happened.",
             "user_id": "Who performed it (users.id); the row-level filter keys on this.",
@@ -1249,9 +1259,14 @@ def build_filter_clause(
     """
     if table.filter_kind == "aggregate":
         return ""
+    from src.source_access.principal import is_view_as
+
+    viewing_as = table.owner_only_rows is not None and is_view_as(user)
     if is_admin:
         conditions = []
-        if table.owner_only_rows is not None:
+        if viewing_as:
+            conditions.append(f"NOT COALESCE({table.owner_only_rows}, FALSE)")
+        elif table.owner_only_rows is not None:
             own = _filter_value(user, table.filter_kind).replace("'", "''")
             conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
         if withhold_transcript_derived and table.transcript_derived_rows is not None:
@@ -1269,6 +1284,8 @@ def build_filter_clause(
         own = f"{table.filter_column} = '{safe}'"
     if shared:
         return _shared_filter_clause(table, own)
+    if viewing_as:
+        return f"WHERE {own} AND NOT COALESCE({table.owner_only_rows}, FALSE)"
     return f"WHERE {own}"
 
 

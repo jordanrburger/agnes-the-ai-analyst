@@ -36,10 +36,13 @@ class TestMemoryDomainDetail:
         _make_domain("ops-admin", "Ops")
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.get("/memory/d/ops-admin", headers=_auth(token))
+        resp = c.get("/_legacy/memory/d/ops-admin", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
         assert "Ops" in body
+        shell = c.get("/memory/d/ops-admin", headers=_auth(token))
+        assert shell.status_code == 200
+        assert 'id="agnes-spa"' in shell.text
 
     def test_back_link_returns_to_the_library_when_opened_from_it(self, seeded_app, monkeypatch):
         # Library rows link in with ?source=library — sending the visitor
@@ -52,7 +55,7 @@ class TestMemoryDomainDetail:
         _make_domain("ops-from-lib", "Ops From Library")
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.get("/memory/d/ops-from-lib?source=library", headers=_auth(token))
+        resp = c.get("/_legacy/memory/d/ops-from-lib?source=library", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
         # Assert on the hero's own back link — the topnav also carries a

@@ -14801,6 +14801,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/page-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact Page Context */
+        get: operations["get_artifact_page_context_api_artifacts__artifact_id__page_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/password": {
         parameters: {
             query?: never;
@@ -39181,6 +39198,23 @@ export interface components {
             /** Removed */
             removed: number;
         };
+        /** ArtifactEditEntry */
+        ArtifactEditEntry: {
+            /** Agnes Url */
+            agnes_url?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Route
+             * @description editor: the in-app editor; agnes: edited through a chat with the assistant.
+             */
+            route: string;
+            /**
+             * State
+             * @description edit: the caller may open an editor; final: the artifact is final.
+             */
+            state: string;
+        };
         /** ArtifactEmbedCodesResponse */
         ArtifactEmbedCodesResponse: {
             /**
@@ -39933,6 +39967,39 @@ export interface components {
             /** Versions */
             versions: number;
         };
+        /** ArtifactPageContext */
+        ArtifactPageContext: {
+            /** Ask Url */
+            ask_url?: string | null;
+            /** Can Edit Summary */
+            can_edit_summary: boolean;
+            edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /** Is Owner */
+            is_owner: boolean;
+            /** Is Page Admin */
+            is_page_admin: boolean;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "read" | "contribute" | "manage" | "owner" | "admin";
+            /**
+             * My Tags
+             * @description The caller's private labels; null when labels are unavailable or it is in the trash.
+             */
+            my_tags?: string[] | null;
+            /** Owner Label */
+            owner_label: string;
+            /** Public Links */
+            public_links: boolean;
+            reach: components["schemas"]["ArtifactReach"];
+            /** Summary Ai Available */
+            summary_ai_available: boolean;
+            /** Tags Link To List */
+            tags_link_to_list: boolean;
+            /** Threads Open */
+            threads_open: number;
+        };
         /** ArtifactPeopleSearchResponse */
         ArtifactPeopleSearchResponse: {
             /** Data */
@@ -40006,6 +40073,45 @@ export interface components {
             verification?: components["schemas"]["ArtifactVerification"] | null;
             /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
+        };
+        /** ArtifactReach */
+        ArtifactReach: {
+            /** Checks */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachData"];
+            /** Ok */
+            ok?: boolean | null;
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachWho"];
+        };
+        /** ArtifactReachCheck */
+        ArtifactReachCheck: {
+            /** Text */
+            text: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "ok" | "warn" | "danger";
+        };
+        /** ArtifactReachData */
+        ArtifactReachData: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** ArtifactReachWho */
+        ArtifactReachWho: {
+            /** Detail */
+            detail?: string | null;
+            /** Text */
+            text: string;
         };
         /**
          * ArtifactRead
@@ -102486,7 +102592,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -102531,7 +102639,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -102574,7 +102684,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -102917,7 +103029,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -102962,7 +103076,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: {
@@ -103016,7 +103132,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103061,7 +103179,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -103113,7 +103233,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103160,6 +103282,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103207,6 +103330,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103252,6 +103376,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103303,6 +103428,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103402,7 +103528,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103450,7 +103578,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103495,7 +103625,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -103544,7 +103676,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103587,7 +103721,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103632,7 +103768,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103677,7 +103815,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -103726,7 +103866,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103937,7 +104079,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103982,7 +104126,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104033,6 +104179,7 @@ export interface operations {
             };
             path: {
                 decision_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104080,6 +104227,7 @@ export interface operations {
             };
             path: {
                 decision_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104125,6 +104273,7 @@ export interface operations {
             };
             path: {
                 decision_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104178,6 +104327,7 @@ export interface operations {
             };
             path: {
                 spec: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104274,7 +104424,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104325,7 +104477,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104370,7 +104524,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104409,13 +104565,62 @@ export interface operations {
             };
         };
     };
+    get_artifact_page_context_api_artifacts__artifact_id__page_context_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPageContext"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_password_api_artifacts__artifact_id__password_put: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104464,7 +104669,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104507,7 +104714,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104550,7 +104759,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104595,7 +104806,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104646,6 +104859,7 @@ export interface operations {
             };
             path: {
                 target_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104689,7 +104903,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104734,7 +104950,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104779,7 +104997,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104828,7 +105048,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104873,7 +105095,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104924,6 +105148,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104971,6 +105196,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105016,6 +105242,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105063,6 +105290,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105114,6 +105342,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105159,7 +105388,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105210,7 +105441,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -105255,7 +105488,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105306,6 +105541,7 @@ export interface operations {
             };
             path: {
                 watch_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105349,7 +105585,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -105394,7 +105632,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105443,7 +105683,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105494,6 +105736,7 @@ export interface operations {
             };
             path: {
                 webhook_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105539,6 +105782,7 @@ export interface operations {
             };
             path: {
                 webhook_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -123015,6 +123259,8 @@ export interface operations {
             query?: {
                 /** @description Originating page hint for telemetry (browse|my-stack) */
                 source?: string | null;
+                /** @description False for an access check that is not a visit, so no view is recorded */
+                track?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -144555,7 +144801,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: {
@@ -144675,7 +144923,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: {
@@ -144724,7 +144974,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {

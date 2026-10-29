@@ -2425,6 +2425,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
     "GET /_legacy/agents/build": "exempt:ui_support",
+    "GET /_legacy/artifacts/{artifact_id}": "exempt:ui_support",
     "GET /_legacy/admin/studio/{domain}": "exempt:ui_support",
     "GET /_legacy/marketplace/flea/{entity_id}": "exempt:ui_support",
     "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:ui_support",
@@ -2538,6 +2539,7 @@ READ_POSTURE: dict[str, str] = {
     # as /library either way.
     "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
+    "GET /_legacy/memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /api/news": "exempt:ui_support",
@@ -2575,6 +2577,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/page-context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
