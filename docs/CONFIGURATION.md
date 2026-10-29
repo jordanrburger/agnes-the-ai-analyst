@@ -662,6 +662,7 @@ embedding above which naming waits. See
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 | Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
