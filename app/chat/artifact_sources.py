@@ -51,7 +51,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from app.chat.tool_approvals import AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER
+from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +172,7 @@ _MCP_PREFIX = "mcp__"
 #: PR E). A bare name has no proven producer — the engine emits the prefixed
 #: form — and a dotted name is a proxied universal-MCP source
 #: (``mcp__agnes__<source>.<tool>``), never a foundation tool.
-_ARTIFACT_TOOL_SERVERS = frozenset({AGNES_MCP_SERVER, "agnes-foundation", KAI_HOST_MCP_SERVER})
+_ARTIFACT_TOOL_SERVERS = frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER})
 
 #: The CLI's own header on ``agnes artifact read`` (``_echo_artifact_header``
 #: in ``cli/commands/artifact.py``): the one place the version a read

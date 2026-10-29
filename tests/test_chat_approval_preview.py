@@ -141,6 +141,7 @@ def test_the_engine_provider_names_the_host_server_the_preview_expects():
 
     assert ap.ENGINE_MCP_SERVER == tool_approvals.KAI_HOST_MCP_SERVER == "host"
     assert ap.AGNES_MCP_SERVER == tool_approvals.AGNES_MCP_SERVER == "agnes"
+    assert ap.FOUNDATION_MCP_SERVER == tool_approvals.FOUNDATION_MCP_SERVER == "agnes-foundation"
 
 
 # ---------------------------------------------------------------------------
