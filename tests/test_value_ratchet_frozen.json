@@ -289,7 +289,7 @@
     "tests/test_query_runner_extraction.py": 1,
     "tests/test_query_semicolon_in_comment.py": 10,
     "tests/test_query_table_name_parser.py": 5,
-    "tests/test_rail_named_destinations.py": 5,
+    "tests/test_rail_named_destinations.py": 4,
     "tests/test_rail_nav_vocabulary.py": 2,
     "tests/test_rbac_data_app_table.py": 2,
     "tests/test_rbac_uploaded_table.py": 1,
