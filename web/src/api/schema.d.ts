@@ -31385,7 +31385,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Merchant
+         * @description One Merchant with its status, spend and purchase counts, as in the Merchant list.
+         *
+         *     Anything that is not a known Merchant answers `404 merchant_not_found`. `display_name` and `origin` are untrusted
+         *     text a Merchant supplied.
+         */
+        get: operations["get_merchant_api_v1_wallet_merchants__merchant_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -139967,6 +139974,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MerchantView"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_merchant_api_v1_wallet_merchants__merchant_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                merchant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MerchantView"];
                 };
             };
             /** @description Not authenticated */

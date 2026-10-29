@@ -130,7 +130,7 @@ def test_access_check_decides_who_gets_the_shell(
     route = spa.SpaRoute(path="/probe", spa=True, title="Probe", chrome="app", admin=False, access="probe")
     r = _shell_client(tmp_path, monkeypatch, [route]).get("/probe")
     assert r.status_code == status
-    assert seen == [PLAIN_USER]
+    assert seen and all(user == PLAIN_USER for user in seen)
     if not allowed:
         assert "APP|" not in r.text
 
@@ -766,6 +766,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
+    monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
         "user": {
@@ -780,13 +781,25 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "route": "/me",
         "routes": [
             {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
-            {"path": "/admin/gated", "spa": True},
+            {"path": "/admin/gated", "spa": True, "guard": "always_off"},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},
-            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": []},
-            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": []},
+            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "always_exists"},
+            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "never_exists"},
         ],
+        "flags": {"guards": {}},
     }
+
+
+def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "GUARDS", {"on": lambda: True, "off": lambda: False, "broken": lambda: 1 / 0})
+    monkeypatch.setattr(spa, "REQUEST_GUARDS", {"chat": lambda request, user: user is not None})
+    monkeypatch.setattr(spa, "ACCESS", {"wallet": lambda user: True})
+    flags = spa.client_flags(None, PLAIN_USER)
+    assert flags["guards"] == {"on": True, "off": False, "broken": False, "chat": False}
+    assert flags["access"] == {"wallet": True}
+    assert flags["not_found"] == sorted(spa.NOT_FOUND_GUARDS)
+    assert spa.client_flags(None, None)["access"] == {"wallet": False}
 
 
 def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: pytest.MonkeyPatch) -> None:

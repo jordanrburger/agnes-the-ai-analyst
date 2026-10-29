@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
-from app.auth.dependencies import require_person_credential
+from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.elevation import elevation_paused
 from app.auth.super_admin import can_read_transcripts
 from app.chat.session_export import chat_transcript_exportable
@@ -48,7 +48,7 @@ from src.corporate_memory.curation import (
     sees_proposal,
 )
 from src.corporate_memory.decision_effects import decision_effects, decision_effects_on
-from src.corporate_memory.delivery import mark_disputed
+from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
 from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.proposal_combine import merge_enabled
@@ -101,7 +101,13 @@ from src.semantic.metric_owner_routes import live_owners, owner_may_see
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/memory", tags=["memory"])
+
+def _require_corporate_memory(_user: dict = Depends(get_current_user)) -> None:
+    if not delivery_enabled():
+        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": "corporate_memory"})
+
+
+router = APIRouter(prefix="/api/memory", tags=["memory"], dependencies=[Depends(_require_corporate_memory)])
 
 ProposalStatusFilter = Literal[
     "open", "drafted", "evaluating", "unverified", "verified", "rejected", "applied", "merged"
@@ -221,6 +227,8 @@ class MemoryCosignIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     domain_id: str = Field(..., min_length=1, max_length=200)
+
+
 class MemoryRetiredItemOut(BaseModel):
     id: str | None = Field(description="The item's id; null when it sits in a domain the reader cannot see.")
     title: str | None = Field(description="The item's title; null when it sits in a domain the reader cannot see.")
@@ -344,7 +352,7 @@ class MemoryProposalSummaryOut(BaseModel):
     )
     cosigns: list[MemoryCosignOut] = Field(
         default_factory=list,
-        description="Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one "
+        description='Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one '
         "per domain, while curator review tools are on. Only co-signs of the current statement and domains are "
         "listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
     )
@@ -950,6 +958,8 @@ def _cosigner_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
         for entry in ((row.get("payload") or {}).get("cosigns") or {}).values()
         if isinstance(entry, Mapping) and entry.get("user_id")
     ]
+
+
 def _effects(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, dict[str, Any]]:
     if not decision_effects_on():
         return {}
@@ -1454,9 +1464,7 @@ def _in_status(row_status: str, status: str | None) -> bool:
     return row_status in OPEN_STATUSES if status == "open" else row_status == status
 
 
-def _requested_facets(
-    action: list[str] | None, domain_id: list[str] | None, check: list[str] | None
-) -> ProposalFacets:
+def _requested_facets(action: list[str] | None, domain_id: list[str] | None, check: list[str] | None) -> ProposalFacets:
     from app.services.improvement_waiting import one_count_on
 
     if not one_count_on():

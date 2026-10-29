@@ -2139,8 +2139,8 @@ _EXEMPT: dict[str, str] = {
         "delivery preference, read and set only with a human credential"
     ),
     "/api/v1/wallet/merchants/{merchant_id}": (
-        "Merchant block, promote and reset — CLI-reachable via `agnes admin "
-        "wallet merchant block|promote|unblock`, never MCP-exposed: spending "
+        "Merchant read, block, promote and reset — CLI-reachable via `agnes admin "
+        "wallet merchant show|block|promote|unblock`, never MCP-exposed: spending "
         "authority; never MCP, per the standing 'spending-authority writes "
         "are human-only' exemption in CONTRIBUTING.md"
     ),

@@ -113021,7 +113021,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -211328,6 +211328,69 @@
       }
     },
     "/api/v1/wallet/merchants/{merchant_id}": {
+      "get": {
+        "description": "One Merchant with its status, spend and purchase counts, as in the Merchant list.\n\nAnything that is not a known Merchant answers `404 merchant_not_found`. `display_name` and `origin` are untrusted\ntext a Merchant supplied.",
+        "operationId": "get_merchant_api_v1_wallet_merchants__merchant_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "merchant_id",
+            "required": true,
+            "schema": {
+              "title": "Merchant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Merchant",
+        "tags": [
+          "wallet-finance"
+        ]
+      },
       "patch": {
         "description": "Block (with a reason), set limits for (daily and monthly USD ceilings) or reset a Merchant.\n\nReturns the Merchant before and after the change and its Remaining Exposure (reserved and signed, not yet\nsettled) before and after, each read on its own with its `as_of`. `after_is_current` is false when the\nMerchant changed again before the response was assembled.",
         "operationId": "set_merchant_status_api_v1_wallet_merchants__merchant_id__patch",

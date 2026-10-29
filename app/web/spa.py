@@ -81,7 +81,7 @@ from app.instance_config import (
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
-from app.web.feature_off import feature_off, off_payload
+from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
@@ -1548,7 +1548,36 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
     if route.app_screen:
         entry["app_screen"] = True
+    for key in ("guard", "access", "entity", "redirect"):
+        if getattr(route, key):
+            entry[key] = getattr(route, key)
     return entry
+
+
+def _flag(name: str, check: Callable[[], bool]) -> bool:
+    try:
+        return bool(check())
+    except Exception:
+        log.exception("bootstrap flag %s failed", name)
+        return False
+
+
+def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[str, Any]:
+    guards = {name: _flag(name, check) for name, check in GUARDS.items()}
+    guards.update(
+        {
+            name: request is not None and _flag(name, lambda check=check: check(request, user))
+            for name, check in REQUEST_GUARDS.items()
+        }
+    )
+    access = {
+        name: isinstance(user, dict) and _flag(name, lambda check=check: check(user)) for name, check in ACCESS.items()
+    }
+    flags: dict[str, Any] = {"guards": guards, "not_found": sorted(NOT_FOUND_GUARDS), "access": access}
+    if look_next(request):
+        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name, user))}
+        flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    return flags
 
 
 def _safe_support_link(href: str | None) -> str | None:
@@ -1625,6 +1654,7 @@ def build_bootstrap(
     nav: Mapping[str, Any] | None = None,
     off_page: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    raw_user = user
     user = user or {}
     uid = user.get("id")
     bootstrap: dict[str, Any] = {
@@ -1645,6 +1675,7 @@ def build_bootstrap(
         },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
+        "flags": client_flags(request, raw_user),
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
