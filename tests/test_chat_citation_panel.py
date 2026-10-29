@@ -466,38 +466,6 @@ def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
 # ── documents ───────────────────────────────────────────────────────────────
 
 
-def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(seeded_app):
-    """The provenance line's model link leaves the panel too, so it carries the
-    conversation like every other door — and the model detail page draws its
-    OWN back link, so it needed covering separately. (Devin Review.)"""
-    c, token = seeded_app["client"], seeded_app["admin_token"]
-    from src.repositories import semantic_model_repo
-
-    semantic_model_repo().upsert(
-        id="manual/_/backtest",
-        slug="backtest",
-        name="Backtest model",
-        description="",
-        document="# fixture",
-        document_json={"semantic_model": [{"name": "backtest", "datasets": []}]},
-        spec_version="0.2.0.dev0",
-        content_hash="hash-backtest",
-        source="manual",
-        source_ref=None,
-        status="valid",
-        validation_errors=None,
-        validated_at=None,
-    )
-
-    page = _spa_bootstrap(
-        c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
-    )
-    assert page["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Conversation"}
-
-    plain = _spa_bootstrap(c.get("/semantic-layer/backtest", headers=_auth(token)).text)
-    assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
-
-
 def test_a_document_citation_that_matches_nothing_says_only_that(seeded_app):
     """Zero matches is `status="missing"`, and the sentence states only that
     reason — it must not also hedge about an ambiguous match that did not
@@ -767,27 +735,7 @@ _AMBIGUOUS_DOCUMENT = {
 }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ── leaving the panel, and coming back ──────────────────────────────────────
-
-
 
 
 def test_the_back_target_survives_a_request_with_no_query_params():
@@ -820,10 +768,4 @@ def test_the_back_target_is_built_from_an_id_and_never_from_a_url():
         assert _chat_return(_Req({"from_chat": hostile})) is None, f"{hostile!r} must not reach a Back link"
 
 
-
-
 # ── the wiring in chat.js ───────────────────────────────────────────────────
-
-
-
-

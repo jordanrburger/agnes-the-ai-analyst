@@ -4084,6 +4084,7 @@ class TestWalletFinance:
             c.get("/api/v1/wallet/overview", headers=h),
             c.get("/api/v1/wallet/finance/purchases", headers=h),
             c.get("/api/v1/wallet/merchants", headers=h),
+            c.get("/api/v1/wallet/merchants/missing", headers=h),
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
             c.get("/api/v1/wallet/notices", headers=h),
             c.post("/api/v1/wallet/freeze", headers=h, json={"reason": "smoke"}),

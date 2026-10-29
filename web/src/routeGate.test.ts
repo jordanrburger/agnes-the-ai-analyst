@@ -102,7 +102,7 @@ describe('clientGate', () => {
 describe('ENTITY_CHECKS', () => {
   it('has a client check for every entity a served route names', () => {
     const missing = routeRecords()
-      .filter((r) => r.spa && r.entity && !(r.entity in ENTITY_CHECKS))
+      .filter((r) => r.spa && typeof r.entity === 'string' && !(r.entity in ENTITY_CHECKS))
       .map((r) => `${r.path}: ${r.entity}`)
     expect(missing).toEqual([])
   })

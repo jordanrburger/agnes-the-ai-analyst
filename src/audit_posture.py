@@ -1374,6 +1374,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/super-admins": "exempt:ui_support",
     "GET /api/me/home/day/{kind}": "exempt:self",
     "GET /api/me/home/layout": "exempt:self",
+    "GET /api/page-data/settings": "exempt:ui_support",
+    "GET /api/page-data/memory-review": "exempt:ui_support",
+    "GET /api/page-data/artifacts": "exempt:ui_support",
+    "GET /api/page-data/chat": "exempt:ui_support",
+    "GET /api/page-data/personal-agent": "exempt:ui_support",
+    "GET /api/page-data/home": "exempt:ui_support",
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
     # -- app.api.activity --

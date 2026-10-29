@@ -304,10 +304,11 @@ export interface GateMemory {
   firstLoad: boolean
   key: string | null
   gate: Gate
+  pageData: Map<string, Partial<Bootstrap>>
 }
 
 export function createGateMemory(): GateMemory {
-  return { firstLoad: true, key: null, gate: OPEN }
+  return { firstLoad: true, key: null, gate: OPEN, pageData: new Map() }
 }
 
 export async function clientGate(

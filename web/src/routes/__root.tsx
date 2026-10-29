@@ -4,22 +4,29 @@ import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
 import { FeatureOff } from '../patterns/FeatureOff'
 import { StateView } from '../patterns/StateView'
+import type { Bootstrap } from '../bootstrap'
+import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
 import { matchesTemplate, servedAsSpa, shellSection } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
-  beforeLoad: async ({ context, location }): Promise<{ gate: Gate }> => {
-    if (context.embedded) return { gate: OPEN }
-    context.gateMemory ??= createGateMemory()
-    const gate = await clientGate(
+  beforeLoad: async ({ context, location }): Promise<{ gate: Gate; bootstrap: Bootstrap }> => {
+    const memory = (context.gateMemory ??= createGateMemory())
+    const gate = context.embedded
+      ? OPEN
+      : await clientGate(context.bootstrap, context.api, memory, location.pathname, location.searchStr)
+    if (gate.state === 'leave') {
+      handoff.go(gate.href)
+      return { gate, bootstrap: context.bootstrap }
+    }
+    const bootstrap = await pageBootstrap(
       context.bootstrap,
       context.api,
-      context.gateMemory,
+      memory.pageData,
       location.pathname,
       location.searchStr,
     )
-    if (gate.state === 'leave') handoff.go(gate.href)
-    return { gate }
+    return { gate, bootstrap }
   },
   component: ServerGate,
   notFoundComponent: LegacyHandoff,

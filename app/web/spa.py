@@ -51,11 +51,9 @@ from app.auth.dependencies import (
     is_local_dev_mode,
     require_session_token,
 )
-from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
 from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
-from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_agent_profiles_enabled,
@@ -89,7 +87,6 @@ from app.web.router import (
     _artifacts_enabled,
     _artifacts_nav_enabled,
     _build_context,
-    _chat_pin_to_home_enabled,
     _company_decisions_available,
     _data_apps_nav_enabled,
     _detail_back,
@@ -99,9 +96,6 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
-    _voice_enabled,
-    _voice_page_state,
-    _web_journey_metrics_enabled,
     _workflows_available,
     access_view_target,
     instance_initialized,
@@ -1649,7 +1643,6 @@ def build_bootstrap(
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
-    chat_return: Mapping[str, str] | None = None,
     request: Request | None = None,
     nav: Mapping[str, Any] | None = None,
     off_page: Mapping[str, Any] | None = None,
@@ -1690,27 +1683,6 @@ def build_bootstrap(
         bootstrap["nav"] = dict(nav)
     if off_page:
         bootstrap["feature_off"] = dict(off_page)
-    if chat_return:
-        bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
-    if uid is not None and route.path.startswith("/settings/"):
-        bootstrap["settings"] = _settings_flags(request, user)
-    if route.guard in ("artifacts", "artifact_web_editor", "chat"):
-        bootstrap["artifacts"] = _artifact_settings()
-    if route.path == "/dashboard":
-        bootstrap["home"] = _home_features()
-    if route.path == "/me/personal-agent" and conversations_enabled():
-        bootstrap["agent_conversations"] = True
-    if route.path == "/me/personal-agent" and _standing_instructions_enabled():
-        bootstrap["standing_instructions"] = True
-    if route.guard == "chat" and _web_journey_metrics_enabled():
-        bootstrap["web_journey_metrics"] = True
-    if route.guard == "chat" and uid is not None:
-        bootstrap["user_memory"] = _chat_user_memory(user)
-    if route.guard == "chat":
-        bootstrap["chat_media_upload"] = _chat_media_upload()
-        if uid is not None and _chat_pin_to_home_enabled() and not _is_view_as(user):
-            bootstrap["chat_pin_to_home"] = True
-        bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1721,10 +1693,6 @@ def build_bootstrap(
         bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
-    if route.path.startswith("/admin/improvement") and uid is not None:
-        bootstrap["memory_review"] = _memory_review_roles(user)
-    if route.guard == "password_change" and uid is not None:
-        bootstrap["password"] = {"has_password": has_password(str(uid))}
     if request is not None and _framed(request):
         bootstrap["framed"] = True
     return bootstrap
@@ -1928,7 +1896,6 @@ def render_shell(
                 routes,
                 siblings,
                 can_chat=bool(ctx.get("can_chat")),
-                chat_return=ctx.get("chat_return"),
                 request=request,
                 off_page=off_page,
                 nav=nav,

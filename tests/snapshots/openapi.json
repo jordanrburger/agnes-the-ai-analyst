@@ -17222,6 +17222,81 @@
         "title": "ArtifactsGcResponse",
         "type": "object"
       },
+      "ArtifactsPageData": {
+        "properties": {
+          "apps": {
+            "title": "Apps",
+            "type": "boolean"
+          },
+          "default_visibility": {
+            "enum": [
+              "instance",
+              "public"
+            ],
+            "title": "Default Visibility",
+            "type": "string"
+          },
+          "edit_prompt": {
+            "title": "Edit Prompt",
+            "type": "string"
+          },
+          "editor_assistant": {
+            "$ref": "#/components/schemas/EditorAssistant"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "metric_governance": {
+            "title": "Metric Governance",
+            "type": "boolean"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "public_links": {
+            "title": "Public Links",
+            "type": "boolean"
+          },
+          "static_previews": {
+            "title": "Static Previews",
+            "type": "boolean"
+          },
+          "web_editor": {
+            "title": "Web Editor",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "web_editor",
+          "editor_assistant",
+          "edit_prompt",
+          "static_previews",
+          "public_links",
+          "default_visibility",
+          "host",
+          "origin",
+          "apps",
+          "metric_governance"
+        ],
+        "title": "ArtifactsPageData",
+        "type": "object"
+      },
       "AskBody": {
         "properties": {
           "contact_email": {
@@ -18263,6 +18338,24 @@
           "redirect_url"
         ],
         "title": "AuthorizeLoopbackResponse",
+        "type": "object"
+      },
+      "AutoNotedMemory": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "content"
+        ],
+        "title": "AutoNotedMemory",
         "type": "object"
       },
       "AvatarLooksResponse": {
@@ -24692,6 +24785,40 @@
         "title": "ChatOut",
         "type": "object"
       },
+      "ChatPageData": {
+        "properties": {
+          "artifacts": {
+            "$ref": "#/components/schemas/ArtifactsPageData"
+          },
+          "media_upload": {
+            "$ref": "#/components/schemas/MediaUpload"
+          },
+          "pin_to_home": {
+            "title": "Pin To Home",
+            "type": "boolean"
+          },
+          "user_memory": {
+            "$ref": "#/components/schemas/ComposerMemory"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/VoiceState"
+          },
+          "web_journey_metrics": {
+            "title": "Web Journey Metrics",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifacts",
+          "web_journey_metrics",
+          "user_memory",
+          "media_upload",
+          "pin_to_home",
+          "voice"
+        ],
+        "title": "ChatPageData",
+        "type": "object"
+      },
       "ChatProbeResult": {
         "properties": {
           "detail": {
@@ -28051,6 +28178,44 @@
           "id"
         ],
         "title": "CompanyDecisionSourceRef",
+        "type": "object"
+      },
+      "ComposerMemory": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "auto_noted": {
+            "items": {
+              "$ref": "#/components/schemas/AutoNotedMemory"
+            },
+            "title": "Auto Noted",
+            "type": "array"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "notes",
+          "agent_id",
+          "auto_noted"
+        ],
+        "title": "ComposerMemory",
         "type": "object"
       },
       "ConfigSurfaceResponse": {
@@ -40812,6 +40977,35 @@
         "title": "EditOperation",
         "type": "object"
       },
+      "EditorAssistant": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_document_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Document Chars"
+          }
+        },
+        "required": [
+          "enabled",
+          "configured"
+        ],
+        "title": "EditorAssistant",
+        "type": "object"
+      },
       "EffectiveAccessItem": {
         "properties": {
           "href": {
@@ -49941,6 +50135,24 @@
           "setup_script"
         ],
         "title": "HomePage",
+        "type": "object"
+      },
+      "HomePageData": {
+        "properties": {
+          "agents": {
+            "title": "Agents",
+            "type": "boolean"
+          },
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifacts",
+          "agents"
+        ],
+        "title": "HomePageData",
         "type": "object"
       },
       "HomePin": {
@@ -59525,6 +59737,24 @@
         "title": "McpTurnResponse",
         "type": "object"
       },
+      "MediaUpload": {
+        "properties": {
+          "accept": {
+            "title": "Accept",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accept",
+          "hint"
+        ],
+        "title": "MediaUpload",
+        "type": "object"
+      },
       "MemberAccess": {
         "properties": {
           "allow_writes": {
@@ -63141,6 +63371,82 @@
           "proposal_id"
         ],
         "title": "MemoryRetirementOut",
+        "type": "object"
+      },
+      "MemoryReviewPageData": {
+        "properties": {
+          "curated_domain_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curated Domain Ids"
+          },
+          "curator": {
+            "title": "Curator",
+            "type": "boolean"
+          },
+          "curator_tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curator Tools"
+          },
+          "five_tabs": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Five Tabs"
+          },
+          "metric_owner": {
+            "title": "Metric Owner",
+            "type": "boolean"
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Status"
+          },
+          "topic_findings": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Findings"
+          }
+        },
+        "required": [
+          "curator",
+          "metric_owner"
+        ],
+        "title": "MemoryReviewPageData",
         "type": "object"
       },
       "MemoryRevisionOut": {
@@ -71309,6 +71615,24 @@
           "deleted"
         ],
         "title": "PersonRef",
+        "type": "object"
+      },
+      "PersonalAgentPageData": {
+        "properties": {
+          "agent_conversations": {
+            "title": "Agent Conversations",
+            "type": "boolean"
+          },
+          "standing_instructions": {
+            "title": "Standing Instructions",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_conversations",
+          "standing_instructions"
+        ],
+        "title": "PersonalAgentPageData",
         "type": "object"
       },
       "PersonalAgentSettings": {
@@ -89731,6 +90055,39 @@
           "href"
         ],
         "title": "SettingsCard",
+        "type": "object"
+      },
+      "SettingsPageData": {
+        "properties": {
+          "inbox": {
+            "title": "Inbox",
+            "type": "boolean"
+          },
+          "memory": {
+            "title": "Memory",
+            "type": "boolean"
+          },
+          "personal_agent": {
+            "title": "Personal Agent",
+            "type": "boolean"
+          },
+          "personal_agent_href": {
+            "title": "Personal Agent Href",
+            "type": "string"
+          },
+          "watches": {
+            "title": "Watches",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "memory",
+          "watches",
+          "personal_agent",
+          "personal_agent_href",
+          "inbox"
+        ],
+        "title": "SettingsPageData",
         "type": "object"
       },
       "SettingsUpdate": {
@@ -188859,6 +189216,342 @@
         "summary": "Receive",
         "tags": [
           "otlp"
+        ]
+      }
+    },
+    "/api/page-data/artifacts": {
+      "get": {
+        "description": "The instance's Artifact settings the Artifact pages and the editor assistant read.",
+        "operationId": "artifacts_page_data_api_page_data_artifacts_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactsPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/chat": {
+      "get": {
+        "description": "What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links.",
+        "operationId": "chat_page_data_api_page_data_chat_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/home": {
+      "get": {
+        "description": "Which Home blocks have a feature behind them.",
+        "operationId": "home_page_data_api_page_data_home_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Home Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/memory-review": {
+      "get": {
+        "description": "The caller's memory review roles and the review switches the Improvement pages read.",
+        "operationId": "memory_review_page_data_api_page_data_memory_review_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryReviewPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Review Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/personal-agent": {
+      "get": {
+        "description": "Which parts of the personal agent page are switched on.",
+        "operationId": "personal_agent_page_data_api_page_data_personal_agent_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Personal Agent Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/settings": {
+      "get": {
+        "description": "Which of the caller's own settings areas the settings pages show.",
+        "operationId": "settings_page_data_api_page_data_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Settings Page Data",
+        "tags": [
+          "page-data"
         ]
       }
     },

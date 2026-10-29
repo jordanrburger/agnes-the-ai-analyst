@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
+
+from app.auth.dependencies import get_current_user
+
+router = APIRouter(prefix="/api/page-data", tags=["page-data"])
+
+
+class SettingsPageData(BaseModel):
+    memory: bool
+    watches: bool
+    personal_agent: bool
+    personal_agent_href: str
+    inbox: bool
+
+
+class MemoryReviewPageData(BaseModel):
+    curator: bool
+    metric_owner: bool
+    topic_findings: bool | None = None
+    curator_tools: bool | None = None
+    curated_domain_ids: list[str] | None = None
+    five_tabs: bool | None = None
+    review_status: bool | None = None
+
+
+class EditorAssistant(BaseModel):
+    enabled: bool
+    configured: bool
+    max_document_chars: int | None = None
+
+
+class ArtifactsPageData(BaseModel):
+    web_editor: bool
+    editor_assistant: EditorAssistant
+    edit_prompt: str
+    static_previews: bool
+    public_links: bool
+    default_visibility: Literal["instance", "public"]
+    host: str | None
+    origin: str | None
+    apps: bool
+    metric_governance: bool
+
+
+class AutoNotedMemory(BaseModel):
+    id: str
+    content: str
+
+
+class ComposerMemory(BaseModel):
+    on: bool
+    notes: int
+    agent_id: str | None
+    auto_noted: list[AutoNotedMemory]
+
+
+class MediaUpload(BaseModel):
+    accept: str
+    hint: str
+
+
+class VoiceState(BaseModel):
+    available: bool
+    ready: bool
+
+
+class ChatPageData(BaseModel):
+    artifacts: ArtifactsPageData
+    web_journey_metrics: bool
+    user_memory: ComposerMemory
+    media_upload: MediaUpload
+    pin_to_home: bool
+    voice: VoiceState
+
+
+class PersonalAgentPageData(BaseModel):
+    agent_conversations: bool
+    standing_instructions: bool
+
+
+class HomePageData(BaseModel):
+    artifacts: bool
+    agents: bool
+
+
+@router.get("/settings", response_model=SettingsPageData)
+def settings_page_data(request: Request, user: dict = Depends(get_current_user)):
+    """Which of the caller's own settings areas the settings pages show."""
+    from app.web.spa import _settings_flags
+
+    return _settings_flags(request, user)
+
+
+@router.get("/memory-review", response_model=MemoryReviewPageData, response_model_exclude_none=True)
+def memory_review_page_data(user: dict = Depends(get_current_user)):
+    """The caller's memory review roles and the review switches the Improvement pages read."""
+    from app.web.spa import _memory_review_roles
+
+    return _memory_review_roles(user)
+
+
+@router.get("/artifacts", response_model=ArtifactsPageData, response_model_exclude_none=True)
+def artifacts_page_data(_user: dict = Depends(get_current_user)):
+    """The instance's Artifact settings the Artifact pages and the editor assistant read."""
+    from app.web.spa import _artifact_settings
+
+    return _artifact_settings()
+
+
+@router.get("/chat", response_model=ChatPageData, response_model_exclude_none=True)
+def chat_page_data(user: dict = Depends(get_current_user)):
+    """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
+    from app.web.router import (
+        _chat_pin_to_home_enabled,
+        _voice_enabled,
+        _voice_page_state,
+        _web_journey_metrics_enabled,
+    )
+    from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
+
+    return {
+        "artifacts": _artifact_settings(),
+        "web_journey_metrics": _web_journey_metrics_enabled(),
+        "user_memory": _chat_user_memory(user),
+        "media_upload": _chat_media_upload(),
+        "pin_to_home": _chat_pin_to_home_enabled() and not _is_view_as(user),
+        "voice": _voice_page_state() if _voice_enabled() else {"available": False, "ready": False},
+    }
+
+
+@router.get("/personal-agent", response_model=PersonalAgentPageData)
+def personal_agent_page_data(_user: dict = Depends(get_current_user)):
+    """Which parts of the personal agent page are switched on."""
+    from app.chat.agent_conversations import conversations_enabled
+    from app.web.spa import _standing_instructions_enabled
+
+    return {"agent_conversations": conversations_enabled(), "standing_instructions": _standing_instructions_enabled()}
+
+
+@router.get("/home", response_model=HomePageData)
+def home_page_data(_user: dict = Depends(get_current_user)):
+    """Which Home blocks have a feature behind them."""
+    from app.web.spa import _home_features
+
+    return _home_features()
