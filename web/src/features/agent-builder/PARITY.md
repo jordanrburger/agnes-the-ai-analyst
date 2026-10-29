@@ -1174,182 +1174,182 @@ deletes the template.
 
 ### Boundaries / spending limits
 
-- [ ] Section "Boundaries", note "limits it runs within", sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent's own settings." — `boundariesSection`, `AgentBoundaries.note/sub`
-- [ ] Summary: "Daily limit reached", "$X a day", "$X of $Y today", "N tokens a month", "No daily or monthly cap" or "No monthly cap" — `AgentBoundaries.summary`
-- [ ] Rows Model ("Workspace default"), Monthly tokens ("No cap"), Your daily AI spend ("No daily limit" / "$X a day" / "$X of $Y used today" / "Used up — resets at midnight UTC"), Data access "Your access, narrowed to what you attach above", Sensitive actions "Require confirmation" — `AgentBoundaries.body`
-- [ ] Daily-limit note "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $X, set by your admin. It resets at midnight UTC." plus "The amount used is as of when you opened this page." — `AgentBoundaries.body`
-- [ ] Note "This agent reaches only what you attached under Data & resources, within your permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
-- [ ] Scope warning listing policied tables ("only the N rows you can see" / "filtered by an access policy") and SharePoint collections — `AgentBoundaries.scopeWarning`
-- [ ] Limits come from server-rendered `#ag-limits-data` — `LIMITS`
-- [ ] Gate's `agnes:daily-limit-reached` event marks the limit reached and redraws Boundaries in place — `window` listener, `redrawBoundaries`
-- [ ] Redraw just after each UTC midnight and when the tab becomes visible again (only when a daily cap exists), so yesterday's figure never sticks — `scheduleMidnightRedraw`, `visibilitychange`
-- [ ] Redraw replaces only the summary text and the section body, never the header toggle or other sections (focus and caret kept) — `redrawBoundaries`
+- [x] Section "Boundaries", note "limits it runs within", sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent's own settings." — `boundariesSection`, `AgentBoundaries.note/sub`
+- [x] Summary: "Daily limit reached", "$X a day", "$X of $Y today", "N tokens a month", "No daily or monthly cap" or "No monthly cap" — `AgentBoundaries.summary`
+- [x] Rows Model ("Workspace default"), Monthly tokens ("No cap"), Your daily AI spend ("No daily limit" / "$X a day" / "$X of $Y used today" / "Used up — resets at midnight UTC"), Data access "Your access, narrowed to what you attach above", Sensitive actions "Require confirmation" — `AgentBoundaries.body`
+- [x] Daily-limit note "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $X, set by your admin. It resets at midnight UTC." plus "The amount used is as of when you opened this page." — `AgentBoundaries.body`
+- [x] Note "This agent reaches only what you attached under Data & resources, within your permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
+- [x] Scope warning listing policied tables ("only the N rows you can see" / "filtered by an access policy") and SharePoint collections — `AgentBoundaries.scopeWarning`
+- [x] Limits come from server-rendered `#ag-limits-data` (decided: read from `daily_limit` in `GET /api/v1/agent-builder/page-context`) — `LIMITS`
+- [x] Gate's `agnes:daily-limit-reached` event marks the limit reached and redraws Boundaries in place — `window` listener, `redrawBoundaries`
+- [x] Redraw just after each UTC midnight and when the tab becomes visible again (only when a daily cap exists), so yesterday's figure never sticks — `scheduleMidnightRedraw`, `visibilitychange`
+- [x] Redraw replaces only the summary text and the section body, never the header toggle or other sections (focus and caret kept) (decided: React updates only the changed text) — `redrawBoundaries`
 
 ### Autonomy sections (`agents_autonomy.js`)
 
 #### Host wiring and permissions
 
-- [ ] Five sections render in order Triggers · Unattended approvals · Git access · Execution · Runs, inside "More settings", numbered after Schedules/Surfaces (and Standing instructions when on) — `AgentAutonomy.KEYS`, `sectionsHtml`, `cfgBodyHtml` (`agents.html`)
-- [ ] Sections render only for a saved agent with id and slug that is not shared with the viewer (`card.ownership.kind !== 'shared'`); a recipient never sees them — `appliesTo`, `openBuilder` recipient branch calls `AgentAutonomy.close()`
-- [ ] New unsaved agent: no sections; note "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml` (`agents.html`)
-- [ ] Spending section is slotted right after Execution when the spending switch is on (numbering shifts by one) — `sectionsHtml(..., {after:'execution', render})`, `cfgBodyHtml`
-- [ ] All five sections start collapsed on open — `openBuilder` (`collapsed[k] = true` for `AgentAutonomy.KEYS`)
-- [ ] All panels load in parallel on open; a response for a previously opened agent is dropped (generation token) — `open`, `live`, `gen`
-- [ ] Open after first save (draft → saved) re-opens the sections for the new agent — `createOnServer` → `AgentAutonomy.open` (`agents.html`)
-- [ ] "More settings" auto-opens once loads land when the agent is customized (any trigger, approval, credential, execution profile, or runtime = tools) — `customized`, `advancedCustomized`, `syncMoreOpen` (`agents.html`)
-- [ ] Each panel re-renders only its own body and header summary; typing elsewhere is never interrupted; form values survive a full builder re-render — `refresh`, `bodyOf`, `summaryOf`
-- [ ] Keyboard focus is kept on the same control across a panel re-render (restored by `data-aa-*` attribute + `data-aa-ctx`; retried when the control came back disabled) — `focusMemo`, `focusRestore`, `refresh`
-- [ ] Builder closed or another agent opened drops all state (incl. revealed secrets) — `close`
+- [x] Five sections render in order Triggers · Unattended approvals · Git access · Execution · Runs, inside "More settings", numbered after Schedules/Surfaces (and Standing instructions when on) (decided: numbered from `ConfigPane` `more(first)`; Schedules/Surfaces from slices 2 and 5 take the numbers before them when they land) — `AgentAutonomy.KEYS`, `sectionsHtml`, `cfgBodyHtml` (`agents.html`)
+- [x] Sections render only for a saved agent with id and slug that is not shared with the viewer (`card.ownership.kind !== 'shared'`); a recipient never sees them — `appliesTo`, `openBuilder` recipient branch calls `AgentAutonomy.close()`
+- [x] New unsaved agent: no sections; note "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml` (`agents.html`)
+- [x] Spending section is slotted right after Execution when the spending switch is on (numbering shifts by one) — `sectionsHtml(..., {after:'execution', render})`, `cfgBodyHtml`
+- [x] All five sections start collapsed on open — `openBuilder` (`collapsed[k] = true` for `AgentAutonomy.KEYS`)
+- [x] All panels load in parallel on open; a response for a previously opened agent is dropped (generation token) (decided: one react-query per panel keyed by agent id, so an older agent's response never paints) — `open`, `live`, `gen`
+- [x] Open after first save (draft → saved) re-opens the sections for the new agent — `createOnServer` → `AgentAutonomy.open` (`agents.html`)
+- [x] "More settings" auto-opens once loads land when the agent is customized (any trigger, approval, credential, execution profile, or runtime = tools) — `customized`, `advancedCustomized`, `syncMoreOpen` (`agents.html`)
+- [x] Each panel re-renders only its own body and header summary; typing elsewhere is never interrupted; form values survive a full builder re-render — `refresh`, `bodyOf`, `summaryOf`
+- [x] Keyboard focus is kept on the same control across a panel re-render (restored by `data-aa-*` attribute + `data-aa-ctx`; retried when the control came back disabled) (decided: React keeps the same elements across updates, so focus never moves; no memo needed) — `focusMemo`, `focusRestore`, `refresh`
+- [x] Builder closed or another agent opened drops all state (incl. revealed secrets) (decided: sections are keyed by agent id and unmount with it) — `close`
 
 #### Shared load / error states
 
-- [ ] Load failure on DuckDB backend (501 / `requires_postgres_backend`): note "This section needs the Postgres app-state backend. This instance still runs the DuckDB one, so it is unavailable here — an admin can migrate it."; summary "Needs Postgres" — `loadErr`, `loadErrHtml`, `loadErrSummary`
-- [ ] Agents disabled (`agent_profiles_disabled`): "{Section} is turned off on this instance (agents are disabled) — ask an admin to enable them."; summary "Off for this instance" — `loadErrHtml`
-- [ ] No chat access (`chat_access_denied`): "Run history needs web chat access, and none of your groups has it — ask an admin."; summary "No chat access" — `loadErrHtml`
-- [ ] Other load failure: "Could not load {section} right now — try reloading the page." (error note) — `loadErrHtml`
-- [ ] Generic mutation error mapping, 501 → "This needs the Postgres app-state backend, which this instance does not run."; server message used when no mapped code; validation codes append server detail ("…: {message}") — `errMsg`, `MESSAGES`, `WITH_DETAIL`
-- [ ] Interactive-only error: "This can only be changed from an interactive login." — `MESSAGES.not_available_to_agent_session`
-- [ ] Danger confirms use `confirmModal` (danger, "Cancel"); without it the action is refused — `confirmDanger`
+- [x] Load failure on DuckDB backend (501 / `requires_postgres_backend`): note "This section needs the Postgres app-state backend. This instance still runs the DuckDB one, so it is unavailable here — an admin can migrate it."; summary "Needs Postgres" — `loadErr`, `loadErrHtml`, `loadErrSummary`
+- [x] Agents disabled (`agent_profiles_disabled`): "{Section} is turned off on this instance (agents are disabled) — ask an admin to enable them."; summary "Off for this instance" — `loadErrHtml`
+- [x] No chat access (`chat_access_denied`): "Run history needs web chat access, and none of your groups has it — ask an admin."; summary "No chat access" — `loadErrHtml`
+- [x] Other load failure: "Could not load {section} right now — try reloading the page." (error note) — `loadErrHtml`
+- [x] Generic mutation error mapping, 501 → "This needs the Postgres app-state backend, which this instance does not run."; server message used when no mapped code; validation codes append server detail ("…: {message}") — `errMsg`, `MESSAGES`, `WITH_DETAIL`
+- [x] Interactive-only error: "This can only be changed from an interactive login." — `MESSAGES.not_available_to_agent_session`
+- [x] Danger confirms use `confirmModal` (danger, "Cancel"); without it the action is refused (decided: `ConfirmAction`) — `confirmDanger`
 
 #### Chip list editor (repos, event filter, egress hosts)
 
-- [ ] Chips with "×" remove button (aria-label "Remove {value}"), text input with placeholder, "Add" button — `chipEditor`
-- [ ] Add splits input on whitespace/commas, dedupes, clears draft, refocuses input — `addChip`
-- [ ] Enter in a chip input adds the chip (no form submit) — `keydown` listener
-- [ ] Pending chip draft is folded in automatically on save/create — `addChipSilently`
+- [x] Chips with "×" remove button (aria-label "Remove {value}"), text input with placeholder, "Add" button (decided: `ChipField`, design Badge pills with a remove button) — `chipEditor`
+- [x] Add splits input on whitespace/commas, dedupes, clears draft, refocuses input — `addChip`
+- [x] Enter in a chip input adds the chip (no form submit) — `keydown` listener
+- [x] Pending chip draft is folded in automatically on save/create — `addChipSilently`
 
 #### Copy to clipboard
 
-- [ ] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" — `copyText`
+- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (decided: `CopyValue` (design `CopyField`) copies and says Copied; no execCommand fallback) — `copyText`
 
 ### Triggers (`agents_autonomy.js`)
 
 #### Section chrome
 
-- [ ] Title "Triggers", note "when something happens", sub "Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away." — `DEFS.triggers`
-- [ ] Summary "…" / "None yet" / "{on} of {n} on" — `summaryOf('triggers')`
-- [ ] Loading "Loading triggers…" — `triggersBody`
-- [ ] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. You can still create and edit triggers ahead of time." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
-- [ ] Empty "No triggers yet — add one below to let another system start this agent." — `triggersBody`
-- [ ] Footer note "Each delivery runs as you, like a scheduled run. The sender never gets the answer back — only a run id; you read the result under Runs." — `triggersBody`
+- [x] Title "Triggers", note "when something happens", sub "Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away." — `DEFS.triggers`
+- [x] Summary "…" / "None yet" / "{on} of {n} on" — `summaryOf('triggers')`
+- [x] Loading "Loading triggers…" — `triggersBody`
+- [x] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. You can still create and edit triggers ahead of time." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
+- [x] Empty "No triggers yet — add one below to let another system start this agent." — `triggersBody`
+- [x] Footer note "Each delivery runs as you, like a scheduled run. The sender never gets the answer back — only a run id; you read the result under Runs." — `triggersBody`
 
 #### Trigger rows
 
-- [ ] Row: name, verifier kind chip, "Events: {codes}" or "every event", "· {n}/hour", "Only when: {conditions}" when payload filter set — `triggerRow`, `conditionText`
-- [ ] "Last fired {ts} UTC · {status chip}" or "Has not fired yet"; disabled rows dimmed — `triggerRow`, `DELIVERY_TONE`
-- [ ] On/Off toggle "✓ On" / "Off" (aria-pressed) → PATCH enabled; error toast "Could not update the trigger: {msg}" — `toggleTrigger`
-- [ ] "Delete" → confirm "Delete trigger “{name}”?" / "Its fire URL answers 404 from now on. Runs it already started are unaffected." / "Delete trigger"; error toast "Could not delete the trigger: {msg}" — `deleteTrigger`
-- [ ] "Copy fire URL" — `data-aa-copy-url`, `copyText`
-- [ ] "Rotate secret" → confirm "Rotate the secret of “{name}”?" / "The current secret stops verifying immediately — deliveries fail until the sender has the new one." / "Rotate secret"; reveals new secret; error toast "Could not rotate the secret: {msg}" — `rotateTrigger`
-- [ ] "Recent deliveries" / "Hide deliveries" (aria-expanded) loads last 20 — `toggleDeliveries`
-- [ ] Deliveries: "Loading deliveries…", "Could not load deliveries.", empty "Nothing has arrived yet (deliveries are kept 30 days).", table Received / Status / Delivery (16 chars) / Run (8 chars or "—") — `deliveriesHtml`
+- [x] Row: name, verifier kind chip, "Events: {codes}" or "every event", "· {n}/hour", "Only when: {conditions}" when payload filter set — `triggerRow`, `conditionText`
+- [x] "Last fired {ts} UTC · {status chip}" or "Has not fired yet"; disabled rows dimmed (decided: times through `formatTimestamp` (D28), not raw UTC) — `triggerRow`, `DELIVERY_TONE`
+- [x] On/Off toggle "✓ On" / "Off" (aria-pressed) → PATCH enabled; error toast "Could not update the trigger: {msg}" (decided: the word beside a design `Switch`, as in the agent panel) — `toggleTrigger`
+- [x] "Delete" → confirm "Delete trigger “{name}”?" / "Its fire URL answers 404 from now on. Runs it already started are unaffected." / "Delete trigger"; error toast "Could not delete the trigger: {msg}" — `deleteTrigger`
+- [x] "Copy fire URL" (decided: the fire URL is a `CopyValue` field on the row) — `data-aa-copy-url`, `copyText`
+- [x] "Rotate secret" → confirm "Rotate the secret of “{name}”?" / "The current secret stops verifying immediately — deliveries fail until the sender has the new one." / "Rotate secret"; reveals new secret; error toast "Could not rotate the secret: {msg}" — `rotateTrigger`
+- [x] "Recent deliveries" / "Hide deliveries" (aria-expanded) loads last 20 — `toggleDeliveries`
+- [x] Deliveries: "Loading deliveries…", "Could not load deliveries.", empty "Nothing has arrived yet (deliveries are kept 30 days).", table Received / Status / Delivery (16 chars) / Run (8 chars or "—") (decided: `ResultTable`, status as its word, times through `formatTimestamp`) — `deliveriesHtml`
 
 #### Secret reveal (shown once)
 
-- [ ] Reveal box (role=status): "Signing secret for {name} — shown once", "Store it in the sender now. Agnes keeps it encrypted and will not show it again; rotate the secret if it is lost." — `revealedHtml`
-- [ ] Read-only secret field + "Copy secret"; read-only fire URL field + "Copy URL" — `revealedHtml`
-- [ ] "I have stored it" dismisses the reveal — `data-aa-reveal-done`
-- [ ] Secret is never logged/stored; dropped on Done or when another agent opens — module contract, `close`
+- [x] Reveal box (role=status): "Signing secret for {name} — shown once", "Store it in the sender now. Agnes keeps it encrypted and will not show it again; rotate the secret if it is lost." — `revealedHtml`
+- [x] Read-only secret field + "Copy secret"; read-only fire URL field + "Copy URL" — `revealedHtml`
+- [x] "I have stored it" dismisses the reveal — `data-aa-reveal-done`
+- [x] Secret is never logged/stored; dropped on Done or when another agent opens — module contract, `close`
 
 #### Add a trigger form
 
-- [ ] Heading "Add a trigger" — `triggerFormHtml`
-- [ ] Name "— unique per agent", placeholder "e.g. pr-review", maxlength 64 — `triggerFormHtml`
-- [ ] Verifier select "— how a delivery proves it came from the sender": "Agnes signature (any script)", "GitHub webhook", "Linear webhook"; switching to agnes clears secret — `triggerFormHtml`, change listener
-- [ ] Signing secret (GitHub/Linear only) "— optional; the one you typed into GitHub|Linear", placeholder "Leave empty and Agnes generates one to paste there" — `triggerFormHtml`
-- [ ] Prompt template "— what the agent is asked on every delivery", placeholder "e.g. Review pull request {{ payload.pull_request.html_url }} and comment with findings.", hint "Jinja2, sandboxed. Variables: {{ payload... }} (the JSON body), {{ event }}, {{ delivery_id }}, {{ trigger }}. Every value is fenced as untrusted content before the agent sees it." — `triggerFormHtml`
-- [ ] Event filter chips "— empty accepts every event", verifier-specific placeholder ("e.g. Comment.create" / "e.g. pull_request.opened" / "e.g. ticket.created"), hint "An entry without a dot matches every action of that type (Comment matches Comment.create)." — `triggerFormHtml`
-- [ ] "Run only when" textarea "— one condition per line, all must hold; empty runs on every matching event", placeholder "e.g. data.labels[].name contains bot", ops hint (eq, ne, in, contains, not_contains, exists, missing; `[]` list path) — `triggerFormHtml`, `whenLines`
-- [ ] Rate limit "— deliveries per hour, 1–10000", default 60 — `triggerFormHtml`, `blankTrigForm`
-- [ ] "Enabled" checkbox, default on — `data-aa-trig-enabled`
-- [ ] Button "Add trigger" / "Creating…" / disabled "Limit reached (20)"; fine print "The signing secret is shown once, right after you add it." — `triggerFormHtml`
-- [ ] Client validation: "Name and prompt template are required."; bad rate → "Rate limit must be a whole number from 1 to 10000 per hour." — `createTrigger`
-- [ ] Create success: row appended, form reset, secret revealed; failure "Could not add the trigger — try again." or mapped code — `createTrigger`
-- [ ] Mapped errors: invalid_name, invalid_verifier ("Pick a verifier: agnes, github or linear."), invalid_prompt_template, invalid_event_filter, invalid_payload_filter, secret_not_allowed, invalid_secret ("A supplied secret must be 16–512 characters."), trigger_limit, trigger_name_taken, trigger_not_found, agent_not_found — `MESSAGES`
+- [x] Heading "Add a trigger" — `triggerFormHtml`
+- [x] Name "— unique per agent", placeholder "e.g. pr-review", maxlength 64 — `triggerFormHtml`
+- [x] Verifier select "— how a delivery proves it came from the sender": "Agnes signature (any script)", "GitHub webhook", "Linear webhook"; switching to agnes clears secret — `triggerFormHtml`, change listener
+- [x] Signing secret (GitHub/Linear only) "— optional; the one you typed into GitHub|Linear", placeholder "Leave empty and Agnes generates one to paste there" — `triggerFormHtml`
+- [x] Prompt template "— what the agent is asked on every delivery", placeholder "e.g. Review pull request {{ payload.pull_request.html_url }} and comment with findings.", hint "Jinja2, sandboxed. Variables: {{ payload... }} (the JSON body), {{ event }}, {{ delivery_id }}, {{ trigger }}. Every value is fenced as untrusted content before the agent sees it." — `triggerFormHtml`
+- [x] Event filter chips "— empty accepts every event", verifier-specific placeholder ("e.g. Comment.create" / "e.g. pull_request.opened" / "e.g. ticket.created"), hint "An entry without a dot matches every action of that type (Comment matches Comment.create)." — `triggerFormHtml`
+- [x] "Run only when" textarea "— one condition per line, all must hold; empty runs on every matching event", placeholder "e.g. data.labels[].name contains bot", ops hint (eq, ne, in, contains, not_contains, exists, missing; `[]` list path) — `triggerFormHtml`, `whenLines`
+- [x] Rate limit "— deliveries per hour, 1–10000", default 60 — `triggerFormHtml`, `blankTrigForm`
+- [x] "Enabled" checkbox, default on — `data-aa-trig-enabled`
+- [x] Button "Add trigger" / "Creating…" / disabled "Limit reached (20)"; fine print "The signing secret is shown once, right after you add it." — `triggerFormHtml`
+- [x] Client validation: "Name and prompt template are required."; bad rate → "Rate limit must be a whole number from 1 to 10000 per hour." — `createTrigger`
+- [x] Create success: row appended, form reset, secret revealed; failure "Could not add the trigger — try again." or mapped code — `createTrigger`
+- [x] Mapped errors: invalid_name, invalid_verifier ("Pick a verifier: agnes, github or linear."), invalid_prompt_template, invalid_event_filter, invalid_payload_filter, secret_not_allowed, invalid_secret ("A supplied secret must be 16–512 characters."), trigger_limit, trigger_name_taken, trigger_not_found, agent_not_found — `MESSAGES`
 
 ### Unattended approvals (`agents_autonomy.js`)
 
 #### Section chrome
 
-- [ ] Title "Unattended approvals", note "what it may do alone", sub "A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking." — `DEFS.approvals`
-- [ ] Summary "…" / "{n} approved" / "Always asks", suffix " · not saved" when dirty — `summaryOf('approvals')`
-- [ ] Loading "Loading tools…"; empty "Nothing this agent can reach asks for approval." — `approvalsBody`
+- [x] Title "Unattended approvals", note "what it may do alone", sub "A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking." — `DEFS.approvals`
+- [x] Summary "…" / "{n} approved" / "Always asks", suffix " · not saved" when dirty — `summaryOf('approvals')`
+- [x] Loading "Loading tools…"; empty "Nothing this agent can reach asks for approval." — `approvalsBody`
 
 #### MCP source groups
 
-- [ ] One group per connected MCP source; source-wide toggle "All tools of this source" / "✓ All tools of this source" — `mcpGroupHtml`, `loadSources`
-- [ ] Per-tool toggle "Asks" / "✓ Without asking" / disabled "✓ Via source" (title "Covered by the source-wide approval"); aria-label "Run {tool} without asking in unattended runs" — `apprItemRow`
-- [ ] "Mutating" warn badge (title "Can change state") — `apprItemRow`
+- [x] One group per connected MCP source; source-wide toggle "All tools of this source" / "✓ All tools of this source" — `mcpGroupHtml`, `loadSources`
+- [x] Per-tool toggle "Asks" / "✓ Without asking" / disabled "✓ Via source" (title "Covered by the source-wide approval"); aria-label "Run {tool} without asking in unattended runs" — `apprItemRow`
+- [x] "Mutating" warn badge (title "Can change state") — `apprItemRow`
 
 #### Approved block and Agnes tools
 
-- [ ] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
-- [ ] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
-- [ ] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
-- [ ] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
-- [ ] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
+- [x] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
+- [x] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
+- [x] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" (decided: design `Collapsible` per area) — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
+- [x] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
+- [x] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
 
 #### Dirty, save, stale
 
-- [ ] Toggles change local working set only; foot "Not saved yet. Use Save at the top." + "Revert" — `toggleApproval`, `approvalsBody`, `data-aa-appr-revert`
-- [ ] Saved by the header Save (PUT tool-approvals); failure "Could not save the approvals — try again." in section — `saveApprovals`, `commit`, `pending`
-- [ ] Reload keeps unsaved working set when dirty — `loadApprovals`
-- [ ] Stale approvals note "{n} earlier approval(s) is/are for tools this agent can no longer reach. They stay inert and are kept unless you clear them." + "Clear them" — `approvalsBody`, `data-aa-appr-clear-stale`
-- [ ] Footer note "Approving never widens what the agent can reach — only whether an unattended run may use it without a card. A mutating MCP tool also needs an admin’s allow_mutating grant for this agent; without it the call is still refused." — `approvalsBody`
+- [x] Toggles change local working set only; foot "Not saved yet. Use Save at the top." + "Revert" — `toggleApproval`, `approvalsBody`, `data-aa-appr-revert`
+- [x] Saved by the header Save (PUT tool-approvals); failure "Could not save the approvals — try again." in section — `saveApprovals`, `commit`, `pending`
+- [x] Reload keeps unsaved working set when dirty — `loadApprovals`
+- [x] Stale approvals note "{n} earlier approval(s) is/are for tools this agent can no longer reach. They stay inert and are kept unless you clear them." + "Clear them" — `approvalsBody`, `data-aa-appr-clear-stale`
+- [x] Footer note "Approving never widens what the agent can reach — only whether an unattended run may use it without a card. A mutating MCP tool also needs an admin’s allow_mutating grant for this agent; without it the call is still refused." — `approvalsBody`
 
 #### Deep link `&tool=`
 
-- [ ] `?open=<id>&tool=<name>` focuses that tool (matches label/key, tolerates `mcp__server__` prefix), narrows Agnes search to it, highlights and scrolls row into view — `applyFocusTool`, `revealFocusedTool`, `open(o.focusTool)`, `wantTool` (`agents.html`)
-- [ ] Focus note before save: "A scheduled run was refused {tool} because nobody was there to approve it. Switch it to Without asking below, then press Save at the top." — `approvalsBody`
-- [ ] Focus note after save: "{tool} can now run without asking in unattended runs. The flagged run stays on the Schedules tab until you dismiss it or a later run succeeds." (link `/agents/schedules?show=attention`) — `approvalsBody`
-- [ ] Unknown tool: "This agent can’t use {tool}: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it." — `approvalsBody`
+- [x] `?open=<id>&tool=<name>` focuses that tool (matches label/key, tolerates `mcp__server__` prefix), narrows Agnes search to it, highlights and scrolls row into view (decided: the row is bold with a "The tool the run needed" badge) — `applyFocusTool`, `revealFocusedTool`, `open(o.focusTool)`, `wantTool` (`agents.html`)
+- [x] Focus note before save: "A scheduled run was refused {tool} because nobody was there to approve it. Switch it to Without asking below, then press Save at the top." — `approvalsBody`
+- [x] Focus note after save: "{tool} can now run without asking in unattended runs. The flagged run stays on the Schedules tab until you dismiss it or a later run succeeds." (link `/agents/schedules?show=attention`) — `approvalsBody`
+- [x] Unknown tool: "This agent can’t use {tool}: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it." — `approvalsBody`
 
 ### Git access / credentials (`agents_autonomy.js`)
 
-- [ ] Title "Git access", note "which repositories it may clone and push", sub "A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it." — `DEFS.credentials`
-- [ ] Summary "…" / "{n} held" / "None" — `summaryOf('credentials')`
-- [ ] Loading "Loading credentials…"; empty "No token — this agent cannot reach any repository." — `credentialsBody`
-- [ ] Row: label/ref, kind chip "Git host"/"MCP source", "Repositories: {codes}", "Updated {ts} UTC[ by you]" — `credRow`
-- [ ] "Replace" / "Cancel" toggles inline form: "New value — replaces the stored one" (password), "Allowed repositories — owner/repo or owner/*" chips, hint "Changing the repositories needs the token again — the stored one is never read back.", button "Replace token" / "Replacing…" — `toggleReplace`, `replaceFormHtml`, `saveReplace`
-- [ ] Replace validation "Paste the credential value." / "Keep at least one repository."; success toast "Credential replaced"; failure "Could not replace the credential — try again." (value cleared) — `saveReplace`
-- [ ] "Remove" → confirm "Remove the token for “{label}”?" / "The stored token is deleted. From the next run the agent cannot clone or push these repositories." / "Remove token"; error toast "Could not remove the credential: {msg}" — `removeCredential`
-- [ ] Add form "Add a git token": Host select (github.com only); hint "This agent already holds a github.com token — use Replace above to change it."; "Allowed repositories — owner/repo or owner/*; at least one" chips (placeholder "e.g. acme/api"); "Token — write-only" placeholder "A fine-grained token for these repositories"; button "Store token" / "Saving…" — `credFormHtml`
-- [ ] Add validation "Paste the credential value." / "Add at least one repository the token may be used for."; success toast "Credential stored" and reload; failure "Could not store the credential — try again." (value cleared) — `saveNewCredential`
-- [ ] Footer note "Values are write-only: stored encrypted, never shown again, not even to you. Remove it and the agent loses access to those repositories." — `credentialsBody`
-- [ ] Mapped errors: mcp_source_not_found, oauth_source_not_supported, source_auth_method_not_supported, source_not_in_agent_scope, unknown_git_host, value_required, value_too_long ("…16 KiB at most."), vault_key_not_configured, vault_key_invalid, credential_not_found — `MESSAGES`
+- [x] Title "Git access", note "which repositories it may clone and push", sub "A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it." — `DEFS.credentials`
+- [x] Summary "…" / "{n} held" / "None" — `summaryOf('credentials')`
+- [x] Loading "Loading credentials…"; empty "No token — this agent cannot reach any repository." — `credentialsBody`
+- [x] Row: label/ref, kind chip "Git host"/"MCP source", "Repositories: {codes}", "Updated {ts} UTC[ by you]" — `credRow`
+- [x] "Replace" / "Cancel" toggles inline form: "New value — replaces the stored one" (password), "Allowed repositories — owner/repo or owner/*" chips, hint "Changing the repositories needs the token again — the stored one is never read back.", button "Replace token" / "Replacing…" — `toggleReplace`, `replaceFormHtml`, `saveReplace`
+- [x] Replace validation "Paste the credential value." / "Keep at least one repository."; success toast "Credential replaced"; failure "Could not replace the credential — try again." (value cleared) — `saveReplace`
+- [x] "Remove" → confirm "Remove the token for “{label}”?" / "The stored token is deleted. From the next run the agent cannot clone or push these repositories." / "Remove token"; error toast "Could not remove the credential: {msg}" — `removeCredential`
+- [x] Add form "Add a git token": Host select (github.com only); hint "This agent already holds a github.com token — use Replace above to change it."; "Allowed repositories — owner/repo or owner/*; at least one" chips (placeholder "e.g. acme/api"); "Token — write-only" placeholder "A fine-grained token for these repositories"; button "Store token" / "Saving…" — `credFormHtml`
+- [x] Add validation "Paste the credential value." / "Add at least one repository the token may be used for."; success toast "Credential stored" and reload; failure "Could not store the credential — try again." (value cleared) — `saveNewCredential`
+- [x] Footer note "Values are write-only: stored encrypted, never shown again, not even to you. Remove it and the agent loses access to those repositories." — `credentialsBody`
+- [x] Mapped errors: mcp_source_not_found, oauth_source_not_supported, source_auth_method_not_supported, source_not_in_agent_scope, unknown_git_host, value_required, value_too_long ("…16 KiB at most."), vault_key_not_configured, vault_key_invalid, credential_not_found — `MESSAGES`
 
 ### Execution (`agents_autonomy.js`)
 
-- [ ] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
-- [ ] Summary "…" / "Tools only" / "Customized" / "Defaults", suffix " · not saved" — `summaryOf('execution')`
-- [ ] Loading "Loading execution settings…" — `executionBody`
-- [ ] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
-- [ ] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
-- [ ] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
-- [ ] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
-- [ ] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
-- [ ] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
-- [ ] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`
-- [ ] Saved by the header Save: validation "{Field} must be a positive whole number|number, or empty for the default."; PUT execution-profile then PUT agent runtime; errors "Could not save the execution settings — try again." / "The limits were saved, but the runtime could not be changed — try again."; tools_runtime_unavailable mapped — `saveExecution`, `saveRuntime`, `commit`
+- [x] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
+- [x] Summary "…" / "Tools only" / "Customized" / "Defaults", suffix " · not saved" — `summaryOf('execution')`
+- [x] Loading "Loading execution settings…" — `executionBody`
+- [x] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
+- [x] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
+- [x] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
+- [x] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
+- [x] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
+- [x] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
+- [x] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`
+- [x] Saved by the header Save: validation "{Field} must be a positive whole number|number, or empty for the default."; PUT execution-profile then PUT agent runtime; errors "Could not save the execution settings — try again." / "The limits were saved, but the runtime could not be changed — try again."; tools_runtime_unavailable mapped — `saveExecution`, `saveRuntime`, `commit`
 
 ### Runs (`agents_autonomy.js`)
 
-- [ ] Title "Runs", note "what it did", sub "Every run of this agent, whatever started it — newest first." — `DEFS.runs`
-- [ ] Summary "…" / "None yet" / "{n} need(s) you" / "{n}[+] recent" — `summaryOf('runs')`
-- [ ] Loading "Loading runs…"; empty "No runs yet. Schedules, triggers, the agent API and chat all land here." — `runsBody`
-- [ ] "Refresh" reloads first page (resets details/cancel state) — `data-aa-runs-refresh`
-- [ ] "Show older runs" / "Loading…" cursor paging (20 per page); failure "Could not load older runs. Try again." keeps rows — `loadRuns`
-- [ ] Row: status mark, "Needs you" chip (asks_owner), "Stopped"/"Stop requested" chips, summary, error "{code}: {message}", attention reason, meta trigger kind · started · duration · cost — `runRow`, `fmtTs`, `fmtDuration`, `fmtCost`
-- [ ] "Cleared by a later run" muted label — `runRow`
-- [ ] "Dismiss" (title "Stop this run asking for attention. It keeps its status.") → acknowledge, refresh rail badge count; failure button text "Couldn’t dismiss — try again" — `dismissRun`
-- [ ] "Cancel run" / "Stopping…" → confirm "Request a stop of this run?" / cancel note / "Request stop"; result headlines ("Stopped — it had not started, so nothing ran.", "Already stopped.", "Already finished — it ended on its own before the stop.", "Finished without confirmed completion — stop requested…", "Stop requested — it was already running…") and "Purchases: paid … · signed, not yet settled … · reserved … · refused …"; error "Could not request the stop — try again." — `cancelRun`, `cancelHeadline`, `cancelResultHtml`
-- [ ] "Transcript" link to `/chat?session={id}` — `runRow`
-- [ ] "Details" / "Hide": "Loading…", "Could not load this run.", Outcome (kind · result, URL, recorded ts) or "None reported", Prompt — `toggleRunDetail`, `runDetailHtml`
+- [x] Title "Runs", note "what it did", sub "Every run of this agent, whatever started it — newest first." — `DEFS.runs`
+- [x] Summary "…" / "None yet" / "{n} need(s) you" / "{n}[+] recent" — `summaryOf('runs')`
+- [x] Loading "Loading runs…"; empty "No runs yet. Schedules, triggers, the agent API and chat all land here." — `runsBody`
+- [x] "Refresh" reloads first page (resets details/cancel state) — `data-aa-runs-refresh`
+- [x] "Show older runs" / "Loading…" cursor paging (20 per page); failure "Could not load older runs. Try again." keeps rows — `loadRuns`
+- [x] Row: status mark, "Needs you" chip (asks_owner), "Stopped"/"Stop requested" chips, summary, error "{code}: {message}", attention reason, meta trigger kind · started · duration · cost (decided: `StatusMark` words from `statusWords.ts`; rows are `BuilderItem`) — `runRow`, `fmtTs`, `fmtDuration`, `fmtCost`
+- [x] "Cleared by a later run" muted label — `runRow`
+- [x] "Dismiss" (title "Stop this run asking for attention. It keeps its status.") → acknowledge, refresh rail badge count; failure button text "Couldn’t dismiss — try again" (decided: refreshes the agents index the header reads; the React rail reads its own count) — `dismissRun`
+- [x] "Cancel run" / "Stopping…" → confirm "Request a stop of this run?" / cancel note / "Request stop"; result headlines ("Stopped — it had not started, so nothing ran.", "Already stopped.", "Already finished — it ended on its own before the stop.", "Finished without confirmed completion — stop requested…", "Stop requested — it was already running…") and "Purchases: paid … · signed, not yet settled … · reserved … · refused …"; error "Could not request the stop — try again." — `cancelRun`, `cancelHeadline`, `cancelResultHtml`
+- [x] "Transcript" link to `/chat?session={id}` — `runRow`
+- [x] "Details" / "Hide": "Loading…", "Could not load this run.", Outcome (kind · result, URL, recorded ts) or "None reported", Prompt — `toggleRunDetail`, `runDetailHtml`
 
 ### Save integration (`agents.html` ↔ autonomy)
 
-- [ ] Unsaved approvals/execution count as dirty work (header Save enabled, leave guard) — `sectionWork`, `hasUnsaved`, `AgentAutonomy.pending`
-- [ ] Header Save commits approvals then execution after the agent save; a failed section is expanded, More opened, scrolled to, and toast "Saved everything except {sections}. The section shows why." / "{section} wasn’t saved. The section shows why." — `saveAll` path, `AgentAutonomy.commit` (`agents.html`)
+- [x] Unsaved approvals/execution count as dirty work (header Save enabled, leave guard) — `sectionWork`, `hasUnsaved`, `AgentAutonomy.pending`
+- [x] Header Save commits approvals then execution after the agent save; a failed section is expanded, More opened, scrolled to, and toast "Saved everything except {sections}. The section shows why." / "{section} wasn’t saved. The section shows why." — `saveAll` path, `AgentAutonomy.commit` (`agents.html`)
 
 ### Section placement and ordering
 
@@ -1358,43 +1358,43 @@ deletes the template.
 - [ ] Spending, Instructions from artifact, Voice calls, Action policy and Boundaries all render inside the collapsed "More settings" `<details>`, never in the core sections — `cfgBodyHtml` (`agents.html`), `[data-ag-more]`
 - [ ] Owner's Spending section is inserted by AgentAutonomy right after its `execution` section (numbered in that run) — `cfgBodyHtml` → `AgentAutonomy.sectionsHtml(..., {after: 'execution', render})`
 - [ ] Recipient (shared agent) Spending section is rendered on its own after the autonomy block when autonomy renders nothing and the agent's ownership is `shared` — `cfgBodyHtml` `sharedSpendingHtml`
-- [ ] Section numbers continue in order: autonomy (+spending) → Voice (instructions, voice) → Action policy → Channels → Instruction history → Boundaries last — `cfgBodyHtml` `voiceNo` arithmetic
-- [ ] New (unsaved) agent: no Spending, Instructions-from-artifact, Voice calls or Action policy section; Boundaries still shows — `sectionHtml`/`sectionsHtml` `isNew` guards, `boundariesSection`
+- [x] Section numbers continue in order: autonomy (+spending) → Voice (instructions, voice) → Action policy → Channels → Instruction history → Boundaries last — `cfgBodyHtml` `voiceNo` arithmetic
+- [x] New (unsaved) agent: no Spending, Instructions-from-artifact, Voice calls or Action policy section; Boundaries still shows — `sectionHtml`/`sectionsHtml` `isNew` guards, `boundariesSection`
 - [ ] New agent note "Triggers, approvals, credentials and run limits are here once you save the draft." in More settings — `cfgBodyHtml`
-- [ ] All four sections start collapsed on open (`spending`, `instructions`, `voice`, `actionpolicy`, `boundaries` = true) — `agents.html` `collapsed` init (~1718)
-- [ ] Each section is a `BuilderShell.section` with number, title, note, sub, collapsed summary and body; summary text updates in place without re-rendering the header — `refresh()` in each module (`.ag-sec-sum`)
-- [ ] Modules are opened when an agent opens in the builder and closed (pending fetches dropped via `gen`) on leave/switch — `AgentSpending.open/close`, `AgentVoice.open/close`, `AgentActionPolicy.open/close` (`agents.html` ~821, ~1696, ~1765, ~1814)
+- [x] All four sections start collapsed on open (`spending`, `instructions`, `voice`, `actionpolicy`, `boundaries` = true) — `agents.html` `collapsed` init (~1718)
+- [x] Each section is a `BuilderShell.section` with number, title, note, sub, collapsed summary and body; summary text updates in place without re-rendering the header — `refresh()` in each module (`.ag-sec-sum`)
+- [x] Modules are opened when an agent opens in the builder and closed (pending fetches dropped via `gen`) on leave/switch — `AgentSpending.open/close`, `AgentVoice.open/close`, `AgentActionPolicy.open/close` (`agents.html` ~821, ~1696, ~1765, ~1814)
 - [ ] Stale async results for a previously opened agent never paint (generation counter) — `gen` in all three modules
 
 ### Boundaries
 
 #### Header
 
-- [ ] Title "Boundaries", note "limits it runs within" — `boundariesSection`, `AgentBoundaries.note`
-- [ ] Sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent’s own settings." — `AgentBoundaries.sub`
-- [ ] Collapsed summary with daily cap: "Daily limit reached" / "$X.XX a day" (spend unknown) / "$S.SS of $C.CC today" — `AgentBoundaries.summary`
-- [ ] Collapsed summary without daily cap: "N tokens a month" (en-US grouping) when monthly cap set, else "No daily or monthly cap" (limits known) or "No monthly cap" (no chat config) — `AgentBoundaries.summary`
+- [x] Title "Boundaries", note "limits it runs within" — `boundariesSection`, `AgentBoundaries.note`
+- [x] Sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent’s own settings." — `AgentBoundaries.sub`
+- [x] Collapsed summary with daily cap: "Daily limit reached" / "$X.XX a day" (spend unknown) / "$S.SS of $C.CC today" — `AgentBoundaries.summary`
+- [x] Collapsed summary without daily cap: "N tokens a month" (en-US grouping) when monthly cap set, else "No daily or monthly cap" (limits known) or "No monthly cap" (no chat config) — `AgentBoundaries.summary`
 
 #### Readout rows
 
-- [ ] Row "Model": agent's model or "Workspace default" — `AgentBoundaries.body`
-- [ ] Row "Monthly tokens": formatted `token_budget_monthly` or "No cap" — `AgentBoundaries.body`
-- [ ] Row "Your daily AI spend" (omitted when `ag-limits-data` is null): "No daily limit" / "Used up — resets at midnight UTC" / "$C.CC a day" / "$S.SS of $C.CC used today" — `dailyValue`
-- [ ] Row "Data access": "Your access, narrowed to what you attach above" — `AgentBoundaries.body`
-- [ ] Row "Sensitive actions": "Require confirmation" — `AgentBoundaries.body`
-- [ ] Note (when cap > 0): "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $C.CC, set by your admin. It resets at midnight UTC." plus " The amount used is as of when you opened this page." when a figure is shown and not reached — `AgentBoundaries.body`
-- [ ] Note: "This agent reaches only what you attached under Data & resources, within **your** permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
-- [ ] Warning note when `policied_tables` or `sharepoint_collections_in_scope` non-empty: "A schedule, “run now” or an inbound trigger runs this agent with **your** access. For this data that means:" + list — `scopeWarning`
-- [ ] Policied table item "<name> (table) — only the N row(s) you can see" or "— filtered by an access policy" — `scopeWarning`
-- [ ] SharePoint item "<name> (SharePoint collection) — all documents in the collection" / "— only the documents you can open in SharePoint" — `scopeWarning`
+- [x] Row "Model": agent's model or "Workspace default" — `AgentBoundaries.body`
+- [x] Row "Monthly tokens": formatted `token_budget_monthly` or "No cap" — `AgentBoundaries.body`
+- [x] Row "Your daily AI spend" (omitted when `ag-limits-data` is null): "No daily limit" / "Used up — resets at midnight UTC" / "$C.CC a day" / "$S.SS of $C.CC used today" — `dailyValue`
+- [x] Row "Data access": "Your access, narrowed to what you attach above" — `AgentBoundaries.body`
+- [x] Row "Sensitive actions": "Require confirmation" — `AgentBoundaries.body`
+- [x] Note (when cap > 0): "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $C.CC, set by your admin. It resets at midnight UTC." plus " The amount used is as of when you opened this page." when a figure is shown and not reached — `AgentBoundaries.body`
+- [x] Note: "This agent reaches only what you attached under Data & resources, within **your** permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
+- [x] Warning note when `policied_tables` or `sharepoint_collections_in_scope` non-empty: "A schedule, “run now” or an inbound trigger runs this agent with **your** access. For this data that means:" + list — `scopeWarning`
+- [x] Policied table item "<name> (table) — only the N row(s) you can see" or "— filtered by an access policy" — `scopeWarning`
+- [x] SharePoint item "<name> (SharePoint collection) — all documents in the collection" / "— only the documents you can open in SharePoint" — `scopeWarning`
 
 #### Daily-limit freshness
 
-- [ ] A figure whose `as_of` is from an earlier UTC day is dropped (treated as unknown, not reached) — `today()`
-- [ ] `spent_today_usd: null` means "could not read it", never "nothing spent"; `daily_cap_usd: 0` means no daily limit — `today`, `dailyCap`
-- [ ] `agnes:daily-limit-reached` window event (from the preview's `daily_budget` frame) flips `limit_reached` and redraws Boundaries in place — `agents.html` listener (~2779), `redrawBoundaries`
-- [ ] Redraw just after each UTC midnight and when the tab becomes visible again (only if a cap > 0) — `scheduleMidnightRedraw`, `visibilitychange` listener
-- [ ] In-place redraw replaces only `.ag-sec-sum` text and `.ag-sec-body` HTML, keeping focus on the header toggle and any field being edited — `redrawBoundaries`
+- [x] A figure whose `as_of` is from an earlier UTC day is dropped (treated as unknown, not reached) — `today()`
+- [x] `spent_today_usd: null` means "could not read it", never "nothing spent"; `daily_cap_usd: 0` means no daily limit — `today`, `dailyCap`
+- [x] `agnes:daily-limit-reached` window event (from the preview's `daily_budget` frame) flips `limit_reached` and redraws Boundaries in place — `agents.html` listener (~2779), `redrawBoundaries`
+- [x] Redraw just after each UTC midnight and when the tab becomes visible again (only if a cap > 0) — `scheduleMidnightRedraw`, `visibilitychange` listener
+- [x] In-place redraw replaces only `.ag-sec-sum` text and `.ag-sec-body` HTML, keeping focus on the header toggle and any field being edited (decided: React updates only the changed text) — `redrawBoundaries`
 
 ### Spending
 
@@ -1603,10 +1603,10 @@ deletes the template.
 #### Header Save and toasts
 
 - [ ] Header Save saves the agent first, then commits AgentAutonomy, AgentActionPolicy, AgentVoice in turn — `saveAll`
-- [ ] Partial failure: failed sections are expanded, More settings opened, first failed section scrolled into view — `saveAll`
-- [ ] Toast (error) "Saved everything except <names>. The section shows why." or "<names> wasn’t saved. The section shows why." — `saveAll`
-- [ ] Success toast "Saved." or "Saved. Everyone it's shared with sees the change right away." — `savedToast`
-- [ ] Unexpected failure toast "Could not save. Try again." — `saveAll`
+- [x] Partial failure: failed sections are expanded, More settings opened, first failed section scrolled into view — `saveAll`
+- [x] Toast (error) "Saved everything except <names>. The section shows why." or "<names> wasn’t saved. The section shows why." — `saveAll`
+- [x] Success toast "Saved." or "Saved. Everyone it's shared with sees the change right away." — `savedToast`
+- [x] Unexpected failure toast "Could not save. Try again." — `saveAll`
 - [ ] Pending voice/action-policy work counts as unsaved for the leave guard and Save button — `hasUnsaved`, `sectionWork`
 
 ## API calls

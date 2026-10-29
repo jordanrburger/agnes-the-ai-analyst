@@ -1120,9 +1120,9 @@
                 <div class="rail-help-sep" role="separator"></div>
                 {% endif %}
 
-                <a class="rail-help-item has-ico {% if _path == '/how-it-works' %}is-active{% endif %}"
-                   role="menuitem" href="/how-it-works">{{ _mi('compass') }}<span>How {{ instance_brand_short }} works</span></a>
-                <a class="rail-help-item has-ico" role="menuitem" id="nav-connect" href="/how-it-works#connect">{{ _mi('plug') }}<span>Take {{ instance_brand_short }} to your tools</span></a>
+                <a class="rail-help-item has-ico {% if _path == '/documentation/getting-started' %}is-active{% endif %}"
+                   role="menuitem" href="/documentation/getting-started">{{ _mi('compass') }}<span>How {{ instance_brand_short }} works</span></a>
+                <a class="rail-help-item has-ico" role="menuitem" id="nav-connect" href="/home#connect">{{ _mi('plug') }}<span>Take {{ instance_brand_short }} to your tools</span></a>
                 {% if can_agnes_features %}
                 <a class="rail-help-item has-ico {% if _path == '/features' or (_path.startswith('/features/') and not _path.startswith('/features/whats-new')) %}is-active{% endif %}"
                    role="menuitem" href="/features">{{ _mi('book') }}<span>Agnes features</span></a>

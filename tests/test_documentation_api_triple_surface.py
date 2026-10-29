@@ -1743,6 +1743,10 @@ _EXEMPT: dict[str, str] = {
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
     ),
+    "/api/artifacts/{artifact_id}/page-context": (
+        "backs the React Artifact detail page only (web UI): the caller's level, owner label, reach card "
+        "and edit entry; `artifact show` and `artifact_get` already return the artifact itself"
+    ),
     "/api/artifacts/{artifact_id}/comments/mentionable": (
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
         "callers pass the person's email in `mentions` and the server resolves it"
@@ -2642,6 +2646,11 @@ _EXEMPT: dict[str, str] = {
         "caller's own audit trail for a chart, which a terminal or an agent "
         "does not render"
     ),
+    "/api/me/journey/use-anywhere": (
+        "bookkeeping write from the /home connect setup: it ticks the caller's own "
+        "onboarding step for taking the workspace to their tools. A CLI or MCP "
+        "caller is already in one of those tools, so there is nothing to record"
+    ),
     "/api/me/onboarding-status": (
         "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
         "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
@@ -3199,6 +3208,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
     "/api/v1/agents/{agent_id}/memories": _AGENT_MEMORY_ADMIN_REASON,
     "/api/v1/agents/{agent_id}/memories/{memory_id}": _AGENT_MEMORY_ADMIN_REASON,
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": _AGENT_MEMORY_ADMIN_REASON,
     # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
     # design). CLI-reachable (`agnes agent approvals list|set|add|remove`),
     # no MCP analogue, permanently: an approval lets the agent run a write

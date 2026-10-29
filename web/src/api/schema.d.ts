@@ -14801,6 +14801,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/page-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact Page Context */
+        get: operations["get_artifact_page_context_api_artifacts__artifact_id__page_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/password": {
         parameters: {
             query?: never;
@@ -20202,7 +20219,10 @@ export interface paths {
          * @description What the `/home` page shows the caller: whether they finished setup,
          *     the agents the setup prompt can target, example prompts built from the
          *     data they can query, the setup script for Claude Code, and the operator's
-         *     overview and news intro as sanitized HTML.
+         *     overview and news intro as sanitized HTML, and what the connect and CLI
+         *     setup needs: whether the MCP connector is offered, the CLI profile name
+         *     for a second instance, and whether the macOS app is offered with its
+         *     sign-in link.
          */
         get: operations["get_home_api_home_get"];
         put?: never;
@@ -22663,6 +22683,30 @@ export interface paths {
         get: operations["tile_candidates_api_me_home_tile_candidates_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/journey/use-anywhere": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Use Anywhere
+         * @description Record that the caller opened the connect and CLI setup on ``/home``.
+         *
+         *     Ticks the onboarding step ``use_anywhere`` (taking the workspace to your tools)
+         *     and retires the chat landing's one-time tools offer. True-only and
+         *     best-effort, like every other journey milestone.
+         */
+        post: operations["post_use_anywhere_api_me_journey_use_anywhere_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28867,6 +28911,29 @@ export interface paths {
         patch: operations["update_agent_memory_api_v1_agents__agent_id__memories__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft Agent Memory Promotion
+         * @description Draft a generalised statement from an active note, for its owner to edit before suggesting it for everyone.
+         *
+         *     `statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never
+         *     offered in its place. Needs an interactive sign-in and the `memory_promotion` switch.
+         */
+        post: operations["draft_agent_memory_promotion_api_v1_agents__agent_id__memories__memory_id__promotion_draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/panel": {
         parameters: {
             query?: never;
@@ -34367,21 +34434,10 @@ export interface paths {
         };
         /**
          * How It Works Page
-         * @description The single orientation page: what {brand} is, what it knows for you,
-         *     where you can use it, how to connect each surface, and where your data
-         *     goes — one scroll with a sticky table of contents.
-         *
-         *     Consolidates what used to be split across /home's "Four places, one
-         *     workspace" + first-session narrative and the standalone AI Connector
-         *     page. The connector content is not summarized here, it LIVES here
-         *     (``#connect`` / ``#cli`` / ``#reference``), so there is exactly one
-         *     source of truth for "how do I connect" — the two pages had already
-         *     drifted ("four places" vs. six tool tabs). ``#connect`` is one section
-         *     with two large tabs, the MCP connector and the CLI; ``#cli`` is the
-         *     anchor of the second tab, which the page's script opens on arrival.
-         *     ``/me/ai-connector`` and its legacy aliases redirect to ``#connect``.
-         *
-         *     Any authenticated user; nothing on the page is admin-gated.
+         * @description Retired: folded into ``/home`` (connect and CLI setup) and the
+         *     documentation (the prose). Answers 302 to ``/home``; the browser keeps the
+         *     ``#connect`` / ``#cli`` fragment, and a known ``?tool=<agent id>`` carries
+         *     over so ``/home`` opens that tool's connector guide.
          */
         get: operations["how_it_works_page_how_it_works_get"];
         put?: never;
@@ -34957,7 +35013,7 @@ export interface paths {
         };
         /**
          * Me Ai Connector Page
-         * @description AI Connector — consolidated into /how-it-works#connect.
+         * @description AI Connector — consolidated into /home#connect.
          *
          *     Redirects there unconditionally (302, not 301: a permanent redirect is
          *     cached by the browser forever, so it would be very hard to walk back if
@@ -39221,6 +39277,23 @@ export interface components {
             /** Removed */
             removed: number;
         };
+        /** ArtifactEditEntry */
+        ArtifactEditEntry: {
+            /** Agnes Url */
+            agnes_url?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Route
+             * @description editor: the in-app editor; agnes: edited through a chat with the assistant.
+             */
+            route: string;
+            /**
+             * State
+             * @description edit: the caller may open an editor; final: the artifact is final.
+             */
+            state: string;
+        };
         /** ArtifactEmbedCodesResponse */
         ArtifactEmbedCodesResponse: {
             /**
@@ -39973,6 +40046,39 @@ export interface components {
             /** Versions */
             versions: number;
         };
+        /** ArtifactPageContext */
+        ArtifactPageContext: {
+            /** Ask Url */
+            ask_url?: string | null;
+            /** Can Edit Summary */
+            can_edit_summary: boolean;
+            edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /** Is Owner */
+            is_owner: boolean;
+            /** Is Page Admin */
+            is_page_admin: boolean;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "read" | "contribute" | "manage" | "owner" | "admin";
+            /**
+             * My Tags
+             * @description The caller's private labels; null when labels are unavailable or it is in the trash.
+             */
+            my_tags?: string[] | null;
+            /** Owner Label */
+            owner_label: string;
+            /** Public Links */
+            public_links: boolean;
+            reach: components["schemas"]["ArtifactReach"];
+            /** Summary Ai Available */
+            summary_ai_available: boolean;
+            /** Tags Link To List */
+            tags_link_to_list: boolean;
+            /** Threads Open */
+            threads_open: number;
+        };
         /** ArtifactPeopleSearchResponse */
         ArtifactPeopleSearchResponse: {
             /** Data */
@@ -40046,6 +40152,45 @@ export interface components {
             verification?: components["schemas"]["ArtifactVerification"] | null;
             /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
+        };
+        /** ArtifactReach */
+        ArtifactReach: {
+            /** Checks */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachData"];
+            /** Ok */
+            ok?: boolean | null;
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachWho"];
+        };
+        /** ArtifactReachCheck */
+        ArtifactReachCheck: {
+            /** Text */
+            text: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "ok" | "warn" | "danger";
+        };
+        /** ArtifactReachData */
+        ArtifactReachData: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** ArtifactReachWho */
+        ArtifactReachWho: {
+            /** Detail */
+            detail?: string | null;
+            /** Text */
+            text: string;
         };
         /**
          * ArtifactRead
@@ -52166,6 +52311,8 @@ export interface components {
              * @enum {string}
              */
             capability: "commands" | "connector";
+            /** Connect Guide */
+            connect_guide: boolean;
             /** Hint */
             hint: string;
             /** Icon Url */
@@ -52208,10 +52355,18 @@ export interface components {
             agents: components["schemas"]["HomeAgent"][];
             /** Automode */
             automode: boolean;
+            /** Cli Profile Name */
+            cli_profile_name: string;
             /** Example Prompts */
             example_prompts: string[];
             /** Is Admin */
             is_admin: boolean;
+            /** Macos App Connect Url */
+            macos_app_connect_url: string | null;
+            /** Macos App Download */
+            macos_app_download: boolean;
+            /** Mcp Connector Ui */
+            mcp_connector_ui: boolean;
             /** News Intro Html */
             news_intro_html: string;
             /** Onboarded */
@@ -56726,6 +56881,8 @@ export interface components {
         };
         /** MemoryListResponse */
         MemoryListResponse: {
+            /** Can Suggest */
+            can_suggest?: boolean | null;
             /** Data */
             data: components["schemas"]["MemoryRow"][];
             /**
@@ -56770,6 +56927,22 @@ export interface components {
             entries: components["schemas"]["MemoryOverviewEntry"][];
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryPromotion */
+        MemoryPromotion: {
+            /** Mark */
+            mark?: string | null;
+            /** Status */
+            status: string;
+            /** Target Kind */
+            target_kind?: string | null;
+        };
+        /** MemoryPromotionDraft */
+        MemoryPromotionDraft: {
+            /** Reason */
+            reason?: string | null;
+            /** Statement */
+            statement?: string | null;
         };
         /** MemoryProposalDecisionIn */
         MemoryProposalDecisionIn: {
@@ -57375,6 +57548,7 @@ export interface components {
             in_budget?: boolean | null;
             /** Origin */
             origin?: string | null;
+            promotion?: components["schemas"]["MemoryPromotion"] | null;
             /** Reason */
             reason?: string | null;
             /** Replaces Id */
@@ -71500,6 +71674,11 @@ export interface components {
             kind: "monthly" | "lifetime";
             /** Start */
             start: string | null;
+        };
+        /** UseAnywhereResponse */
+        UseAnywhereResponse: {
+            /** Use Anywhere */
+            use_anywhere: boolean;
         };
         /**
          * UseCase
@@ -102641,7 +102820,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -102686,7 +102867,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -102729,7 +102912,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -103072,7 +103257,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103117,7 +103304,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: {
@@ -103171,7 +103360,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103216,7 +103407,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -103268,7 +103461,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103315,6 +103510,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103362,6 +103558,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103407,6 +103604,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103458,6 +103656,7 @@ export interface operations {
             };
             path: {
                 thread_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -103557,7 +103756,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103605,7 +103806,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103650,7 +103853,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -103699,7 +103904,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103742,7 +103949,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103787,7 +103996,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -103832,7 +104043,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -103881,7 +104094,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104092,7 +104307,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104137,7 +104354,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104188,6 +104407,7 @@ export interface operations {
             };
             path: {
                 decision_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104235,6 +104455,7 @@ export interface operations {
             };
             path: {
                 decision_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104280,6 +104501,7 @@ export interface operations {
             };
             path: {
                 decision_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104333,6 +104555,7 @@ export interface operations {
             };
             path: {
                 spec: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104429,7 +104652,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104480,7 +104705,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104525,7 +104752,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104564,13 +104793,62 @@ export interface operations {
             };
         };
     };
+    get_artifact_page_context_api_artifacts__artifact_id__page_context_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPageContext"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_password_api_artifacts__artifact_id__password_put: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104619,7 +104897,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104662,7 +104942,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104705,7 +104987,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104750,7 +105034,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104801,6 +105087,7 @@ export interface operations {
             };
             path: {
                 target_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -104844,7 +105131,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104889,7 +105178,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -104934,7 +105225,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -104983,7 +105276,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -105028,7 +105323,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105079,6 +105376,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105126,6 +105424,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105171,6 +105470,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105218,6 +105518,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105269,6 +105570,7 @@ export interface operations {
             };
             path: {
                 number: number;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105314,7 +105616,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105365,7 +105669,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -105410,7 +105716,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105461,6 +105769,7 @@ export interface operations {
             };
             path: {
                 watch_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105504,7 +105813,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -105549,7 +105860,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105598,7 +105911,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -105649,6 +105964,7 @@ export interface operations {
             };
             path: {
                 webhook_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -105694,6 +106010,7 @@ export interface operations {
             };
             path: {
                 webhook_id: string;
+                artifact_id: string;
             };
             cookie?: never;
         };
@@ -120382,6 +120699,51 @@ export interface operations {
             };
         };
     };
+    post_use_anywhere_api_me_journey_use_anywhere_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseAnywhereResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_own_repository_api_me_knowledge_repository_get: {
         parameters: {
             query?: never;
@@ -123221,6 +123583,8 @@ export interface operations {
             query?: {
                 /** @description Originating page hint for telemetry (browse|my-stack) */
                 source?: string | null;
+                /** @description False for an access check that is not a visit, so no view is recorded */
+                track?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -134460,6 +134824,54 @@ export interface operations {
             };
         };
     };
+    draft_agent_memory_promotion_api_v1_agents__agent_id__memories__memory_id__promotion_draft_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPromotionDraft"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_panel_api_v1_agents__agent_id__panel_get: {
         parameters: {
             query?: never;
@@ -144713,7 +145125,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: {
@@ -144833,7 +145247,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: {
@@ -144882,7 +145298,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -146796,7 +147214,9 @@ export interface operations {
     };
     how_it_works_page_how_it_works_get: {
         parameters: {
-            query?: never;
+            query?: {
+                tool?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

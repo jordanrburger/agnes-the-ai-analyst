@@ -1200,3 +1200,53 @@ class ArtifactKnowledgeResponse(_Out):
     omitted: list[ArtifactKnowledgeOmitted]
     as_of: ArtifactKnowledgeAsOf
     max_chars: int
+
+
+class ArtifactReachCheck(_Out):
+    tone: Literal["ok", "warn", "danger"]
+    text: str
+
+
+class ArtifactReachWho(_Out):
+    text: str
+    detail: str | None = None
+
+
+class ArtifactReachData(_Out):
+    text: str
+    account_id: str | None = None
+    account_name: str | None = None
+
+
+class ArtifactReach(_Out):
+    who: ArtifactReachWho
+    data: ArtifactReachData
+    checks: list[ArtifactReachCheck]
+    ok: bool | None = None
+    password_badge: str | None = None
+    password_inert_note: str | None = None
+
+
+class ArtifactEditEntry(_Out):
+    state: str = Field(description="edit: the caller may open an editor; final: the artifact is final.")
+    route: str = Field(description="editor: the in-app editor; agnes: edited through a chat with the assistant.")
+    reason: str | None = None
+    agnes_url: str | None = None
+
+
+class ArtifactPageContext(_Out):
+    level: Literal["read", "contribute", "manage", "owner", "admin"]
+    is_owner: bool
+    is_page_admin: bool
+    owner_label: str
+    threads_open: int
+    my_tags: list[str] | None = Field(
+        default=None, description="The caller's private labels; null when labels are unavailable or it is in the trash."
+    )
+    can_edit_summary: bool
+    summary_ai_available: bool
+    tags_link_to_list: bool
+    public_links: bool
+    ask_url: str | None = None
+    edit: ArtifactEditEntry | None = None
+    reach: ArtifactReach

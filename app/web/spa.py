@@ -700,6 +700,14 @@ def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> 
     return artifact is not None and effective_level(user, artifact) is not None
 
 
+def _artifact_exists(artifact_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
 def _working_copy_exists(working_copy_id: str, user: dict[str, Any]) -> bool:
     from app.artifacts.access import human_id
     from src.repositories import artifact_working_copies_repo
@@ -728,6 +736,28 @@ def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -
                 return False
             raise
     return True
+
+
+def _memory_domain_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().get_by_slug(slug) is not None
+
+
+def _memory_domain_denied(slug: str, user: dict[str, Any]) -> str | None:
+    from contextlib import contextmanager
+
+    from app.auth.access import can_access
+    from app.auth.dependencies import _get_db
+    from app.resource_types import ResourceType
+    from src.repositories import memory_domains_repo
+
+    domain = memory_domains_repo().get_by_slug(slug)
+    if domain is None:
+        return None
+    with contextmanager(_get_db)() as conn:
+        allowed = can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
+    return None if allowed else f"not_shared:memory domain:{slug}"
 
 
 def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
@@ -1183,12 +1213,16 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="file_not_found",
         exists_params=_collection_file_readable,
     ),
+    "memory_domain_by_slug": EntityLookup(
+        exists=_memory_domain_slug_exists, not_found="memory_domain_not_found", denied=_memory_domain_denied
+    ),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
     "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
+    "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
     "artifact_action": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
     ),
