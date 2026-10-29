@@ -27,7 +27,6 @@ export interface PageHeaderProps {
   help?: ReactNode
   subtitle?: ReactNode // JSX, never an HTML string
   back?: { href: string; label: string }
-  /** Further places in the trail after `back`, each a plain link. */
   crumbs?: { href: string; label: string }[]
   /** @deprecated Free-form actions. Use secondaryAction, primaryAction and menu; frozen by header-actions-guard.test.ts. */
   actions?: ReactNode

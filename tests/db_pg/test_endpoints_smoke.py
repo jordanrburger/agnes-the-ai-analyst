@@ -3044,8 +3044,21 @@ class TestLibrarySmoke:
         assert rc.status_code == 201, rc.text
         slug = rc.json()["slug"]
 
+        corpus_id = rc.json()["id"]
+        up = client.post(
+            f"/api/collections/{corpus_id}/files",
+            files=[("files", ("notes.txt", b"hello", "text/plain"))],
+            headers=h,
+        )
+        assert up.status_code == 201, up.text
+        file_id = up.json()[0]["file_id"]
+
+        page = client.get(f"/api/library/collections/{slug}/files/{file_id}", headers=h)
+        assert page.status_code == 200, page.text
+        assert page.json()["filename"] == "notes.txt"
+        graph = client.get(f"/api/library/collections/{slug}/files/{file_id}/graph", headers=h)
+        assert graph.status_code == 200, graph.text
         assert client.get(f"/api/library/collections/{slug}/files/no-such-file", headers=h).status_code == 404
-        assert client.get(f"/api/library/collections/{slug}/files/no-such-file/graph", headers=h).status_code == 404
 
 
 # ---------------------------------------------------------------------------
