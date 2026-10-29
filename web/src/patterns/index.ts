@@ -316,6 +316,12 @@ export {
 } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
+  CommentThread,
+  type CommentPerson,
+  type CommentReplyItem,
+  type CommentThreadProps,
+} from './CommentThread'
+export {
   PageHeader,
   type PageHeaderFact,
   type PageHeaderMedia,

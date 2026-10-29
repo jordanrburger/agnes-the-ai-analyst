@@ -1,4 +1,5 @@
 import { ChevronLeftIcon, PanelRightIcon } from '@keboola/design/icons'
+import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { IconButton } from './IconButton'
@@ -10,6 +11,9 @@ export interface RecordBarPanelToggle {
   onToggle: () => void
   label?: string
   flag?: boolean
+  text?: string
+  icon?: ReactNode
+  count?: number
 }
 
 export interface RecordBarProps {
@@ -61,7 +65,26 @@ export function RecordBar({
         {menu && menu.length > 0 && (
           <OverflowMenu label={menuLabel} items={menu} variant="invisible" />
         )}
-        {panel && (
+        {panel?.text && (
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            aria-pressed={panel.open}
+            aria-label={panel.count ? `${panel.text}, ${panel.count} open` : panel.text}
+            className="record-bar__panel record-bar__panel--text"
+            onClick={panel.onToggle}
+          >
+            {panel.icon}
+            {panel.text}
+            {panel.count ? (
+              <span className="record-bar__count" aria-hidden>
+                {panel.count}
+              </span>
+            ) : null}
+          </Button>
+        )}
+        {panel && !panel.text && (
           <IconButton
             label={panel.flag && !panel.open ? `${panelLabel}, new activity` : panelLabel}
             variant="invisible"

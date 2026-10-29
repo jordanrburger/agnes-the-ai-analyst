@@ -22,6 +22,7 @@ export function Marks({ artifact }: { artifact: ArtifactView }) {
   return (
     <>
       {artifact.status === 'draft' && <StatusMark tone="draft" />}
+      {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
       {live && (
         <TooltipProvider>
           <Tooltip

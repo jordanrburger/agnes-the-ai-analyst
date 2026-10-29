@@ -526,3 +526,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** With `PanelFilter`: a small search, the Filter menu as an icon (`FacetFilter` `trigger="icon"`) and the applied chips only once something is applied. A status a list is narrowed by is a facet in that menu, never a second segmented control under the panel's tabs.
 **Why:** The artifact viewer stacked two pill controls (the panel tabs and the comment status), which the new look draws as two goo tracks one above the other; the agent Runs list already narrowed its list this way.
 **Source:** `web/src/patterns/PanelFilter.tsx`, `Patterns/PanelFilter` story, `web/src/features/agent-conversation/RunsIndex.tsx`
+
+### D68: How is a comment shown in a panel?
+
+**Answer:** `CommentThread`. Who wrote it and when lead, at 13px with a 20px avatar. The quoted passage sits under them as a quiet two-line quote with a warm rule, and is a button that shows the passage in the page when the page can. The comment itself is the main text at 14px in full contrast, then its replies indented with 16px avatars. Reply and Resolve are visible quiet buttons on every open thread; rarer actions (another version, dismiss, incorporate, open on the page) stay in its ⋯. The selected thread carries a 2px ring. A panel shows the status filter only once something is resolved or dismissed.
+**Why:** The artifact viewer drew comments as list rows: the quote as a bold title, the comment as an 11px grey note, no reply, and resolve two clicks deep in ⋯. Readers could not tell what was said or act on it.
+**Source:** `web/src/patterns/CommentThread.tsx`, `Patterns/CommentThread` story; artifact viewer UX audit D2, product owner (2026-10-29)

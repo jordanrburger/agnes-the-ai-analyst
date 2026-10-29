@@ -26,6 +26,7 @@ export interface ViewerBar {
   secondaryAction?: ReactNode
   tools?: ReactNode
   present?: boolean
+  panelEntry?: { tab: string; text: string; icon?: ReactNode; count?: number }
   primaryAction?: ReactNode
   menu?: OverflowMenuItem[]
   menuLabel?: string
@@ -170,10 +171,17 @@ export function ViewerPage<T>({
                 open: active !== null,
                 onToggle: () => {
                   focusPanel.current = !active
-                  onPanelChange(active ? null : (reopen?.value ?? null))
+                  onPanelChange(active ? null : (head.panelEntry?.tab ?? reopen?.value ?? null))
                 },
                 label: 'Side panel',
                 flag: tabs.some((t) => t.flag),
+                ...(head.panelEntry
+                  ? {
+                      text: head.panelEntry.text,
+                      icon: head.panelEntry.icon,
+                      count: head.panelEntry.count,
+                    }
+                  : {}),
               }
             : undefined
         }

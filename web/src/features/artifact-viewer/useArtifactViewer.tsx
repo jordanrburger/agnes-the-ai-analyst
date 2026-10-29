@@ -1,4 +1,5 @@
 import { Button, copyToClipboard } from '@keboola/design'
+import { MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -396,6 +397,14 @@ export function useArtifactViewer(
             onReopen={reopenToEdit}
           />
         ),
+      panelEntry: hides.has('comment')
+        ? undefined
+        : {
+            tab: 'comments',
+            text: 'Comments',
+            icon: <MessageSquare aria-hidden size={14} />,
+            count: comments.counts?.open || undefined,
+          },
       present:
         !trashed && head !== null && !!a.url && a.presentation !== 'off' && !hides.has('present'),
       primaryAction: trashed ? (

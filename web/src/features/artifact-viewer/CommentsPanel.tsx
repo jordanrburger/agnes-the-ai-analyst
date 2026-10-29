@@ -4,10 +4,9 @@ import { useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
+  CommentThread,
   ConfirmAction,
   DialogShell,
-  FactList,
-  ListRow,
   Note,
   OverflowMenu,
   type OverflowMenuItem,
@@ -26,7 +25,7 @@ type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 
 const STATUS_WORDS: Record<string, string> = {
   open: 'Open',
-  addressed: 'Addressed',
+  addressed: 'Resolved',
   dismissed: 'Dismissed',
 }
 
@@ -63,6 +62,14 @@ export function commentsApi(api: ApiClient, id: string) {
       if (error || !response.ok)
         throw new Error(detailText(error) ?? 'The comment couldn’t be updated.')
     },
+    reply: async (threadId: string, body: string) => {
+      const { error, response } = await api.POST(
+        '/api/artifacts/{artifact_id}/comments/{thread_id}/replies',
+        { params: { path: { ...path, thread_id: threadId } }, body: { body } } as never,
+      )
+      if (error || !response.ok)
+        throw new Error(detailText(error) ?? 'The reply couldn’t be posted.')
+    },
     post: async (body: { body: string; title?: string }) => {
       const { error, response } = await api.POST('/api/artifacts/{artifact_id}/comments', {
         params: { path },
@@ -82,19 +89,6 @@ function detailText(error: unknown): string | null {
   return null
 }
 
-function heading(t: Thread): string {
-  if (t.kind === 'document') {
-    const first =
-      (t.body ?? '')
-        .trim()
-        .split('\n')[0]
-        ?.replace(/^#+\s*/, '') ?? ''
-    return t.title || first.slice(0, 120) || 'Document comment'
-  }
-  const exact = String((t.selector as { exact?: string } | null)?.exact ?? '')
-  return `“${exact.slice(0, 120)}”`
-}
-
 export interface CommentsContext {
   api: ApiClient
   id: string
@@ -104,6 +98,7 @@ export interface CommentsContext {
   reviewUrl: string | null
   foldUrl: string | null
   onShowVersion: (n: number) => void
+  onShowPassage?: (t: Thread) => void
 }
 
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' } | null
@@ -131,7 +126,20 @@ export function useComments(ctx: CommentsContext) {
       toast.error(e instanceof Error ? e.message : 'The comment couldn’t be updated.'),
   })
   const [pending, setPending] = useState<Pending>(null)
-  return { filter, setFilter, query, counts, status, pending, setPending, refresh, client }
+  const [active, setActive] = useState<string | null>(null)
+  return {
+    filter,
+    setFilter,
+    query,
+    counts,
+    status,
+    pending,
+    setPending,
+    refresh,
+    client,
+    active,
+    setActive,
+  }
 }
 
 export type CommentsState = ReturnType<typeof useComments>
@@ -143,15 +151,17 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
   const rows = data?.data ?? []
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <PanelFilter<Thread>
-        filter={{
-          label: 'Filter comments',
-          facets: [statusFacet(counts)],
-          rows,
-          selection: filter === 'all' ? {} : { status: [filter] },
-          onChange: (next) => setFilter((next.status?.[0] as Filter | undefined) ?? 'all'),
-        }}
-      />
+      {(filter !== 'open' || (counts?.addressed ?? 0) + (counts?.dismissed ?? 0) > 0) && (
+        <PanelFilter<Thread>
+          filter={{
+            label: 'Filter comments',
+            facets: [statusFacet(counts)],
+            rows,
+            selection: filter === 'all' ? {} : { status: [filter] },
+            onChange: (next) => setFilter((next.status?.[0] as Filter | undefined) ?? 'all'),
+          }}
+        />
+      )}
       {query.isPending ? (
         <StateView state="loading" message="Loading comments…" />
       ) : query.isError ? (
@@ -159,10 +169,11 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
       ) : data && data.data.length === 0 ? (
         <StateView
           state="empty"
-          message={`${filter === 'open' ? 'No open comments.' : 'No comments here.'}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
+          title={filter === 'open' ? 'No open comments' : 'No comments here'}
+          message={`${filter === 'open' && data.may_comment ? 'Select text in the page to comment on it, or write a comment below.' : ''}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
         />
       ) : (
-        <div className="tw:flex tw:flex-col tw:gap-1">
+        <div className="tw:flex tw:flex-col tw:gap-2">
           {data?.data.map((t) => (
             <CommentRow key={t.id} t={t} ctx={ctx} state={state} />
           ))}
@@ -200,26 +211,81 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
   )
 }
 
-function preview(t: Thread, body: string): string | undefined {
-  const lines = body.split('\n').filter((l) => l.trim())
-  const rest = t.kind === 'document' && !t.title ? lines.slice(1) : lines
-  return rest[0]?.trim() || undefined
-}
-
 function statusText(t: Thread): string | null {
-  if (t.status === 'addressed') return `Addressed in v${t.addressed_in_version ?? '?'}`
+  if (t.status === 'addressed') return `Resolved in v${t.addressed_in_version ?? '?'}`
   if (t.status === 'dismissed') return 'Dismissed'
   return null
 }
 
+function quoteOf(t: Thread): string | undefined {
+  if (t.kind === 'document') return undefined
+  const exact = String((t.selector as { exact?: string } | null)?.exact ?? '').trim()
+  return exact || undefined
+}
+
+function bodyOf(t: Thread): string {
+  const body = (t.body ?? '').trim()
+  return t.kind === 'document' && t.title ? `**${t.title}**\n\n${body}` : body
+}
+
+function ReplyBox({ t, state, onDone }: { t: Thread; state: CommentsState; onDone: () => void }) {
+  const id = useId()
+  const [text, setText] = useState('')
+  const send = useMutation({
+    mutationFn: () => state.client.reply(t.id, text.trim()),
+    meta: { errorShownInline: true },
+    onSuccess: () => {
+      setText('')
+      toast.success('Reply posted')
+      onDone()
+      void state.refresh()
+    },
+  })
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <Label htmlFor={id} className="tw:sr-only">
+        Reply to {t.author_name || 'this comment'}
+      </Label>
+      <Textarea
+        id={id}
+        autoFocus
+        minRows={2}
+        value={text}
+        placeholder="Reply…"
+        onValueChange={setText}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && text.trim())
+            send.mutate()
+        }}
+      />
+      {send.error && (
+        <Note tone="danger">
+          {send.error instanceof Error ? send.error.message : 'The reply couldn’t be posted.'}
+        </Note>
+      )}
+      <div className="tw:flex tw:justify-end tw:gap-2">
+        <Button variant="invisible" size="small" disabled={send.isPending} onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          size="small"
+          disabled={send.isPending || !text.trim()}
+          onClick={() => send.mutate()}
+        >
+          {send.isPending ? 'Sending…' : 'Reply'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state: CommentsState }) {
-  const [open, setOpen] = useState(false)
-  const replies = t.replies?.length ?? 0
+  const [replying, setReplying] = useState(false)
   const passage = t.kind !== 'document'
   const lead = ctx.head ?? ctx.versions[0] ?? null
-  const body = (t.body ?? '').trim()
+  const open = t.status === 'open'
   const items: OverflowMenuItem[] = []
-  if (passage && t.version_number)
+  if (passage && t.version_number && t.version_number !== ctx.head)
     items.push({
       label: `Show v${t.version_number}`,
       onSelect: () => ctx.onShowVersion(t.version_number!),
@@ -230,27 +296,16 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
       href: `${ctx.reviewUrl}${t.version_number ? `?v=${t.version_number}` : ''}`,
       external: true,
     })
-  if (ctx.manage && t.status === 'open') {
+  if (ctx.manage && open) {
     if (ctx.foldUrl)
       items.push({
         label: 'Incorporate into a new version',
         href: `${ctx.foldUrl}&comment=${encodeURIComponent(t.id)}`,
         separator: items.length > 0,
       })
-    if (lead !== null)
-      items.push({
-        label: `Mark addressed in v${lead}`,
-        separator: !ctx.foldUrl && items.length > 0,
-        onSelect: () =>
-          state.status.mutate({
-            thread: t,
-            body: { status: 'addressed', addressed_in_version: lead },
-            done: `Marked addressed in v${lead}`,
-          }),
-      })
     if (ctx.versions.length > 1)
       items.push({
-        label: 'Mark addressed in another version…',
+        label: 'Resolve in another version…',
         onSelect: () => state.setPending({ thread: t, kind: 'address' }),
       })
     items.push({
@@ -258,54 +313,76 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
       onSelect: () => state.setPending({ thread: t, kind: 'dismiss' }),
     })
   }
-  if (ctx.manage && t.status !== 'open')
+  if (ctx.manage && !open)
     items.push({
       label: 'Reopen',
       separator: items.length > 0,
       onSelect: () =>
         state.status.mutate({ thread: t, body: { status: 'open' }, done: 'Comment reopened' }),
     })
-  if (!ctx.manage && t.mine && t.status === 'open')
+  if (!ctx.manage && t.mine && open)
     items.push({
       label: 'Withdraw',
       separator: items.length > 0,
       onSelect: () => state.setPending({ thread: t, kind: 'withdraw' }),
     })
-  const status = statusText(t)
+  const isActive = state.active === t.id
+  const mayReply = open && state.query.data?.may_comment !== false
   return (
-    <div className="tw:flex tw:flex-col">
-      <ListRow
-        size="large"
-        title={heading(t)}
-        sub={[
-          t.author_name || 'A reader',
-          t.created_at ? relativeAgo(String(t.created_at)) : null,
-          t.version_number ? `on v${t.version_number}` : null,
-          passage ? null : 'whole document',
-          replies > 0 ? `${replies} ${replies === 1 ? 'reply' : 'replies'}` : null,
-          status,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        note={open ? undefined : preview(t, body)}
-        muted={t.status !== 'open'}
-        expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        action={
-          items.length > 0 ? (
-            <OverflowMenu label={`Actions for this comment`} items={items} variant="invisible" />
-          ) : undefined
-        }
-      />
-      {open && (
-        <div className="tw:flex tw:flex-col tw:gap-2 tw:pb-2 tw:pl-1">
-          <ProseInline source={body} />
-          {t.status_note && (
-            <FactList layout="properties" facts={[{ label: 'Note', value: t.status_note }]} />
-          )}
-        </div>
-      )}
-    </div>
+    <CommentThread
+      author={{ name: t.author_name || 'A reader' }}
+      when={t.created_at ? relativeAgo(String(t.created_at)) : undefined}
+      meta={[t.version_number ? `v${t.version_number}` : null, passage ? null : 'whole page']
+        .filter(Boolean)
+        .join(' · ')}
+      quote={quoteOf(t)}
+      onShowQuote={passage && ctx.onShowPassage ? () => ctx.onShowPassage?.(t) : undefined}
+      body={<ProseInline source={bodyOf(t)} />}
+      replies={(t.replies ?? []).map((r) => ({
+        id: r.id,
+        author: { name: r.author_name || 'A reader' },
+        when: r.created_at ? relativeAgo(String(r.created_at)) : undefined,
+        body: <ProseInline source={(r.body ?? '').trim()} />,
+      }))}
+      status={statusText(t) ?? undefined}
+      muted={!open}
+      active={isActive}
+      onActivate={() => {
+        state.setActive(t.id)
+        if (passage) ctx.onShowPassage?.(t)
+      }}
+      menu={items}
+      composer={
+        replying ? <ReplyBox t={t} state={state} onDone={() => setReplying(false)} /> : undefined
+      }
+      actions={
+        replying || (!mayReply && !(ctx.manage && open && lead !== null)) ? undefined : (
+          <>
+            {mayReply && (
+              <Button variant="invisible" size="small" onClick={() => setReplying(true)}>
+                Reply
+              </Button>
+            )}
+            {ctx.manage && open && lead !== null && (
+              <Button
+                variant="invisible"
+                size="small"
+                disabled={state.status.isPending}
+                onClick={() =>
+                  state.status.mutate({
+                    thread: t,
+                    body: { status: 'addressed', addressed_in_version: lead },
+                    done: 'Resolved',
+                  })
+                }
+              >
+                Resolve
+              </Button>
+            )}
+          </>
+        )
+      }
+    />
   )
 }
 
@@ -323,7 +400,7 @@ function AddressDialog({
   return (
     <DialogShell
       open
-      title="Mark addressed in which version?"
+      title="Resolved in which version?"
       onDismiss={() => state.setPending(null)}
       initialFocusId={id}
       actions={
@@ -337,17 +414,17 @@ function AddressDialog({
               state.status.mutate({
                 thread,
                 body: { status: 'addressed', addressed_in_version: Number(version) },
-                done: `Marked addressed in v${version}`,
+                done: `Resolved in v${version}`,
               })
             }
           >
-            Mark addressed
+            Resolve
           </Button>
         </>
       }
     >
       <FormGroup>
-        <Label htmlFor={id}>Version that addressed it</Label>
+        <Label htmlFor={id}>Version that resolves it</Label>
         <Select
           id={id}
           items={ctx.versions.map((n) => ({ value: String(n), label: `v${n}` }))}

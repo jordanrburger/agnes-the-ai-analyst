@@ -65,6 +65,21 @@
   color: var(--ds-text-primary);
 }
 
+.record-bar__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-state-selected-ink);
+  color: var(--ds-surface);
+  font-size: 11px;
+  font-weight: var(--ds-fw-semibold, 600);
+  font-variant-numeric: tabular-nums;
+}
+
 .record-bar__flag {
   position: absolute;
   top: 5px;
