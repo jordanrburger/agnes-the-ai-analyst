@@ -16,6 +16,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.lib.user_input import read_user_text
 
 design_system_app = typer.Typer(help="Manage design systems (DTCG token bundles)", no_args_is_help=True)
 
@@ -42,14 +43,14 @@ def _fail(resp) -> None:
         typer.echo(f"Error: {body['error']} (HTTP {resp.status_code})", err=True)
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
-    if resp.status_code == 404:
+    if resp.status_code == 404 and not (isinstance(detail, dict) and detail.get("error") == "artifacts_disabled"):
         typer.echo("No such design system. List them with: agnes design-system list", err=True)
     raise typer.Exit(1)
 
 
 def _load_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_user_text(path))
     except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read {path}: {exc}", err=True)
         raise typer.Exit(2) from exc

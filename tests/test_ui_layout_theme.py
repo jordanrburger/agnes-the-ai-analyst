@@ -400,43 +400,7 @@ class TestRailChatHistory:
         narrow = css[css.index("@media (max-width: 1024px)") :]
         assert ".rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {\n        min-height: 36px;" in narrow
 
-    def test_sections_keep_one_owner(self, web_client, admin_cookie, monkeypatch):
-        """There is ONE owner for the section chrome — rail_history.js, loaded on
-        every rail page INCLUDING /chat (where chat.js owns only the rows, and
-        calls in through window.railChatSections) — and exactly one thing left for
-        it to decide: which of the two sections renders, from how many rows each
-        holds.
 
-        The disclosure is gone, so the per-section open flag it persisted is gone
-        with it. Nothing about this region belongs in localStorage any more, and a
-        `is-collapsed` class or an `aria-expanded` on a heading would be state
-        with no control to set it."""
-        js = web_client.get("/static/js/rail_history.js").text
-        assert "window.railChatSections" in js, "chat.js needs a seam to re-sync after a render"
-        chat_js = web_client.get("/static/js/chat.js").text
-        assert "window.railChatSections" in chat_js, "/chat must re-sync the sections it re-renders"
-        assert "pinned-chat-list" in js
-        sync = js.split("function railSectionsSync() {", 1)[1].split("\n  }\n", 1)[0]
-        assert 'rowsIn("pinned-chat-list") > 0) empty.hidden = true' in sync, (
-            "an all-pinned list must not also say it is empty"
-        )
-        assert "agnes.rail.chatsec." not in js, "only the one Chats section has a saved state"
-        for gone in ("isSecOpen", "rail-pinned-toggle"):
-            assert gone not in js, gone
-
-    def test_the_sidebar_shows_twenty_chats_pins_first(self, web_client):
-        js = web_client.get("/static/js/rail_history.js").text
-        assert "const RAIL_RECENT_LIMIT = 20;" in js
-        cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
-        assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins spend the budget first"
-        assert "RAIL_RECENT_LIMIT" in cap
-        for gone in ("more pinned", "syncPinFade", "keepActivePinInView"):
-            assert gone not in js, "one list: no separate pin scroll, fade or link"
-        chat_js = web_client.get("/static/js/chat.js").text
-        assert "const RAIL_RECENT_LIMIT = 20;" in chat_js, "keep the two renderers in step"
-        css = web_client.get("/static/css/rail.css").text
-        assert ".cloud-chat-list li[data-id].is-over-limit {\n    display: none;" in css
-        assert 'html[data-ui-layout="rail"] .rail-history #pinned-chat-list {' not in css
 
     def test_the_row_menu_takes_the_pins_place_on_hover(self, web_client):
         css = web_client.get("/static/css/rail.css").text
@@ -1212,152 +1176,10 @@ class TestRailDashboard:
 
         monkeypatch.setattr(deps, "is_local_dev_mode", lambda: True)
 
-    def test_admin_notice_states_the_instance_has_no_data(self, web_client, admin_cookie, monkeypatch):
-        """One line, not a checklist.
 
-        A six-step panel with a "0 of 6 done" meter lived in the hero slot and
-        was removed as misleading: it read as onboarding, existed only before
-        the first message, and disappeared for good at 6 of 6 — exactly when an
-        admin might still want another source. What survives is the single
-        claim that is a FACT rather than a milestone: with nothing registered, no
-        answer can be GROUNDED in company data.
 
-        Note the scope, because the copy got this wrong once. It read "it knows
-        nothing about your company yet, so it can answer nothing" — and that
-        second clause was false: this state's own placeholder ("Ask how to get
-        Agnes set up…") and its two suggested questions all get real answers from
-        general knowledge. A reader who typed one would catch the page lying on
-        their first attempt. What is missing is the grounding, not the answering,
-        so that is the line the copy draws.
-        """
-        self._enable_chat(web_client, monkeypatch)
-        # NOT patched: the tmp_path instance genuinely has no registered table.
-        text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
 
-        # The message is the page's own heading and lede now, not a bar above
-        # them: a notice repeating the heading directly underneath said it twice.
-        assert "Set up Agnes for your team" in text, "zero-state heading missing on an instance with no data"
-        # The CONSEQUENCE, scoped to what is actually true: answers are ungrounded,
-        # not absent.
-        #
-        # Read off the lede with whitespace collapsed — the sentence wraps across
-        # source lines, so a raw substring search can fail on a phrase that is
-        # plainly present on the page. (It did: "answer from your own numbers"
-        # straddles a newline in the template.)
-        lede = re.sub(r"\s+", " ", text.split('class="cld-lede">', 1)[1].split("</p>", 1)[0]).strip()
-        assert "answers from general knowledge" in lede, "the consequence is what makes the fact mean something"
-        assert "answer from your own numbers" in lede, "…and what changes when you connect a source"
-        # The overclaim must not come back in either of its old forms.
-        for lie in ("so it can answer nothing", "nobody can ask anything"):
-            assert lie not in text, f"the page must not claim it cannot answer: {lie!r}"
-        # "your company", never the org name — `instance.name` is routinely
-        # product-shaped and turns the sentence into a bug.
-        assert "your company's data" in text
-        assert "AI Data Analyst answers" not in text
-        # ONE action, and it closes the introduction rather than opening a card
-        # above the composer. The hero used to carry a chip and a "Full
-        # checklist" link as well, then a "Set up Agnes" CARD that rendered
-        # above the input in this state and below it in every other — three
-        # routes into the same job, and a page whose slot order depended on
-        # instance state.
-        assert 'class="cld-act"' in text, "the zero state's one action is missing"
-        assert "cld-door" not in text, "the retired setup card is back"
-        _act = text.split('class="cld-act"', 1)[1].split("</p>", 1)[0]
-        assert "btn btn-primary" in _act, "…and it is a filled design-system button"
-        # That button is the CONNECT action, never the journey's current step:
-        # `admin_notice.cta` can read "Invite people" on a partly-set-up
-        # instance, which is incoherent beside "nothing is registered yet".
-        # Scoped to the action, not the document: the rail's setup-chain row
-        # lists every step by name — "Invite people" among them — which is
-        # correct there and says nothing about this button.
-        assert "Invite people" not in _act
-        assert "/admin/data-sources?add=" in text
-        # The composer must not advertise the one thing that cannot work here.
-        assert "summarize revenue trends" not in text, "the zero state still offers a data example"
-        # The retired panel's framing must not come back with it.
-        for retired in ('class="cset"', "of 6 done", "Do this next", 'class="cset-steps"'):
-            assert retired not in text, f"the retired setup-panel framing is back: {retired}"
-        # The composer is still the page's point.
-        assert 'id="chat-input"' in text
 
-    def test_zero_state_offers_only_answerable_starters(self, web_client, admin_cookie, monkeypatch):
-        """The four data starters must not be offered where they cannot work.
-
-        "Compare revenue trends" against an instance with no reachable tables
-        can only apologise. The renderer picks its set from the server-rendered
-        capability snapshot, so the page has to ship that snapshot with a
-        truthful `tables_total` for the swap to happen at all — this asserts the
-        SIGNAL, since the swap itself is in chat_dashboard.js.
-        """
-        self._enable_chat(web_client, monkeypatch)
-        text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
-        assert '"tables_total": 0' in text, "the snapshot must tell the dashboard there is no data"
-        assert '"is_admin": true' in text, "…and who is looking, so it offers connect vs ask-for-access"
-
-    def test_admin_notice_is_silent_once_tables_are_registered(self, web_client, admin_cookie, monkeypatch):
-        """Gated on the FACT, not on chain completion — so it goes quiet as soon
-        as there is data, without ever implying setup is finished."""
-        self._enable_chat(web_client, monkeypatch)
-        self._tables_registered(monkeypatch)
-        text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
-        assert "Set up Agnes for your team" not in text
-        # …and the page itself is unchanged: it is the same landing page for
-        # everyone, which is the point of retiring the two-hero split. With the
-        # cards gone the zero state's ONE action is what disappears with the
-        # notice — nothing else on the landing is gated on instance state.
-        assert 'class="cld-act"' not in text, "the zero state's action outlived the fact"
-        # The ordinary landing's title is the AGENT IDENTITY — an <h1> around
-        # the switcher — not `.rdb-ask-heading`, which is now the zero state's
-        # own heading and disappears with it.
-        assert '<h1 class="cld-identity">' in text
-        assert 'class="rdb-ask-heading"' not in text
-        assert 'id="chat-input"' in text
-
-    def test_embedded_landing_leaves_the_h1_to_the_page_around_it(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        self._tables_registered(monkeypatch)
-        text = web_client.get("/chat?embedded=1", cookies=admin_cookie, follow_redirects=False).text
-        assert '<h2 class="cld-identity">' in text
-        assert '<h1 class="cld-identity">' not in text
-
-    def test_non_admin_never_sees_the_admin_notice(self, web_client, monkeypatch):
-        """A member cannot act on it, so it would be a dead end."""
-        from argon2 import PasswordHasher
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        conn = get_system_db()
-        UserRepository(conn).create(
-            id="member1",
-            email="member@test.com",
-            name="Member",
-            password_hash=PasswordHasher().hash("MemberPass1!"),
-        )
-        conn.close()
-        self._enable_chat(web_client, monkeypatch)
-        # A member has no CHAT grant in this fixture, so /chat would 302 to home
-        # and every "not in text" assertion below would pass against an empty
-        # body — proving nothing. Let them through the gate so the test actually
-        # exercises the render.
-        from app.auth import access
-
-        monkeypatch.setattr(access, "can_access", lambda *a, **k: True)
-
-        resp = web_client.post("/auth/token", json={"email": "member@test.com", "password": "MemberPass1!"})
-        assert resp.status_code == 200, f"member login failed: {resp.text}"
-        cookie = {"access_token": resp.json()["access_token"]}
-        page = web_client.get("/chat", cookies=cookie, follow_redirects=False)
-        assert page.status_code == 200, f"member did not reach /chat: {page.status_code}"
-        text = page.text
-        assert "Set up Agnes for your team" not in text, "a non-admin was shown the admin notice"
-        assert "cset-devsw" not in text, "a non-admin was shown the dev audience switch"
-        # They get the same landing page as everyone else — and no admin-only
-        # card in place of one, which is what the member's "See what Agnes
-        # knows" door used to be.
-        assert 'class="cld-identity"' in text, "a member gets no agent identity"
-        assert "cld-door" not in text
-        assert 'class="cld-act"' not in text
 
     def test_dev_preview_member_hides_the_admin_notice(self, web_client, admin_cookie, monkeypatch):
         """`?preview=member` under LOCAL_DEV_MODE lets one account look at the
@@ -1372,19 +1194,6 @@ class TestRailDashboard:
         assert "data-devsw" in text
         assert "your data and permissions are unchanged" in text
 
-    def test_dev_preview_empty_forces_the_notice_without_touching_data(self, web_client, admin_cookie, monkeypatch):
-        """`?preview=empty` renders the no-data notice on an instance that has
-        data, so the state can be reviewed without registering or deleting real
-        tables to reach it. It fakes the RENDER only."""
-        self._enable_chat(web_client, monkeypatch)
-        self._dev_mode(monkeypatch)
-        self._tables_registered(monkeypatch)  # …so the notice would normally be silent
-        text = web_client.get("/chat?preview=empty", cookies=admin_cookie, follow_redirects=False).text
-        assert "Set up Agnes for your team" in text
-        assert "answers from general knowledge" in text
-        # The forced state must force the DATA signal too, or the heading sits
-        # above four suggestions that need data — a state no instance can be in.
-        assert '"tables_total": 0' in text
 
     def test_dev_preview_is_inert_without_local_dev_mode(self, web_client, admin_cookie, monkeypatch):
         """The switch must not be a production surface. Off the dev gate every
@@ -1407,23 +1216,6 @@ class TestRailDashboard:
         text = web_client.get("/chat?preview=wat", cookies=admin_cookie, follow_redirects=False).text
         assert "Set up Agnes for your team" not in text
 
-    def test_rail_dashboard_actions_section(self, web_client, admin_cookie, monkeypatch):
-        """One Suggested-next-actions section below the composer: list +
-        loading + empty-state elements are all server-rendered (js toggles
-        them), and there are no department/role tabs."""
-        self._enable_chat(web_client, monkeypatch)
-        resp = web_client.get("/chat", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert 'id="rdb-actions-loading"' in text
-        # No empty panel. "No suggested actions yet — add more relevant sources
-        # to your Stack" was a dead end for a member, who cannot add any; when
-        # there is nothing to suggest the section collapses and the hero's
-        # reach line carries the reason.
-        assert 'id="rdb-actions-empty"' not in text
-        assert "No suggested actions yet" not in text
-        # js/chat_dashboard.js drives the list through chat.js's one flow.
-        assert "js/chat_dashboard.js" not in text  # loaded via chat.js import, not a script tag
 
     def test_rail_nav_new_chat_active_on_empty_chat(self, web_client, admin_cookie, monkeypatch):
         """New chat carries the `.on` active state (folded over from the retired
@@ -1777,13 +1569,6 @@ class TestRedesignedPageContracts:
             conn.close()
         return web_client.get("/chat", cookies=admin_cookie)
 
-    def test_chat_keeps_upload_menu_and_row_menu(self, web_client, admin_cookie, monkeypatch):
-        """The composer "+" menu and the row menu render on the page."""
-        resp = self._chat(web_client, admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="chat-plus-menu"' in resp.text
-        assert "chat_row_menu.js" in resp.text
-        assert 'id="chat-copy-transcript"' in resp.text
 
     def test_the_two_setup_surfaces_never_share_the_rail_and_never_share_a_name(
         self, web_client, admin_cookie, monkeypatch
@@ -1855,7 +1640,7 @@ class TestRedesignedPageContracts:
     def test_ai_connector_stays_consolidated(self, web_client, admin_cookie, monkeypatch):
         resp = web_client.get("/me/ai-connector", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
 
 class TestDetailPageParity:

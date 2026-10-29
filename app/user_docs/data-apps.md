@@ -68,7 +68,10 @@ code, starts the app and shows you a live preview inside the conversation.
    app and asks **who should see it**.
 
 You can come back to the same conversation, or a new one, later and ask for
-further changes; the draft-then-publish loop is the same every time.
+further changes; the draft-then-publish loop is the same every time. Already
+have an app open? Its detail page offers **Discuss in {{ brand }}**, which
+opens [New chat](/chat) with that app already in hand, so you can skip
+re-describing which one you mean.
 
 ## Sharing an app
 
@@ -83,7 +86,7 @@ Decide how the app **reads data** before you share it widely:
 | **Owner (you)** (default) | The app reads data as you, the owner. Everyone who opens the app sees what you are allowed to see, even people who could not query that data themselves. Choose this when the app shows the same numbers to everybody. |
 | **Viewer (each person)** | The app reads data as each person who opens it. Everyone sees only what they are allowed to see, and row-level rules apply to them personally. Choose this for personal or team reports. People without access to the data see less, or nothing. Available on instances that support it. |
 
-On the app's page the **Data identity** field has an (i) icon with the same explanation, and {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
+On the app's page the **Data** block in the **Who sees what** panel has an (i) icon with the same explanation. If you can only view the app, or can edit it but not change its data identity, the panel shows a short sentence instead of the icon and the separate **Data identity** section is not shown. {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
@@ -174,6 +177,8 @@ linked app (below) has no tabs because nothing runs here.
 
 An admin's list shows every app on the instance, with owner and state; the ones
 the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list` shows the same mark in its **VISIBILITY** column; apps you
+own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
 
@@ -186,6 +191,11 @@ collaborators and admins) can then query the collected rows like any other table
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
 Find the tables your apps collect in the Library, or with `agnes catalog`.
+
+A new table, or a column added to one, takes a short while to become
+queryable: the app can save rows into it right away, and the rows show up in
+queries once {{ brand }} has refreshed its catalog. `agnes app tables show
+<slug> <table>` says when that refresh is still pending.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
@@ -315,6 +325,17 @@ a log of every visit, and deletes the counters with the app. Turning tracking
 off stops counting and keeps what was already counted. Tell the people who use
 your app that opens are recorded under their name while it is on.
 
+When your administrator has turned on **Count opens of artifacts and apps**, {{ brand }}
+counts the opens of every hosted app, whether or not usage tracking is on, and
+everyone who can see an app sees its number of opens and of different people in
+[Artifacts](/apps) (or on the Apps page). Usage tracking then decides only whether
+names are kept: **Who opened it** lists only opens counted while tracking was on,
+so nobody is named for opening an app whose tracking was off.
+
+Separately from usage tracking, every signed-in visit to an app is written to the
+audit log, at most once per person per 15 minutes, whether the app is opened on
+its own address or under `/apps/<slug>/`.
+
 ```bash
 agnes app set <slug> --usage-tracking      # start counting (--no-usage-tracking stops)
 agnes app usage <slug> --days 14           # opens, unique viewers, per day and per person
@@ -324,11 +345,11 @@ The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Seeing what an app's queries cost
 
-When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
+When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
 
-Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
+Query time, queries and data scanned are shown for every source. Data billed appears only when BigQuery billed data for the app's queries, because other sources do not report it. It is not a price: {{ brand }} shows consumption, not dollars, so multiply it by your own rate if you need a cost.
 
-The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its spend shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
 
 The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
 

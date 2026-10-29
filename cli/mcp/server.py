@@ -79,6 +79,7 @@ from cli.v2_client import (
     api_put_bytes,
     api_put_json,
 )
+from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
@@ -1225,9 +1226,11 @@ def data_apps_list(
         query: Optional words to find in an app's name, slug, description or
               owner (case and accent insensitive, every word must match);
               empty lists all.
-        view: ``"all"`` (default: apps you own, collaborate on, or were
-              granted), ``"mine"``, ``"shared"`` or ``"instance"`` (every app,
-              admins only).
+        view: ``"all"`` (default: everything you can see; for an admin
+              every app, with ``visible_as_admin`` on the ones only
+              an admin sees), ``"mine"`` (you own or collaborate on),
+              ``"shared"`` (reachable through a grant only) or
+              ``"instance"`` (every app, admins only; same as ``all`` for an admin).
 
     Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
@@ -1461,10 +1464,11 @@ def data_app_logs(slug: str, tail: int = 200) -> dict:
 def data_app_usage(slug: str, days: int = 30) -> dict:
     """Show how often a hosted data app was opened and by whom - owner/Admin only.
 
-    Usage is recorded only while the app's ``usage_tracking`` setting is on
-    (``data_app_set_settings``); an app with tracking off reports zeros. An open
-    is one signed-in person loading the app's page, counted at most once per
-    person per 15 minutes.
+    Opens are counted for every app while the instance's ``open_counts`` switch
+    is on, otherwise only while the app's ``usage_tracking`` setting is on
+    (``data_app_set_settings``); ``viewers`` lists only opens recorded with
+    tracking on. An open is one signed-in person loading the app's page, counted
+    at most once per person per 15 minutes.
 
     Args:
         slug: The app's slug.
@@ -1487,18 +1491,17 @@ def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
 
     Available only after an admin turns on "Track query cost per data app" in Server
     settings; until then it answers ``query_cost_disabled``. Counts the queries the app
-    sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
-    times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+    sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
 
     Args:
         slug: The app's slug.
         period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
             ``last_90_days``.
 
-    Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
-    failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
-    bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
-    bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+    Returns ``{slug, period, since, until, data_identity, summary: {queries,
+    failed, bytes_scanned, bytes_billed, people, duration_ms}, daily: [{day, queries,
+    bytes_billed, duration_ms}], by_user: [{name, email, queries, bytes_scanned,
+    bytes_billed, duration_ms, share}]}``. An app with ``data_identity`` ``owner`` runs
     its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
     ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
     """
@@ -1819,7 +1822,10 @@ def data_app_table_declare(
         primary_key: Optional list of column names.
         description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
-    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``;
+    ``"pending"``: appends work now, queries see the table once its view refresh finishes. When the
+    server is slow to answer, the stored table is read back instead: ``{"view", "table_registry_id",
+    "rebuild", "read_back": true}``.
     Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
     ``agnes app tables declare``.
     """
@@ -1830,12 +1836,23 @@ def data_app_table_declare(
     # the same absent-vs-empty contract as the REST body and the service.
     if description is not None:
         payload["description"] = description
+    path = f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}"
     try:
-        return api_put_json(
-            f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}", payload
-        )
+        return api_put_json(path, payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
+    except httpx.ReadTimeout:
+        landed = data_app_tables.wait_for_declaration(lambda: _read_data_app_table(path), payload)
+        if landed is None:
+            raise
+        return landed
+
+
+def _read_data_app_table(path: str) -> dict | None:
+    try:
+        return api_get_json(path)
+    except (V2ClientError, httpx.HTTPError):
+        return None
 
 
 @tool(read_only=False)
@@ -2016,8 +2033,8 @@ def data_app_set_settings(
         size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
         env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
         unset_env:         Names to remove.
-        usage_tracking:    ``True`` records who opens the app and how often (off by default,
-                           read with ``data_app_usage``); ``False`` stops recording.
+        usage_tracking:    ``True`` records who opens the app (off by default, read with
+                           ``data_app_usage``); ``False`` stops recording who opens it.
 
     Returns the updated app dict plus ``redeploy_required`` and
     ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}`` and
@@ -2647,11 +2664,20 @@ def run() -> None:
         import sys as _sys
 
         print(f"[agnes mcp] dynamic passthrough registration skipped: {exc}", file=_sys.stderr)
+    try:
+        from cli.mcp._dynamic_passthrough import add_source_instructions
+
+        add_source_instructions(mcp)
+    except Exception as exc:
+        import sys as _sys
+
+        print(f"[agnes mcp] MCP Source instructions skipped: {exc}", file=_sys.stderr)
     if os.environ.get("AGNES_ACTION_MODE", "").strip() == "1":
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
-    install_client_record(mcp)
+    else:
+        install_client_record(mcp)
     mcp.run()
 
 

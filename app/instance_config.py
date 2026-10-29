@@ -171,6 +171,9 @@ def _clear_derived_config_caches() -> None:
     except Exception:
         # Connectors module not loaded yet, or BQ deps missing — both fine.
         pass
+    from src import table_retirement
+
+    table_retirement.invalidate()
 
 
 def reset_cache() -> None:
@@ -1248,6 +1251,12 @@ def get_artifacts_apps_merged_enabled() -> bool:
     return bool(switch_value("artifacts_apps_merged"))
 
 
+def get_data_app_discuss_chat_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_discuss_chat"))
+
+
 def get_plugins_destination_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1354,6 +1363,18 @@ def get_onboarding_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("onboarding"))
+
+
+def get_agent_workflows_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_workflows"))
+
+
+def get_workflow_jira_actions_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("workflow_jira_actions"))
 
 
 def get_agnes_features_enabled() -> bool:
@@ -2657,7 +2678,7 @@ def get_auth_config() -> dict:
 # config/instance.yaml.example so downstream spec-builders (which read
 # ``default_sleep_mode``/``default_mem_limit``/… by key) don't KeyError.
 _DATA_APPS_ENV_DEFAULTS = {
-    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24",
+    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24",
     "subdomain_base": "",
     # Serve hosted apps on the main origin (same origin as `/api`)? Off by
     # default — see `app/api/data_apps.py::_CONFIG_DEFAULTS`. Resolution
@@ -2878,7 +2899,7 @@ def get_mcp_source_url_strict() -> bool:
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/how-it-works#connect``, and their nav / command-palette
+    MCP tab of ``/home#connect``, and their nav / command-palette
     entries.
 
     On by default — upstream behavior is unchanged. An instance opts out
@@ -3444,7 +3465,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
     "form_response_max_bytes": 32768,
-    "max_live_versions": 50,
+    "max_live_versions": 9999,
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
     "diff_max_bytes": 2097152,

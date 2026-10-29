@@ -62,9 +62,11 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
+from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.product_events import emit as product_events
+from src.request_memo import memoized
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
@@ -187,8 +189,10 @@ class LiveDataService:
         if self._catalog is None:
             from src.repositories import table_registry_repo
 
-            self._catalog = table_registry_repo()
-        return self._catalog
+            return table_registry_repo()
+        from src.table_registry_read_scope import within_read_scope
+
+        return within_read_scope(self._catalog)
 
     # ------------------------------------------------------------------
     # reading
@@ -201,6 +205,10 @@ class LiveDataService:
         ``remote`` and ``remote_allowed`` can be switched off while the
         bundle — immutable by design — keeps saying what it said.
         """
+        key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
+        return memoized(key, lambda: self._load_manifest(artifact))
+
+    def _load_manifest(self, artifact: dict) -> Manifest:
         raw = self._stored_manifest(artifact)
         if raw is None:
             from src.artifacts.queries import EMPTY
@@ -524,6 +532,7 @@ class LiveDataService:
         due = self._auto_refresh_due(artifact, manifest, rows, datetime.now(UTC))
         return [q.name for q in manifest.queries if q.name in due]
 
+    @read_fresh
     def refresh_shared(
         self,
         artifact: dict,
@@ -742,6 +751,7 @@ class LiveDataService:
             "refreshed": True,
         }
 
+    @read_fresh
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
@@ -1603,7 +1613,7 @@ class LiveDataService:
             if not self._can_read(viewer, table_id):
                 from src.rbac import table_not_in_stack_message
 
-                return table_not_in_stack_message(table_id)
+                return table_not_in_stack_message(table_id, viewer)
         policies = result.get("policies") or {}
         for table_id in tables:
             if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
@@ -1650,7 +1660,7 @@ class LiveDataService:
                 if not self._can_read(viewer, table_id):
                     from src.rbac import table_not_in_stack_message
 
-                    return table_not_in_stack_message(table_id)
+                    return table_not_in_stack_message(table_id, viewer)
             for table_id in tables:
                 if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
                     return "the access policy on this data changed"

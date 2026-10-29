@@ -8,8 +8,7 @@ order: 10
 {{ brand }} is self-hosted: this instance serves your organization alone and
 runs on a server that someone operates, either your organization on its own
 infrastructure or a company that hosts it for you. This page covers what the
-product records about your work, who can see it, and what you control. For the
-short version, see [Where your data goes](/how-it-works#privacy). The public
+product records about your work, who can see it, and what you control. The public
 statement for this instance is at [/privacy](/privacy).
 
 ## You only see what you have been given
@@ -100,9 +99,15 @@ that. Never paste passwords or keys into a conversation.
 If you run `agnes telemetry enable`, Claude Code and Codex also send each
 session to the server as it happens: prompts, answers, tool calls with their
 content, and token counts, readable by you and the instance's administrators.
-`agnes telemetry disable` stops it. For a session you mark private (below), the
-server keeps no messages between you and the agent and nothing the tools were
-given or returned; which tools it used, and its usage, stay. See
+`agnes telemetry disable` stops it. On macOS and Linux, Claude Code also sends
+a folder fingerprint with every session (a hash of the path of the folder the
+session runs in, not the path itself), and the server stores it with the
+session to count your projects. It is pseudonymous,
+not anonymous: anyone who can guess a path, such as
+`/Users/<name>/Projects/<repo>`, can compute its fingerprint and match it. For
+a session you mark private (below), the server keeps no messages between you
+and the agent, nothing the tools were given or returned, and no folder
+fingerprint; which tools it used, and its usage, stay. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
 ### Going off the record in Claude Code
@@ -206,7 +211,8 @@ that only a **super admin** can hand out:
 - **Transcript access** to read other people's conversations and what is
   derived from them (session transcripts and their summaries, other people's
   agent runs, opening {{ brand }} as another person).
-- **Audit log access** to read the audit trail of everyone.
+- **Audit log access** to read the audit trail of everyone, except the entries
+  recording what went into a person's own memory, which only that person sees.
 
 A Content admin without them still sees how {{ brand }} is used (sessions,
 tokens, cost, tools, adoption), and everyone still reads their own audit
@@ -228,7 +234,8 @@ instance uses it.
 If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by the tokens their
 sessions used in the selected period, then by their prompt count, then by
-their active days. Each person's team there is either their groups or, when
+their active days. A prompt is a message the person typed to an agent; tool
+results and messages the agent or its app add on their own do not count. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
 directory your admin imported. The team totals there never single anyone
 out: a team with fewer than 5 people is not listed on its own, its people

@@ -221,10 +221,9 @@ permanent emergency off switch for a shipped capability, default on) and
 
 **Lifecycle.** *New*: the switch exists with `default=False` and the feature
 is off on every instance until its admin turns it on in
-`/admin/server-config`. *Done*: the feature has run switched on across every
-instance of the managed fleet for 14 days with no regression attributed to it;
-a PR then flips the default to on, records `default_on_since` and states the
-evidence (which instances, since when, no open regression) in its description.
+`/admin/server-config`. *Done*: the feature's owner judges it finished and
+ready for every instance; a PR then flips the default to on, records
+`default_on_since` and says in its description why the feature is ready.
 *Removed*: within 30 days after `default_on_since` a PR deletes the switch and
 its switch-off code path, or deliberately reclassifies it as a `kill` switch
 with a one-line reason. A rollout switch past that window is overdue and is
@@ -296,19 +295,29 @@ image runs. Two rules follow:
   `--frozen` (the repo's hooks already do). A dirty `uv.lock` you did not mean
   to change is `git checkout -- uv.lock`, never a commit.
 
-Build the local venv with the extras the test lanes need:
+Build the local venv from the lock, with the extras the test lanes need:
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-uv pip install ".[dev,server,extraction,session-analysis]"
+uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis
+source .venv/bin/activate
 ```
 
-The image installs `extraction` and `session-analysis`, and CI's test shards
-install `dev server extraction` (`scripts/ci/install-from-lock.sh` in
-`.github/workflows/ci.yml`). Without them, tests fail locally with
-`extraction_dependencies_missing` while CI is green. This venv resolves from
-the ranges; `INSTALL_PYTHON=.venv/bin/python scripts/ci/install-from-lock.sh
-dev server extraction session-analysis` installs the exact locked set instead.
+`uv sync` creates `.venv` with the interpreter `.python-version` names (a
+`UV_PYTHON` in your shell overrides that, and 3.14 is outside the project's
+bound) and installs exactly what `uv.lock` pins; `--frozen` keeps it from
+rewriting the lock. Keep the venv activated while you work: tests call host
+scripts through `python3`, which has to resolve to `.venv/bin/python3`.
+`uv pip install ".[dev,server,extraction,session-analysis]"` is not the
+same thing: it resolves `pyproject.toml`'s ranges afresh, so the venv drifts
+from the lock as soon as a dependency releases (on 2026-10-26 it picked
+starlette 1.10.0 and click 8.5.0 against the locked 1.3.1 and 8.3.2, and the
+smoke lane failed on the newer click and starlette while CI, installing from
+the lock, was green). The image installs `extraction` and `session-analysis`,
+and CI's test shards install `dev server extraction`
+(`scripts/ci/install-from-lock.sh` in `.github/workflows/ci.yml`: the same
+locked set through `uv export --frozen` and `uv pip install`, for environments
+without a project venv). Without those extras, tests fail locally with
+`extraction_dependencies_missing` while CI is green.
 
 ## Landing a PR — the merge queue is the gate, not the review badge
 
@@ -324,6 +333,35 @@ issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
 missing — a human always queues it.
+
+A same-repository PR targeting `main` by the pinned Keboola Development Runtime
+App is also eligible: actor `348476270` (`BOT_kgDOFMVTbg`), App `5484898`.
+This runtime exception deliberately pins the approval issuer to
+`github-actions[bot]` (actor `41898282`) and is enabled only while the bridge
+uses its Actions-token fallback. Configuring `DEVIN_BRIDGE_TOKEN`, or disabling
+Actions-created approvals, disables this runtime path. The dedicated-credential
+setup remains available for organization-member PRs; enabling it for runtime
+PRs requires a separate reviewed change that observes and pins the dedicated
+issuer in both the workflow and controller, with the same receipt checks.
+Changing credentials never implicitly trusts the new issuer.
+The exception admits no other author bot. It requires completed Devin analysis on
+the current head from the pinned Devin actor, every review thread resolved,
+and the existing clean-verdict or fully-accounted-for findings rule. A skipped
+analysis and a security finding without a fresh clean verdict still block.
+The bridge rechecks the evidence around approval and records the exact review
+ID, head, verdict, workflow source, run and attempt in its job log. The runtime
+receipt also fingerprints the verdict's ID, exact body, commit, state and actor.
+An earlier approval is reused only while its source, completed attempt and
+emitted receipt remain verifiable for the current head and verdict; invalid
+receipts are replaced after fresh checks, while an unfinished issuing attempt
+is allowed to finish. The runtime controller must verify that receipt against
+the trusted default-branch workflow
+before treating `github-actions[bot]` as an allowed approver; its login or a
+review-body marker alone is insufficient. Resolving a thread is not evidence
+that a fix works: the author must verify the fix or record a reasoned disposition
+before resolving it. This is an automated approval, not a human approval, and
+it changes neither CI requirements nor merge-queue admission rules.
+
 Devin's approval holds only for a head Devin has analysed: a push dismisses
 it, and it comes back once Devin's "Devin Review" status lands on the new
 head saying the analysis completed (a status saying the review was skipped approves nothing, and the PR then needs a person); a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
@@ -617,9 +655,10 @@ test that head anyway.
 | Lane | Command | What it is |
 |---|---|---|
 | `smoke` | `pytest tests/ connectors/ --lane smoke -n 4 -q` | The local gate: the smoke set above, about 700 tests. CI runs it on every PR too. |
+| `guards` | `pytest tests/ connectors/ --lane guards -n 4 -q` | The cheap whole-surface guards and registry sweeps in `scripts/dev/guards_lane.txt` (files or node ids), about 2 000 tests in under a minute. A Claude Code hook (`scripts/dev/pre_pr_guards.py`) runs it before `gh pr create` and `gh pr ready` and blocks the command while it is red (`AGNES_SKIP_PRE_PR_GUARDS=1` skips it, for emergencies); CI runs it as the `guards` job on every non-documentation pull request. |
 | `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. When the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime) it stops locally instead of running the fast lane; with `--broad-local` it falls back to `fast`. A diff no test file names runs the always-run doc guards and the repo-wide gates. Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
 | `fast` | `pytest tests/ connectors/ --lane fast --broad-local -n 4 -q` | Not a local gate. Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb`, **plus every test with no recorded duration in a file your branch changed**. A test with no recorded duration in a file you did not touch is judged by the recorded tests of its file (or, for a file with none, of its directory), and a file the lane would empty is never imported. |
-| full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that carries the `full-ci` label. Locally only to reproduce a CI failure. |
+| full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue by default (and when a full-suite trigger fires under `MERGE_QUEUE_SCOPE=selected`), on about 10% of queue entries under `MERGE_QUEUE_SCOPE=selected` in the non-blocking `cq-plus-*` jobs, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that carries the `full-ci` label. Locally only to reproduce a CI failure. |
 
 Two things every lane needs. Activate the venv (`source .venv/bin/activate`),
 not just call `.venv/bin/pytest`: some tests shell out to host scripts such as
@@ -673,10 +712,10 @@ Locally, run the smoke lane and the tests that name what you changed, and push.
 
 | Event | Scope |
 |---|---|
-| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build` runs only when the diff touches a path inside the Docker build context (not excluded by `.dockerignore`; `scripts/ci/ci_scope.py` applies its patterns) or `Dockerfile`, `docker-compose.ci.yml`, `scripts/smoke-test.sh` or `ci.yml`, and reads layer cache from `ghcr.io/<repo>:stable`; a skipped `docker-build` is a pass for the required check, and the merge queue always runs it. `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
 | `pull_request`, draft | **the light lane** — what the ready lane would pick, cut by `scripts/ci/draft_lane.py` to the smoke set on the smallest shards, with no `docker-build` and no `cli-wheel-clean-install`; `Web`, `lint`, `lock-check`, `suite-cost` and the markdown lane run as for a ready PR. Marking the PR ready runs the full pull-request lane (`ready_for_review` is a trigger), and the `full-ci` label opts a draft into the full suite. A draft can never enter the merge queue, so the skipped `docker-build` required check costs nothing; the queue runs everything. |
-| `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. |
-| `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
+| `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. With the repository variable `MERGE_QUEUE_SCOPE=selected` the entry instead runs the coverage selector's selection of its own diff (the selection a PR gets under `PR_SELECTION=coverage`; a full-suite trigger still runs everything), a failing selected test is re-run on the queue's base commit by `base-recheck` (at most 10 tests, 12 minutes) and ejects the entry unless it fails there too, and about 10% of entries (a hash of the head SHA; `MERGE_QUEUE_CQ_PLUS_PERCENT`) also run the full suite in the non-blocking `cq-plus-shard` / `cq-plus-pg` jobs. Unset, or any other value, keeps the full suite. See `docs/RELEASING.md` → *The merge queue's test set*. |
+| `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested (under `MERGE_QUEUE_SCOPE=selected` that queue run was a selection, so the full suite on `main` is the post-merge run). |
 
 The full scope is 10 `test-shard` and 10 `test-pg` jobs (`MAIN_SHARDS` and `PG_SHARDS` in `ci.yml`'s `decide` job are the one place the counts live), both packed whole-file
 by `scripts/ci/shard_files.py` on `.test_durations` (largest unit first onto the

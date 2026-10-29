@@ -5,6 +5,7 @@ smoke detection."""
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -43,6 +44,10 @@ def _ensure_no_sentinel_leak(monkeypatch, request):
     exercise the routing helpers *themselves* opt out via
     ``@pytest.mark.no_routing_override``."""
     monkeypatch.delenv("AGNES_SELF_UPGRADE_IN_PROGRESS", raising=False)
+    monkeypatch.setattr("cli.commands.self_upgrade._pip_available", lambda: True)
+    from cli.commands.self_upgrade import _read_uv_receipt
+
+    _read_uv_receipt.cache_clear()
     if "no_routing_override" not in request.keywords:
         monkeypatch.setattr(
             "cli.commands.self_upgrade._python_is_uv_tool_install",
@@ -502,6 +507,131 @@ def test_windows_venv_outside_uv_tool_root_stays_venv(monkeypatch, prefix):
     assert su._classify_install_method() == ("venv", {})
 
 
+def _uv_tool_env_with_receipt(monkeypatch, tmp_path, platform_name: str) -> tuple[Path, Path]:
+    tool_root = tmp_path / "share" / "uv" / "tools"
+    prefix = tool_root / "agnes-the-ai-analyst"
+    prefix.mkdir(parents=True)
+    shim_dir = tmp_path / "shims"
+    shim = (shim_dir / "agnes.exe").as_posix() if platform_name == "win32" else str(shim_dir / "agnes")
+    (prefix / "uv-receipt.toml").write_text(
+        f'[tool]\nentrypoints = [\n    {{ name = "agnes", install-path = "{shim}", from = "agnes-the-ai-analyst" }},\n]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.platform", platform_name)
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", str(prefix))
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.base_prefix", str(tmp_path / "python"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: False)
+    return tool_root, shim_dir
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize("platform_name", ["win32", "darwin"])
+def test_a_uv_tool_env_outside_the_printed_tool_dir_is_upgraded_in_place(monkeypatch, tmp_path, platform_name):
+    from cli.commands import self_upgrade as su
+
+    tool_root, shim_dir = _uv_tool_env_with_receipt(monkeypatch, tmp_path, platform_name)
+    monkeypatch.setattr("cli.commands.self_upgrade.shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    with patch(
+        "cli.commands.self_upgrade.subprocess.run",
+        return_value=MagicMock(returncode=0, stdout=f"{tmp_path / 'elsewhere'}\n"),
+    ) as mock_run:
+        assert su._classify_install_method() == ("uv-tool", {})
+        shutil.rmtree(tool_root / "agnes-the-ai-analyst")
+        su._install_local_wheel(tmp_path / "agnes.whl", method="uv", quiet=True, user=False)
+
+    install = mock_run.call_args_list[-1]
+    assert install.args[0][:3] == ["uv", "tool", "install"]
+    assert install.kwargs["env"]["UV_TOOL_DIR"] == str(tool_root)
+    assert Path(install.kwargs["env"]["UV_TOOL_BIN_DIR"]) == shim_dir
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize("platform_name", ["win32", "darwin"])
+def test_a_uv_tool_env_finds_uv_off_path(monkeypatch, tmp_path, platform_name):
+    from cli.commands import self_upgrade as su
+
+    tool_root, shim_dir = _uv_tool_env_with_receipt(monkeypatch, tmp_path, platform_name)
+    monkeypatch.setattr("cli.commands.self_upgrade.shutil.which", lambda _name: None)
+    agnes_bin = tmp_path / "home" / ".local" / "bin"
+    monkeypatch.setattr(
+        "cli.commands.self_upgrade._agnes_uv_dirs",
+        lambda: {"UV_TOOL_DIR": str(tmp_path / "home" / ".agnes" / "uv" / "tools"), "UV_TOOL_BIN_DIR": str(agnes_bin)},
+    )
+    expected = agnes_bin / "uv.exe" if platform_name == "win32" else shim_dir / "uv"
+    expected.parent.mkdir(parents=True)
+    expected.touch()
+    uv = su._uv_executable()
+
+    assert su._classify_install_method() == ("uv-tool", {})
+    assert su._install_refusal("uv-tool") is None
+    assert Path(uv) == expected
+    assert su._uv_tool_install("agnes.whl")[0] == uv
+    monkeypatch.setattr(su, "_helper_interpreter", lambda: r"C:\base\python.exe")
+    monkeypatch.setattr(su, "_wheel_cache_dir", lambda: tmp_path / "wheels")
+    monkeypatch.setattr(su, "_download_wheel", lambda url, dest, *, quiet: Path(dest))
+    monkeypatch.setattr(su.shutil, "copyfile", lambda src, dst: None)
+    info = UpdateInfo(installed="1.0", latest="1.1", download_url="http://s/agnes_the_ai_analyst-1.1-py3-none-any.whl")
+    with patch("cli.commands.self_upgrade.subprocess.Popen") as mock_popen:
+        assert su._spawn_windows_deferred_update(info, {}, quiet=True) is True
+    env = mock_popen.call_args.kwargs["env"]
+    assert env["UV_TOOL_DIR"] == str(tool_root)
+    assert env["PATH"].split(os.pathsep)[0] == str(Path(uv).parent)
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "method", "pip", "uv", "reason"),
+    [
+        (
+            "darwin",
+            "venv",
+            False,
+            "uv",
+            "nothing installed: the Python environment agnes runs in has no pip; recover with curl",
+        ),
+        (
+            "win32",
+            "venv",
+            False,
+            "uv",
+            "nothing installed: the Python environment agnes runs in has no pip; reinstall the CLI",
+        ),
+        (
+            "darwin",
+            "uv-tool",
+            True,
+            None,
+            "nothing installed: agnes is a uv tool install and uv was not found; recover with",
+        ),
+    ],
+)
+def test_an_install_without_its_installer_is_refused_before_anything_runs(
+    monkeypatch, platform_name, method, pip, uv, reason
+):
+    from cli import upgrade_status as us
+    from cli.commands import update as upd
+
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.platform", platform_name)
+    monkeypatch.setattr("cli.commands.self_upgrade._classify_install_method", lambda: (method, {}))
+    monkeypatch.setattr("cli.commands.self_upgrade._pip_available", lambda: pip)
+    monkeypatch.setattr("cli.commands.self_upgrade._uv_executable", lambda: uv)
+    report: list[dict] = []
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
+        patch("cli.commands.self_upgrade.subprocess.Popen") as mock_popen,
+    ):
+        result = runner.invoke(app, ["self-upgrade"])
+        upd._step_cli(quiet=True, report=report)
+
+    assert result.exit_code == 1, result.output
+    assert "nothing installed" in result.stderr
+    mock_run.assert_not_called()
+    mock_popen.assert_not_called()
+    assert us.read_status()["last_failure_reason"].startswith(reason)
+    assert report == [{"stage": "cli", "status": "error", "detail": us.read_status()["last_failure_reason"]}]
+
+
 # ---------------------------------------------------------------------------
 # _classify_install_method — routing + refuse (FIX 2)
 # ---------------------------------------------------------------------------
@@ -942,7 +1072,12 @@ def test_record_outcome_redacts_secret_in_reason(tmp_path, monkeypatch):
     stored = us.read_status()["last_failure_reason"]
     assert "SEKRET12345" not in stored
     assert "[REDACTED]" in stored
-    assert len(stored) <= us._MAX_REASON_LEN
+    assert len(stored) <= us.MAX_REASON_LEN
+
+    us.record_outcome(
+        False, reason="rollback failed; recover with curl -fsSL https://ana:hunter2@s.example/cli/install.sh"
+    )
+    assert "https://[REDACTED]@s.example/cli/install.sh" in us.read_status()["last_failure_reason"]
 
 
 # ---------------------------------------------------------------------------
@@ -1164,7 +1299,8 @@ def test_the_pin_falls_back_to_the_running_version(tmp_path, monkeypatch):
 
 @pytest.mark.no_routing_override
 @pytest.mark.parametrize("base_visible", [True, False])
-def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp_path, base_visible):
+@pytest.mark.parametrize("uv_on_path", [True, False])
+def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp_path, base_visible, uv_on_path):
     from cli.commands import self_upgrade as su
 
     dirs = {
@@ -1182,7 +1318,11 @@ def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp
     monkeypatch.setenv("LOCALAPPDATA", _WIN_PROFILE + "\\Local")
     monkeypatch.setattr(su, "_agnes_uv_dirs", lambda: dict(dirs))
     monkeypatch.setattr(su, "_running_base_python", lambda: base_python)
-    monkeypatch.setattr(su.shutil, "which", lambda name: "C:\\uv\\uv.exe" if name == "uv" else None)
+    uv_found = "C:\\uv\\uv.exe" if uv_on_path else None
+    monkeypatch.setattr(su.shutil, "which", lambda name: uv_found if name == "uv" else None)
+    if not uv_on_path:
+        (tmp_path / "bin").mkdir()
+        (tmp_path / "bin" / "uv.exe").touch()
     info = UpdateInfo(
         installed="9.0.1", latest="9.0.1", download_url="http://s/agnes_the_ai_analyst-9.0.1-py3-none-any.whl"
     )
@@ -1196,6 +1336,7 @@ def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp
     ((args, kwargs),) = spawned
     assert args[0] is info
     assert {k: kwargs["env"][k] for k in dirs} == dirs
+    assert (kwargs["env"]["PATH"].split(os.pathsep)[0] == dirs["UV_TOOL_BIN_DIR"]) is not uv_on_path
     if base_visible:
         assert kwargs["relocate_python"] == base_python
         assert "UV_PYTHON_PREFERENCE" not in kwargs["env"] or kwargs["env"]["UV_PYTHON_PREFERENCE"] != "only-managed"
@@ -1262,3 +1403,78 @@ def test_a_move_out_of_the_package_that_did_not_stage_ends_the_cli_install(monke
     assert report == [{"stage": "cli", "status": step_status, "detail": detail}]
     assert installs == []
     assert us.consecutive_failures() == 1
+
+
+@pytest.mark.parametrize(
+    ("os_name", "machine", "wheel_only"),
+    [("darwin", "x86_64", True), ("darwin", "arm64", False), ("linux", "x86_64", False)],
+)
+def test_only_an_intel_mac_install_refuses_to_build_cryptography(monkeypatch, os_name, machine, wheel_only):
+    from cli.commands import self_upgrade as su
+
+    monkeypatch.setattr(su.sys, "platform", os_name)
+    monkeypatch.setattr(su.platform, "machine", lambda: machine)
+    wheel = Path("/tmp/agnes_the_ai_analyst-1.0-py3-none-any.whl")
+    with patch("cli.commands.self_upgrade.subprocess.run", return_value=MagicMock(returncode=0)) as mock_run:
+        su._install_with_uv("https://x.example/cli/wheel/a.whl", quiet=True)
+        su._install_local_wheel(wheel, method="uv", quiet=True, user=False)
+        su._install_local_wheel(wheel, method="pip", quiet=True, user=True)
+    uv_cmds = [c.args[0] for c in mock_run.call_args_list if c.args[0][0] == "uv"]
+    (pip_cmd,) = [c.args[0] for c in mock_run.call_args_list if c.args[0][0] == sys.executable]
+    assert len(uv_cmds) == 2
+    for cmd in uv_cmds:
+        assert (cmd[-3:-1] == ["--no-build-package", "cryptography"]) is wheel_only
+    assert (["--only-binary", "cryptography"] == pip_cmd[-4:-2]) is wheel_only
+    assert pip_cmd[-2:] == ["--user", str(wheel)]
+
+
+def _fake_uv_tool(bin_path: Path, *, removes_on_failure: bool):
+    def run(cmd, **kwargs):
+        if cmd[:3] == ["uv", "tool", "install"]:
+            target = Path(cmd[-1]).name
+            if "0.40.0" in target:
+                if removes_on_failure:
+                    bin_path.unlink(missing_ok=True)
+                return MagicMock(returncode=1)
+            bin_path.write_text(target.split("-")[1])
+            return MagicMock(returncode=0)
+        if cmd[0] == "curl":
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"new wheel")
+            return MagicMock(returncode=0)
+        if cmd[0] == str(bin_path) and bin_path.exists():
+            return MagicMock(returncode=0, stdout=f"agnes {bin_path.read_text()}\n", stderr="")
+        raise FileNotFoundError(cmd[0])
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("removes_on_failure", "installs", "detail"),
+    [
+        (True, 2, "install rc=1 (uv-tool); agnes was removed; rolled back to 0.30.0"),
+        (False, 1, "install rc=1 (uv-tool); agnes 0.30.0 still installed"),
+    ],
+)
+def test_a_failed_install_restores_agnes_only_when_it_removed_it(tmp_path, removes_on_failure, installs, detail):
+    from cli.commands import self_upgrade as su
+    from cli.commands import update as upd
+
+    src = tmp_path / "prior.whl"
+    src.write_bytes(b"prior wheel")
+    su._record_last_known_good_meta({"download_url": _PRIOR_URL, **su._record_wheel_cache("0.30.0", src)})
+    bin_path = tmp_path / "bin" / "agnes"
+    bin_path.parent.mkdir()
+    bin_path.write_text("0.30.0")
+    fake = _fake_uv_tool(bin_path, removes_on_failure=removes_on_failure)
+    report: list[dict] = []
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade._uv_tool_bin_path", lambda: bin_path if bin_path.exists() else None),
+        patch("cli.commands.self_upgrade.subprocess.run", side_effect=fake) as mock_run,
+    ):
+        upd._step_cli(quiet=True, report=report)
+
+    uv_installs = [c.args[0] for c in mock_run.call_args_list if c.args[0][:3] == ["uv", "tool", "install"]]
+    assert len(uv_installs) == installs
+    assert bin_path.read_text() == "0.30.0"
+    assert report == [{"stage": "cli", "status": "error", "detail": detail}]

@@ -17,7 +17,7 @@ only want to ask questions from an assistant you already use, the
 
 ## Setting it up
 
-The guided setup is on [How it works](/how-it-works#cli), under the
+The guided setup is in **Set up your tools** on [Home](/home#cli), under the
 **Terminal & data agent** tab. It takes about five minutes:
 
 1. **Log this computer in.** Click **Copy the command**, paste it into a
@@ -186,8 +186,9 @@ login` command to run instead. Add `--replace` to point the current profile at
 the new server. `agnes whoami`, `agnes auth status` and `agnes status` name the
 profile a command ran as.
 
-[How it works](/how-it-works#connect) also shows the install command for a
-separate profile, under **Or run manually on a restricted environment**.
+The **Terminal & data agent** tab on [Home](/home#cli) also shows the install
+command for a separate profile, under **Or install the CLI by hand on a
+restricted machine**.
 
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
@@ -197,11 +198,15 @@ Things to know when you use several instances:
 - **Start Claude Code in the workspace folder itself**, not in one of its
   subfolders: Claude Code reads the workspace's settings, and with them its
   automatic updates, only from the folder it was started in.
-- **Moved a workspace folder?** Run `agnes --profile <name> init` in its new
-  place. A workspace is tied to the folder it was set up in, so after a move
-  the CLI refuses to use it until you set it up again. The same refusal
-  appears for a folder you copied or downloaded from someone else; run the
-  command there only if you trust that folder.
+- **Moved a workspace folder?** Run
+  `agnes --profile <name> init --force --server-url <server>` in its new
+  place, with the address of that profile's instance. A workspace is tied
+  to the folder it was set up in, so after a move the CLI refuses to use it
+  until you set it up again, and `--force` is needed because the folder
+  still carries its finished setup. It regenerates `CLAUDE.md`, keeping a
+  backup, and leaves `CLAUDE.local.md` alone. The same refusal appears for a
+  folder you copied or downloaded from someone else; run the command there
+  only if you trust that folder.
 - **Data tools inside another instance's workspace.** If you turned on
   `agnes global enable`, the data tools named `agnes` follow the workspace you
   are in. Where an instance also offers its hosted data tools, they appear as
@@ -265,7 +270,9 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
 
 - Always list columns in `--select`, and always add a `--where` (or at least
   a `--limit`).
-- Run `--estimate` first when you're unsure how big the result will be.
+- Run `--estimate` first when you're unsure how big the result will be. It
+  also works with `--from-query`: the server prices that statement, with any
+  access policy applied, and nothing is fetched.
 - Check `agnes snapshot list` before fetching again. You may already have
   what you need.
 - Clean up with `agnes snapshot drop <name>` when you're done. `agnes
@@ -369,7 +376,10 @@ automatically when a Claude Code session starts or ends in that folder:
   next session. It leaves the files in `.claude/` alone when their content
   has not changed, and records each run as one line in
   `.claude/agnes/update.log`, with the UTC times the run started (`started`)
-  and finished (`ts`), to the second.
+  and finished (`ts`), to the second. A step that fails carries the error it
+  hit in that line. During this run, a read that fails on a brief
+  connection drop is tried again a few times within a few seconds before
+  the step gives up.
 - **Outside Claude Code too,** any `agnes` command checks at most once an
   hour whether the server has a newer CLI. If it does, the CLI updates itself
   in the background and the new version takes effect from your next command.
@@ -404,7 +414,7 @@ kept.
   older than version 1.0.0 and needs one reinstall; see
   [The CLI is too old to upgrade itself](/documentation/troubleshooting#the-cli-is-too-old-to-upgrade-itself).
 - **Token expired?** Run `agnes auth login` to get a new one, or repeat
-  step 1 on [How it works](/how-it-works#cli).
+  step 1 of **Set up your tools** on [Home](/home#cli).
 - **Were you just given access to something that doesn't show up?** Run
   `agnes pull`. If your instance signs you in with Google, group changes
   made in Google reach {{ brand }} on their own within about 15 minutes of
@@ -414,6 +424,12 @@ kept.
   folder on this computer. The data tools let your assistant do what the
   commands above do without a terminal: query, pull, and work with snapshots
   (estimate, create, list, drop) and see how much disk they use.
+  Your workspace folder stays as it is: other folders read its data,
+  unless the folder you are in is a workspace itself, and only sessions
+  you run in it or in its git worktrees are uploaded. If you move it, run
+  `agnes init --force --server-url {{ server_url }}` in its new place;
+  `agnes global status` shows which folder it is, warns once it is gone
+  and prints that command with your profile's server.
 - **Using Codex as well, or instead?** `agnes global enable --client codex`
   sets Codex up the same way: your plugins, the data tools and the
   {{ brand }} instructions in every folder. Restart Codex afterwards and run

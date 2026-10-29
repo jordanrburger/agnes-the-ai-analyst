@@ -1076,6 +1076,40 @@ def test_submission_delete_removes_row(store_repos):
     assert removed2 is False
 
 
+def test_submission_recent_reviews_newest_first_with_findings(store_repos):
+    repos, conn, backend = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"])
+    common = {
+        "submitter_id": "user-1",
+        "submitter_email": "alice@x.com",
+        "type": "skill",
+        "name": "my-skill",
+        "entity_id": "entity-1",
+    }
+
+    older_id = repos["submissions"].create(
+        **common, version="v1", status="blocked_llm", llm_findings={"risk_level": "high"}, bundle_sha256="aaa"
+    )
+    _backdate_created_at(repos, conn, backend, older_id, datetime.now(UTC) - timedelta(hours=2))
+    newer_id = repos["submissions"].create(
+        **common, version="v2", status="approved", llm_findings={"risk_level": "safe"}, bundle_sha256="bbb"
+    )
+    repos["submissions"].create(**common, version="v3", status="pending_llm")
+    current_id = repos["submissions"].create(
+        **common, version="v4", status="pending_llm", llm_findings={"risk_level": "low"}
+    )
+
+    rows = repos["submissions"].recent_reviews("entity-1", exclude_id=current_id, limit=5)
+    assert [(r["id"], r["bundle_sha256"], r["llm_findings"]) for r in rows] == [
+        (newer_id, "bbb", {"risk_level": "safe"}),
+        (older_id, "aaa", {"risk_level": "high"}),
+    ]
+    assert [r["id"] for r in repos["submissions"].recent_reviews("entity-1", exclude_id=current_id, limit=1)] == [
+        newer_id
+    ]
+
+
 def test_submission_list_for_entity_newest_first(store_repos):
     """list_for_entity() must return every row linked to the entity, newest
     created_at first, with the fixed id/status/version/created_at/

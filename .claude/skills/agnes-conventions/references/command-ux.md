@@ -41,6 +41,7 @@ work — that is worse than not having the flag.
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact follow list\|settings` and `agnes artifact events` | follows, the personal agent settings and the event feed are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
@@ -51,6 +52,7 @@ work — that is worse than not having the flag.
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
+| `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |
 | `agnes knowledge-repo search\|read\|links` | the index of a person's Personal Knowledge Repository is owner-only server app-state; the laptop vault is the person's own and is not Agnes's to search. Every hit is labelled "your repository"; text output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 

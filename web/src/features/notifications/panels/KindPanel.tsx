@@ -3,6 +3,7 @@ import type { NotificationItem } from '../api'
 import { AgentSharedPanel } from './AgentSharedPanel'
 import { DeclinesPanel } from './DeclinesPanel'
 import { MentionPanel } from './MentionPanel'
+import { ReviewQueuePanel } from './ReviewQueuePanel'
 import type { PanelSpec } from './panelFor'
 import { SharePanel } from './SharePanel'
 import { ShareRequestPanel } from './ShareRequestPanel'
@@ -40,6 +41,17 @@ export function KindPanel({
         replyId={panel.replyId}
         openUrl={panel.openUrl}
         now={now}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'review_queue') {
+    return (
+      <ReviewQueuePanel
+        key={item.id}
+        api={api}
+        item={item}
+        onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
       />
     )

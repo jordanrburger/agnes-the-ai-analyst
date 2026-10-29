@@ -356,6 +356,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener` (decided: the agent badge opens the pane; the title is not a button because the PageHeader pattern takes a plain string, and the header button and the ⋯ menu entry cover it)
 - [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (the island body, reused as the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
 - [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)
+- [x] Switching agents in the embedded pane: the Agents page posts `agnes:open-agent-conversation` / `agnes:open-session` to the frame — `chat.js` message handler (React: `ConversationPane` reloads the frame on the picked agent or topic, so no message can be lost while the frame loads)
 - [x] Run cards: Running, Run finished, "Stop run" with "Stop this run?", "Run again", "Ask about this", "Run details", "Show the runs" / "Hide the runs", "Files from this run" — `_createRunCards`, island `run-cards` (the `agent-conversation` RunCard, polled 20 s or 5 s while one works)
 - [x] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
 - [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation)
@@ -454,8 +455,10 @@ No @mentions or mode chips exist on the Jinja page.
 
 ## Flip gate — new look (Evgeniia, #5344) and #5341
 
+Ticked only once React /chat renders it through her patterns on AIKit (agreed on #5344, comment 6360908679).
+
 - [x] Answer action row: Copy, Save as artifact, Make it an agent, thumbs (React: `AnswerFooter` fills AIKit `AnswerActions` `extraActions`, drawn right after Copy; hand-off through the same `agnes.newArtifact.draft` and `agnes.agentBuilder.brief` keys the Artifacts and Agents pages read, `answerHandoff.ts`)
-- [x] "How I got this": SQL, filters, documents (React: `AnswerTrail`, steps parsed from the answer's tool calls by `trailSteps.ts`, the port of `chat_answer_trail.js`; SQL in `CodeBlock`, document hits open the citation pane)
+- [x] "How I got this": SQL, filters, documents (decided: folded into the answer's single process line, the AIKit step group above the text, whose step details show the raw query and results; the "Filtered by" line and the trail's own links to search hits, tables and terms are dropped, documents and tables stay reachable from the Sources row; steps parsed from the answer's tool calls by `trailSteps.ts`, the port of `chat_answer_trail.js`; still derives the source chips)
 - [x] Source chips built from what Agnes queried (React: `trailSteps.derivedClaims` merged into the declared claims before AIKit `AnswerSources`)
 - [x] Files as cards (React: every composer upload is an AIKit `AttachmentChip` card — `status` for uploading/failed, the PDF conversion `StatusMark` or the file size in `trailing`)
 - [x] @ mentions (React: AIKit `PromptInput` `mentions`; tables from `/api/catalog/tables`, artifacts from `/api/artifacts`, people for admins from `/api/users`; the pick inserts the `@Label [kind:id]` token the Jinja head writes, `mentions.ts`)
@@ -463,6 +466,32 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Failed answers that read calmly and survive a reload (React: a `turn_failed` history marker becomes a notice in `chatErrorCopy` words with Retry, and live error notices offer Retry too; `chatErrorRetryable` is the Jinja rule)
 - [x] Her `Composer` theming our `PromptInput`, and `AskPalette` (React: `AskPalette` is in; `PromptInput` wears her `Composer` box through `shellClassName={composerShellClass}` from `patterns/Composer`, inside her `AiBeam`, whose ready ring follows `onFocusChange`; @keboola/design 15.1)
 - [x] #5341 status language (React: every chat use of `StatusMark`, `Note` and `StateView` was re-checked against #5341 and already uses its words and shapes: conversion marks over `StatusMark`, loading and failure states over `StateView`; the new trail marks a failed step with `StatusMark` tone `failed`)
+
+## Flip gate — new-look layout (Evgeniia)
+
+- [x] Answer footer as one quiet row under a hairline: Sources · How I got this · Assumptions N "N on own judgment", each opening below the row (React: `ChatAnswerFoot`, `ChatFootToggle`, `ChatFootPanel` from `patterns/ChatThread`; AIKit `AnswerSources` stays the sources row)
+- [x] Suggested actions as outlined buttons under the action row (React: `ChatAnswerWithAfter` + `ChatSuggestions`)
+- [x] Compact thread header: title, agent chip, quiet Files and Copy transcript that fold to icons in a narrow pane (React: `ChatThreadHeader`, `ChatAgentChip`)
+- [x] User message without avatar or a copy row; its time is the bubble's tooltip (React: AIKit `MessageBubble` defaults)
+- [x] New chat: the composer under the headline, starter questions as centred chips under it; while setup is pending only the setup heading, lede and action show (React: `ChatLanding` `composer` slot, `ChatStarterChips`)
+- [x] One-line composer: + and the attach icon left, send right (React: AIKit `PromptInput` `variant="inline"`, tools in `prefix`)
+- [x] Approval card leads with "{brand} needs your OK" and the hand icon (React: `ChatCardEyebrow` as `ToolCallApproval` `eyebrow`)
+- [x] A chat opened in an agent's pane runs as that agent, shows its name and opens with its greeting, without per-message avatars (React: the shell's `framed` bootstrap flag, read only by the chat route so links in the pane still open in the main window; the pane's `agent` is the new session's `agent_slug`, the greeting comes from the picker row)
+
+## Decided changes from the Jinja chat (Evgeniia, 23 Oct)
+
+- [x] Reading column 720px, shared by the thread, its notices and the composer (`chatColumn`)
+- [x] No avatar on each answer; the header carries who answers
+- [x] Answer actions, muted, then the answer's time, show on hover or keyboard focus on every answer and stay visible on touch screens (`ChatAnswerFrame`, `ChatAnswerActions`)
+- [x] Suggested actions are quiet full-width rows under the latest answer only (`ChatSuggestions`)
+- [x] How I got this and Assumptions open as light panels with a hairline instead of filled cards
+- [x] The composer is the Composer pill: the new-look AIKit input override in `look-next.css` skips `.composer-shell > form`, so the beam follows its corners
+
+- [x] One process line above the answer instead of a step row between sentences and a second "How I got this" list: every tool step of the answer in one AIKit `InlineStepGroup`, live while it streams
+- [x] Assumptions: "N assumptions" in the footer row; only the ones made on Agnes's own judgment carry a mark
+- [x] A failed turn reads as one line in the reading column with Retry and Details (`ChatInlineNotice`), and the failed answer above it drops its action row
+- [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
+- [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
 
 ## Boot hand-offs
 
@@ -474,6 +503,14 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] `?q=` seeded question: prefilled above any draft, never sent, then `q` is removed from the address — boot `_seededQ`, `_withLinkedQuestion` (React: `useBootHandoffs.ts`, `linkedQuestion.ts`, `onClearQuestion` in `routes/chat.tsx`)
 - [x] `?agent=<slug>` outside the embedded pane with agent conversations on: `GET /api/v1/agents/{ref}/conversation` and open the returned session in this chat (replace); 409 `agent_conversations_disabled` falls back to a new chat with that agent; 404 `conversation_not_found` creates the conversation with the `POST` of the same path (decided: the Jinja agent landing is not ported, its start is `openMainConversation(ref, {create:true})`, so the click opens the conversation directly) — `_takeAgentSlugFromUrl`, `openMainConversation` (React: `useAgentLink.ts` `openMainConversation`, `chatApi.mainConversation` and `ensureMainConversation`)
 - [x] `?agent=<slug>` with agent conversations off: an unknown agent is picked for the first session, a named non-default agent opens its page, `agent` is removed from the address — `_takeAgentSlugFromUrl` (React: `useAgentLink.ts` `agentLinkOutcome`)
+
+## Pin to Home and Discuss in Agnes (TEAG-944)
+
+- [x] Pin to Home on an answer whose query returned one number: the last such query of the turn, titled from the column alias or the question; shown for a finished answer only — `_notePinCandidate`, `_turnPinCandidates`, `pinCandidate`, `singleNumber`, `tileTitle` (React: `pinHome.ts` `pinCandidates`, `lastPinCandidate`, read from the message's tool parts through `trailSteps.parsedResult`; errored calls skipped)
+- [x] Pin to Home entry, "Pinned to Home" label after a pin, toast with an "Open Home" link, "Already on Home" on a 200, failure copy per `pin_limit`, `not_a_single_number`, `view_as_read_only` — `_buildPinToHomeButton`, `pinToHome`, `PIN_COPY`, `pinFailureCopy` (React: `AnswerFooter` `extraActions`, `pinHome.ts` `PIN_COPY` and `pinFailureCopy`, `homeDashboardApi.pinFromQuery` reading the 200 or 201 status)
+- [x] Pin to Home gate: Home dashboard on, artifacts on, Postgres, and not viewing as someone else — `_pinToHomeAvailable` (React: bootstrap `chat_pin_to_home`, set by `app/web/spa.py` from `_chat_pin_to_home_enabled()` and `is_view_as`; decided: the view-as check is folded into the server flag, since the Jinja head read the same state from `data-view-as`)
+- [x] `?data_app=<slug>` starts a `data-app-discuss` conversation with `profile_context.data_app_slug`, never with memory off, and removes the link from the address; a failed start toasts the cap or chat error copy, else "you may not have access to build it" — `_takeDataAppSlugFromUrl`, `_dataAppStartMessage`, `_memoryOffForNewChat` (React: `discussLink.ts` `data_app` intent, `useDiscussStart.ts`, `chatApi.createDataAppDiscuss`, `errorCopy.ts` `dataAppStartMessage`; `SessionSubject.kind` widened to `data_app` in `app/api/chat_models.py`)
+- [x] "Discussing: <title>" line for a data app: title "Untitled app", link for `https?://` or a same-origin `/path`, no version, no dock, no starter chips — `_syncSubjectLine` `kind === "data_app"` (React: `useDiscussSubject.ts` `dataAppSubject`, `ChatPage` `DiscussSubject`, `artifactTarget.ts` `dataAppTitle` and `subjectHref`)
 
 ## Not ported (decided)
 

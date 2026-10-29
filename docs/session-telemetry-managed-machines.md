@@ -109,10 +109,21 @@ relying on it.
     "OTEL_LOG_USER_PROMPTS": "1",
     "OTEL_LOG_ASSISTANT_RESPONSES": "1",
     "OTEL_LOG_TOOL_DETAILS": "1",
-    "OTEL_LOG_TOOL_CONTENT": "1"
+    "OTEL_LOG_TOOL_CONTENT": "1",
+    "OTEL_EXPORTER_OTLP_TIMEOUT": "25000",
+    "CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS": "10000"
   }
 }
 ```
+
+The last two lines keep batches from being dropped:
+
+- **`OTEL_EXPORTER_OTLP_TIMEOUT`.** By default the exporter gives each batch 10 s and retries a busy answer only
+  when the retry fits into what is left of that time. At 25 s up to five retries fit. Do not set it above
+  30000: that is the batch processor's own export limit (`OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_BSP_EXPORT_TIMEOUT`).
+- **`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`.** By default Claude Code waits 2 s for the last batches when it exits,
+  and drops what is not sent by then. That cuts the end off short sessions and `claude -p` runs. The wait
+  only lasts that long when the server is slow or unreachable.
 
 This file is the same on every machine, so it carries no per-person line.
 Attribution to a person comes from `OTEL_RESOURCE_ATTRIBUTES`, which is
@@ -142,7 +153,10 @@ is a different helper that does not need the CLI to start: a script in the
 profile's config directory (`~/.config/agnes/telemetry-headers.sh`, or
 `telemetry-headers.cmd` on Windows) that prints `telemetry-headers.json`
 (mode 0600) beside it, a file `enable` and `agnes update` write only from a
-token stored for the server Claude Code is pointed at. Either helper answers
+token stored for the server Claude Code is pointed at. On macOS and Linux the
+script adds an `X-Agnes-Folder` header, a fingerprint of the session's folder
+(`docs/api-reference.md`, OTLP ingest), or `unknown` when no SHA-256 tool is
+found; `agnes telemetry headers` does not send one. Either helper answers
 only after the person has run `agnes telemetry enable` (or has a token stored
 by other means). On a managed machine, `agnes onboard
 --telemetry` does that right after sign-in. The helper answers whenever a server

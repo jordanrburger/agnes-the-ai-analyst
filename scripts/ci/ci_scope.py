@@ -63,6 +63,13 @@ IMPACTABLE_ROOTS = (
 )
 WEB_ROOT = "web/"
 WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json", "tests/snapshots/chat_frames.json")
+DOCKER_BUILD_INPUTS = (
+    "Dockerfile",
+    ".dockerignore",
+    ".github/workflows/ci.yml",
+    "docker-compose.ci.yml",
+    "scripts/smoke-test.sh",
+)
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
 PG_SUITE = (["tests/db_pg"], [])
 DURATIONS = ".test_durations"
@@ -342,6 +349,10 @@ def selected_selector(value: str) -> str:
     return COVERAGE if value == COVERAGE else IMPACTED
 
 
+def queue_selected(value: str) -> bool:
+    return value == "selected"
+
+
 def coverage_scope(
     repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
 ) -> tuple[str, list[str], str]:
@@ -506,6 +517,73 @@ def touches_web(paths: Iterable[str]) -> bool:
     return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
+def _dockerignore_regex(pattern: str) -> re.Pattern[str]:
+    out = []
+    i = 0
+    while i < len(pattern):
+        char = pattern[i]
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+            continue
+        if pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+            continue
+        if char == "*":
+            out.append("[^/]*")
+        elif char == "?":
+            out.append("[^/]")
+        elif char == "[":
+            end = pattern.find("]", i + 2)
+            if end == -1:
+                out.append(re.escape(char))
+            else:
+                body = pattern[i + 1 : end]
+                body = "^" + body[1:] if body.startswith("!") else body
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                i = end
+        elif char == "\\" and i + 1 < len(pattern):
+            i += 1
+            out.append(re.escape(pattern[i]))
+        else:
+            out.append(re.escape(char))
+        i += 1
+    return re.compile("".join(out))
+
+
+def dockerignore_rules(repo_dir: Path) -> list[tuple[bool, re.Pattern[str]]]:
+    ignore = repo_dir / ".dockerignore"
+    if not ignore.exists():
+        return []
+    rules = []
+    for raw in ignore.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = line[1:].strip() if negated else line
+        pattern = pattern.strip("/")
+        if pattern:
+            rules.append((negated, _dockerignore_regex(pattern)))
+    return rules
+
+
+def in_docker_context(rules: list[tuple[bool, re.Pattern[str]]], path: str) -> bool:
+    parts = path.split("/")
+    prefixes = ["/".join(parts[: n + 1]) for n in range(len(parts))]
+    excluded = False
+    for negated, regex in rules:
+        if any(regex.fullmatch(prefix) for prefix in prefixes):
+            excluded = not negated
+    return not excluded
+
+
+def touches_docker_build(repo_dir: Path, paths: Iterable[str]) -> bool:
+    rules = dockerignore_rules(repo_dir)
+    return any(path in DOCKER_BUILD_INPUTS or in_docker_context(rules, path) for path in paths)
+
+
 def plan(
     repo_dir: Path,
     base_sha: str,
@@ -559,6 +637,17 @@ def plan(
     return Plan(scope, tests, main_groups, pg_groups, web, reason, lane, summary)
 
 
+def in_cq_plus(head_sha: str, percent: int) -> bool:
+    return int(hashlib.sha256(f"cq-plus:{head_sha}".encode()).hexdigest(), 16) % 100 < percent
+
+
+def _percent(value: str) -> int:
+    number = int(value)
+    if not 0 <= number <= 100:
+        raise argparse.ArgumentTypeError(f"{value} is not a percentage between 0 and 100")
+    return number
+
+
 def _positive(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -582,6 +671,16 @@ def main(argv: list[str] | None = None) -> int:
         "--coverage-map", type=Path, help="gzipped coverage map for --selector coverage; without it only the rules run"
     )
     parser.add_argument(
+        "--cq-plus-percent",
+        type=_percent,
+        default=0,
+        help="share of selected-scope heads that also run the full suite in a non-blocking job",
+    )
+    parser.add_argument(
+        "--queue-scope",
+        help="merge queue only: 'selected' runs the coverage selector and CQ+; any other value, empty included, plans the full suite",
+    )
+    parser.add_argument(
         "--sample-hot-scopes",
         action="store_true",
         help="pull requests only: the coverage selector runs a hot scope's close tests and a seeded sample of the rest",
@@ -595,28 +694,48 @@ def main(argv: list[str] | None = None) -> int:
     if len(args.shas) not in (0, 2):
         print("usage: ci_scope.py --main-shards N --pg-shards N [--impacted] [<base_sha> <head_sha>]", file=sys.stderr)
         return 2
+    selector = selected_selector(args.selector)
+    impacted, cq_plus_percent = args.impacted, args.cq_plus_percent
+    if args.queue_scope is not None:
+        impacted = queue_selected(args.queue_scope)
+        selector = COVERAGE if impacted else IMPACTED
+        cq_plus_percent = cq_plus_percent if impacted else 0
     if args.shas:
         result = plan(
             Path.cwd(),
             *args.shas,
-            impacted=args.impacted,
+            impacted=impacted,
             main_shards=args.main_shards,
             pg_shards=args.pg_shards,
             also=also,
-            selector=selected_selector(args.selector),
+            selector=selector,
             coverage_map=args.coverage_map,
             sample_hot_scopes=args.sample_hot_scopes,
         )
+        try:
+            docker_build = touches_docker_build(Path.cwd(), changed_paths(Path.cwd(), *args.shas))
+        except (OSError, ValueError, RuntimeError):
+            docker_build = True
     else:
         result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
+        docker_build = True
     print(f"scope={result.scope}")
     print(f"tests={' '.join(result.tests)}")
     print(f"main_groups={json.dumps(result.main_groups, separators=(',', ':'))}")
     print(f"pg_groups={json.dumps(result.pg_groups, separators=(',', ':'))}")
     print(f"web={'true' if result.web else 'false'}")
+    print(f"docker_build={'true' if docker_build else 'false'}")
     print(f"# reason: {result.reason}")
     print(f"# selector: {result.selector}")
     print(f"# selection: {result.summary}")
+    cq_plus = bool(args.shas) and result.scope in (IMPACTED, SAMPLE) and in_cq_plus(args.shas[1], cq_plus_percent)
+    print(f"cq_plus={'true' if cq_plus else 'false'}")
+    print(
+        f"cq_plus_main_groups={json.dumps(list(range(1, args.main_shards + 1)) if cq_plus else [], separators=(',', ':'))}"
+    )
+    print(
+        f"cq_plus_pg_groups={json.dumps(list(range(1, args.pg_shards + 1)) if cq_plus else [], separators=(',', ':'))}"
+    )
     return 0
 
 

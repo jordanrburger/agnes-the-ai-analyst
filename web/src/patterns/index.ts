@@ -32,6 +32,7 @@ export {
   dayAndClock,
   daysFrom,
   groupByPeriod,
+  localTimeZone,
   momentText,
   periodLabel,
   recencyLabel,
@@ -135,6 +136,8 @@ export {
   KnowledgeMap,
   KnowledgeMapExcerpt,
   KnowledgeMapExplorer,
+  rankKnowledgeMatches,
+  type KnowledgeMapCommand,
   knowledgeMapColor,
   type KnowledgeMapExplorerProps,
   type KnowledgeMapPanel,
@@ -443,3 +446,24 @@ export {
 } from './RunDigest'
 export { InlineAnswer, ResolveRow, type InlineAnswerProps, type ResolveRowProps } from './Resolve'
 export { RESOLVE_LEAVE_MS } from './resolveTiming'
+export {
+  ChatAgentChip,
+  ChatAnswerFoot,
+  ChatCardEyebrow,
+  ChatAnswerActions,
+  ChatAnswerFrame,
+  ChatFootPanel,
+  ChatFootToggle,
+  ChatDock,
+  ChatFileCards,
+  ChatFootToggles,
+  ChatInlineNotice,
+  ChatProcess,
+  ChatStarterChips,
+  ChatSuggestions,
+  ChatThreadHeader,
+  chatColumn,
+  type ChatFileCardItem,
+  type ChatStarterChip,
+  type ChatThreadAgent,
+} from './ChatThread'

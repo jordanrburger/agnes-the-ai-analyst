@@ -1,5 +1,9 @@
 {
   "list-quick-filter": {
+    "features/improvement/HelpingSections.tsx": {
+      "kind": "bounded",
+      "reason": "Is it helping holds the one row of impact facts; the themes, categories and topics table in the same file has its own search."
+    },
     "features/library-classic/DraftsGroup.tsx": {
       "kind": "bounded",
       "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
@@ -34,7 +38,7 @@
     },
     "routes/admin/improvement/health.tsx": {
       "kind": "bounded",
-      "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states."
+      "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states; Is it running holds the one row of loop facts."
     },
     "routes/admin/issues.tsx": {
       "kind": "debt",

@@ -139,10 +139,12 @@ The configuration panel's sections:
 
 The builder's **Name** field takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
-120 characters, without control or invisible formatting characters, and a
-description is at most 500 characters; a request that breaks either rule is
+120 characters, without control characters, invisible formatting marks or
+invalid Unicode, and a description is at most 500 characters; a request that breaks either rule is
 refused and says which. A schedule's name follows the same rule for line
-breaks and control characters. The monthly token cap cannot be negative.
+breaks, control characters and invalid Unicode. Accents and emoji remain valid
+in these names. Agent template names also reject invalid Unicode.
+The monthly token cap cannot be negative.
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -180,6 +182,10 @@ short name scripts and the CLI use to reach it, under **More settings**). While 
 the address follows the name; after that it never changes. Until then you
 can **Save draft** and come back later.
 
+New addresses generated from names are at most 64 characters, including any
+suffix needed to make them unique among your agents. Existing longer addresses
+keep working. Saving a draft without changing its name keeps its address too.
+
 ## Writing good instructions
 
 The **Instructions** field replaces the default analyst prompt. {{ brand }}
@@ -201,6 +207,9 @@ task — not how to query data.
 
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
+
+Each earlier version of the instructions is kept, and you can restore one. See
+[Instruction history](/documentation/instruction-history).
 
 Instructions can also come from an artifact, so the people who edit that
 document shape how the agent behaves; on instances with voice calls, people
@@ -231,7 +240,9 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   you want and when, for example "warn me every working day at 9:00". The
   agent writes a proposal in your time zone and gives you a link. Open it to
   see the exact cadence, the next run times and the full prompt, then press
-  **Create schedule**, or **Decline**. Nothing is scheduled until you press
+  **Create schedule**, or **Decline**. Where the chat card is switched on, the
+  same terms appear in a card under the agent's reply and you press the
+  buttons there. The proposal page links back to the conversation. Nothing is scheduled until you press
   Create, only you can do it, and a proposal expires after a day. The agent
   must be ready (not a draft or paused), and proposals work in a web chat
   only, not in Slack or Teams. Your time zone is the one in your personal
@@ -264,8 +275,13 @@ with one next step:
   the agent that sets them; a cause only an admin can fix says so.
 
 **Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. The same tab lists the
-agent's schedules, each with **Run now** to test it once without moving its
+panel, with what happened and its full conversation. With the Agents and
+Inbox workflow switched on, a run's report stays in the chat instead: a long
+one is folded until you choose **Show full report**, and the line at the top
+of the card (the schedule and the time) opens that run's row in the **Runs**
+tab, with how it went, how long it took and its transcript. Clicking a run in
+that list takes the chat to its report. The same tab lists the agent's
+schedules, each with **Run now** to test it once without moving its
 next run, and the agent's run history, which you can filter by schedule.
 
 A run that reaches its run budget stops there: the conversation says the
@@ -479,7 +495,9 @@ tool that needs approval, so such a tool shows as **limited** until the agent's
 owner has approved it in advance. Which tools need approval depends on the
 engine the instance runs agents on: on the default engine, a tool that changes
 data; on the Docker engine, every connected-service tool, including read-only
-ones. On a chat, whether someone can approve it depends on who is connected
+ones. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
+approved in advance counts for both, so a scheduled agent does not stop on a
+card for it. On a chat, whether someone can approve it depends on who is connected
 when the tool is called, so no approval state is shown. The Docker engine gets
 the same check as the default one, and the list matches the tools the agent
 really starts with.
@@ -625,6 +643,17 @@ them.
   reaches everyone who runs the agent, like its instructions.
   `agnes agent memory unshare` takes it back. Agent notebooks need a
   Postgres-backed instance.
+- Only an agent's notes can be shared. Notes about you, kept by your default
+  assistant, stay yours, and a note that came from your knowledge repository or
+  from a private note is never shared with anyone.
+- Where your organization has turned it on, you can suggest an active note for
+  everyone without giving it up: `agnes agent memory promote <slug> <memory-id>`
+  shows a general statement drafted from the note, without names, and sends it
+  to your organization's reviewers once you confirm it (`--statement` writes your
+  own). Only that statement leaves the notebook, and the note stays as it is.
+  `agnes agent memory list --json` shows whether it is still under review, was
+  shared with your organization or led to a correction, and
+  `agnes agent memory withdraw` takes back a suggestion that is still waiting.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the notes you shared and your own.
@@ -681,6 +710,35 @@ the mode with `agnes agent create … --graph-mode none` or
 `agnes agent update <slug> --graph-mode none`, or through the agent API
 (`graph_mode`); `agnes agent show <slug>` prints the current mode. A mode of
 `none` needs a Postgres-backed instance.
+
+## Running an agent without a sandbox
+
+Every run of an agent normally starts a sandbox with a shell, files, skills
+and plugins. An agent that only needs to look things up and act
+through {{ brand }}'s own tools (query data, search documents, read and
+comment on artifacts, call a connected system) can skip it. Choose where its
+unattended runs execute under **Runtime** in the builder's **Execution** section:
+
+| Runtime | What its runs get |
+|---|---|
+| Sandbox (shell and files), the default | A sandbox per run, with a shell, files, skills and plugins. |
+| Tools only (no sandbox) | No sandbox: the run starts at once inside {{ brand }} and can use only the tools the agent can reach. There is no shell, no files, no skills or plugins, and no web search. |
+
+Tools only applies to the runs nobody watches: the agent API, schedules,
+triggers and a hand-off from another agent. Chatting with the agent, on the
+web or in Slack, always uses a sandbox. A run on tools only reaches exactly
+the data and tools it would reach in a sandbox, a tool that asks for approval
+still needs one of its unattended approvals, and its runs, transcript, budget
+and costs show up in the same places. Your daily spend cap, message rate and
+the number of runs you may have going at once apply as they do in a chat. The
+agent's model must be a Claude model. A run that needs a spending mandate
+always uses a sandbox.
+
+The choice is offered only where your admin has turned on the in-process LLM
+runtime. If it is turned off later, an agent set to tools only runs in a
+sandbox again until it is turned back on. The same setting is
+`agnes agent update <slug> --runtime tools` (or `--runtime sandbox`), and
+`runtime` in the agent API; `agnes agent show <slug>` prints it.
 
 ## For technical users: CLI and API
 

@@ -158,7 +158,7 @@ def _edge_keys(edges: Iterable[dict]) -> set:
 
 
 def score(result: ArmResult, truth: dict[str, Any], docs: list[Document]) -> Scoreboard:
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
     for bucket in ("nodes", "edges"):
         if bucket not in truth:
@@ -201,7 +201,7 @@ def score(result: ArmResult, truth: dict[str, Any], docs: list[Document]) -> Sco
     board.er_purity = resolution.purity
     board.er_conflict_rate_per_1000_docs = resolution.conflict_rate_per_1000_docs
     board.er_orphan_rate = resolution.orphan_rate
-    board.cost_usd = cost_usd(
+    board.cost_usd = aggregate_cost_usd(
         model=result.model,
         input_tokens=result.input_tokens,
         output_tokens=result.output_tokens,

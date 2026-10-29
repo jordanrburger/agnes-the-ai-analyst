@@ -215,6 +215,56 @@ def test_rendered_ontology_keeps_attributes_and_folded_conventions():
     assert "conventions.id: <type>:<kebab-slug>" in rendered
 
 
+def test_a_document_date_comes_from_the_nearest_dated_path_segment():
+    from datetime import date
+
+    from connectors.sharepoint.document_dates import path_date
+
+    assert path_date("Clients/202605_Project Titan/Deliverables/plan.md", "plan.md") == date(2026, 5, 1)
+    assert path_date("Clients/202605_Project Titan/report_2026-06-12.md", "report_2026-06-12.md") == date(2026, 6, 12)
+    assert path_date("Clients/Archive - 2023-2025 Projects/plan.md", "plan.md") is None
+    assert path_date("Tax/2022 1099s/form.md", "form.md") is None
+    assert path_date("Ledger/20240231_close.md", "20240231_close.md") is None
+    assert path_date("Ledger/2026-02-30_report.md", "2026-02-30_report.md") is None
+
+
+def test_facts_outside_the_ontology_are_dropped_before_ingest():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary
+
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "engagement:rollout", "type": "engagement"},
+            {"id": "vendor:acme", "type": "vendor"},
+            {"id": "for_client:acme", "type": "client"},
+        ],
+        edges=[
+            {"src": "engagement:rollout", "type": "for_client", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "supplied_by", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "for_client", "dst": "for_client:acme"},
+        ],
+    )
+
+    assert drop_off_ontology(result, ontology_vocabulary([ONTOLOGY_MODEL])) == 4
+    assert [n["id"] for n in result.nodes] == ["engagement:rollout"]
+    assert [e["dst"] for e in result.edges] == ["client:acme"]
+
+
+def test_the_gate_uses_the_ontology_the_pass_prompted_with():
+    from connectors.sharepoint.facts_extraction import _Report
+    from connectors.sharepoint.facts_ontology import vocabulary_for
+
+    report = _Report([ONTOLOGY_MODEL])
+
+    def edited_ontology():
+        raise AssertionError("the gate must not reload the ontology mid-pass")
+
+    node_types, edge_types = vocabulary_for(report, edited_ontology)
+    assert node_types == {"engagement", "client"}
+    assert edge_types == {"for_client"}
+
+
 def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     """A semantic model may hold ordinary datasets beside its node types;
     only the ontology-marked ones are entity types."""
@@ -1393,6 +1443,16 @@ def test_batch_poll_s(monkeypatch, config, expected):
 # ---------------------------------------------------------------------------
 # Per-document state — idempotent re-runs
 # ---------------------------------------------------------------------------
+
+
+def test_a_changed_document_date_re_plans_an_unchanged_document():
+    entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
+    same = dict(entry, document_date="2026-05-01")
+
+    assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-05-01")
+    assert not is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert not is_up_to_date(dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
 
 
 def test_an_unchanged_document_is_up_to_date():

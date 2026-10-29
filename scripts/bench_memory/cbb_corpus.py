@@ -19,6 +19,8 @@ CAPTURE = "capture"
 ANNOTATION = "annotation"
 SUPERSEDING_ACTIONS = frozenset({"update", "resolve_conflict"})
 SCORED_ROUTES = frozenset({"memory_item"})
+ORGANIZATION_NOTE = "organization_note"
+STATEMENT_CHANNELS = (ORGANIZATION_NOTE,)
 
 
 @dataclass(frozen=True)
@@ -33,9 +35,18 @@ class Question:
 
 
 @dataclass(frozen=True)
+class Statement:
+    lesson_id: str
+    author: str
+    channel: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Upload:
     conversation: Conversation
     at: datetime
+    statements: tuple[Statement, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -155,6 +166,20 @@ def _superseded(corpus: Corpus, conversation_ids: set[str]) -> dict[str, tuple[s
     return out
 
 
+def _statements(corpus: Corpus, lessons: dict[str, Lesson]) -> dict[str, tuple[Statement, ...]]:
+    out: dict[str, list[Statement]] = {}
+    for lesson in lessons.values():
+        for ref in lesson.conversations:
+            channel = ref.get("states")
+            if channel is None:
+                continue
+            if channel not in STATEMENT_CHANNELS:
+                raise CorpusError(f"lessons/{lesson.id}.yaml: unknown channel {channel!r}; one of {STATEMENT_CHANNELS}")
+            author = corpus.conversations[ref["id"]].author
+            out.setdefault(ref["id"], []).append(Statement(lesson.id, author, channel, lesson.statement))
+    return {conversation_id: tuple(rows) for conversation_id, rows in out.items()}
+
+
 def tier_config(name: str) -> dict:
     tiers = yaml.safe_load(TIERS_FILE.read_text(encoding="utf-8")) or {}
     config = (tiers.get(name) or {}).get("cbb")
@@ -187,9 +212,13 @@ def load_tier(name: str, root: Path = CORPUS_ROOT, config: dict | None = None) -
         if not conversations:
             raise CorpusError(f"tier {name}: seed lesson {seed} has no seed conversation under seeds/")
         seed_uploads += [Upload(corpus.seeds[c], conversation_at(corpus.seeds[c])) for c in conversations]
+    statements = _statements(corpus, lessons)
     uploads = tuple(
         sorted(
-            (Upload(corpus.conversations[c], conversation_at(corpus.conversations[c])) for c in conversation_ids),
+            (
+                Upload(corpus.conversations[c], conversation_at(corpus.conversations[c]), statements.get(c, ()))
+                for c in conversation_ids
+            ),
             key=lambda u: (u.at, u.conversation.id),
         )
     )

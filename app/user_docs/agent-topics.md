@@ -38,6 +38,8 @@ agnes chat topics revenue-analyst --closed
 agnes chat topic reopen <topic id>
 ```
 
+Where an agent was shared with you, use the slug `agnes chat conversations` shows for it. If you own an agent with the same slug, the slug means yours; pass the shared agent's id to use that one instead. A slug that two shared agents have asks you to pass the id.
+
 `agnes chat topics` marks topics with something you have not read with a `*`.
 `agnes chat topic read <topic id> --seq N` marks one topic read up to the
 agent's post number `N`, and leaves your main conversation and other topics as

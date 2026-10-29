@@ -657,13 +657,16 @@ async def preview_agent(
     if not body:
         raise HTTPException(status_code=400, detail={"kind": "empty_body"})
 
+    from src.agent_instruction_history import RevisionMeta
     from src.repositories import agents_repo
 
     repo = agents_repo()
     name = (payload.name or "").strip() or "Template preview"
     row = repo.get_by_slug(user["id"], PREVIEW_SLUG)
     if row:
-        repo.update(str(row["id"]), name=name, system_prompt=body, status=SCRATCH_STATUS)
+        repo.update(
+            str(row["id"]), name=name, system_prompt=body, status=SCRATCH_STATUS, revision=RevisionMeta(by=user["id"])
+        )
         agent_id = str(row["id"])
     else:
         import uuid
@@ -676,5 +679,6 @@ async def preview_agent(
             slug=PREVIEW_SLUG,
             system_prompt=body,
             status=SCRATCH_STATUS,
+            revision=RevisionMeta(by=user["id"]),
         )
     return {"slug": PREVIEW_SLUG, "id": agent_id}

@@ -172,7 +172,7 @@ fi
 # ruff is mandatory for a project .py file: an unreachable ruff is reported as
 # exactly that, so it is fixed at the source instead of read as a lint verdict.
 if ! find_tool ruff; then
-    echo "post-edit: ruff not available — activate the venv or install dev deps (uv pip install '.[dev]')" >&2
+    echo "post-edit: ruff not available — activate the venv or install dev deps (uv sync --frozen --extra dev)" >&2
     exit 2
 fi
 RUFF=("${TOOL[@]}")

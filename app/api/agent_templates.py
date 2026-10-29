@@ -571,6 +571,13 @@ def validated_description(description: str) -> str:
     return text
 
 
+def _validate_name_encoding(name: str) -> None:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _template_err(400, "template_invalid_name", "the template name must be valid Unicode") from None
+
+
 def _validated_name(name: str) -> str:
     text = name.strip()
     if not text:
@@ -579,6 +586,7 @@ def _validated_name(name: str) -> str:
         raise _template_err(
             400, "template_name_too_long", f"the name can have at most {NAME_MAX} characters", max=NAME_MAX
         )
+    _validate_name_encoding(text)
     return text
 
 

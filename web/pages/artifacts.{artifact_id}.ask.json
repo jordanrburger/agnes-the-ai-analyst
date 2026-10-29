@@ -1,0 +1,6 @@
+{
+  "path": "/artifacts/{artifact_id}/ask",
+  "status": {
+    "state": "server"
+  }
+}

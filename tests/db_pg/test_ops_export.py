@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -58,6 +58,41 @@ TABLES = {
             "with_data_packages",
         ],
         "primaryKey": ["instance", "as_of"],
+    },
+    "memory_impact": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "window_days",
+            "basis",
+            "attributed_conversations",
+            "attributed_succeeded",
+            "unattributed_conversations",
+            "unattributed_succeeded",
+            "proposals_created",
+            "proposals_decided",
+            "proposals_applied",
+            "proposals_checked",
+            "proposals_verified",
+            "items_delivered",
+        ],
+        "primaryKey": ["instance", "as_of", "window_days"],
+    },
+    "memory_impact_nodes": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "window_days",
+            "node_level",
+            "node_id",
+            "attributed",
+            "attributed_succeeded",
+            "unattributed",
+            "unattributed_succeeded",
+        ],
+        "primaryKey": ["instance", "as_of", "window_days", "node_level", "node_id"],
     },
 }
 
@@ -147,13 +182,17 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     assert response.status_code == 200, response.text
     assert response.json()["enabled_by_provision"] is True
 
+    today_before = datetime.now(UTC).date()
     result = _run_ops_export({"force": True, "trigger": "provision"})
     assert result["status"] == "ok"
+    today_after = datetime.now(UTC).date()
 
     assert env.storage.order("actions_daily") == ["describe", "delete", "import"]
     delete = env.storage.of("delete", "actions_daily")[0]
     assert delete["whereFilters[0][column]"] == "instance" and delete["whereFilters[0][values][]"] == "test-instance"
     assert delete["whereFilters[1][column]"] == "day" and delete["whereFilters[1][operator]"] == "ge"
+    first_days = {(day - timedelta(days=6)).isoformat() for day in (today_before, today_after)}
+    assert delete["whereFilters[1][values][]"] in first_days
     header, *data = env.storage.of("import", "actions_daily")[0]["csv"]
     assert header == TABLES["actions_daily"]["columns"]
     row = dict(zip(header, data[0], strict=True))
@@ -161,8 +200,15 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
 
     assert env.storage.order("users_summary") == ["describe", "import"]
     summary_header, summary = env.storage.of("import", "users_summary")[0]["csv"]
-    assert dict(zip(summary_header, summary, strict=True))["as_of"] == datetime.now(UTC).date().isoformat()
+    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {today_before.isoformat(), today_after.isoformat()}
     assert env.storage.of("import", "users_summary")[0]["host"] == "import.stack.keboola.com"
+
+    assert env.storage.order("memory_impact") == ["describe", "import"]
+    impact_header, impact = env.storage.of("import", "memory_impact")[0]["csv"]
+    impact_row = dict(zip(impact_header, impact, strict=True))
+    assert impact_row["window_days"] == "30" and impact_row["basis"] == "all_conversations"
+    assert impact_row["attributed_conversations"] == "0" and impact_row["items_delivered"] == "0"
+    assert env.storage.order("memory_impact_nodes") == ["describe"]
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "ok" and status["tables"]["actions_daily"]["status"] == "ok"
@@ -173,6 +219,74 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     assert repointed["state"] == "pending" and repointed["bucket"] == "in.c-ops-other"
     assert repointed["last_success_at"] is None and repointed["last_attempt_at"] is None
     assert repointed["tables"] == {} and repointed["consecutive_failures"] == 0
+
+
+RECENT_CALLS_TABLE = {
+    "columns": [
+        "instance",
+        "captured_at",
+        "id",
+        "created_at",
+        "workload",
+        "purpose",
+        "model",
+        "status",
+        "error_type",
+        "latency_ms",
+        "cost_usd",
+        "input_tokens",
+        "output_tokens",
+        "trace_id",
+        "span_id",
+        "turn_id",
+        "session_id",
+        "job_id",
+    ],
+    "primaryKey": ["instance", "id"],
+}
+
+
+def test_recent_rows_follow_the_export_window_and_widen_with_days(env, monkeypatch):
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.repositories import llm_calls_repo
+
+    def call(days_ago: int) -> dict:
+        return build_record(
+            kind="completion",
+            context=LlmCallContext(user_id="admin1", workload="chat", purpose="chat_turn"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-sonnet-5",
+            model_response=None,
+            usage={"input_tokens": 1, "output_tokens": 1},
+            latency_ms=1,
+            status="ok",
+            error_type=None,
+            created_at=datetime.now(UTC) - timedelta(days=days_ago),
+        ).to_row()
+
+    from src.db_pg import get_engine
+
+    monkeypatch.setitem(TABLES, "llm_calls_recent", RECENT_CALLS_TABLE)
+    window_start = datetime.combine(datetime.now(UTC).date() - timedelta(days=6), time.min, tzinfo=UTC)
+    edge = call(1)
+    edge["created_at"] = window_start + timedelta(hours=1)
+    llm_calls_repo().insert_batch([call(1), edge, call(20)])
+    assert _provision(env).status_code == 200
+
+    monkeypatch.setenv("PGTZ", "America/New_York")
+    get_engine().dispose()
+    try:
+        assert runner.tick(force=True)["status"] == "ok"
+    finally:
+        monkeypatch.delenv("PGTZ")
+        get_engine().dispose()
+    assert len(env.storage.of("import", "llm_calls_recent")[0]["csv"]) - 1 == 2
+    assert env.storage.of("delete", "llm_calls_recent") == []
+
+    assert runner.tick(force=True, days=30)["status"] == "ok"
+    assert len(env.storage.of("import", "llm_calls_recent")[1]["csv"]) - 1 == 3
 
 
 @pytest.mark.parametrize(
@@ -213,7 +327,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 1
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 3
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1

@@ -54,18 +54,6 @@ test_content_chat.py::test_n07_mcp_offers_chat_attach_and_save:
   issue: TEAG-781
   note: no MCP tool for chat upload attach or session-file save
   match: 'N07: MCP must offer chat upload attach and session-file save'
-test_boundaries.py::test_agent_create_names[R5-A13-auto_slug_from_70_char_name]:
-  issue: TEAG-788
-  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
-  match: 'R5c: .*must satisfy the slug grammar; got a (?:6[5-9]|[7-9][0-9]|[1-9][0-9]{2,})-char slug'
-test_boundaries.py::test_agent_create_names[R5-A14-auto_slug_from_120_char_name]:
-  issue: TEAG-788
-  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
-  match: 'R5c: .*must satisfy the slug grammar; got a (?:6[5-9]|[7-9][0-9]|[1-9][0-9]{2,})-char slug'
-test_boundaries.py::test_agent_create_names[R5-A17-auto_slug_from_80_char_name]:
-  issue: TEAG-788
-  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
-  match: 'R5c: .*must satisfy the slug grammar; got a (?:6[5-9]|[7-9][0-9]|[1-9][0-9]{2,})-char slug'
 test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
   issue: TEAG-716
   note: agnes whoami reports a revoked token as expired instead of rejected

@@ -1,0 +1,34 @@
+{
+  "path": "/admin/studio/{domain}",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Studio",
+    "chrome": "app",
+    "guard": "studio",
+    "admin": false,
+    "entity": "studio_domain"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "studio-domain"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_studio.html",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/js/components/ds_dropdown.js",
+        "app/web/static/js/studio.js"
+      ],
+      "react": [
+        "web/src/routes/admin/studio/$domain.tsx",
+        "web/src/features/studio-builder/"
+      ]
+    },
+    "shared": []
+  }
+}

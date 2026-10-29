@@ -13,7 +13,8 @@ from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
 from src.registry_view_name import display_name_for_registry_row
-from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables
+from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
+from src.table_retirement import catalog_retirement_fields, retired_refusal, retirement_of
 from src.repositories import (
     data_packages_repo,
     profile_repo,
@@ -25,6 +26,11 @@ from src.sync_state_key import fetch_sync_state_row_for_registry_row
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
+
+
+class CatalogRetirement(BaseModel):
+    replaced_by: str | None = None
+    note: str | None = None
 
 
 class CatalogTableItem(BaseModel):
@@ -46,6 +52,8 @@ class CatalogTableItem(BaseModel):
     refresh_mode: str | None = None
     downloaded_at: str | None = None
     upstream_changed_at: str | None = None
+    retired: CatalogRetirement | None = None
+    replaces: list[str] = []
 
 
 class CatalogTablesResponse(BaseModel):
@@ -92,6 +100,12 @@ class CatalogTableDetail(BaseModel):
     partition_col: str | None = None
     history: str | None = None
     gotchas: list[TableGotcha] = []
+
+
+def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
+    return HTTPException(
+        status_code=403, detail=retired_refusal(table_name, user, conn) or f"Access denied to table '{table_name}'"
+    )
 
 
 def _profile_restriction(table_name: str, user: dict) -> dict | None:
@@ -164,7 +178,7 @@ def get_table_profile(
     """Get profiler data for a specific table."""
     # Check table-level access
     if not can_access_table(user, table_name, conn):
-        raise HTTPException(status_code=403, detail=f"Access denied to table '{table_name}'")
+        raise _access_denied(table_name, user, conn)
     _refuse_materialized_bigquery_profile(table_name, user)
     repo = profile_repo()
     profile = repo.get(table_name)
@@ -197,7 +211,10 @@ def list_catalog_tables(
     # round-trips per table over ~115 tables). ``None`` means admin/all.
     _accessible_ids = get_accessible_tables(user, conn)
     _allowed = None if _accessible_ids is None else set(_accessible_ids)
-    all_tables = [t for t in all_tables if _allowed is None or t["id"] in _allowed]
+    retirement_fields = catalog_retirement_fields()
+    all_tables = [
+        t for t in all_tables if (_allowed is None or t["id"] in _allowed) and not switched_off_table(t["id"])
+    ]
 
     # Sync-freshness fields (#2535, ``agnes watch`` polling). Same batched
     # read as ``app.api.admin._read_registry`` — one ``get_all_states()``
@@ -252,6 +269,7 @@ def list_catalog_tables(
                 "refresh_mode": refresh_mode_for_row(t),
                 "downloaded_at": fresh["downloaded_at"],
                 "upstream_changed_at": fresh["upstream_changed_at"],
+                **retirement_fields(t["id"]),
             }
         )
     return {"tables": tables, "count": len(tables)}
@@ -281,12 +299,12 @@ def table_parent_packages_and_access(
                     has_grant = True
     except Exception:
         logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    allowed = is_admin or has_grant or can_access_table(user, table_id, conn)
+    allowed = is_admin or (has_grant and retirement_of(table_id) is None) or can_access_table(user, table_id, conn)
     return parent_packages, allowed
 
 
-def table_not_shared_detail(table_id: str) -> str:
-    return f"not_shared:table:{table_id}"
+def table_not_shared_detail(table_id: str, user: dict, conn) -> str:
+    return retired_refusal(table_id, user, conn) or f"not_shared:table:{table_id}"
 
 
 @router.get("/tables/{table_id}", response_model=CatalogTableDetail)
@@ -310,7 +328,7 @@ def get_catalog_table_detail(
 
     parent_packages, allowed = table_parent_packages_and_access(table_id, user, conn)
     if not allowed:
-        raise HTTPException(status_code=403, detail=table_not_shared_detail(table_id))
+        raise HTTPException(status_code=403, detail=table_not_shared_detail(table_id, user, conn))
 
     pairs: list[dict[str, str]] = []
     for related_id in table.get("pairs_well_with") or []:
@@ -369,7 +387,7 @@ def refresh_profile(
     """Re-generate profile for a table on demand."""
     # Check table-level access
     if not can_access_table(user, table_name, conn):
-        raise HTTPException(status_code=403, detail=f"Access denied to table '{table_name}'")
+        raise _access_denied(table_name, user, conn)
     _refuse_materialized_bigquery_profile(table_name, user)
     from app.utils import resolve_local_layout_target
     from src.profiler import TableInfo, profile_table

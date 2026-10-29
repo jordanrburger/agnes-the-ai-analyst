@@ -60,6 +60,7 @@ import httpx
 
 from app import support_config
 from src.issue_privacy import withheld_from_sinks
+from src.issue_triage import held_from_tracker
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     OUTBOUND_AUTHOR_KINDS,
@@ -574,6 +575,17 @@ def post_comment(
     return result
 
 
+def post_rebind(issue_id: str, from_key: str, issue_number: int) -> SendResult:
+    payload: dict[str, Any] = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "rebind",
+        "issue_id": issue_id,
+        "from_key": from_key,
+        "issue_number": int(issue_number),
+    }
+    return _delivered_id(_post(payload, op="rebind"), "issue_key", op="rebind", ref=issue_id)
+
+
 #: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
 _MAX_COMMENT_ATTACHMENTS = 5
 
@@ -732,6 +744,8 @@ def _deliver_report(issue_id: str) -> bool:
         return True  # already filed; nothing to do and nothing to re-send
     if row.get("external_error"):
         return False  # out of the queue until a human clears it
+    if held_from_tracker(row):
+        return False
     if withheld_from_sinks(row):
         repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
         return False
@@ -796,6 +810,9 @@ def _deliver_report(issue_id: str) -> bool:
             resource=issue_id,
             params={"external_key": result.external_id},
         )
+        from app.services.admin_queue_notify import request_linked_report_refresh
+
+        request_linked_report_refresh()
         return True
     if result.permanent_error:
         # Guarded, and the answer is read: a concurrent sender may already
@@ -1284,6 +1301,11 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     # the ordering guard above on purpose: only the thread's oldest unsent
     # comment spends a single byte on the wire.
     issue_key = str(issue["external_key"])
+    if issue.get("external_replies_closed"):
+        rebound = _rebind(comment, issue, repo)
+        if rebound is None:
+            return False
+        issue_key = rebound
     files = _send_comment_files(comment, repo, deadline=deadline, issue_key=issue_key)
     if files is None:
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
@@ -1294,6 +1316,47 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
             logger.info("comment %s: one of its linked files is held elsewhere; not sending", comment["id"])
             return False
         return _post_comment_with_files(comment, repo, issue_key=issue_key, named=files.named, links=links)
+
+
+def follow_up_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("issue_reply_follow_up"))
+
+
+def _rebind(comment: dict[str, Any], issue: dict[str, Any], repo: Any) -> str | None:
+    issue_id, comment_id, from_key = str(issue["id"]), str(comment["id"]), str(issue["external_key"])
+    result = post_rebind(issue_id, from_key, issue["number"])
+    if result.ok and result.external_id:
+        if repo.rebind_external_key(issue_id, from_key=from_key, to_key=result.external_id):
+            if result.external_id != from_key:
+                from src.audit_helpers import log_safe
+
+                log_safe(
+                    user_id=None,
+                    action="issue.external_rebound",
+                    resource=issue_id,
+                    params={"from_key": from_key, "external_key": result.external_id},
+                )
+            return result.external_id
+        current = repo.get(issue_id) or {}
+        if not current.get("external_key") or current.get("external_replies_closed"):
+            return None
+        return str(current["external_key"])
+    if result.permanent_error:
+        if repo.mark_comment_external_error(
+            comment_id,
+            error=f"not sent: moving the report to a new ticket failed ({result.permanent_error})",
+            issue_key=from_key,
+        ):
+            _stamp_refused_comment_files(repo, comment_id)
+        return None
+    if result.attempted:
+        attempts = repo.record_failed_comment_send(
+            comment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support rebind for %s failed transiently (attempt %d); the thread backs off", issue_id, attempts)
+    return None
 
 
 def _post_comment_with_files(

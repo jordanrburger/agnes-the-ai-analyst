@@ -1006,10 +1006,11 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   them (cached under `.build/cli-runtime-cache`), refuses an archive whose
   digest differs and extracts only after the check.
 - The dependencies are `uv export --locked --no-default-groups --no-emit-project`
-  from `uv.lock`, with hashes. The app edition leaves out six packages the
+  from `uv.lock`, with hashes. The app edition leaves out seven packages the
   app's commands never use, declared once in `build-cli-runtime.sh`
   (`excluded_distributions`: `duckdb`, `pyarrow`, `numpy`, `pillow`,
-  `anthropic`, `openai`); each is passed as `--prune <package>`, so uv also
+  `anthropic`, `openai`, `pydantic-ai-slim`); each is passed as
+  `--prune <package>`, so uv also
   drops the packages only they needed. The `uv` version is pinned by
   `uv_version` in the pin file (the script refuses another) and by the
   `setup-uv` step of both macOS workflows. The requirements are installed per
@@ -1025,10 +1026,17 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   installed, if any other retained distribution requires one, or if a retained
   requirement is not installed.
   `resolved_per_platform` in the pin file lists the packages whose locked
-  version has no wheel for that platform and are resolved again for it:
-  `cryptography` 50 publishes no Intel macOS wheel, so the Intel tree gets the
-  newest release that has one (48.x at the time of writing). An empty list is
-  the goal; a package missing a wheel that is not listed fails the build.
+  version is not the right one for that platform and are resolved again for
+  it, wheel-only: `cryptography` 49 and later publish no Intel macOS wheel, so
+  the Intel tree gets the newest release that has one (48.x at the time of
+  writing). The published wheel caps `cryptography` below 49 on Intel Macs so
+  that `pip` finds a wheel there; the lock overrides that cap with
+  `cryptography>=50.0.2` (`[tool.uv] override-dependencies`), so neither tree
+  takes the locked version and both are resolved again here, the Apple Silicon
+  tree getting the newest arm64 wheel. The per-platform `uv pip compile` and
+  `uv pip install` run with `--no-config`, because the repository's override
+  would otherwise demand a 50.x release that has no Intel wheel. An empty list is the goal; a package
+  missing a wheel that is not listed fails the build.
 - `arm64/` and `x86_64/` are complete interpreter trees, byte-compiled with
   `--invalidation-mode unchecked-hash`, each with an `agnes-app-bundle.json`
   marker (`app_version`, `build_id`, `arch`, `edition: "app"`) that the CLI reads
@@ -1061,9 +1069,12 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   `describe` answer `command_unavailable_in_app`. It then runs the launcher as
   each absent architecture and requires the wrong-architecture explanation, and
   proves nothing inside the bundle changed and the signature still verifies.
-  `macos-desktop.yml` runs the whole packaging on every change under
-  `clients/macos/` and to `pyproject.toml` or `uv.lock`, so a dependency that
-  loses a macOS wheel is found on the pull request.
+  `macos-desktop.yml` runs the whole packaging on a pull request that changes
+  `clients/macos/`, `clients/shared/`, the desktop fixtures or
+  `scripts/ci/stamp_build_version.py`, or that carries the `macos` label, and
+  every night. A dependency that loses a macOS wheel is therefore found by the
+  nightly run or by the app build of the next push to `main`, not on the pull
+  request; label a dependency pull request `macos` to check it before merging.
 
 Size, measured on a packaging run: the Apple Silicon zip is about 102 MB (278 MB
 unpacked), the Intel zip about 103 MB (281 MB unpacked) and the light zip about
@@ -1083,7 +1094,7 @@ as described below.
 
 Downloading is off until an admin turns on the `desktop_app_download` switch
 in `/admin/server-config`. Then a signed-in person gets it from the
-**macOS app** block on `/how-it-works#cli` or with `agnes desktop download`,
+**macOS app** block on `/home#cli` or with `agnes desktop download`,
 which checks the SHA-256 and size before saving. `GET
 /api/desktop/macos/latest` describes the build (`variants`; the top-level
 digest, size and path are the light package's, for CLIs that predate

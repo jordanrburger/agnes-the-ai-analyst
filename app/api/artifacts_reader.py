@@ -103,6 +103,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from src.artifacts import covers, usage_telemetry, verified_metrics
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -114,10 +115,12 @@ from src.artifacts.secrets import (
     verify_secret,
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
-from src.audit_helpers import log_safe
+from src.audit_helpers import WindowedAuditGate, log_safe
 from src.product_events import emit as product_events
 
 log = logging.getLogger(__name__)
+
+_VIEW_AUDIT_GATE = WindowedAuditGate(window_s=900)
 
 #: Everything ``GET /_static/{name}`` will serve, and nothing else. An
 #: allowlist rather than a sanitised join: the vendored directory holds files
@@ -1133,7 +1136,8 @@ reader's document gets a data token for them; an anonymous reader sees the
 stored snapshot (or, where the author allowed it, a public one).
 
 Before publishing a version (Editors): read /meta and /versions, send the
-`base_version` you worked from, always send `markdown_source` alongside HTML,
+`base_version` you worked from (a base that is no longer the latest version
+is refused with 409 base_not_head: re-read, re-apply, publish), always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches), and stop if the artifact's
 status is "final" (its versions are frozen).
@@ -1391,7 +1395,10 @@ def context(request: Request) -> Response:
                     "Editors: always send a one-to-two sentence `summary` and a few `keywords` when "
                     "publishing a version -- they are what the artifacts list shows and searches"
                 ),
-                "Editors: always send the `base_version` you worked from",
+                (
+                    "Editors: always send the `base_version` you worked from; a base that is no longer "
+                    "the latest version is refused with 409 base_not_head"
+                ),
                 "stop once the author closes commenting or says the review is over",
             ],
         },
@@ -1883,16 +1890,18 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
     user's id, or — for a public-link caller — ``anonymous=True`` with no
     identity at all.
     """
-    try:
-        _service().record_read(
-            artifact_id=ctx.artifact_id,
-            version_number=version_number,
-            user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
-            anonymous=ctx.actor is None,
-            source=source,
-        )
-    except Exception:
-        log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    if not ctx.read_only:
+        try:
+            _service().record_read(
+                artifact_id=ctx.artifact_id,
+                version_number=version_number,
+                user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
+                anonymous=ctx.actor is None,
+                source=source,
+            )
+        except Exception:
+            log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    _audit_view(ctx, version_number, source)
     # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
     # every artifact while telemetry is on, whatever `readership_enabled`
     # says. `emit` never raises. Never for a view-as open (`read_only`): an
@@ -1917,6 +1926,20 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             attrs={"route": source},
         )
     _mark_user_grant_seen(ctx)
+
+
+def _audit_view(ctx: ReaderContext, version_number: int, source: str) -> None:
+    if ctx.actor is None or ctx.read_only:
+        return
+    user_id = str(ctx.actor.get("id") or "")
+    if not user_id or not _VIEW_AUDIT_GATE.should_log((user_id, ctx.artifact_id)):
+        return
+    log_safe(
+        user_id=user_id,
+        action="artifact.view",
+        resource=f"artifact:{ctx.artifact_id}",
+        params={"version": version_number, "route": source},
+    )
 
 
 def _mark_user_grant_seen(ctx: ReaderContext) -> None:
@@ -3241,6 +3264,7 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
 
 
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is.
 
@@ -3318,6 +3342,7 @@ def data_token_renew(request: Request, share_id: str) -> Response:
 
 
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
 
@@ -3658,6 +3683,7 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def numbers(
     request: Request,
     ctx: ReaderContext = _READ,

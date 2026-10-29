@@ -15,7 +15,7 @@ from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES as OPEN_PROPOSAL_STATUSES
 from src.repositories.memory_signals_pg import KNOWLEDGE_MISSING_KIND
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, HEALTH_LEVELS
+from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, HEALTH_LEVELS, not_private_sql
 from src.session_analysis.agent_findings import (
     AGENT_LEVEL,
     BEHAVIOURAL_FAILURE_TYPES,
@@ -49,7 +49,8 @@ def _conv_sql(path_column: str) -> str:
         f"p.{path_column} AS node_id FROM session_conversation_paths p "
         "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
         f"WHERE p.placement = 'placed' AND p.{path_column} IS NOT NULL AND f.is_probe IS FALSE "
-        "AND f.conversation_end >= :since AND f.conversation_end < :until"
+        "AND f.conversation_end >= :since AND f.conversation_end < :until "
+        f"AND {not_private_sql('f')}"
     )
 
 
@@ -59,7 +60,8 @@ def _signal_family_sql() -> str:
 
 _BASELINE = sa.text(
     "WITH conv AS (SELECT f.source, f.thread_id, f.task_succeeded FROM session_facets f "
-    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until) "
+    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until "
+    f"AND {not_private_sql('f')}) "
     "SELECT (SELECT count(*) FROM conv) AS conversations, "
     "(SELECT count(*) FROM conv WHERE task_succeeded) AS succeeded, "
     "(SELECT count(*) FROM conv c JOIN memory_signals ms ON ms.source = c.source AND ms.thread_id = c.thread_id "
@@ -98,10 +100,10 @@ _AGENT_CONV = (
     "FROM session_conversation_paths p JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
     "WHERE p.placement = 'placed' AND p.topic_id IS NOT NULL AND f.is_probe IS FALSE "
     "AND f.conversation_end >= :since AND f.conversation_end < :until "
+    f"AND {not_private_sql('f')} "
     "AND (f.source <> 'chat' OR EXISTS (SELECT 1 FROM chat_sessions cs WHERE cs.id = f.thread_id "
-    "AND cs.private_since IS NULL AND cs.channel_thread_id IS NULL AND cs.profile IS NULL "
-    "AND COALESCE(cs.memory_off, FALSE) = FALSE AND cs.is_co_session = FALSE)) "
-    "AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc WHERE pc.client_session_id = f.thread_id)"
+    "AND cs.channel_thread_id IS NULL AND cs.profile IS NULL "
+    "AND COALESCE(cs.memory_off, FALSE) = FALSE AND cs.is_co_session = FALSE))"
 )
 
 _NAMED_AGENTS = sa.text("SELECT id FROM agents WHERE is_default IS FALSE AND deleted_at IS NULL")
@@ -131,6 +133,12 @@ _AGENT_EXPLAINED_BY = sa.text(
     "JOIN ev ON ev.source = e.source AND ev.thread_id = e.thread_id WHERE e.withdrawn_at IS NULL "
     "UNION SELECT tf.proposal_id FROM session_topic_findings tf JOIN live ON live.id = tf.proposal_id "
     "JOIN ev_nodes ON ev_nodes.node_id = tf.node_id"
+)
+
+_VISIBLE_EVIDENCE = sa.text(
+    "SELECT k FROM (SELECT k, split_part(k, '/', 1) AS source, substr(k, length(split_part(k, '/', 1)) + 2) "
+    "AS thread_id FROM unnest(CAST(:keys AS text[])) AS k) e "
+    f"WHERE {not_private_sql('e')}"
 )
 
 
@@ -347,10 +355,18 @@ class SessionTopicFindingsPgRepository:
             a.c.name.label("agent_name"),
         ).select_from(t.outerjoin(n, n.c.id == t.c.node_id).outerjoin(a, a.c.id == t.c.agent_id))
 
+    def _visible(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        keys = sorted({key for row in rows for key in row.get("evidence") or []})
+        if not keys:
+            return rows
+        with self._engine.connect() as conn:
+            visible = {row.k for row in conn.execute(_VISIBLE_EVIDENCE, {"keys": keys})}
+        return [{**row, "evidence": [key for key in row.get("evidence") or [] if key in visible]} for row in rows]
+
     def get(self, finding_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(self._listing().where(self._table.c.id == finding_id)).mappings().first()
-        return dict(row) if row else None
+        return self._visible([dict(row)])[0] if row else None
 
     def findings(
         self,
@@ -382,7 +398,8 @@ class SessionTopicFindingsPgRepository:
             stmt = stmt.where(t.c.agent_id == agent_id)
         stmt = stmt.order_by(t.c.detected_at.desc(), t.c.id).limit(limit)
         with self._engine.connect() as conn:
-            return [dict(row) for row in conn.execute(stmt).mappings()]
+            rows = [dict(row) for row in conn.execute(stmt).mappings()]
+        return self._visible(rows)
 
     def counts(self, *, include_agents: bool = True) -> dict[str, dict[str, int]]:
         t = self._table
@@ -418,7 +435,7 @@ class SessionTopicFindingsPgRepository:
             "WITH t AS (SELECT * FROM unnest(CAST(:sources AS text[]), CAST(:threads AS text[])) AS x(source, thread_id)), "
             "paths AS (SELECT p.topic_id, p.category_id, count(*) AS conversations FROM t "
             "JOIN session_conversation_paths p ON p.source = t.source AND p.thread_id = t.thread_id "
-            "WHERE p.placement = 'placed' GROUP BY p.topic_id, p.category_id) "
+            f"WHERE p.placement = 'placed' AND {not_private_sql('p')} GROUP BY p.topic_id, p.category_id) "
             "SELECT f.id, f.node_id, f.kind, f.status, f.detected_at, n.level, n.name AS node_name, "
             "sum(paths.conversations) AS conversations FROM session_topic_findings f "
             "JOIN session_taxonomy_nodes n ON n.id = f.node_id "

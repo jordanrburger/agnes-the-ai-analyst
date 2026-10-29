@@ -76,10 +76,11 @@ from app.instance_config import (
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
+from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
-from src import skill_pitch
 from src.db import get_system_db
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -113,6 +114,7 @@ from src.store_naming import (
     suffixed_name,
 )
 from src.store_purge import purge_entity_records
+from src.store_versions import review_quarantined
 from src.url_safety import EXTERNAL_HTTP, UrlReason, classify
 
 logger = logging.getLogger(__name__)
@@ -959,9 +961,10 @@ def _find_reusable_approved_verdict(
         # the LLM to validate the bundle under guardrails-on rules).
         if not sub.get("reviewed_by_model"):
             continue
-        if sub.get("reviewed_by_model") != current_review_model:
+        findings = sub.get("llm_findings") if isinstance(sub.get("llm_findings"), dict) else {}
+        if (findings.get("review_model") or sub.get("reviewed_by_model")) != current_review_model:
             continue
-        return sid, sub.get("llm_findings") or {}
+        return sid, findings
     return None
 
 
@@ -1766,12 +1769,15 @@ class GuardrailThresholds(BaseModel):
     llm_review_ready: bool = False
     title_acronyms: dict[str, str] = {}
     owner_username: str = ""
+    builder_llm_ready: bool = False
 
 
 @router.get("/guardrails", response_model=GuardrailThresholds)
 async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
     """The content guardrail's floors a submission must clear, whether the automated AI review
-    can run on this instance, and what the upload form needs to preview the published name."""
+    can run on this instance, what the upload form needs to preview the published name, and
+    whether the Library builder's assistant can answer."""
+    from app.api.builder_core import builder_llm_ready
     from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
     from src.store_naming import TITLE_ACRONYMS, sanitize_username
 
@@ -1789,6 +1795,7 @@ async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> Guardr
         llm_review_ready=enabled and get_guardrails_llm_provider_ready(),
         title_acronyms=dict(TITLE_ACRONYMS),
         owner_username=owner_username,
+        builder_llm_ready=builder_llm_ready(),
     )
 
 
@@ -2194,6 +2201,27 @@ _STATUS_HINTS: dict = {
     "overridden": "An admin force-published this version — it is live.",
 }
 
+_GATE_HINTS: dict[str, str] = {
+    "security": (
+        "Blocked by the security check: the review found a risk. Fix the findings below and submit an "
+        "update, or ask an admin to override."
+    ),
+    "size": (
+        "Too large to review in full: the automated review could not read the whole submission ({reviewed} "
+        "of {total}), so an admin reviews it. The size itself needs no fix; you get a notification when the "
+        "admin decides, and smaller submissions avoid the wait."
+    ),
+    "content_quality": (
+        "Blocked by the content-quality check: some descriptions are too vague. Rewrite each one (the "
+        "suggested rewrite is accepted next time) and submit an update."
+    ),
+}
+
+_PRIVATE_LIVE_HINT = (
+    "Review passed. The item is still Private: only you and groups it is shared with can install it. "
+    "Run `agnes store update {entity_id} --access everyone` to publish it to everyone."
+)
+
 
 def _status_text(value: Any) -> str:
     return value if isinstance(value, str) else ""
@@ -2216,6 +2244,25 @@ def _status_findings(raw: Any) -> list[dict[str, str]]:
             }
         )
     return findings
+
+
+def _status_blocked_by(status: str, findings: Any) -> list[str]:
+    if status != "blocked_llm" or not isinstance(findings, dict):
+        return []
+    stored = findings.get("blocked_by")
+    return [gate for gate in stored if gate in _GATE_HINTS] if isinstance(stored, list) else []
+
+
+def _blocked_hint(gates: list[str], findings: dict) -> str:
+    from app.library_model import _human_size
+
+    raw = findings.get("coverage")
+    coverage = raw if isinstance(raw, dict) else {}
+    sizes = {
+        "reviewed": _human_size(int(coverage.get("reviewed_bytes") or 0)),
+        "total": _human_size(int(coverage.get("total_bytes") or 0)),
+    }
+    return " ".join(_GATE_HINTS[gate].format(**sizes) for gate in gates)
 
 
 def _status_content_quality(raw: Any) -> dict[str, Any] | None:
@@ -2268,9 +2315,11 @@ async def get_entity_status(
     hint = _STATUS_HINTS.get("approved")
     if sub:
         findings = sub.get("llm_findings") or {}
+        blocked_by = _status_blocked_by(sub["status"], findings)
         submission = {
             "id": sub["id"],
             "status": sub["status"],
+            "blocked_by": blocked_by,
             "version": sub.get("version"),
             "error": findings.get("error") if isinstance(findings, dict) else None,
             "risk_level": findings.get("risk_level") if isinstance(findings, dict) else None,
@@ -2282,7 +2331,13 @@ async def get_entity_status(
             "created_at": _to_iso(sub.get("created_at")),
             "updated_at": _to_iso(sub.get("updated_at")),
         }
-        hint = _STATUS_HINTS.get(sub["status"], "")
+        hint = _blocked_hint(blocked_by, findings) if blocked_by else _STATUS_HINTS.get(sub["status"], "")
+    if (
+        _current_access(entity) == "private"
+        and (sub is None or sub["status"] in ("approved", "overridden"))
+        and not _entity_review_blocked(entity)
+    ):
+        hint = _PRIVATE_LIVE_HINT.format(entity_id=entity_id)
     return {
         "entity_id": entity_id,
         "name": entity["name"],
@@ -5153,24 +5208,14 @@ async def request_entity_verification(
 # ---------------------------------------------------------------------------
 
 
-def _entity_review_blocked(entity_id: str) -> bool:
-    """True when guardrail review REJECTED any submission for ``entity_id``.
-
-    ``store_entities.visibility_status = 'hidden'`` is written by two very
-    different paths — the author choosing Private, and guardrail quarantine —
-    so the submission history is the only thing that tells them apart. Probes
-    every submission rather than just the latest so an ambiguous chain resolves
-    the safe way. Mirrors the ``NOT EXISTS`` clause in
-    ``user_store_installs.list_for_user``; see
-    ``BLOCKING_SUBMISSION_STATUSES`` for why ``review_error`` is not a
-    rejection.
-    """
+def _entity_review_blocked(entity: dict[str, Any]) -> bool:
+    entity_id = str(entity.get("id") or "")
     try:
         subs = store_submissions_repo().list_for_entity(entity_id)
     except Exception:
         logger.exception("store: could not read submissions for entity %s", entity_id)
-        return True  # unreadable history → refuse, never fail open
-    return any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs)
+        return True
+    return review_quarantined(entity, subs)
 
 
 def template_review_clear(entity_id: str) -> bool:
@@ -5228,8 +5273,7 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
     entity, so neither lock was the transient state its copy claimed.
 
     Scoped tightly: owner only, ``hidden`` only (``pending`` / ``blocked`` /
-    ``archived`` fall through to the caller's own refusal for everyone), and
-    refused outright once review has rejected any submission for the row.
+    ``archived`` fall through to the caller's own refusal for everyone).
     """
     row_id = entity.get("id") or ""
     # No id to check the submission history against — the exemption cannot be
@@ -5241,7 +5285,22 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
         return False
     if (entity.get("owner_user_id") or "") != user_id:
         return False
-    return not _entity_review_blocked(row_id)
+    return not _entity_review_blocked(entity)
+
+
+def entity_installable(entity: dict[str, Any], user: dict, conn: Any) -> bool:
+    status = entity.get("visibility_status")
+    return (
+        status == "approved"
+        or is_own_unflagged_private(entity, user.get("id") or "")
+        or admin_reads_entity(entity, user, conn)
+        or (
+            status == "hidden"
+            and _is_granted(str(entity.get("id") or ""), user, conn)
+            and not _entity_review_blocked(entity)
+            and granted_entity_readable(entity)
+        )
+    )
 
 
 def add_for_author(entity_id: str) -> bool:
@@ -5375,8 +5434,6 @@ async def delete_entity(
     # crashed" are the author's own not-yet-public upload to withdraw. The
     # submission row, its sha256 and its size survive a withdrawal either way
     # (see src/store_guardrails/purge.py), so forensic correlation is intact.
-    # Every submission, not just the latest — the sibling predicate
-    # `_entity_review_blocked` scans the whole chain for exactly this reason.
     # Reading only the newest row let an author clear an adverse verdict by
     # re-uploading: the fresh, unjudged submission becomes "latest" and the
     # objection stops counting, which is the withdrawal this gate exists to
@@ -5521,18 +5578,7 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     _enforce_visibility(entity, user, conn)
-    _status = entity.get("visibility_status")
-    if (
-        _status != "approved"
-        and not is_own_unflagged_private(entity, user["id"])
-        and not admin_reads_entity(entity, user, conn)
-        and not (
-            _status == "hidden"
-            and _is_granted(entity_id, user, conn)
-            and not _entity_review_blocked(entity_id)
-            and granted_entity_readable(entity)
-        )
-    ):
+    if not entity_installable(entity, user, conn):
         raise HTTPException(status_code=409, detail="entity_not_approved")
     installs = user_store_installs_repo()
     inserted = installs.install(user["id"], entity_id)
@@ -6176,11 +6222,12 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
+        safe_name = fit_filename(safe_name)
         target = _unique_doc_path(docs_dir, safe_name)
         tmp, _ = await _stream_to_temp(
             upload,
             MAX_DOC_SIZE,
-            suffix=Path(safe_name).suffix or ".tmp",
+            suffix=bounded_suffix(safe_name) or ".tmp",
         )
         try:
             tmp.close()
@@ -6219,7 +6266,8 @@ def _unique_doc_path(docs_dir: Path, filename: str) -> Path:
     suffix = target.suffix
     i = 2
     while True:
-        candidate = docs_dir / f"{stem}-{i}{suffix}"
+        tail = f"-{i}{suffix}"
+        candidate = docs_dir / f"{truncate_utf8(stem, NAME_MAX_BYTES - len(tail.encode('utf-8')))}{tail}"
         if not candidate.exists():
             return candidate
         i += 1

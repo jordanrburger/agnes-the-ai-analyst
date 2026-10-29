@@ -88,13 +88,7 @@ _PATTERN = re.compile(r"\b(?:" + "|".join(_BRITISH_FORMS) + r")\b", re.IGNORECAS
 #: identifiers, not rendered copy, and the comment-stripper below cannot
 #: see that on its own. Empty is the goal; every entry here must name why.
 #:
-#: ``skills.html``'s ``key: 'behaviour'`` mirrors the slot id
-#: ``app/api/entity_builder.py``'s ``_SLOTS["agent"]`` uses internally
-#: (``key="behaviour"``, pinned by ``tests/test_builder_progress_mirror.py``)
-#: — never displayed; the *label* shown to a user is the sibling
-#: ``'how it works'`` string, already American.
 _ALLOWED: set[tuple[str, str]] = {
-    ("app/web/templates/skills.html", "behaviour"),
     ("app/web/static/js/global_search.js", "analyses"),
 }
 

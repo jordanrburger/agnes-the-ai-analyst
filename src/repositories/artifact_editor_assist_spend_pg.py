@@ -38,13 +38,21 @@ class ArtifactEditorAssistSpendPgRepository:
         )
         return {"settled": Decimal(row["settled"]), "outstanding": Decimal(row["outstanding"])}
 
-    def in_flight(self, conn: Connection, user_id: str, working_copy_id: str, window_seconds: float) -> bool:
+    def in_flight(
+        self,
+        conn: Connection,
+        user_id: str,
+        working_copy_id: str,
+        window_seconds: float,
+        diagram_window_seconds: float,
+    ) -> bool:
         row = conn.execute(
             sa.text(
                 "SELECT 1 FROM artifact_editor_assist_spend WHERE user_id = :uid AND working_copy_id = :wc "
-                "AND state = 'reserved' AND created_at > CURRENT_TIMESTAMP - make_interval(secs => :secs) LIMIT 1"
+                "AND state = 'reserved' AND created_at > CURRENT_TIMESTAMP - make_interval(secs => "
+                "CASE WHEN action = 'diagram' THEN :long_secs ELSE :secs END) LIMIT 1"
             ),
-            {"uid": user_id, "wc": working_copy_id, "secs": window_seconds},
+            {"uid": user_id, "wc": working_copy_id, "secs": window_seconds, "long_secs": diagram_window_seconds},
         ).first()
         return row is not None
 

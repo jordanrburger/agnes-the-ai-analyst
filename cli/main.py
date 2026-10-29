@@ -82,28 +82,33 @@ _prefer_http_proxy_over_unusable_socks()
 
 import typer
 
-# Force UTF-8 on Windows stdout/stderr at import time. The default Windows
-# console codepage (cp1250 on cs-CZ, cp1252 on en-US, …) cannot encode the
-# Braille spinner glyphs Rich uses for `agnes pull` progress, nor the
-# em-dash / accented chars that show up in skill markdown via
-# `agnes skills list`. Both crash with UnicodeEncodeError /
-# UnicodeDecodeError before any command-level code runs. `reconfigure` is
-# a no-op on non-TextIOWrapper streams (pytest capture, pipes wrapped by
-# other tooling) — swallow the AttributeError there.
-if sys.platform == "win32":
+
+def _force_utf8_stdio() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError):
         pass
+    try:
+        sys.stdin.reconfigure(encoding="utf-8-sig")
+    except (AttributeError, OSError):
+        pass
+
+
+if sys.platform == "win32":
+    _force_utf8_stdio()
 
 from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
 from cli.commands.artifact import artifact_app
+from cli.commands.workflow import workflow_app
+from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
+from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
 from cli.commands.certification_request import certification_request_app
+from cli.commands.report import report_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.version import version_app
@@ -562,9 +567,11 @@ app.add_typer(auth_app, name="auth", rich_help_panel=_PANEL_GETTING_STARTED)
 # implementation, two names, exactly like self-upgrade / self-update above
 # (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
 # under `auth`).
+from cli.commands.auth import super_admins as _super_admins
 from cli.commands.auth import whoami as _whoami
 
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
+app.command("super-admins", rich_help_panel=_PANEL_GETTING_STARTED)(_super_admins)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)
@@ -587,6 +594,7 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(report_app, name="report", rich_help_panel=_PANEL_DATA_QUERIES)
 app.command("schema", help="Show column metadata for a table", rich_help_panel=_PANEL_DATA_QUERIES)(schema)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
@@ -660,6 +668,7 @@ app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_ST
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(workflow_app, name="workflow", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(personal_agent_app, name="personal-agent", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(content_system_app, name="content-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
@@ -782,6 +791,16 @@ def main() -> None:
         raise
     except (KeyboardInterrupt, SystemExit):
         raise
+    except UnicodeDecodeError as exc:
+        from cli.lib.user_input import bad_byte
+
+        log = _log_traceback(exc, context="text that is not UTF-8")
+        typer.echo(
+            f"Error: text that is not UTF-8 ({bad_byte(exc)}); if you passed a file or "
+            f"piped input, save it as UTF-8 and try again. Details logged to {log}.",
+            err=True,
+        )
+        sys.exit(1)
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
         if isinstance(exc, ModuleNotFoundError):
             from typer.main import get_command

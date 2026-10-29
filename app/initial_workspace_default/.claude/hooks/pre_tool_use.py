@@ -146,6 +146,22 @@ DATA_APP_PROMPT_PREFIXES = (
     "agnes app link",
     "agnes app set-description",
     "agnes app stop",
+    "agnes app collaborators add",
+    "agnes app collaborators rm",
+    "agnes app set-identity",
+    "agnes app set-data-packages",
+)
+
+DATA_APP_FLAG_GATED_PREFIXES = (("agnes app share", ("--group", "--everyone", "--private")),)
+
+COLLECTION_WRITE_PROMPT_PREFIXES = (
+    "agnes collections create",
+    "agnes collections edit",
+    "agnes collections upload",
+    "agnes collections rm",
+    "agnes collections rm-file",
+    "agnes collections reingest",
+    "agnes collections reindex-folder",
 )
 
 ARTIFACT_WRITE_PROMPT_PREFIXES = (
@@ -468,6 +484,11 @@ def _artifact_write_requested(text: str, toks: list[str]) -> bool:
         if _matches_prefix_word(text, prefix) and any(o not in ARTIFACT_READ_ONLY_OPTIONS for o in options):
             return True
     return False
+
+
+def _flag_gated(text: str, toks: list[str], gated: tuple[tuple[str, tuple[str, ...]], ...]) -> bool:
+    options = [t.lower().split("=", 1)[0] for t in toks if t.startswith("--")]
+    return any(_matches_prefix_word(text, prefix) and any(o in flags for o in options) for prefix, flags in gated)
 
 
 def _matches_prefix_word(text: str, prefix: str) -> bool:
@@ -1228,6 +1249,22 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
                 (
                     "ask",
                     "This command creates, changes or tears down a hosted data app; confirm before running.",
+                )
+            )
+
+        if _flag_gated(unwrapped_lower, toks, DATA_APP_FLAG_GATED_PREFIXES):
+            verdicts.append(
+                (
+                    "ask",
+                    "This command changes who a hosted data app is shared with; confirm before running.",
+                )
+            )
+
+        if any(_matches_prefix_word(unwrapped_lower, p) for p in COLLECTION_WRITE_PROMPT_PREFIXES):
+            verdicts.append(
+                (
+                    "ask",
+                    "This command adds, changes or removes documents or collections other people can read; confirm before running.",
                 )
             )
 

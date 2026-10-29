@@ -588,6 +588,12 @@ Run these after the first `up -d` with `CADDY_TLS` set:
 
 ##### Custom domain: when someone else holds the DNS zone
 
+The admin-facing walkthrough of the same move (what the DNS owner adds, what
+users notice, the sign-in redirect addresses) is the user documentation page
+[`admin-custom-domain`](../app/user_docs/admin-custom-domain.md), served on
+every instance at `/documentation/admin-custom-domain`; send that to the
+customer's IT.
+
 A hostname on a domain the operator does not run — the customer's own domain,
 say — needs nothing from its registrar and no zone credential. ACME proves
 **control of the hostname**, not ownership of the domain: HTTP-01 and
@@ -713,6 +719,12 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   itself — issuer, token endpoint, every URL inside the discovery documents —
   stays canonical on both hostnames; only the *resource* identifier follows
   whichever hostname the client dialled.
+- **Session telemetry** (`/api/otlp/*`) is passed to the app as well. The
+  OTLP exporters in Claude Code and Codex do not follow redirects, so a 308
+  would drop every batch from a machine still configured with the old address.
+  Repoint `OTEL_EXPORTER_OTLP_ENDPOINT` (and Codex's `endpoint`) at `DOMAIN`
+  anyway: the alias keeps telemetry arriving until then, it does not replace
+  the change.
 - **Everything else** — other API clients, the CLI, `agnes pull` — gets a
   **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
   into a `GET` with the body dropped, breaking `agnes push`).
@@ -1006,7 +1018,7 @@ supported responses, pick one:
      complete "Claude as my assistant" experience despite being VPN-only,
      expose `/api/mcp/http*` and `/.well-known/*` instead — the same
      general, OAuth-authenticated MCP connector already documented as the
-     normal manual-connector flow at `/how-it-works#connect` (any signed-in
+     normal manual-connector flow at `/home#connect` (any signed-in
      user, full RBAC access as that user). This is the option that actually
      shows up in Claude Desktop/Claude.ai's own connector settings (Option
      A's plain REST endpoint does not); once connected, the signed-in user
@@ -1020,7 +1032,7 @@ supported responses, pick one:
    set `mcp.connector_ui_enabled: false` in `instance.yaml` (or
    `AGNES_MCP_CONNECTOR_UI_ENABLED=0`) — see [`CONFIGURATION.md`](CONFIGURATION.md).
    This hides the user-facing install instructions (`/me/ai-connector`,
-   `/mcp-connect`, the MCP tab of `/how-it-works#connect`, and their nav
+   `/mcp-connect`, the MCP tab of `/home#connect`, and their nav
    entries) so users on a private-network-only instance are never shown a
    setup path that cannot work for them. **UI only** — the MCP endpoints
    themselves keep serving in-network clients exactly as before; this does

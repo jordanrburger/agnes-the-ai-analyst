@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_get, api_post, api_put
+from cli.lib.user_input import read_user_text
 
 content_system_app = typer.Typer(
     help="Content systems: ways of composing and writing an artifact (outline, method, voice, checklist)",
@@ -22,8 +23,10 @@ def _fail(resp) -> None:
     except ValueError:
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
+    disabled = isinstance(detail, dict) and detail.get("error") == "artifacts_disabled"
     if isinstance(detail, dict):
-        typer.echo(f"Error: {detail.get('message') or detail.get('code')} (HTTP {resp.status_code})", err=True)
+        message = detail.get("message") or detail.get("code") or detail.get("error") or f"HTTP {resp.status_code}"
+        typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
         if detail.get("hint"):
             typer.echo(f"  hint: {detail['hint']}", err=True)
         for finding in detail.get("findings") or []:
@@ -34,14 +37,14 @@ def _fail(resp) -> None:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
-    if resp.status_code == 404:
+    if resp.status_code == 404 and not disabled:
         typer.echo("No such content system. List them with: agnes content-system list", err=True)
     raise typer.Exit(1)
 
 
 def _read(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        return read_user_text(path)
     except OSError as exc:
         typer.echo(f"Could not read {path}: {exc}", err=True)
         raise typer.Exit(2) from exc

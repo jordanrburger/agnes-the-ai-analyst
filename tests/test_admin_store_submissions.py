@@ -1442,7 +1442,7 @@ class TestAdminRescan:
 
         conn = get_system_db()
         ent = StoreEntitiesRepository(conn).get(eid)
-        assert ent["visibility_status"] == "hidden"
+        assert ent["visibility_status"] == "pending"
         sub = StoreSubmissionsRepository(conn).get(sid)
         assert sub["status"] == "blocked_inline"
         # Static-security finding from the new bash-eval is captured.
@@ -2473,8 +2473,7 @@ class TestQuarantineGates:
         Reading only the LATEST submission let an author walk out of the gate:
         re-upload once, and the fresh `pending_llm` row becomes "latest" while
         the `blocked_llm` verdict stops counting — exactly the withdrawal this
-        refusal exists to prevent. The sibling predicate
-        `_entity_review_blocked` scans the whole chain for the same reason.
+        refusal exists to prevent.
         """
         from src.db import get_system_db
         from src.repositories.store_submissions import StoreSubmissionsRepository
@@ -2614,6 +2613,8 @@ class TestMarketplaceFleaConsolidation:
         assert r.status_code == 404
         r = web_client.get(f"/api/marketplace/flea/{eid}/detail", cookies=intruder_cookies)
         assert r.status_code == 404
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=intruder_cookies)
+        assert r.status_code == 404
 
     def test_marketplace_flea_detail_owner_sees_quarantine_banner(self, web_client):
         """Owner landing on /marketplace/flea/{id} sees the quarantine
@@ -2649,6 +2650,11 @@ class TestMarketplaceFleaConsolidation:
         assert "Security findings" in body, "banner missing 'Security findings' section"
         assert "run.sh" in body, "banner missing path of offending file"
         assert "shell eval" in body, "banner missing reviewer summary"
+
+        viewer = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies).json()
+        assert viewer["is_owner"] is True
+        assert viewer["submission"]["status"] == "blocked_llm"
+        assert viewer["submission"]["llm_findings"]["summary"] == "reviewer flagged the bash eval"
 
     def test_review_error_banner_shows_error_detail(self, web_client):
         """#review_error — banner must surface the underlying error

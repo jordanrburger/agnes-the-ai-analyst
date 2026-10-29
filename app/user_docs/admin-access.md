@@ -91,6 +91,15 @@ the resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
+A grant on a Library collection also has a level. **Reader** (the default)
+lets the group open, search and download the collection's files; **Editor**
+also lets it upload, replace, move, delete and re-ingest them. The owner and
+admins always have both, and a grant to everyone is always Reader. Set the
+level with `agnes admin grant create <group> collection <collection id>
+--level edit` (run it again with `--level read` to lower it); `agnes admin
+grant list` shows it in the LEVEL column. Grants made before levels existed
+are Readers.
+
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
 package. Two kinds of table also reach people without a package: a table made
@@ -159,11 +168,28 @@ ID or an email), attach an access policy to the table.
   restore earlier versions.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
-  including someone who should see nothing.
+  including someone who should see nothing. For a live BigQuery table,
+  turning on `access_policies.native_preview_enabled` in [Instance
+  settings](/admin/server-config) runs the preview in BigQuery itself,
+  within a size cap checked before it runs, and reports what it cost. The
+  row counts per person or group always come back. Sample rows come from a
+  small sample of the table, or from a few random days when the table is a
+  view over date-partitioned data; when no sample fits the cap, the preview
+  says why and shows the counts alone. A policy that decides only by group,
+  email or user ID shows a verdict instead: each person sees every row or
+  none. On a table that requires a partition filter, rows with no partition
+  value are left out of the counts, and the preview says so.
 - **People are told.** Anyone who queries a policied table is told they are
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI
   workspace token usually is filtered, like an analyst's.
+- **Previews and snapshots of live tables.** With
+  `features.access_policy_remote_surfaces` on in [Instance
+  settings](/admin/server-config), **Preview data** in the catalog and
+  `agnes snapshot create` apply the policy on a live (`remote`) BigQuery or
+  Databricks table, and a snapshot estimate prices the filtered statement.
+  With it off, those two surfaces refuse a policied live table for everyone
+  except admins; `agnes query` applies the policy either way.
 
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at
@@ -223,6 +249,10 @@ With it on:
   page as them**. Without it these read *withheld* or are left out.
 - **Audit log access** lets someone read the [Audit log](/admin/activity) of
   everyone, with its saved views. Everyone still reads their own entries.
+
+Anyone signed in can see who the super admins are, to know whom to ask when
+something needs one: run `agnes super-admins`. The Artifacts page lists them
+when it refuses the **All on instance** view.
 
 A super admin grants a right to a group on [Access](/admin/access), and the
 group need not consist of admins: a compliance group is the expected case. For
@@ -333,6 +363,15 @@ only through the grants of your other groups.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
   [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
+  The pause belongs to that browser: pages and admin actions behave as the
+  admin's groups allow, while commands signed in with a token keep admin
+  powers. When your admin has turned on **Paused admin mode also applies to
+  reads** in [Instance settings](/admin/server-config), the pause also
+  filters the admin's rows by every table access policy, like any other
+  person, and the tables, plugins, decision rights, usage tables, hidden
+  data packages and other people's collections the admin reaches follow the
+  admin's groups too. Your access summary on the same page shows the
+  tables and counts the pause leaves you while it lasts.
 - **Keep super admins fewer still, and give the two rights to groups.** If
   your instance uses super admin mode, name a few super admins and give
   Transcript access and Audit log access to the small groups that need them,

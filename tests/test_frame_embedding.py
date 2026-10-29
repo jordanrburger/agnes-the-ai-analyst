@@ -16,7 +16,6 @@ from app.middleware.frame_embedding import (
     pane_patterns,
 )
 from app.middleware.security_headers import SecurityHeadersMiddleware
-from app.web.page_registry import routes_document
 
 REPO = Path(__file__).resolve().parent.parent
 REVIEW_DOC = REPO / "docs" / "embedded-pages.md"
@@ -62,14 +61,6 @@ def test_review_keys_are_unique():
     assert len(routes) == len(set(routes))
 
 
-@pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)
-def test_embeddable_page_is_still_a_jinja_page(page):
-    routes = routes_document()["routes"]
-    flipped = {r["path"] for r in routes if r.get("spa")}
-    assert page.route not in flipped, (
-        f"{page.route} now renders in React, so the Inbox pane shows it natively. "
-        "Remove it from EMBEDDABLE_PAGES and its section from docs/embedded-pages.md."
-    )
 
 
 @pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)

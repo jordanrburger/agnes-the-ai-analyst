@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+import json
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -283,7 +284,17 @@ class ArtifactWorkingCopiesPgRepository:
                            SET artifact_id = COALESCE(artifact_id, :aid),
                                base_version = GREATEST(COALESCE(base_version, 0), :version),
                                published_revision = :revision,
-                               published_version = :version
+                               published_version = :version,
+                               assistant_chat = CASE
+                                   WHEN published_revision IS NULL OR published_revision < :revision
+                                   THEN jsonb_build_object(
+                                       'generation',
+                                       COALESCE((assistant_chat->>'generation')::int, 0) + 1,
+                                       'turns',
+                                       '[]'::jsonb
+                                   )
+                                   ELSE assistant_chat
+                               END
                          WHERE id = :id AND owner_user_id = :owner
                            AND (published_revision IS NULL OR published_revision <= :revision)
                         RETURNING {_COLUMNS}
@@ -301,6 +312,35 @@ class ArtifactWorkingCopiesPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def read_chat(self, working_copy_id: str, owner_user_id: str) -> tuple[bool, Any]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT assistant_chat FROM artifact_working_copies WHERE id = :id AND owner_user_id = :owner"),
+                {"id": working_copy_id, "owner": owner_user_id},
+            ).first()
+        return (False, None) if row is None else (True, row[0])
+
+    def mutate_chat(
+        self, working_copy_id: str, owner_user_id: str, change: Callable[[Any], tuple[Any, Any]]
+    ) -> tuple[bool, Any]:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT assistant_chat FROM artifact_working_copies "
+                    "WHERE id = :id AND owner_user_id = :owner FOR UPDATE"
+                ),
+                {"id": working_copy_id, "owner": owner_user_id},
+            ).first()
+            if row is None:
+                return False, None
+            updated, result = change(row[0])
+            if updated is not None:
+                conn.execute(
+                    sa.text("UPDATE artifact_working_copies SET assistant_chat = CAST(:chat AS jsonb) WHERE id = :id"),
+                    {"id": working_copy_id, "chat": json.dumps(updated, ensure_ascii=False)},
+                )
+        return True, result
 
     def delete(self, working_copy_id: str, owner_user_id: str, expected_revision: int | None = None) -> bool:
         guard = "" if expected_revision is None else " AND revision = :rev AND published_revision IS NULL"

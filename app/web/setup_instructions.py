@@ -43,7 +43,7 @@ backward compatibility with existing callers, but are IGNORED:
 The analyst's access token is deliberately NOT a placeholder in this
 template. It is written to `~/.agnes/token` out-of-band, before this
 prompt is generated (the install guide's login-token step: the CLI tab's
-"Set up a new Claude Code" button on `{server_url}/how-it-works#connect`, or
+"Set up a new Claude Code" button on `{server_url}/home#connect`, or
 step 4 on `{server_url}/home` for a second machine) — so the raw token
 value never has to appear in the prompt text or a pasted chat transcript.
 (Scope of that guarantee: THIS payload. Step 4's own copied shell command
@@ -394,6 +394,7 @@ def _install_cli_commands(*, has_ca: bool, server_url_placeholder: str = "{serve
         '   WHEEL=$(ls "$TMPDIR_WHEEL"/*.whl 2>/dev/null | head -n1)',
         '   [ -n "$WHEEL" ] || { echo "error: wheel download failed (no .whl in $TMPDIR_WHEEL)" >&2; exit 1; }',
         *WINDOWS_UV_DIR_LINES,
+        '   case "$(uname -sm)" in "Darwin x86_64") export UV_NO_BUILD_PACKAGE=cryptography ;; esac',
         f'   uv tool install{native_tls} --force "$WHEEL"',
     ]
 

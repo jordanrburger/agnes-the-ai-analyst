@@ -58,6 +58,9 @@ export interface RowContext {
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
   onShareApp?: (row: ArtifactRowData) => void
+  canWebEdit?: (row: ArtifactRowData) => boolean
+  onWebEdit?: (row: ArtifactRowData) => void
+  modifierOpen?: boolean
   look?: boolean
   kinds?: boolean
   unpublished?: ReadonlySet<string>
@@ -75,8 +78,36 @@ export function toggleCheck(row: ArtifactRowData, ctx: RowContext) {
   ctx.onCheck(row, !ctx.checked.has(row.id))
 }
 
+type ModifierTarget = 'edit' | 'settings' | null
+
+export function modifierTarget(
+  row: ArtifactRowData,
+  ctx: RowContext,
+  event: Pick<MouseEvent, 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey' | 'button'>,
+): ModifierTarget {
+  if (!ctx.modifierOpen || event.button !== 0 || event.ctrlKey || event.metaKey) return null
+  if (event.altKey && !event.shiftKey) return 'settings'
+  if (event.shiftKey && !event.altKey && ctx.canWebEdit?.(row) === true) return 'edit'
+  return null
+}
+
+export function openByModifier(
+  row: ArtifactRowData,
+  ctx: RowContext,
+  event: MouseEvent<HTMLElement>,
+): boolean {
+  const target = modifierTarget(row, ctx, event)
+  if (!target) return false
+  if (window.getSelection()?.isCollapsed === false) return false
+  event.preventDefault()
+  if (target === 'edit') ctx.onWebEdit?.(row)
+  else window.location.assign(ctx.detailsHref(row))
+  return true
+}
+
 function toggleWhileSelecting(row: ArtifactRowData, ctx: RowContext) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (openByModifier(row, ctx, event)) return
     if (ctx.checked.size === 0 || !isPlainClick(event)) return
     event.preventDefault()
     toggleCheck(row, ctx)
@@ -292,6 +323,7 @@ function TitleLine({
     : {
         href: ctx.detailsHref(row),
         onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+          if (openByModifier(row, ctx, event)) return
           if (!isPlainClick(event)) return
           if (ctx.checked.size > 0) {
             event.preventDefault()
@@ -490,7 +522,7 @@ export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_uniq
   if (row.opens_total === null || row.opens_total === undefined)
     return {
       label: '—',
-      title: 'Readership is off for this artifact, or only its owner and managers can see it',
+      title: 'Opens are not counted for this item, or only its owner and managers can see them',
     }
   const n = row.opens_total
   const u = row.opens_unique ?? 0
@@ -579,8 +611,19 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             </a>
           </DropdownMenu.Item>
         )}
+        {ctx.canWebEdit?.(row) === true && (
+          <DropdownMenu.Item
+            onSelect={() => ctx.onWebEdit?.(row)}
+            title="Shift+click on the artifact opens the editor"
+          >
+            Edit
+          </DropdownMenu.Item>
+        )}
         <DropdownMenu.Item asChild>
-          <a href={ctx.detailsHref(row)}>
+          <a
+            href={ctx.detailsHref(row)}
+            title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
+          >
             {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
           </a>
         </DropdownMenu.Item>

@@ -11,7 +11,7 @@ from cli.commands.self_upgrade import APP_BUNDLE_MARKER
 
 APP_EDITION = "app"
 
-OMITTED_PACKAGE_ROOTS = frozenset({"duckdb", "pyarrow", "numpy", "PIL", "anthropic", "openai"})
+OMITTED_PACKAGE_ROOTS = frozenset({"duckdb", "pyarrow", "numpy", "PIL", "anthropic", "openai", "pydantic_ai"})
 
 APP_EDITION_COMMANDS = frozenset(
     {
@@ -33,7 +33,7 @@ APP_EDITION_COMMANDS = frozenset(
 CODE_COMMAND_UNAVAILABLE = "command_unavailable_in_app"
 CODE_BUNDLE_INCOMPLETE = "app_bundle_incomplete"
 
-FULL_CLI_POINTER = "Install the full CLI from the How it works page of your Agnes server (/how-it-works#cli)."
+FULL_CLI_POINTER = "Install the full CLI from the How it works page of your Agnes server (/home#cli)."
 HELP_NOTICE = (
     "This is the Agnes app's built-in CLI: it runs the commands the app needs. "
     "Other commands, such as `agnes query`, need the full CLI."

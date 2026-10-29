@@ -169,10 +169,23 @@ def _gate_standing_instructions() -> bool:
     return bool(switch_value("standing_instructions"))
 
 
+def _gate_agent_instruction_history() -> bool:
+    from app.instance_config import get_agent_profiles_enabled
+    from app.switches import switch_value
+
+    return get_agent_profiles_enabled() and bool(switch_value("agent_instruction_history"))
+
+
 def _gate_knowledge_repository() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("knowledge_repository"))
+
+
+def _gate_scout_runtime() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge_repository")) and bool(switch_value("scout_runtime"))
 
 
 def _gate_chat_data_overview() -> bool:
@@ -217,6 +230,24 @@ def _gate_desktop_app_download() -> bool:
     return download_enabled()
 
 
+def _gate_agent_workflows() -> bool:
+    from app.instance_config import get_agent_workflows_enabled
+
+    return get_agent_workflows_enabled() and _gate_artifacts()
+
+
+def _gate_workflow_data_reads() -> bool:
+    from app.switches import switch_value
+
+    return _gate_agent_workflows() and bool(switch_value("workflow_data_reads"))
+
+
+def _gate_workflow_web_reads() -> bool:
+    from app.switches import switch_value
+
+    return _gate_agent_workflows() and bool(switch_value("workflow_web_reads"))
+
+
 def _gate_metric_governance() -> bool:
     from app.instance_config import get_metric_governance_enabled
 
@@ -259,6 +290,9 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "news": _gate_news,
     "agnes_features": _gate_agnes_features,
     "desktop_app_download": _gate_desktop_app_download,
+    "agent_workflows": _gate_agent_workflows,
+    "workflow_data_reads": _gate_workflow_data_reads,
+    "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
@@ -271,6 +305,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
     "standing_instructions": _gate_standing_instructions,
+    "agent_instruction_history": _gate_agent_instruction_history,
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
     "push_notifications": _gate_push_notifications,
@@ -279,6 +314,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
     "knowledge_repository": _gate_knowledge_repository,
+    "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
 }
 

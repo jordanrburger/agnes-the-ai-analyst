@@ -1178,6 +1178,7 @@ per app:
 ${DATA_DIR}/extracts/data_app_<app_id>/
 ├── extract.duckdb                        # _meta row + inner view per table
 ├── .locks/<view>.lock                    # fcntl advisory lock, one per table
+├── .locks/extract.duckdb.lock            # serializes writes to extract.duckdb
 └── data/<view>/
     ├── _schema.parquet                   # 0-row typed part, rewritten on column add
     ├── 20260909T101500123456Z-3f9c2a1b.parquet   # one part per append request
@@ -1196,9 +1197,28 @@ view name budget is 64 characters (`src/identifier_validation.py`); a
 declaration that would exceed it is refused (`422 table_id_too_long`,
 reporting the remaining budget) rather than silently truncated.
 
+Every write to `extract.duckdb` (declare, evolve, delete, the `_meta` stats
+refresh) goes to a private copy that is renamed over the original, never to
+the file in place: DuckDB refuses a read-write open of a file that another
+connection in the same process has attached ("Unique file handle conflict"),
+and the per-request query readers, the view rebuild and the DuckLake ingest
+all hold it attached or open while they run. A reader keeps the file it
+attached, and the next attach sees the whole new file, never a view without
+its `_meta` row. A direct read-only open made while another connection in the
+process still has the old file open gets DuckDB's cached instance of the old
+file; the rebuild the write owes runs later and reads the new one. The copy
+holds only `_meta` and the inner views, and writes to one app's file take turns
+on `.locks/extract.duckdb.lock`, including the `_meta` stats refresh after every
+append.
+
 A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
-view synchronously, then triggers one `SyncOrchestrator().rebuild_source()`
-so the new master view exists immediately. An append publishes its parquet
+view, the registry row and the declaration under the per-app lock, and answers
+without refreshing the master views: the refresh it owes goes to a
+`data-app-tables-rebuild` job (HEAVY lane), which runs `rebuild_source()` (a
+full `rebuild()` after a delete) once the analytics rebuild lock is free, so a
+declaration never waits behind a scheduled sync or another app's rebuild. Until
+the job lands the table takes appends but its master view does not exist yet
+(`"rebuild": "pending"` on the declare and `GET` responses). An append publishes its parquet
 part and then bumps the declaration's counters in Postgres; if that second
 step fails the part is withdrawn again (under the table lock) so the failed
 request leaves nothing behind, and a client-chosen `idempotency_key` makes a
@@ -1212,15 +1232,17 @@ refresh is best-effort (a same-process RW open of `extract.duckdb` can
 transiently collide with the read path's own attach; the nightly compaction
 sweep is the authoritative refresh). On the **DuckLake** analytics backend,
 which is copy-ingest rather than ATTACH, an append instead schedules a
-debounced per-source `rebuild_source()` (at most once per 60 s per source) —
-so a just-appended row can lag briefly before it is queryable there. Every
-rebuild the platform still *owes* (a declare/append/delete whose refresh
-failed, or a debounce timer a worker restart discarded) is also recorded as a
-marker file under `extracts/.data_app_rebuild_pending/<source>`: the next
-append or declaration on that source and the nightly compaction sweep pick the
-marker up and clear it once a rebuild succeeds, and the declare/delete
-responses and audit rows report `"rebuild": "pending"` rather than a silent
-success.
+debounced per-source `rebuild_source()` (at most once per 60 s per source, on
+a timer thread, never in the request), so a just-appended row can lag
+briefly before it is queryable there. Every rebuild the platform still *owes*
+is recorded as a marker file under `extracts/.data_app_rebuild_pending/<source>`:
+a declare/delete stamps a fresh token before its writes and again after them
+(a delete's marks it full), an append writes a plain `append` marker. A rebuild clears
+the marker only if it still holds the token read before the rebuild started, so
+a change stamped while a rebuild runs stays owed. The marker survives a worker
+restart; the queued job, the next append or declaration on that source and the
+nightly compaction sweep pick it up, and the declare/delete responses and audit
+rows report `"rebuild": "pending"` rather than a silent success.
 Declaring too many tables, too many columns, too large a request, or too
 much total data all fail with a typed error (`tables_quota_exceeded`,
 `too_many_columns`, `request_too_large`, …) rather than silently degrading.
@@ -1471,8 +1493,10 @@ them.
 
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
-unset defaulting to heavy+light+agent (the extraction lane is opt-in; see
-below). A process that lists lanes explicitly and omits `agent` never runs
+unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
+below). The `ingest` lane (4 slots) runs no jobs: it drains the telemetry inbox
+(`otlp_inbox`) with its own capacity, so session telemetry processing never
+queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 

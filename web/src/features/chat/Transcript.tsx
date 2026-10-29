@@ -1,3 +1,4 @@
+import { chatColumn } from '../../patterns'
 import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { activityLabel } from './activityLabel'
@@ -13,6 +14,7 @@ import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { questionBefore } from './answerHandoff'
+import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns } from './runCards'
@@ -23,6 +25,7 @@ import { StandingLine } from './StandingLine'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
 import { waitingOn } from './waitingOn'
+import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { UserMessage, type Viewer } from './UserMessage'
 
 const OLDER_TRIGGER_PX = 160
@@ -46,9 +49,11 @@ export interface TranscriptProps {
   notes: NotesContext
   suggest: Suggest | null
   artifactCards: ArtifactCards | null
+  scheduleProposals?: ScheduleProposalsClient
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
+  pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
 }
 
@@ -92,9 +97,11 @@ export const Transcript = ({
   notes,
   suggest,
   artifactCards,
+  scheduleProposals,
   fileChips,
   citations,
   paneErrored,
+  pinToHome,
   runCards = [],
 }: TranscriptProps) => {
   const standing = useMemo(
@@ -158,6 +165,7 @@ export const Transcript = ({
       return (
         <NoticeRow
           key={item.notice.id}
+          inline
           notice={item.notice}
           onContinue={index > lastUser ? onContinue : null}
           onRetry={
@@ -192,14 +200,21 @@ export const Transcript = ({
         identity={identity}
         onFeedback={onFeedback}
         onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+        latest={index === lastAnswer}
+        failed={(() => {
+          const next = state.items[index + 1]
+          return next?.kind === 'notice' && next.notice.retry === true
+        })()}
         question={questionBefore(state.items, index)}
         decisions={state.decisions}
         decisionHandlers={decisionHandlers}
         suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
         artifactCards={artifactCards ?? undefined}
+        scheduleProposals={scheduleProposals}
         fileChips={fileChips ?? undefined}
         citations={citations ?? undefined}
         paneErrored={paneErrored}
+        pinToHome={pinToHome}
       />
     )
   }
@@ -221,7 +236,7 @@ export const Transcript = ({
         aria-busy={revalidating || hidden > 0}
         inert={revalidating}
       >
-        <div className="tw:mx-auto tw:flex tw:max-w-4xl tw:flex-col tw:gap-6">
+        <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatColumn}>
           {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>

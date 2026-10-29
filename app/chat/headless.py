@@ -275,6 +275,7 @@ async def run_one_shot(
     memory_off: bool = False,
     on_session_created: Callable[[str], None] | None = None,
     response_format: dict[str, Any] | None = None,
+    profile_context_json: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -307,6 +308,22 @@ async def run_one_shot(
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
     """
+    if mandate is None and profile is None:
+        from app.chat import tool_runtime
+
+        in_process = await asyncio.to_thread(tool_runtime.in_process_agent, agent_id)
+        if in_process is not None:
+            return await tool_runtime.run_one_shot(
+                user_email=user_email,
+                agent=in_process,
+                prompt=prompt,
+                timeout_s=timeout_s,
+                origin=origin,
+                start_guard=start_guard,
+                bind_run=bind_run,
+                run_id=run_id,
+                on_session_created=on_session_created,
+            )
     if start_guard is not None:
         start_guard(None)
     session = await manager.create_session(
@@ -316,11 +333,12 @@ async def run_one_shot(
         profile=profile,
         origin=origin,
         **({"memory_off": True} if memory_off else {}),
+        **({"profile_context_json": profile_context_json} if profile_context_json is not None else {}),
     )
     chat_id = session.id
     if on_session_created is not None:
         try:
-            on_session_created(chat_id)
+            await asyncio.to_thread(on_session_created, chat_id)
         except (Exception, asyncio.CancelledError):
             await _kill_abandoned(manager, chat_id, "one_shot_hook_refused", archive=True)
             raise
@@ -393,7 +411,7 @@ async def _kill_abandoned(manager, chat_id: str, reason: str, *, archive: bool =
         return
     if archive:
         try:
-            manager.archive_abandoned_session(chat_id)
+            await asyncio.to_thread(manager.archive_abandoned_session, chat_id)
         except Exception:
             logger.exception("headless: archiving an abandoned one-shot session failed for %s", chat_id)
 

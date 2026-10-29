@@ -97,11 +97,11 @@ from app.auth.dependencies import (
     get_current_user,
     refuse_driving_another_session,
     request_credential_anchor_claims,
+    request_credential_lineage_claims,
     require_human_credential,
     require_session_token,
-    revocable_credential_id,
 )
-from app.auth.pat_resolver import agent_id_from_request, session_revoked
+from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -118,6 +118,7 @@ from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.chat.tool_runtime import runs_in_process
 from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
@@ -751,10 +752,6 @@ def _close_sync_run(
     ``terminal_status`` files that status instead of the one ``status_code`` implies: a request
     the client cancelled is ``cancelled``, as in :func:`_abandon_run`, not a failure of the agent.
 
-    Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
-    cache-aware price table in the codebase — never a second multiplication
-    here.
-
     ``outcome`` is the schema-validated ``parsed`` object from
     ``response_format`` handling (never the raw/invalid shape — the caller
     only passes it when validation actually succeeded) and lands in
@@ -991,7 +988,7 @@ async def _create_agent_response_impl(
                     _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
-            if manager is None:
+            if manager is None and not runs_in_process(agent):
                 _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
@@ -1054,6 +1051,8 @@ async def _create_agent_response_impl(
                 }
                 if run_result.get("turn_id"):
                     continue_payload["expected_turn_id"] = run_result["turn_id"]
+                if run_result.get("runtime"):
+                    continue_payload["runtime"] = run_result["runtime"]
                 job = jobs_repo().enqueue(
                     JOB_KIND, continue_payload, max_attempts=job_max_attempts(JOB_KIND, continue_payload)
                 )
@@ -1742,7 +1741,7 @@ class AgentRunEndDetailOut(BaseModel):
     """What the engine reported when the turn ended. Only closed vocabularies and
     counts; never message text, tool names or error strings."""
 
-    engine: Literal["claude-code", "kai-agent"] | None = None
+    engine: Literal["claude-code", "kai-agent", "agnes-tools"] | None = None
     local_cause: str | None = None
     result_subtype: str | None = None
     stop_reason: str | None = None
@@ -3110,7 +3109,7 @@ async def create_agent_session_file_link(
         email=user["email"],
         session_id=session_id,
         path=rel,
-        parent_token_id=revocable_credential_id(request),
+        parent_token_id=request_credential_lineage_claims(request).get(PARENT_TOKEN_ID_CLAIM),
         anchor_claims=request_credential_anchor_claims(request),
     )
     log_safe(

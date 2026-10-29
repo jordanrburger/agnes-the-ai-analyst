@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import duckdb
 import jinja2
@@ -629,6 +629,15 @@ def _issue_reporting_available() -> bool:
     return bool(switch_value("issue_reports")) and pg
 
 
+def _cant_answer_reports_available() -> bool:
+    from app.web.spa import _cant_answer_reports_available as available
+
+    try:
+        return available()
+    except Exception:
+        return False
+
+
 def _company_decisions_available() -> bool:
     from src.repositories import use_pg
 
@@ -637,6 +646,21 @@ def _company_decisions_available() -> bool:
     except Exception:
         pg = False
     return get_company_decisions_enabled() and pg
+
+
+def _workflows_available() -> bool:
+    from app.instance_config import get_agent_workflows_enabled
+
+    return get_agent_workflows_enabled() and _artifacts_enabled() and _app_state_is_pg()
+
+
+def _app_state_is_pg() -> bool:
+    from src.repositories import use_pg
+
+    try:
+        return bool(use_pg())
+    except Exception:
+        return False
 
 
 def _artifacts_enabled() -> bool:
@@ -926,7 +950,7 @@ from app.web.admin_nav import (
     resolve_section_tabs,
     visible_sections,
 )
-from app.web.browse_destinations import DATA_PACKAGES, MARKETPLACE, MEMORY, Destination, section_owner
+from app.web.browse_destinations import MARKETPLACE, MEMORY, Destination, section_owner
 
 vocabulary.install(templates.env)
 templates.env.globals["admin_nav_sections"] = ADMIN_NAV_SECTIONS
@@ -988,16 +1012,12 @@ templates.env.globals["admin_nav_holder_entries"] = _admin_nav_holder_entries
 @jinja2.pass_context
 def _admin_nav_attention(ctx) -> dict[str, int]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_counts(
-            (urlsplit(item.signal.href).path, item.count)
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_counts((item.path, item.count) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention counts unavailable", exc_info=True)
         return {}
@@ -1009,23 +1029,31 @@ templates.env.globals["admin_nav_attention"] = _admin_nav_attention
 @jinja2.pass_context
 def _admin_nav_attention_hints(ctx) -> dict[str, str]:
     try:
-        from app.services.admin_dashboard import resolve_waiting_decisions
-        from app.services.admin_queue_notify import waiting_phrase
+        from app.services.admin_dashboard import nav_signals, resolve_waiting_decisions
 
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        return attention_hints(
-            (urlsplit(item.signal.href).path, waiting_phrase(item.key, item.count, item.title))
-            for item in resolved
-            if item.signal is not None and not item.failed and item.severity == "action"
-        )
+        return attention_hints((item.path, item.phrase) for item in nav_signals(resolved))
     except Exception:
         logger.warning("rail: admin attention hints unavailable", exc_info=True)
         return {}
 
 
 templates.env.globals["admin_nav_attention_hints"] = _admin_nav_attention_hints
+
+
+def _admin_nav_labelled() -> bool:
+    try:
+        from app.services.improvement_waiting import one_count_on
+
+        return one_count_on()
+    except Exception:
+        logger.warning("rail: admin attention labels unavailable", exc_info=True)
+        return False
+
+
+templates.env.globals["admin_nav_labelled"] = _admin_nav_labelled
 
 
 @jinja2.pass_context
@@ -1655,120 +1683,21 @@ def _compute_data_stats() -> dict:
     }
 
 
-def _time_of_day_greeting(hour: int | None = None) -> str:
-    """Salutation for the rail chat-dashboard greeting ("Good morning" /
-    "Good afternoon" / "Good evening"). Server-clock based; chat_dashboard.js
-    re-derives it from the browser clock after load so users in a different
-    timezone than the server see the right salutation."""
-    h = datetime.now().hour if hour is None else hour
-    if 5 <= h < 12:
-        return "Good morning"
-    if 12 <= h < 18:
-        return "Good afternoon"
-    return "Good evening"
-
-
 @router.get("/how-it-works", response_class=HTMLResponse)
 def how_it_works_page(
-    request: Request,
+    tool: str | None = None,
     user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """The single orientation page: what {brand} is, what it knows for you,
-    where you can use it, how to connect each surface, and where your data
-    goes — one scroll with a sticky table of contents.
+    """Retired: folded into ``/home`` (connect and CLI setup) and the
+    documentation (the prose). Answers 302 to ``/home``; the browser keeps the
+    ``#connect`` / ``#cli`` fragment, and a known ``?tool=<agent id>`` carries
+    over so ``/home`` opens that tool's connector guide."""
+    from urllib.parse import quote
 
-    Consolidates what used to be split across /home's "Four places, one
-    workspace" + first-session narrative and the standalone AI Connector
-    page. The connector content is not summarized here, it LIVES here
-    (``#connect`` / ``#cli`` / ``#reference``), so there is exactly one
-    source of truth for "how do I connect" — the two pages had already
-    drifted ("four places" vs. six tool tabs). ``#connect`` is one section
-    with two large tabs, the MCP connector and the CLI; ``#cli`` is the
-    anchor of the second tab, which the page's script opens on arrival.
-    ``/me/ai-connector`` and its legacy aliases redirect to ``#connect``.
+    from app.web.agent_registry import get_agent
 
-    Any authenticated user; nothing on the page is admin-gated.
-    """
-    from app.api.mcp_passthrough import _visible_passthrough_tools
-    from app.api.v2_marketplace import _accessible_plugins, _skills_for_plugin
-    from app.services.journey import mark_journey
-    from src.repositories import mcp_sources_repo
-
-    # "Take Agnes to your tools" is earned by ARRIVING here — this page is where
-    # every connector lives, and it is the checklist row's own destination. The
-    # row used to tick itself the instant it was clicked, before the reader had
-    # seen anything; the tour's closing button already marks it the same way
-    # (tour.js::markUseAnywhereDone). Best-effort and swallowed (see
-    # app/services/journey.py) — a bookkeeping write must never fail a render.
-    mark_journey(user.get("id"), use_anywhere=True)
-
-    # Backend-aware reads (mcp_sources / tool grants live in Postgres on a PG
-    # instance) — a raw DuckDB conn here showed no MCP tools on Cowork.
-    source_names = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
-    raw_tools = _visible_passthrough_tools(user)
-    passthrough_tools = []
-    for t in raw_tools:
-        sname = source_names.get(t["source_id"])
-        if sname:
-            passthrough_tools.append(
-                {
-                    "exposed_name": t["exposed_name"],
-                    "description": t.get("description"),
-                    "source_name": sname,
-                }
-            )
-
-    skills = []
-    for plugin in _accessible_plugins(user):
-        skills.extend(_skills_for_plugin(plugin["marketplace_id"], plugin["name"]))
-
-    _brand = get_instance_brand()
-    static_tools = [
-        {"name": "server_info", "description": f"Check {_brand} connectivity and whether you are an admin."},
-        {"name": "catalog", "description": "List all tables available to you — name, query_mode, row count."},
-        {"name": "schema", "description": "Show column names and types for a table."},
-        {"name": "describe", "description": "Schema + sample rows for a table in one call."},
-        {"name": "query", "description": f"Execute SQL against {_brand} data (DuckDB or BigQuery dialect)."},
-        {"name": "skills", "description": "List marketplace skills you can access — includes full SKILL.md body."},
-    ]
-
-    from app.web.agent_registry import connect_agents
-    from cli.profile import profile_name_from_server
-    from src.repositories import RequiresPostgresBackend, client_sessions_repo
-
-    try:
-        client_sessions_repo()
-        session_telemetry_available = True
-    except RequiresPostgresBackend:
-        session_telemetry_available = False
-
-    server_url = str(request.base_url).rstrip("/")
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        static_tools=static_tools,
-        passthrough_tools=passthrough_tools,
-        skills=skills,
-        server_url=server_url,
-        connect_agents=connect_agents(),
-        session_telemetry_available=session_telemetry_available,
-        cli_profile_name=profile_name_from_server(server_url) or "<name>",
-        macos_app=_macos_app_for_page(),
-        macos_app_connect_url=_macos_app_connect_url(request),
-    )
-    return templates.TemplateResponse(request, "how_it_works.html", ctx)
-
-
-def _macos_app_for_page():
-    from app.api.desktop_artifacts import download_enabled, macos_app_release
-
-    if not download_enabled():
-        return None
-    release = macos_app_release()
-    return release if release.available else None
+    target = f"/home?tool={quote(tool)}" if tool and get_agent(tool) else "/home"
+    return RedirectResponse(target, status_code=302)
 
 
 def _macos_app_connect_url(request: Request) -> str | None:
@@ -1799,7 +1728,7 @@ def _macos_app_connect_url(request: Request) -> str | None:
 async def me_ai_connector_page(
     user: dict = Depends(get_current_user),
 ):
-    """AI Connector — consolidated into /how-it-works#connect.
+    """AI Connector — consolidated into /home#connect.
 
     Redirects there unconditionally (302, not 301: a permanent redirect is
     cached by the browser forever, so it would be very hard to walk back if
@@ -1814,7 +1743,7 @@ async def me_ai_connector_page(
     if not get_mcp_connector_ui_enabled():
         return RedirectResponse("/", status_code=302)
 
-    return RedirectResponse("/how-it-works#connect", status_code=302)
+    return RedirectResponse("/home#connect", status_code=302)
 
 
 @router.get("/me/mcp", response_class=HTMLResponse)
@@ -2830,6 +2759,7 @@ def _is_default_agent(agent_id: str) -> bool:
 # Both links are guarded by `tests/test_web_nav_agents.py`; don't drop them.
 # Kept as a comment rather than a docstring: FastAPI copies docstrings into the
 # OpenAPI description, and internal nav notes don't belong in the public schema.
+@router.get(f"{LEGACY_MIRROR_PREFIX}/agents/build", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/agents/build", response_class=HTMLResponse)
 async def agents_page(
     request: Request,
@@ -2852,7 +2782,8 @@ async def agents_page(
         return _feature_off_page(request, user, "agent_profiles") or RedirectResponse("/", status_code=302)
 
     open_id = request.query_params.get("open")
-    if request.url.path == "/agents/build" and open_id:
+    builder_only = request.url.path in ("/agents/build", f"{LEGACY_MIRROR_PREFIX}/agents/build")
+    if builder_only and open_id:
         if await run_in_threadpool(_is_default_agent, open_id):
             return RedirectResponse("/chat", status_code=307)
 
@@ -2882,8 +2813,15 @@ async def agents_page(
     # The builder's Triggers section warns when the public fire route is off:
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
+    from app.chat.tool_runtime import tools_runtime_available
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
+    from app.services.agent_builder_page import (
+        agent_template_prefill,
+        attached_knowledge_names,
+        daily_spend_limit,
+        wallet_spending,
+    )
 
     ctx = _build_context(
         request,
@@ -2893,23 +2831,31 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        tools_runtime=tools_runtime_available(),
         # Which cards to mark "N schedules need you" — the rail badge's number,
         # split by agent (decision D2 of the scheduled-agents UX plan: the
         # badge lands here, so this page has to show where the problem is).
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
-        daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
-        wallet_spending=_wallet_spending(user["id"]),
+        daily_spend_limit=daily_spend_limit(request.app, user.get("email") or ""),
+        wallet_spending=wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
-        builder_only=request.url.path == "/agents/build",
-        template_prefill=await run_in_threadpool(_agent_template_prefill, request.query_params.get("template"), user),
+        builder_only=builder_only,
+        template_prefill=await run_in_threadpool(agent_template_prefill, request.query_params.get("template"), user),
         attached_knowledge_names=await run_in_threadpool(
-            _attached_knowledge_names, user["id"], {str(k.get("id")) for k in knowledge_sources}
+            attached_knowledge_names, user["id"], {str(k.get("id")) for k in knowledge_sources}
         ),
         report_actions_enabled=_report_actions_enabled(),
         standing_instructions_enabled=_standing_instructions_enabled(),
         agent_artifact_reach=_agent_artifact_reach_enabled(),
+        instruction_history_enabled=_instruction_history_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _instruction_history_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_instruction_history"))
 
 
 def _agent_artifact_reach_enabled() -> bool:
@@ -2928,56 +2874,6 @@ def _report_actions_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("report_actions"))
-
-
-def _attached_knowledge_names(user_id: str, reachable: set[str]) -> dict[str, str]:
-    from app.api.agents_builder_shared import _KNOWLEDGE_ITEM_TYPES, _decode
-    from src.repositories import agents_repo, data_packages_repo, file_corpora_repo, memory_domains_repo
-
-    try:
-        repo = agents_repo()
-        owned = repo.list_for_user(user_id)
-        scope = repo.get_scope_for_agents([r["id"] for r in owned]) if owned else {}
-    except Exception:
-        logger.warning("agents page: could not read attached knowledge", exc_info=True)
-        return {}
-    attached: set[str] = set()
-    for row in owned:
-        attached.update(str(k) for k in _decode(row.get("knowledge"), []) or [])
-        attached.update(
-            str(i["item_id"]) for i in scope.get(row["id"], []) if i.get("item_type") in _KNOWLEDGE_ITEM_TYPES
-        )
-    names: dict[str, str] = {}
-    for item_id in sorted(attached - reachable):
-        for factory in (data_packages_repo, memory_domains_repo, file_corpora_repo):
-            try:
-                found = factory().get(item_id)
-            except Exception:
-                found = None
-            if found:
-                names[item_id] = str(found.get("name") or found.get("title") or item_id)
-                break
-    return names
-
-
-def _agent_template_prefill(template_id: str | None, user: dict) -> dict | None:
-    template_id = (template_id or "").strip()
-    if not template_id:
-        return None
-    from app.api.agents_builder_shared import _template_prefill
-
-    try:
-        return {"id": template_id, "fields": _template_prefill(template_id, user)}
-    except HTTPException as exc:
-        reason = {
-            "template_not_found": "it is not available to you.",
-            "entity_not_found": "it is not available to you.",
-            "template_has_no_content": "it has no instructions yet.",
-        }.get(str(exc.detail), "it could not be read.")
-        return {"id": template_id, "error": reason}
-    except Exception:
-        logger.warning("agents page: template %s could not be read for prefill", template_id, exc_info=True)
-        return {"id": template_id, "error": "it could not be read."}
 
 
 @router.get("/agents/templates", include_in_schema=False)
@@ -3027,94 +2923,6 @@ def _voice_page_state() -> dict[str, bool]:
     return {"available": True, "ready": True}
 
 
-def _wallet_spending(user_id: str) -> dict[str, Any] | None:
-    from app.switches import switch_value
-
-    if not switch_value("wallet"):
-        return None
-    from src.repositories import RequiresPostgresBackend, wallet_repo
-    from src.wallet.limits import day_bounds, month_bounds
-    from src.wallet.units import atomic_to_usd
-
-    try:
-        repo = wallet_repo()
-        allowance = repo.get_allowance(user_id)
-        now = datetime.now(UTC)
-        day_start, day_end = day_bounds(now)
-        month_start, month_end = month_bounds(now)
-        today = repo.usage_for(funding_user_id=user_id, since=day_start, until=day_end)
-        month = repo.usage_for(funding_user_id=user_id, since=month_start, until=month_end)
-    except RequiresPostgresBackend:
-        return {"allowance": None, "available": False}
-    except Exception:
-        logger.warning("agents page: wallet allowance read failed for %s", user_id, exc_info=True)
-        return {"allowance": None, "available": True}
-    if allowance is None:
-        return {"allowance": None, "available": True}
-    return {
-        "available": True,
-        "allowance": {
-            "daily_usd": atomic_to_usd(allowance["daily_atomic"]),
-            "monthly_usd": atomic_to_usd(allowance["monthly_atomic"]),
-            "frozen": bool(allowance["frozen"]),
-            "spent_today_usd": atomic_to_usd(today.settled + today.outstanding),
-            "spent_month_usd": atomic_to_usd(month.settled + month.outstanding),
-        },
-    }
-
-
-def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
-    """The per-person daily spend cap and the viewer's spend against it, for
-    the builder's Boundaries section.
-
-    That cap (`chat.daily_anthropic_spend_usd`) is what stops a person
-    building an agent — the builder's preview and conversation are chat turns
-    keyed on them — yet no page named it, so a refusal read as coming from a
-    limit the page said was "No cap". The value is the RUNNING config the
-    send gate enforces (read once at boot, like the gate's), not the overlay
-    an admin may have saved since. `None` when this process has no readable
-    chat config; a cap of `0` is off and is not metered, exactly as the gate
-    skips it; a failed read keeps the cap and drops the figure, because a
-    courtesy readout must not take the page down. The figure is a page-load
-    snapshot: the page redraws it as reached when the gate refuses a turn
-    (`agnes:daily-limit-reached`, js/components/builder_preview.js).
-    """
-    raw_cap = getattr(getattr(request.app.state, "chat_config", None), "daily_anthropic_spend_usd", None)
-    try:
-        cap = float(raw_cap)
-    except (TypeError, ValueError):
-        return None
-    if cap <= 0:
-        return {"daily_cap_usd": 0.0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
-    spent: float | None = None
-    # Taken BEFORE the read: the counter is keyed on the UTC date at read
-    # time, so a read that straddles midnight must be dated to the earlier
-    # day — the page then drops it as stale — never to the new day, which
-    # would pass yesterday's balance off as today's for the rest of the day.
-    as_of = datetime.now(UTC)
-    repo = getattr(request.app.state, "chat_repo", None)
-    if repo is not None and email:
-        from app.chat import manager as chat_manager
-
-        try:
-            spent = chat_manager.daily_spend_usd(repo, email)
-        except Exception:
-            logger.warning("agents page: daily spend read failed for %s", email, exc_info=True)
-    if spent is None:
-        return {"daily_cap_usd": cap, "spent_today_usd": None, "limit_reached": None, "as_of": None}
-    return {
-        "daily_cap_usd": cap,
-        # Cents are for display only. Whether the limit is reached is decided
-        # on the unrounded figure with the gate's own comparison: $7.496 of a
-        # $7.50 cap reads "$7.50" and is still admitted.
-        "spent_today_usd": round(spent, 2),
-        "limit_reached": spent >= cap,
-        # The day the figure belongs to — the counter clears at midnight UTC,
-        # so a tab left open past it must stop showing yesterday's spend.
-        "as_of": as_of.isoformat(timespec="seconds"),
-    }
-
-
 def _connection_statuses_or_none(user: dict) -> list[dict] | None:
     """The owner's per-user connections for the schedules view's lapsed-
     connection warning — or None when that read fails, so a broken
@@ -3126,65 +2934,6 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
     except Exception:
         logger.exception("/agents/schedules: reading per-user connections failed")
         return None
-
-
-@router.get("/skills", response_class=HTMLResponse)
-async def skills_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Builder — one authoring surface for skills, plugins and agent templates.
-
-    Formerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,
-    then a type-adapted BUILDER that keeps one shell (identity, access,
-    numbered sections, live preview, advisory check) and swaps only the
-    content section and its validation.
-
-    Markdown types (skill, agent) publish to
-    ``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles
-    and publish to the multipart ``POST /api/store/entities``. Both honour the
-    builder's private/everyone ``access`` choice, and both run the same quota,
-    guardrail and review pipeline. Category options come from the shared store
-    taxonomy.
-
-    The route keeps its ``/skills`` path: it is the target of the Marketplace
-    "submit" CTA, the ``?from=skills`` detail back-link and the tour anchors.
-    ``?type=skill|plugin|agent`` deep-links past the picker."""
-    if request.query_params.get("type") == "agent":
-        return RedirectResponse("/agents?view=templates", status_code=302)
-    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
-    from src.store_categories import STORE_CATEGORIES
-    from src.store_naming import sanitize_username
-
-    # The name an author types is not the name their item answers to — the
-    # store appends `-by-<owner>`. /store/new has always shown that; the
-    # builder replaced that page without carrying it over, so the preview
-    # promised a handle the save then changed.
-    try:
-        owner_username = sanitize_username(user.get("email") or "")
-    except ValueError:
-        owner_username = ""
-    _guardrails_enabled = get_guardrails_enabled()
-    ctx = _build_context(
-        request,
-        user=user,
-        store_categories=list(STORE_CATEGORIES),
-        owner_username=owner_username,
-        # The floors Check and Save actually enforce, so the form can state
-        # them instead of letting the author discover them in a refusal.
-        guardrail=_guardrail_thresholds(),
-        guardrails_enabled=_guardrails_enabled,
-        guardrails_llm_ready=_guardrails_enabled and get_guardrails_llm_provider_ready(),
-        # Whether the BUILDER's assistant can answer at all — a different
-        # question from the guardrail reviewer's provider above. Resolved
-        # here so the page opens in the right state: it used to find out by
-        # dispatching a turn, which meant greeting the author, taking their
-        # message, and only then withdrawing the offer and discarding what
-        # they wrote. Worse on the edit path, which fires no opening turn, so
-        # the notice waited until they had typed.
-        builder_llm_ready=_builder_llm_ready(),
-    )
-    return templates.TemplateResponse(request, "skills.html", ctx)
 
 
 def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> str | None:
@@ -3370,7 +3119,7 @@ def _resolve_library_file(
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
+        raise HTTPException(status_code=404, detail="file_not_found")
     row = corpus_files_repo().get(file_id)
     if not row or row.get("corpus_id") != col["id"]:
         raise HTTPException(status_code=404, detail="file_not_found")
@@ -3411,6 +3160,7 @@ async def library_file_detail(
     404 for missing AND for no-access, matching the collection contract, so the
     URL space can't be probed.
     """
+    from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3442,13 +3192,8 @@ async def library_file_detail(
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
         # An owner (or admin) may change this one file's sharing from here.
         can_share=is_admin or col.get("created_by") == user["id"],
-        # …and remove the file. `DELETE /api/collections/{id}/files/{fid}`
-        # gates on collection ACCESS, which is wider than this: a page that
-        # offered the control to every grant-holder would invite one reader to
-        # delete another's upload, so the CONTROL is owner-or-admin even where
-        # the endpoint is more permissive. (Narrowing the endpoint itself is a
-        # separate change with its own callers — the producer path included.)
         can_manage=is_admin or col.get("created_by") == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         source_managed_by=managing_name,
         # The graph card (TEAG-237) is fetched after paint, like the
         # collection page's Facts section; unset when the graph is off or the
@@ -3729,6 +3474,7 @@ def library_folder_peek_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -3775,6 +3521,7 @@ async def library_matching_file_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     q_norm = (q or "").strip()
     if not q_norm:
         return HTMLResponse("")
@@ -3808,7 +3555,7 @@ def library_detail(
 ):
     """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
-    from app.auth.access import can_user_access_collection
+    from app.auth.access import can_user_access_collection, can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -4004,6 +3751,7 @@ def library_detail(
         # `can_share` would silently follow sharing if that predicate ever
         # widens — e.g. to a group an admin delegated re-sharing to.
         can_manage=is_admin or owner_id == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
         # The same descriptor the API and the agent see (`source` on
@@ -4012,7 +3760,7 @@ def library_detail(
         # split's siblings share one collection, and a page built from the
         # first sibling alone would drop the others' folders and disagree
         # with the API and the Library index (Devin Review on #2577).
-        collection_source=collection_source(col["id"]) if managing else None,
+        collection_source=collection_source(col["id"], scope) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)
@@ -4169,8 +3917,9 @@ async def corporate_memory(
     return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/memory/d/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/memory/d/{slug}", response_class=HTMLResponse)
-async def memory_domain_detail(
+def memory_domain_detail(
     slug: str,
     request: Request,
     user: dict = Depends(get_current_user),
@@ -4344,6 +4093,34 @@ def _memory_review_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
+    if not user:
+        return None
+    try:
+        from app.auth.access import is_admin_session
+        from app.services.memory_queue_counts import cached_count
+        from src.corporate_memory.curation import (
+            curator_tools_on,
+            explicit_curated_domain_ids,
+            memory_review_reachable,
+            metric_owner_scope,
+        )
+        from src.corporate_memory.curator_queue import open_memory_proposals, ready_count
+
+        if not curator_tools_on() or is_admin_session(user):
+            return None
+        if memory_review_reachable(user):
+            curated = frozenset(explicit_curated_domain_ids(user))
+            count = cached_count(f"curator_ready:{user['id']}", lambda: ready_count(open_memory_proposals(), curated))
+            return {"ready": count or 0}
+        if metric_owner_scope(user):
+            return {"ready": 0}
+        return None
+    except Exception:
+        logger.warning("memory review main nav could not be resolved", exc_info=True)
+        return None
+
+
 def _agent_panel_nav_enabled() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -4467,12 +4244,14 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         **rail_capabilities(user),
+        "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
+        "can_cant_answer_reports": _cant_answer_reports_available(),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -4493,6 +4272,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
         "can_company_decisions": _company_decisions_available(),
+        "can_workflows": _workflows_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -4532,6 +4312,7 @@ def _feature_off_page(request: Request, user: dict | None, guard: str) -> Respon
     return templates.TemplateResponse(request, "feature_off.html", ctx, status_code=404)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/artifact-watches", response_class=HTMLResponse)
 async def me_artifact_watches_page(
     request: Request,
@@ -4546,6 +4327,7 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/studio/{{domain}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/studio/{domain}", response_class=HTMLResponse)
 async def studio(
     domain: str,
@@ -4565,7 +4347,7 @@ async def studio(
     own guardrail/review pipeline instead.
     """
     if not get_studio_enabled():
-        return _feature_off_page(request, user, "studio") or RedirectResponse("/")
+        return _feature_off_page(request, user, "studio") or RedirectResponse("/", status_code=302)
     spec = get_studio_domain(domain)
     if spec is None:
         raise HTTPException(status_code=404, detail="unknown studio domain")
@@ -4983,45 +4765,8 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 
 
-def _builder_llm_ready() -> bool:
-    """Whether a builder turn could reach a model, without building a client.
-
-    ``stub_enabled()`` counts as ready: the stub answers every turn, which is
-    what the page needs to know. Never raises — a page must render whatever
-    the config says.
-    """
-    try:
-        from app.api.builder_core import stub_enabled
-
-        if stub_enabled():
-            return True
-        from connectors.llm import llm_configured
-
-        return llm_configured()
-    except Exception:  # noqa: BLE001 - any failure here means "assume not configured"
-        return False
 
 
-def _guardrail_thresholds() -> dict[str, int]:
-    """Live admin-configurable thresholds surfaced into the upload UI.
-
-    Each render reads the current value so the disclosure / counter /
-    examples-table copy stays in lock-step with the
-    /admin/server-config patch — no app restart required.
-    """
-    from app.instance_config import (
-        get_guardrails_min_body_chars,
-        get_guardrails_min_command_description_chars,
-        get_guardrails_min_description_chars,
-        get_guardrails_min_distinct_words,
-    )
-
-    return {
-        "min_description_chars": get_guardrails_min_description_chars(),
-        "min_command_description_chars": get_guardrails_min_command_description_chars(),
-        "min_distinct_words": get_guardrails_min_distinct_words(),
-        "min_body_chars": get_guardrails_min_body_chars(),
-    }
 
 
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
@@ -5131,49 +4876,11 @@ async def marketplace_listing(
     return RedirectResponse(url=target, status_code=302)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/data-packages", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/data-packages", response_class=HTMLResponse)
-async def data_packages_listing(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Data packages — its own named destination when
-    `named_browse_destinations` is on (design doc §3.3): governed
-    `data_package` rows plus the `recipe` rows that run on them, narrowed
-    out of the Library the same way Marketplace is. 302 to the equivalent
-    Library band when the switch is off, matching /corporate-memory and
-    /apps's own conditional-retirement shape — except unconditional, since
-    this route did not exist before the switch and so carries no bookmark
-    to preserve.
-    """
-    if get_named_browse_destinations_enabled():
-        return await run_in_threadpool(_render_library, request, user, conn, destination=DATA_PACKAGES)
-    return RedirectResponse(url="/library?section=data_package", status_code=302)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/memory", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/memory", response_class=HTMLResponse)
-async def memory_listing(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Memory — its own named destination when `named_browse_destinations`
-    is on (design doc §3.4): the `memory_domain` section, narrowed out of
-    the Library the same way Marketplace and Data packages are. Distinct
-    from `/corporate-memory`, the older per-item Memory browse, which now
-    302s HERE (unconditionally) rather than to the Library band — see that
-    route. Off: this route 302s to the Library band, same shape as the new
-    `/data-packages` route above.
-    """
-    if get_named_browse_destinations_enabled():
-        return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
-    return RedirectResponse(url="/library?section=memory_domain", status_code=302)
-
-
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/marketplace/flea/{entity_id}", response_class=HTMLResponse)
-async def marketplace_flea_detail(
+def marketplace_flea_detail(
     request: Request,
     entity_id: str,
     from_source: str | None = Query(None, alias="from"),
@@ -5332,6 +5039,11 @@ async def marketplace_flea_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}",
     response_class=HTMLResponse,
 )
@@ -5362,6 +5074,11 @@ async def marketplace_curated_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/skill/{{skill_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}",
     response_class=HTMLResponse,
 )
@@ -5388,6 +5105,11 @@ async def marketplace_curated_skill_detail(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/agent/{{agent_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}",
     response_class=HTMLResponse,
@@ -5416,10 +5138,15 @@ async def marketplace_curated_agent_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/skill/{{skill_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/flea/{entity_id}/skill/{skill_name}",
     response_class=HTMLResponse,
 )
-async def marketplace_flea_skill_detail(
+def marketplace_flea_skill_detail(
     request: Request,
     entity_id: str,
     skill_name: str,
@@ -5468,10 +5195,15 @@ async def marketplace_flea_skill_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/agent/{{agent_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/flea/{entity_id}/agent/{agent_name}",
     response_class=HTMLResponse,
 )
-async def marketplace_flea_agent_detail(
+def marketplace_flea_agent_detail(
     request: Request,
     entity_id: str,
     agent_name: str,
@@ -5866,70 +5598,6 @@ def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
     if seconds <= 0:
         seconds = default_seconds
     return max(1, seconds // 60)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-sources", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/data-sources", response_class=HTMLResponse)
-def admin_data_sources_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """ "Add data source" wizard (#755): paste a Keboola project's connection
-    URL + storage token, validate, then browse buckets/tables and register
-    the ones you want — no SSH, no config-file edits. Also the home for
-    per-project "Set as default" and "Rotate token" controls — the single
-    place to manage a Keboola connection end to end.
-
-    Distinct from /admin/mcp-sources (MCP tool servers Agnes calls at
-    runtime) and from /admin/datasource-credentials (GWS/BQ instance
-    secrets) — this page owns Keboola project connect/browse/register/
-    default/rotate. Passes ``vault_key_configured`` so the template can
-    render the same blocking banner as /admin/datasource-credentials when
-    ``AGNES_VAULT_KEY`` is absent (the wizard can't store a secret without
-    it).
-
-    Plain ``def`` (not ``async def``, zero ``await``s below): every call
-    this handler makes — ``_build_context``, ``_source_inventory`` and
-    everything it fans out to — is blocking, synchronous SQLAlchemy I/O, so
-    FastAPI dispatches it to the anyio thread pool instead of running it on
-    the single event loop (Tier-1 convention,
-    ``tests/test_event_loop_offload_guard.py``). On an instance with a large
-    SharePoint corpus this handler alone could run for over ten seconds; as
-    ``async def`` that monopolized the event loop for the whole duration,
-    stalling every OTHER concurrent request in the process — including
-    unrelated ones — for as long as it ran.
-    """
-    # `can_store_secrets()`, NOT `vault_key_configured()`: the write path
-    # guards on the former (app/api/admin_source_connections.py), and the
-    # latter is the narrower "is a real key set" question that answers False
-    # in LOCAL_DEV_MODE where the write in fact succeeds. Using the narrow one
-    # here rendered a blocking "Vault key not configured" banner and a
-    # disabled "+ Add source" on an instance whose API would have accepted the
-    # credential — the UI refusing what the server allows. `secrets_vault`'s
-    # own docstring flags the distinction.
-    from app.secrets_vault import can_store_secrets as vault_key_configured
-
-    ctx = _build_context(request, user=user)
-    ctx["vault_key_configured"] = vault_key_configured()
-
-    # No semantic-layer status here: Semantic is its own tab, and each source
-    # card carries its own semantic step (see `_source_pipelines`), so the
-    # page-wide status strip this context fed was a third copy of the same
-    # fact. Status lives at /admin/semantic-layer.
-    # Per-connection pipeline strip: connected → synced → semantic → feeding
-    # whom, in one glance on each source card. See `_source_pipelines`.
-    # `user` is threaded through ONLY for the sharepoint file-source cell
-    # (`_sharepoint_pipeline_cell`) — its facts/edges counts are genuinely
-    # caller-scoped (spec §5), and this admin's own identity is what proves
-    # them admin-omniscient; every other cell is caller-independent.
-    inventory = _source_inventory(user=user)
-    ctx["source_pipelines"] = inventory["pipelines"]
-    # Connectors that are live on this instance but keep no connection row —
-    # BigQuery, Jira, uploaded files. Rendered as cards in the SAME list, so
-    # "Sources" is every source. See `_source_inventory`.
-    ctx["derived_sources"] = inventory["derived"]
-    ctx["admin_uploads_shared"] = _admin_uploads_shared()
-    return templates.TemplateResponse(request, "admin_data_sources.html", ctx)
 
 
 def _gib(n: int) -> str:
@@ -7312,79 +6980,6 @@ def access_view_target(request: Request, _user: dict | None = None) -> str | Non
     return None
 
 
-def _resource_view_redirect(request: Request) -> RedirectResponse | None:
-    target = resource_view_target(request.query_params)
-    return RedirectResponse(url=target, status_code=308) if target else None
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/access", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/access", response_class=HTMLResponse)
-async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
-    """The Access surface — the third leg of People → Data → Access, and
-    the ONE place a group is edited.
-
-    This URL has had four lives. It was a standalone grant matrix; it was
-    retired into the group detail page's Access tab (``resource_grants``
-    keys on ``group_id``, so the group's own page looked like where the
-    editor belonged); it came back as a two-pane workspace beside that tab;
-    and it is now the only one of the three left standing.
-
-    The consolidation is the point. A group is one object with two sides —
-    an audience, and a bundle of what that audience can use — and the
-    product had grown FOUR editors over that one object: this page, the
-    group list, the group detail page, and the create drawer's own copies
-    of both panes. Four surfaces, one pair of tables
-    (``user_group_members``, ``resource_grants``), and every one of them
-    free to drift from the others.
-
-    So this page absorbed what the other three uniquely had, rather than
-    dropping it:
-
-      * the list's origin pill and member/grant counts → the selector rows;
-        its description, created date, rename and delete → the pane header
-      * the detail page's full roster, with each member's origin and the
-        rule that only admin-added membership can be removed here → the
-        audience block's "Show all N"; its resource filter and its
-        ``#table:`` deep link → the pane's filter and ``?resource=``
-      * the drawer keeps the one job nothing else does (naming a group)
-        and lost its duplicate people/access steps
-
-    What stays elsewhere is only the TRANSPOSE — a resource's Share panel
-    (which groups get this package) and a person's memberships on their own
-    page. Those answer different questions; they are not second copies of
-    this one.
-
-    ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-    now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
-    /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
-    """
-    redirect = _resource_view_redirect(request)
-    if redirect is not None:
-        return redirect
-    ctx = _build_context(request, user=user)
-    # Inviting from a group's People search completes an address rather than
-    # asking for one. The instance's configured sign-in domains are the only
-    # ones an invited account could ever authenticate with, so they are the
-    # candidates worth offering; with none configured the field takes a full
-    # address, as before.
-    from app.instance_config import get_allowed_domains
-
-    ctx["invite_domains"] = get_allowed_domains() or []
-    # Double-submit CSRF token for the person lens's "Open a page as them"
-    # POST (F2) — the same mint-and-set pair /me/profile and /auth/logout use.
-    csrf_token = _get_or_mint_web_csrf(request)
-    ctx["csrf_token"] = csrf_token
-    # Who is asking — so the person lens can decline to OFFER a view-as of the
-    # caller themselves. `view_as_self` is a real 400 at the entry route, and
-    # without this the page rendered the button for the caller's own row and
-    # sent them to a full-page error carrying a machine token and no way back
-    # to the lens they came from.
-    ctx["viewer_user_id"] = str(user["id"])
-    response = templates.TemplateResponse(request, "admin_access.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
-
-
 @router.get("/admin/grants", response_class=HTMLResponse)
 async def admin_grants_redirect(request: Request, user: dict = Depends(require_admin)):
     """Backward-compat redirect for the page's oldest URL.
@@ -7653,132 +7248,6 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/chat", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/chat", response_class=HTMLResponse)
-async def chat_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Web chat UI — streams Claude Code sessions over WebSocket.
-
-    Goes through ``_build_context`` so the page inherits the standard
-    Agnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),
-    ``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,
-    ``session.user.is_admin`` for the admin dropdown, footer copyright.
-    Without this, the head's four ``<link rel="stylesheet" href="">``
-    tags render with empty href and the nav block short-circuits on
-    ``{% if session.user %}``.
-    """
-    return await run_in_threadpool(_chat_page_response, request, user, conn)
-
-
-def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
-    from app.api.agents_admin import _phase_clock, _PhaseClock
-    from src.request_memo import request_memo
-
-    with request_memo():
-        clock = _PhaseClock() if is_user_admin(user["id"], conn) else None
-        token = _phase_clock.set(clock)
-        try:
-            response = _chat_page_render(request, user, conn)
-        finally:
-            _phase_clock.reset(token)
-    if clock is not None:
-        response.headers["Server-Timing"] = clock.header()
-    return response
-
-
-def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
-    from app.api.agents_admin import _lap
-
-    chat_config = getattr(request.app.state, "chat_config", None)
-    if chat_config is None or not chat_config.enabled:
-        return RedirectResponse("/")
-    # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
-    # everyone but admins until a grant exists) are bounced to home — the nav
-    # link is hidden for them too, this guards a direct URL hit.
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-
-    if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
-        return RedirectResponse("/")
-    upgraded = _upgrade_discuss_to_bound(request, user)
-    if upgraded is not None:
-        return RedirectResponse(upgraded, status_code=302)
-    to_agents = _agent_conversation_redirect(request, user)
-    if to_agents is not None:
-        return RedirectResponse(to_agents, status_code=302)
-    # No Stack counts here any more. They fed one line under the composer
-    # ("Using N knowledge sources and M capabilities from your Stack"), which is
-    # retired — it reported a number the reader could not act on. Nothing else
-    # consumed them, and they were not free: two StackResolver reads plus an
-    # RBAC plugin resolve on every /chat render. The helpers went with them; git
-    # history holds the "actual Stack, not the whole catalog" reasoning if the
-    # line ever comes back.
-
-    # Admin first landing — ONE line, not a checklist.
-    #
-    # A six-step setup panel lived here and was removed as misleading: it read
-    # as onboarding (hero slot, "0 of 6 done"), it only existed before the first
-    # message, and being gated on "chain incomplete" it vanished for good at 6
-    # of 6 — the moment an admin might still want another source. Setup is
-    # recurring work and its home is /admin, where the chain is one collapsible
-    # card among many.
-    #
-    # What is left is the single claim that is a FACT about the instance rather
-    # than a milestone in a sequence: with nothing registered, no answer can be
-    # grounded in company data. Note the scope — asking still WORKS in this
-    # state and the answer arrives from general knowledge, which is why the copy
-    # this gates says "answers from general knowledge rather than your company's
-    # data" and not "it can answer nothing" (it could, and a reader would find
-    # that out on their first question). So the gate is "no tables registered",
-    # not "chain unfinished" — true whenever it is true, and silent as soon as
-    # there is data, without ever implying the work is finished.
-    #
-    # Still read off resolve_journey() rather than a new query, so the notice
-    # and the /admin chain cannot disagree about what "registered" means; the
-    # `tables` step already carries exactly that boolean, and the first
-    # unfinished step supplies the action to offer. Best-effort: the journey
-    # does six areas' worth of repo reads and none is worth taking chat down
-    # for.
-    #
-    # `?preview=member` is a LOCAL-DEV-ONLY switch for looking at the other
-    # audience's landing page without a second account: it suppresses the panel
-    # so an admin sees exactly what a member sees. Gated on
-    # ``is_local_dev_mode()`` — under LOCAL_DEV_MODE the whole auth layer is
-    # already bypassed, so this adds no reachable surface to a real deployment,
-    # and on any instance without it the parameter is inert rather than
-    # half-honoured. It changes only which hero renders: no authority, no grant
-    # and no other page behaviour is faked, so it must not be read as a
-    # role-switcher (`_dev_preview` is passed to the template purely so the
-    # toggle can render and say which view you are looking at).
-    #
-    # `_resolve_dev_preview` applies that gate — this route no longer imports
-    # `is_local_dev_mode` itself, since the only thing that used it was the
-    # duplicate `dev_preview_available` below.
-
-    # `empty` is the third value: it forces the "nothing registered" notice on
-    # so the state can be reviewed without registering or deleting real tables
-    # to reach it. It fakes only the RENDER — no repo read is bypassed, nothing
-    # is written, and the instance keeps whatever data it has.
-    #
-    # Resolved by the shared helper, not re-derived here: this used to be the
-    # only page that understood `?preview=`, which is exactly why the switch
-    # worked nowhere else.
-    _lap("gate")
-    landing = _chat_landing(request, user, conn)
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        current_user=user,
-        greeting=_time_of_day_greeting(),
-        **landing,
-    )
-    return _chat_page_finish(request, user, ctx)
-
-
 def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None) -> dict:
     from app.api.agents_admin import _lap
 
@@ -7884,15 +7353,6 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     if "newcomer" in _forced:
         home_returning = False
 
-    # The one-time offer, at the only moment it can land. Before anyone has
-    # asked anything, "the same knowledge in your editor" names a thing the
-    # reader has no referent for — which is why this was the weakest half of
-    # the retired card pair, permanently on a page where it could not mean
-    # anything yet. Offered once they HAVE asked, and never again once they
-    # have looked: arriving at /how-it-works sets `use_anywhere` (see that
-    # route), so following the link retires the offer server-side, per user,
-    # for good. Nothing to dismiss and nothing to store.
-    #
     # Never on an instance with nothing registered: an admin looking at a
     # workspace that cannot answer from company data yet has exactly one job,
     # and it is not installing a CLI.
@@ -8104,76 +7564,6 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     return ctx
 
 
-def _chat_page_finish(request: Request, user: dict, ctx: dict):
-    from app.api.agents_admin import _lap
-
-    ctx["initial_session_id"] = request.query_params.get("session")
-    from app.auth.identity_fingerprint import fingerprint, identity_parts
-
-    chat_parts = identity_parts(user) or ("", "", False)
-    ctx["chat_identity"] = {
-        "viewer": chat_parts[0],
-        "reader": chat_parts[1],
-        "view_as": chat_parts[2],
-        "ident": fingerprint(user) or "",
-    }
-    from app.api.chat_uploads import MAX_CHAT_UPLOAD_BYTES
-    from app.api.store import MAX_ZIP_SIZE
-    from src.chat_upload_types import picker_accept, picker_hint
-
-    ctx["upload_accept"] = picker_accept("image", "document")
-    ctx["upload_hint"] = picker_hint("image", "document")
-    ctx["chat_upload_max_mb"] = MAX_CHAT_UPLOAD_BYTES // (1024 * 1024)
-    ctx["store_upload_max_mb"] = MAX_ZIP_SIZE // (1024 * 1024)
-    # The streaming painter's kill switch (`features.chat_stream_block_sealing`),
-    # stamped on <body> for chat.js. Resolved per request, not at import, so an
-    # admin's flip in /admin/server-config reaches the next page load.
-    from app.switches import switch_value
-
-    ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
-
-    from app.chat.user_memory import composer_state
-    from src.source_access.principal import is_view_as
-
-    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
-    # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
-    # BOTH the kill switch and the app-state backend being Postgres, since
-    # the ingest route and its storage are PG-only (A3) — on a DuckDB
-    # instance the switch alone must not make chat.js send a request that
-    # can only 501. Resolved per request, same reasoning as the sealing flag
-    # above. Extracted into its own function (rather than inlined here) so a
-    # test can exercise the switch x backend combinations directly, without
-    # faking ``use_pg()`` for the WHOLE render — every other repo read in
-    # this function and in ``_build_context`` above also resolves its
-    # backend through the same global selector, so flipping it here would
-    # otherwise send them all after a real Postgres engine that does not
-    # exist in a test environment.
-    ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
-    ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
-    ctx["artifact_public_links"] = _artifact_public_links_enabled()
-    ctx["chat_pin_to_home"] = _chat_pin_to_home_enabled()
-    ctx["voice_presence"] = _voice_enabled()
-    ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
-    _lap("ctx_rest")
-    ctx["chat_inline_open"] = _chat_inline_open(request, user)
-    _lap("inline_open")
-    response = templates.TemplateResponse(request, "chat.html", ctx)
-    _lap("template")
-    return response
-
-
-def _chat_inline_open(request: Request, user: dict) -> dict | None:
-    from app.middleware.frame_embedding import embedded_page
-
-    params = request.query_params
-    agent_ref = params.get("agent")
-    if not agent_ref or params.get("session") or params.get("artifact") or embedded_page(request.scope) is None:
-        return None
-    from app.web.chat_inline_open import inline_agent_open
-
-    return inline_agent_open(request, user, agent_ref)
-
-
 def _chat_pin_to_home_enabled() -> bool:
     from app.instance_config import artifacts_config, get_home_dashboard_enabled
     from src.repositories import use_pg
@@ -8189,21 +7579,6 @@ def _artifact_public_links_enabled() -> bool:
     from app.instance_config import artifacts_config
 
     return artifacts_config().get("external_access") != "deny"
-
-
-def _chat_artifact_reader_origin() -> str:
-    from app.instance_config import artifacts_config
-
-    try:
-        cfg = artifacts_config() or {}
-    except Exception:
-        logger.warning("chat: could not read the artifacts config for the docked artifact", exc_info=True)
-        return ""
-    if not cfg.get("enabled"):
-        return ""
-    from app.instance_config import artifacts_origin
-
-    return artifacts_origin(str(cfg.get("host") or ""))
 
 
 def _web_journey_metrics_enabled() -> bool:
@@ -9379,6 +8754,8 @@ def _chat_agent_reach(
             except Exception:
                 logger.debug("chat empty state: connection states unavailable", exc_info=True)
                 _viewer_connections["by_id"] = {}
+        from urllib.parse import quote
+
         from app.services.per_user_connections import connection_fix_href
 
         issues = []
@@ -9390,7 +8767,11 @@ def _chat_agent_reach(
                 {
                     "name": found.get("name") or source_id,
                     "state": "expired" if found.get("stored") else "not_connected",
-                    "href": connection_fix_href(source_id),
+                    "href": (
+                        f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize"
+                        if found.get("auth_kind") == "oauth" and not found.get("stored")
+                        else connection_fix_href(source_id)
+                    ),
                 }
             )
         return issues
@@ -10186,6 +9567,42 @@ def _content_system_viewer(user: dict) -> str:
     return ArtifactsService.content_system_viewer(user) or human_id(user)
 
 
+def _system_link(text: str, href: str | None) -> Markup:
+    if href:
+        return Markup('<a href="{}">{}</a>').format(href, text)
+    return Markup("{}").format(text)
+
+
+def _head_content_system(ref: str | None, user: dict) -> Markup | None:
+    if not ref:
+        return None
+    from src.content_systems import resolve
+
+    try:
+        found = resolve.resolve(ref, _content_system_viewer(user))
+    except resolve.ContentSystemError:
+        return _system_link(ref, None)
+    number = found.ref.rpartition("@")[2]
+    return _system_link(f"{found.title} v{number}", f"/artifacts/content-systems/{quote(found.ref, safe='/@')}")
+
+
+def _head_design_system(ref: str | None, state: str | None) -> Markup | None:
+    if not ref:
+        return None
+    from src.repositories import design_systems_repo
+
+    ds_id, _, number = ref.partition("@")
+    if state == "unresolved" or not number.isdigit():
+        return _system_link(ref, None)
+    repo = design_systems_repo()
+    row = repo.get(ds_id)
+    if not row or repo.get_version(row["id"], int(number)) is None:
+        return _system_link(ref, None)
+    key = row.get("slug") or row["id"]
+    label = f"{row.get('name') or key} v{number}"
+    return _system_link(label, "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}))
+
+
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
 async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
     from app.instance_config import artifacts_config
@@ -10332,6 +9749,13 @@ def _artifact_list_return(value: str | None) -> str:
     return "/artifacts"
 
 
+def _group_member_count(group_id: str) -> int:
+    from src.repositories import user_group_members_repo
+
+    return user_group_members_repo().count_members(group_id)
+
+
+@router.get(f"{LEGACY_MIRROR_PREFIX}/artifacts/{{artifact_id}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
@@ -10349,7 +9773,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     # A PLAIN call, not `Depends(...)` — see the module note above. 404s
     # (never 403s) when the caller cannot see the artifact at all, the
     # same existence non-leak `require_artifact_level` always enforces.
-    user, pub, level = _require_read(request, user)
+    user, pub, level = _require_read(request, artifact_id=artifact_id, user=user)
     svc = _service()
 
     versions = svc.repo.list_versions(pub["id"])
@@ -10365,7 +9789,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     from app.services.library_sharing import visibility_for
     from src.repositories import users_repo
 
-    owner = users_repo().get_by_id(pub["owner_user_id"])
+    owner = await run_in_threadpool(lambda: users_repo().get_by_id(pub["owner_user_id"]))
 
     # Wave-2 Data panel context: settings + the backing-account picker. Both
     # are manage-only — a plain reader gets neither, so the panel below is gated purely by their
@@ -10408,7 +9832,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         try:
             from src.repositories import agents_repo
 
-            agent = agents_repo().get_by_id(remind_agent_ref)
+            agent = await run_in_threadpool(lambda: agents_repo().get_by_id(remind_agent_ref))
             remind_agent_ref = (agent or {}).get("slug") or remind_agent_ref
         except Exception:  # noqa: BLE001 — display only; the id still works
             pass
@@ -10441,7 +9865,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         try:
             from src.repositories import agents_repo
 
-            own = agents_repo().list_for_user(human_id(user))
+            own = await run_in_threadpool(lambda: agents_repo().list_for_user(human_id(user)))
         except Exception:  # noqa: BLE001 — the picker degrades to "None" + the current pin
             own = []
         for agent in own:
@@ -10510,7 +9934,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         if row.get("is_everyone"):
             continue
         try:
-            row["members"] = user_group_members_repo().count_members(row["id"])
+            row["members"] = await run_in_threadpool(_group_member_count, row["id"])
         except Exception:
             row["members"] = None
     # The artifact's direct (per-user) grants, resolved for the "Who sees
@@ -10571,7 +9995,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             from app.artifacts.access import require_person
             from src.repositories import artifact_user_tags_repo
 
-            my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+            my_tags = await run_in_threadpool(
+                lambda: artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+            )
         except Exception:
             logger.debug("artifact tags unavailable for this caller", exc_info=True)
             my_tags = None
@@ -10611,6 +10037,8 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "versions": versions,
             "head_summary": head_row.get("summary"),
             "head_keywords": list(head_row.get("keywords") or []),
+            "head_content_system": _head_content_system(head_row.get("content_system_ref"), user),
+            "head_design_system": _head_design_system(head_row.get("design_system_ref"), head_row.get("design_system_ref_state")),
             "head_summary_source": head_row.get("summary_source"),
             # Editing a summary is for a manager or the head version's own
             # author — the same rule `ArtifactsService.set_version_summary`
@@ -10640,7 +10068,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             # Instance-visible + open to everyone signed in reaches the whole
             # instance whatever the group grants say — never show "Private".
             "share_visibility": (
-                "workspace"
+                "public"
+                if pub.get("visibility") == "public" and cfg.get("external_access") != "deny"
+                else "workspace"
                 if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
                 else visibility_for("artifact", pub["id"])
             ),

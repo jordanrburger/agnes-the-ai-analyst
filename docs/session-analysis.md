@@ -577,9 +577,21 @@ something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
 the open question). The personal kind `user_stated_self` is asked for only in
 the chat corpus, and only when `personal_memory_capture` is on: that run uses
-`PERSONAL_SIGNALS_PROMPT_VERSION` (6), whose prompt adds the kind's definition
-(a lasting fact about the person's own work, in words they typed, with a
-subject that names only the kind of fact). Uploaded analyst sessions never get
+`PERSONAL_SIGNALS_PROMPT_VERSION` (7), whose prompt adds the kind's definition:
+something the person said about themselves in words they typed, limited to
+their work and role, how they want answers, a lasting fact about their own life
+(where they live or moved from, their background, family plans, a long-running
+commitment or something they are learning), what they study or the career they
+aim at, and a dated event in their own life. It refuses another person's life,
+the special categories (gender identity, ethnic origin and criminal record
+included), romantic relationships, money and plans to leave a job, and the
+subject names only the kind of fact. The personal pass backs these refusals
+with term screens on both the statement and its quote
+(`src/corporate_memory/personal_signal_pass.py`); they are coarse lists that
+catch the common wording, not a guarantee, and the prompt and the capture gate
+remain the main line. A year written for "N years ago" is accepted only when
+that phrase is in the note's own quote, in the same clause as the event the
+note dates. Uploaded analyst sessions never get
 it: a sample of that corpus fired it in most conversations, because briefs and
 automated prompts sit in the user's turn. Turning the switch on re-extracts
 that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
@@ -660,8 +672,17 @@ draft never reaches the organisation. A lesson the signal pass marked
 `personal` is recorded as `dropped:personal_audience` with only its kind (no
 subject, no turn ids), and in a private conversation with an eligible owner it
 is also offered to the person through the personal signal pass and their
-notebook's gates. A conversation offers at most three statements to the
-person, its own `user_stated_self` references first. The ledger
+notebook's gates. A conversation offers at most three references to the
+person, its own `user_stated_self` references first. The personal pass writes
+one note per distinct fact of a reference's excerpt, at most four, each with its
+own verbatim quote from a user turn, and a conversation keeps at most six
+(`MAX_PERSONAL_NOTES`). Two notes of one conversation whose words, apart from
+numbers, match as closely as the notebook's duplicate check asks are one note:
+the fuller wording is kept, or, when their numbers or dates differ, the one the
+person said later, so a correction made in the same conversation wins. A note
+that adds a second fact to another is kept beside it. The notebook's own duplicate check never counts a note whose
+numbers differ as a duplicate, so a later correction is still proposed beside
+the old note. The ledger
 looks the same whether or not it became a note: what happens to a personal
 statement is recorded only in the person's own notebook signals, and
 `user_stated_self` references never enter the ledger. Personal passes run after

@@ -22,9 +22,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
-from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
+from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.elevation import elevation_paused
+from app.auth.elevation import admin_reach
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.package_overview import named_package_tables
@@ -312,13 +312,14 @@ def domain_item_audience(user, conn=None):
     from src.corporate_memory.delivery import audience_for
     from src.sharepoint_access.scope import read_scope_for_request
 
-    if not isinstance(user, PRINCIPAL_TYPES) and isinstance(user, dict) and user.get("id"):
-        if (
-            is_user_admin(user["id"], conn)
-            and not elevation_paused(user["id"])
-            and not read_scope_for_request(user, conn).sp_active
-        ):
-            return None
+    if (
+        not isinstance(user, PRINCIPAL_TYPES)
+        and isinstance(user, dict)
+        and user.get("id")
+        and admin_reach(user["id"], conn)
+        and not read_scope_for_request(user, conn).sp_active
+    ):
+        return None
     return audience_for(user)
 
 
@@ -390,6 +391,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
 async def view_memory_domain(
     slug: str,
     source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
+    track: bool = Query(True, description="False for an access check that is not a visit, so no view is recorded"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -401,7 +403,8 @@ async def view_memory_domain(
     if not dom:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn, slug)
-    _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
+    if track:
+        _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
     payload = domain_detail_payload(dom["id"], user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
@@ -437,7 +440,7 @@ def memory_overview_payload(user: dict, conn) -> dict:
         d["id"]: {"items_count": counts.get(d["id"], 0), "slug": d["slug"]} for d in domains_repo.list(limit=10000)
     }
 
-    is_admin_view = is_user_admin(user["id"], conn) and not elevation_paused(user["id"])
+    is_admin_view = admin_reach(user["id"], conn)
     auto_membership = get_stack_auto_membership()
     if is_admin_view and not auto_membership:
         browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)

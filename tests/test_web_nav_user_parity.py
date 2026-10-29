@@ -310,6 +310,6 @@ def test_global_search_is_a_reachability_path():
     row. It only counts while the box is actually there (it was missing for
     the whole first rail generation, which is what made those five pages
     unreachable rather than merely unlisted)."""
-    rail = RAIL.read_text()
+    rail = RAIL.with_name("_app_rail_overlays.html").read_text()
     assert 'id="global-search"' in rail
     assert 'id="globalSearchResults"' in rail

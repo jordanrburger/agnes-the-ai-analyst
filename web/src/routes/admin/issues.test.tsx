@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -196,7 +196,10 @@ describe('AdminIssuesPage', () => {
 
   it('tells the admin replies are off on a closed report and offers no reply box', async () => {
     mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      {
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
+      },
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
@@ -212,14 +215,37 @@ describe('AdminIssuesPage', () => {
     expect(within(panel).queryByRole('button', { name: 'Report a new problem' })).toBeNull()
   })
 
+  it('says the next reply moves a closed ticket on when replies stay open', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            external_key: 'EXT-9',
+            external_replies_closed: true,
+            replies_open: true,
+          }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByLabelText('Reply')).toBeInTheDocument()
+    expect(
+      within(panel).getByText(
+        "Tracked as EXT-9. That tracker owns this report's status. The ticket is closed there, so the next reply moves this report to a follow-up ticket.",
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('offers Clear external link on a report closed by a push that named no ticket', async () => {
     let unlinked: unknown = null
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
         'POST /api/admin/issues/i1/unlink-external': async (req) => {
           unlinked = await req.json()
-          return json({ ...DETAIL, external_replies_closed: false })
+          return json({ ...DETAIL, external_replies_closed: false, replies_open: true })
         },
       },
       PILOT + '?report=i1',
@@ -230,14 +256,15 @@ describe('AdminIssuesPage', () => {
     )
     await userEvent.type(within(panel).getByLabelText('Reason'), 'closed by mistake')
     await userEvent.click(within(panel).getByRole('button', { name: 'Clear external link' }))
-    await vi.waitFor(() => expect(unlinked).toEqual({ reason: 'closed by mistake' }))
+    await waitFor(() => expect(unlinked).toEqual({ reason: 'closed by mistake' }))
   })
 
   it('swaps the reply box for the notice when a reply is refused as closed', async () => {
     let closed = false
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
         'POST /api/issues/i1/comments': () => {
           closed = true
           return json(REFUSED, 409)
@@ -260,7 +287,10 @@ describe('AdminIssuesPage', () => {
 
   it('attaches nothing dropped on a closed report and keeps the browser from opening it', async () => {
     mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      {
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
+      },
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
@@ -324,7 +354,7 @@ describe('AdminIssuesPage', () => {
     const before = calls.filter((c) => c.path === '/api/admin/issues').length
     await userEvent.type(within(panel).getByLabelText(/Resolution note/), 'Fixed in 1.2.4')
     await userEvent.click(within(panel).getByRole('button', { name: 'Resolve' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/admin/issues').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ resolution_note: 'Fixed in 1.2.4' })
@@ -363,7 +393,7 @@ describe('AdminIssuesPage', () => {
     await userEvent.type(within(panel).getByLabelText('Reason'), 'Tracker was decommissioned')
     expect(clear).toBeEnabled()
     await userEvent.click(clear)
-    await vi.waitFor(() => expect(posted).toEqual({ reason: 'Tracker was decommissioned' }))
+    await waitFor(() => expect(posted).toEqual({ reason: 'Tracker was decommissioned' }))
     await toastShown('Released #42 from TRACK-7.')
   })
 
@@ -489,7 +519,7 @@ describe('AdminIssuesPage thread', () => {
       const panel = await screen.findByRole('dialog')
       await within(panel).findByText('Clicking Export shows a spinner forever.')
       await vi.advanceTimersByTimeAsync(10_000)
-      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      await waitFor(() => expect(served).toBeGreaterThan(1))
       expect(
         within(panel).getByText('Clicking Export shows a spinner forever.'),
       ).toBeInTheDocument()

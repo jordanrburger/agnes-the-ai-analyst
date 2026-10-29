@@ -347,7 +347,6 @@ def create_identity(
         json_body={
             "name": f"loadtest-{slug}",
             "expires_in_days": token_ttl_days,
-            "scope": "loadtest",
         },
     )
     if mint_status == 403:
@@ -446,7 +445,7 @@ def create_user_identity(
         mint_status, mint_body = as_user.request(
             "POST",
             "/auth/tokens",
-            json_body={"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days, "scope": "loadtest"},
+            json_body={"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days},
         )
     if mint_status != 201:
         raise SystemExit(f"mint PAT for {email} -> {mint_status}: {json.dumps(mint_body)[:300]}")
