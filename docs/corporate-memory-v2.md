@@ -258,6 +258,21 @@ owner path with them as its author, here or through the same-statement shortcut
 proposal of their own, so the owner path stays open to them. Where the owner
 path is closed anyway, such as a proposal naming two domains, they join.
 
+A contradiction drawn from a confirmed Memory Note (origin
+`explicit_capture`) carries the note's statement word for word when its author
+could settle it through the owner path, whatever wording the model chose
+(`_Run._in_owner_words`). The model still picks the action, target, domains and
+title. Without this, a model that rephrased a Decision Owner's correction
+closed the owner path, which counts only the words the owner confirmed. A note
+that does not fit the statement limits below, or that needed contact details
+masked, is not the owner's words word for word, so it keeps the model's
+wording and the owner path stays closed. Item reports and open-question
+answers keep the model's wording: they are written in reply to an item or a
+question ("No, it is fourteen days"), so they need not stand on their own as a
+memory statement. Anyone else's statement keeps the model's wording too, so
+two people reporting the same correction in different words still join one
+proposal.
+
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
 that gives no rule to follow). A statement is one sentence, two at most, under
