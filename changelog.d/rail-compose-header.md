@@ -22,6 +22,3 @@
   hides while Plugins is on. Instances that want Marketplace on its own keep it
   as a full page with `named_browse_destinations`. The Library "Data packages"
   row is now in sentence case like the rest of the sidebar.
-- **Apps show inside Artifacts by default.**
-  `features.artifacts_apps_merged_enabled` now defaults to on where Artifacts
-  and data apps are both on; set it to `false` to keep a separate Apps page.

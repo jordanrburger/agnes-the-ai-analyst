@@ -620,8 +620,8 @@ auth:
 #   new_look: "off"                  # The new look: "off" (default) for nobody,
 #                                    # "preview" lets a person opt in per browser
 #                                    # with ?look=next, "on" for everyone.
-#   artifacts_apps_merged_enabled: false # On (default): apps listed inside Artifacts
-#                                    # and /apps opens that list. Off: Apps keeps its page.
+#   artifacts_apps_merged_enabled: true  # Apps listed inside Artifacts; /apps opens
+#                                    # that list. Off (default): Apps keeps its page.
 #   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
 #                                    # connections. Off (default): they stay in Library.
 #   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a

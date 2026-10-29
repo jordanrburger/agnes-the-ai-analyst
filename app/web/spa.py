@@ -1804,7 +1804,7 @@ def _artifact_settings() -> dict[str, Any]:
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
-        "apps": get_artifacts_apps_merged_enabled() and _data_apps_nav_enabled(),
+        "apps": get_artifacts_apps_merged_enabled(),
         "metric_governance": get_metric_governance_enabled(),
     }
 

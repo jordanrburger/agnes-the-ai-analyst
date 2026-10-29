@@ -506,7 +506,7 @@
   </div>
 </div>
 
-{% set _as_page = look_next() or (data_apps_enabled() and artifacts_apps_merged_enabled()) %}
+{% set _as_page = look_next() or artifacts_apps_merged_enabled() %}
 {% call detail.hero(
      kind='page' if _as_page else 'file', glyph='page' if _as_page else 'doc', name=pub.title, compact=True,
      type_label='Page' if _as_page else 'Artifact', menu=_menu|trim,
