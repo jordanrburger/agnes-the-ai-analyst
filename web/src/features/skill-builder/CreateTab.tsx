@@ -45,36 +45,38 @@ export function CreateTab({
   return (
     <>
       <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-y-auto">
-      {noModel ? (
-        <Note tone="warn">{NO_MODEL_NOTICE}</Note>
-      ) : (
-        conversation.engine === 'stub' && <Note tone="warn">{STUB_NOTICE}</Note>
-      )}
-      {conversation.trimmed && (
-        <Note tone="neutral">
-          This conversation got long, so the earliest messages have been dropped — from here and
-          from what the assistant remembers. Your draft on the right is unaffected.
-        </Note>
-      )}
-      <AboutNote builder={builder} destination={destination} />
-      <div role="log" aria-live="polite" className="tw:flex tw:flex-col tw:gap-3">
-        {rows.map((row, index) => (
-          <MessageBubble key={index} variant={row.role}>
-            {row.role === 'user' ? row.text : <ProseBlock source={row.text} />}
-            {row.note && !(cardUp && index === rows.length - 1) && (
-              <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{row.note}</p>
-            )}
-          </MessageBubble>
-        ))}
-        {busy && <ThinkingIndicator label={transcript.length ? 'Thinking…' : 'Getting started…'} />}
-      </div>
-      {conversation.error && !noModel && <Note tone="warn">{conversation.error}</Note>}
-      <div aria-live="polite">
-        {conversation.strip && !busy && (
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{conversation.strip}</p>
+        {noModel ? (
+          <Note tone="warn">{NO_MODEL_NOTICE}</Note>
+        ) : (
+          conversation.engine === 'stub' && <Note tone="warn">{STUB_NOTICE}</Note>
         )}
-        <TurnCard builder={builder} conversation={conversation} />
-      </div>
+        {conversation.trimmed && (
+          <Note tone="neutral">
+            This conversation got long, so the earliest messages have been dropped — from here and
+            from what the assistant remembers. Your draft on the right is unaffected.
+          </Note>
+        )}
+        <AboutNote builder={builder} destination={destination} />
+        <div role="log" aria-live="polite" className="tw:flex tw:flex-col tw:gap-3">
+          {rows.map((row, index) => (
+            <MessageBubble key={index} variant={row.role}>
+              {row.role === 'user' ? row.text : <ProseBlock source={row.text} />}
+              {row.note && !(cardUp && index === rows.length - 1) && (
+                <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{row.note}</p>
+              )}
+            </MessageBubble>
+          ))}
+          {busy && (
+            <ThinkingIndicator label={transcript.length ? 'Thinking…' : 'Getting started…'} />
+          )}
+        </div>
+        {conversation.error && !noModel && <Note tone="warn">{conversation.error}</Note>}
+        <div aria-live="polite">
+          {conversation.strip && !busy && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{conversation.strip}</p>
+          )}
+          <TurnCard builder={builder} conversation={conversation} />
+        </div>
       </div>
       {!busy && !noModel && conversation.startersApply && (
         <ChatStarterChips

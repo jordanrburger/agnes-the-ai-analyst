@@ -147,33 +147,33 @@ with the reason.
 
 ## Slice 2 — Create conversation
 
-- [ ] Create / Preview tabs above the left pane; half-typed text carried across — `tabsHtml`, `data-ag-tab`
-- [ ] About block per type with icon and "Takes: …" — `aboutHtml`, `TYPE_BLURB`
-- [ ] Opening turn fired once per type on a blank new draft (not editing, not without a model) — `chooseType`
-- [ ] Pre-flight line = per-type opening; resumed draft line "Picking up your {type} draft — it is on the right…" — `leftPaneHtml`, `resumedMessage`
-- [ ] Replies as Markdown, author rows as typed; busy "Getting started…" / "Thinking…" — `BuilderShell.conversation`
-- [ ] Composer: per-type placeholder, editing placeholder, file-attached placeholder; Enter sends, Shift+Enter newline; Send becomes Stop — `BuilderShell.composer`
-- [ ] Starters (three per type) only on a blank draft before the author speaks; a chip pre-fills, never sends — `startersApply`, `data-ag-chip`
-- [ ] No model: standing warning, composer read-only, no starters — `llmUnavailable`, `engineNoticeHtml`
-- [ ] Stub engine notice — `BuilderShell.engineNotice`
-- [ ] Turn error shown, message (and file) handed back; Stop is not an error — `sendBuilderTurn` catch
-- [ ] Patch merge skips the focused field and fields edited since send; receipt "Wrote … Left … as you had it." on the reply — `sendBuilderTurn`, `patchNote`
-- [ ] Reply that lands after a type switch is filed under its type with a note, panel untouched — `sendBuilderTurn`
-- [ ] Written fields flash and scroll into view — `flashFields`
-- [ ] History trimmed notice — `convTrimmed`
-- [ ] Turn card: done row ("Wrote … from {file}", −n +m lines, Show what changed / Hide the changes diff, Undo) — `doneRowHtml`, `lineDiff`, `diffHtml`
-- [ ] Turn card: proposal row for a file turn ("{file} would rewrite …", size, preview with frontmatter note, Replace / Replace all, Keep current, Show/Hide the text), stakes foot (new vs edit) — `proposedRowHtml`, `offerPeek`, `offerStakes`
-- [ ] Turn card: shut row (Kept / Put back, Show it again, Discard it) — `shutRowHtml`
-- [ ] Offer withdrawn when its field changes, with a note — `withdrawOffer`
-- [ ] Undo restores the fields and re-shows the proposal shut — `data-sk-offer=undo`
-- [ ] Attach (paperclip): file chip with words / truncation meta and note, remove; accept list per type (+ .zip on plugin) — `attach`, `takeChatFile`
-- [ ] File refusals: docs, images, other non-text, > 512 KB, empty, non-UTF-8, while busy, without a model (pointing at the panel upload) — `refusalFor`, `takeChatFile`
-- [ ] .zip in the conversation goes to Contents (plugin) or is refused (skill / agent) — `takeChatFile`
-- [ ] Multiple files: first taken, the rest named in a toast — `takeChatFile`
-- [ ] Unsent attachment name survives a reload as a conversation line — `pending_file_name`, `chooseType`
-- [ ] Drop on the conversation pane, paste a file into the composer (text paste untouched) — drop / paste handlers
-- [ ] Transcript line "[Attached {file} · meta]" — `attachTranscriptLine`
-- [ ] Conversation is per type and memory-only — `convs`
+- [x] Create / Preview tabs above the left pane; half-typed text carried across — `tabsHtml`, `data-ag-tab` (`Segmented`; the Create composer text lives in the conversation state, so a tab switch keeps it)
+- [x] About block per type with icon and "Takes: …" — `aboutHtml`, `TYPE_BLURB` (`Note`)
+- [x] Opening turn fired once per type on a blank new draft (not editing, not without a model) — `chooseType`
+- [x] Pre-flight line = per-type opening; resumed draft line "Picking up your {type} draft — it is on the right…" — `leftPaneHtml`, `resumedMessage`
+- [x] Replies as Markdown, author rows as typed; busy "Getting started…" / "Thinking…" — `BuilderShell.conversation`
+- [x] Composer: per-type placeholder, editing placeholder, file-attached placeholder; Enter sends, Shift+Enter newline; Send becomes Stop — `BuilderShell.composer` (the `Composer` pattern)
+- [x] Starters (three per type) only on a blank draft before the author speaks; a chip pre-fills, never sends — `startersApply`, `data-ag-chip`
+- [x] No model: standing warning, composer read-only, no starters — `llmUnavailable`, `engineNoticeHtml` (decided: Send is disabled and the text stays editable and readable)
+- [x] Stub engine notice — `BuilderShell.engineNotice`
+- [x] Turn error shown, message (and file) handed back; Stop is not an error — `sendBuilderTurn` catch
+- [x] Patch merge skips the focused field and fields edited since send; receipt "Wrote … Left … as you had it." on the reply — `sendBuilderTurn`, `patchNote`
+- [x] Reply that lands after a type switch is filed under its type with a note, panel untouched — `sendBuilderTurn`
+- [x] Written fields flash and scroll into view — `flashFields` (decided: the first written field scrolls into view when it is off screen; no flash animation — the receipt names the fields)
+- [x] History trimmed notice — `convTrimmed`
+- [x] Turn card: done row ("Wrote … from {file}", −n +m lines, Show what changed / Hide the changes diff, Undo) — `doneRowHtml`, `lineDiff`, `diffHtml` (the diff is `CodeBlock` with `compareTo`)
+- [x] Turn card: proposal row for a file turn ("{file} would rewrite …", size, preview with frontmatter note, Replace / Replace all, Keep current, Show/Hide the text), stakes foot (new vs edit) — `proposedRowHtml`, `offerPeek`, `offerStakes`
+- [x] Turn card: shut row (Kept / Put back, Show it again, Discard it) — `shutRowHtml`
+- [x] Offer withdrawn when its field changes, with a note — `withdrawOffer`
+- [x] Undo restores the fields and re-shows the proposal shut — `data-sk-offer=undo`
+- [x] Attach (paperclip): file chip with words / truncation meta and note, remove; accept list per type (+ .zip on plugin) — `attach`, `takeChatFile` (the `Composer` add menu, attachment chip and footer line)
+- [x] File refusals: docs, images, other non-text, > 512 KB, empty, non-UTF-8, while busy, without a model (pointing at the panel upload) — `refusalFor`, `takeChatFile`
+- [x] .zip in the conversation goes to Contents (plugin) or is refused (skill / agent) — `takeChatFile`
+- [x] Multiple files: first taken, the rest named in a toast — `takeChatFile`
+- [x] Unsent attachment name survives a reload as a conversation line — `pending_file_name`, `chooseType`
+- [x] Drop on the conversation pane, paste a file into the composer (text paste untouched) — drop / paste handlers (decided: the drop target is the composer, the `Composer` pattern's own; a paste is the `Composer` pattern's own handling, shared with /chat)
+- [x] Transcript line "[Attached {file} · meta]" — `attachTranscriptLine`
+- [x] Conversation is per type and memory-only — `convs`
 
 ## Slice 3 — Preview
 
