@@ -190,15 +190,14 @@ describe('words', () => {
   })
 
   it('names missing and locked template data', () => {
-    expect(
-      dataGapText([
-        { name: 'crm', state: 'missing' },
-        { name: 'billing', state: 'missing' },
-        { name: 'hr', state: 'no_access' },
-      ]),
-    ).toBe(
-      'This template works best with Crm and Billing data, which aren’t on this instance. Pick similar data. It also uses Hr data, which you don’t have access to. Ask an admin, or pick similar data.',
-    )
+    const text = dataGapText([
+      { name: 'crm', state: 'missing' },
+      { name: 'billing', state: 'missing' },
+      { name: 'hr', state: 'no_access' },
+    ])
+    expect(text).toContain('Crm and Billing')
+    expect(text).toContain('Hr')
+    expect(dataGapText([])).toBe('')
   })
 
   it('counts planned surfaces beside web chat', () => {

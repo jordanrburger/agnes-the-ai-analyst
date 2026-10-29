@@ -13,6 +13,8 @@ export interface IngredientsScope {
   hasConnections: boolean
 }
 
+export const toolsetKey = (agentId: string) => ['agent-builder', 'toolset', agentId]
+
 const SAVE_FAILED = 'Could not save the token — try again.'
 
 export function useIngredients(api: ApiClient, scope: IngredientsScope) {
@@ -45,14 +47,17 @@ export function useIngredients(api: ApiClient, scope: IngredientsScope) {
     retry: false,
   })
   const toolset = useQuery({
-    queryKey: ['agent-builder', 'toolset', scope.agentId],
+    queryKey: toolsetKey(scope.agentId),
     queryFn: () => client.toolset(scope.agentId),
     enabled: scope.saved,
     retry: false,
-    staleTime: Infinity,
   })
 
-  const refreshCredentials = () => queryClient.invalidateQueries({ queryKey: credentialsKey })
+  const refreshCredentials = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: credentialsKey }),
+      queryClient.invalidateQueries({ queryKey: toolsetKey(scope.agentId) }),
+    ])
 
   const saveCredential = useMutation({
     mutationFn: ({ sourceId, value }: { sourceId: string; value: string }) =>

@@ -240,7 +240,10 @@ export function CapabilitiesSection({
                 <WithheldList tools={tools} />
               </IngredientRow>
             )
-          const row = unknownConnection(id, connections === null ? null : myConnections)
+          const row = unknownConnection(
+            id,
+            connections === null && !ingredients.connectionsFailed ? null : (myConnections ?? []),
+          )
           return (
             <IngredientRow
               key={id}
