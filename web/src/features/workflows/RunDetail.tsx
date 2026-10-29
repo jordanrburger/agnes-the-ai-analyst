@@ -17,6 +17,7 @@ import {
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
+import { DestinationView, SentView } from './ApprovalContent'
 import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
 import { RunConsoleView } from './RunConsole'
@@ -35,6 +36,8 @@ import {
   receiptWord,
   runMark,
   runNote,
+  plannedAction,
+  type PlannedTestAction,
   simulatedReceipt,
   stepMark,
   stepState,
@@ -119,6 +122,28 @@ export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
   )
 }
 
+function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
+  if (planned.kind === 'too_large') {
+    return (
+      <Note tone="neutral" heading="Planned in this test">
+        Too large to keep{planned.bytes === null ? '' : ` (${planned.bytes} bytes)`}.
+        {planned.hash ? ` The hash of the planned action is ${planned.hash}.` : ''} Nothing was
+        sent.
+      </Note>
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <Note tone="neutral" heading="Planned in this test">
+        Nothing was sent. Live runs still check permissions, approvals and duplicate sends, and use
+        their own message ids and versions.
+      </Note>
+      <DestinationView destination={planned.content.destination} />
+      <SentView content={planned.content} label="What this test would have sent" />
+    </div>
+  )
+}
+
 function StepDetail({
   step,
   invocations,
@@ -133,6 +158,7 @@ function StepDetail({
   onSettle: (invocation: RunInvocation, outcome: WorkflowReconcileOutcome) => void
 }) {
   const simulated = simulatedReceipt(step)
+  const planned = simulated ? plannedAction(step) : null
   const preview = previewOf(step.output)
   const error = typeof step.decision?.error === 'string' ? step.decision.error : null
   const mine = invocationsOf(invocations, step)
@@ -154,6 +180,7 @@ function StepDetail({
           write.
         </Note>
       )}
+      {planned && <PlannedInTest planned={planned} />}
       {mine.map((invocation) => (
         <div key={invocation.id} className="tw:flex tw:flex-col tw:gap-3">
           {invocation.state === 'outcome_unknown' && (
