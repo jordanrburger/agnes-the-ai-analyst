@@ -1760,16 +1760,17 @@ trigger: {{manual: true}}
 bindings:
   reviewer: {{agent: reviewer}}
 do:
+  - first: {{agent: $bindings.reviewer, task: "f", output_schema: {{ok: bool}}}}
   - sub:
       workflow: "{child["artifact_id"]}"
       digest: "{digest}"
       output_schema: {{inner: {{n: int}}}}
-      checks: [{{validate: "$sub.output.inner.n > 5"}}]
+      checks: [{{validate: "$first.output.ok"}}]
   - done: {{agent: $bindings.reviewer, task: "d", output_schema: {{ok: bool}}}}
 """
     _, activation = _save(svc, parent_text)
     root = _root(activation)
-    scripted = Scripted(outputs={"inner": {"n": 3}, "done": {"ok": True}})
+    scripted = Scripted(outputs={"first": {"ok": False}, "inner": {"n": 3}, "done": {"ok": True}})
     assert _drive(root, scripted).state == "failed"
     assert _steps(root)["sub"]["state"] == "failed"
     assert "done" not in [name for name, _ in scripted.delivered]
