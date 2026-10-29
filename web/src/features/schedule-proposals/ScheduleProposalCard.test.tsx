@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { scheduleProposalOf } from '../chat/scheduleProposalResult'
 import type { ToolPart } from '../chat/model'
@@ -37,12 +37,22 @@ const row = (status: string): ScheduleProposal => ({
 })
 
 const renderCard = (status: string) => {
-  const client = { detail: async () => row(status) } as unknown as ScheduleProposalsClient
-  return render(
+  let current = row(status)
+  const confirm = vi.fn(async () => {
+    current = row('created')
+    return { proposal: current, schedule: null, created: true }
+  })
+  const client = {
+    detail: async () => current,
+    confirm,
+    decline: vi.fn(),
+  } as unknown as ScheduleProposalsClient
+  render(
     <QueryClientProvider client={new QueryClient()}>
       <ScheduleProposalCard client={client} proposalId="p1" confirmUrl={null} />
     </QueryClientProvider>,
   )
+  return { confirm }
 }
 
 describe('scheduleProposalOf', () => {
@@ -60,17 +70,20 @@ describe('scheduleProposalOf', () => {
 })
 
 describe('ScheduleProposalCard', () => {
-  it('shows both buttons while pending', async () => {
-    renderCard('pending')
-    expect(await screen.findByRole('button', { name: 'Create schedule' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Decline' })).toBeTruthy()
-    expect(screen.getByText('Summarise yesterday')).toBeTruthy()
+  it('creates the schedule from the card and then links to it', async () => {
+    const { confirm } = renderCard('pending')
+    await screen.findByText('Daily report')
+    const [create] = screen.getAllByRole('button')
+    fireEvent.click(create)
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
+    expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
   })
 
-  it('links to the schedule once created and offers no buttons', async () => {
-    renderCard('created')
-    const link = await screen.findByRole('link', { name: 'Open the schedule' })
-    expect(link.getAttribute('href')).toContain('schedule=s1')
-    expect(screen.queryByRole('button', { name: 'Create schedule' })).toBeNull()
+  it('offers nothing to press once declined', async () => {
+    renderCard('declined')
+    await screen.findByText('Daily report')
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryByRole('link')).toBeNull()
   })
 })

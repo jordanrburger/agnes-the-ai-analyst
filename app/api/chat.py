@@ -716,10 +716,6 @@ def _plain_web_conversations(listed: list[Any]) -> list[Any]:
 
 
 def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
-    """The caller's conversations with ``agent_id``, newest first. With agent
-    conversations on, that is only the main conversation; otherwise the
-    ordinary web chats with the agent: no builder/profile sessions, no
-    co-sessions, no topics, no automated runs."""
     from app.chat.agent_conversations import conversations_enabled
 
     listed = repo.list_agent_sessions(user["email"], agent_id)
@@ -729,8 +725,6 @@ def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
 
 
 def _earlier_web_conversations(repo: Any, user: dict, agent_id: str) -> list[Any]:
-    """Plain web chats with the agent held outside its main conversation, which
-    the main-only listing would otherwise hide."""
     from app.chat.agent_conversations import conversations_enabled
 
     if not conversations_enabled():
