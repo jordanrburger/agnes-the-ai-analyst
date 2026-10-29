@@ -3659,7 +3659,6 @@ def collection_page_state(
     q: str | None = None,
     status: str | None = None,
 ) -> dict[str, Any]:
-    """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for

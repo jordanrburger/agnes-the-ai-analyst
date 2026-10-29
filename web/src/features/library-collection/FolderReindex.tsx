@@ -53,7 +53,10 @@ export const FolderReindex = ({ client, collectionId, panel, queryKey }: FolderR
             return
           }
           setStatus('Done. Reloading…')
-          void queryClient.invalidateQueries({ queryKey })
+          void queryClient.invalidateQueries({ queryKey }).then(() => {
+            setStatus(null)
+            setBusy(false)
+          })
           return
         }
         if (job.state === 'failed') {
