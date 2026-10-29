@@ -82,6 +82,7 @@ class LlmCallContext:
     agent_id: str | None = None
     job_id: str | None = None
     subject_id: str | None = None
+    route_source: str | None = None
 
     def __post_init__(self) -> None:
         if self.purpose not in PERSONAL_PURPOSES:

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
+from src.observability.llm_context import llm_context
+
+from .base import StructuredExtractor
 from .factory import DEFAULT_MODEL, MODEL_TIERS
 
 logger = logging.getLogger(__name__)
@@ -21,6 +26,49 @@ class RouteDecision:
     model: str
     cascade_model: str | None
     source: str
+
+
+class LabelledExtractor:
+    def __init__(
+        self,
+        inner: StructuredExtractor,
+        decision: RouteDecision,
+        workload: str,
+        purpose: str | None,
+    ) -> None:
+        self._inner = inner
+        self._workload = workload
+        self._purpose = purpose
+        self.decision = decision
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("_inner", "_workload", "_purpose", "decision"):
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+    def extract_json(
+        self,
+        prompt: str,
+        max_tokens: int,
+        json_schema: dict,
+        schema_name: str,
+        system: str | None = None,
+        *,
+        timeout_s: float | None = None,
+        max_attempts: int | None = None,
+        before_attempt: Callable[[], None] | None = None,
+    ) -> dict:
+        with llm_context(workload=self._workload, purpose=self._purpose, route_source=self.decision.source):
+            return self._inner.extract_json(
+                prompt,
+                max_tokens,
+                json_schema,
+                schema_name,
+                system,
+                timeout_s=timeout_s,
+                max_attempts=max_attempts,
+                before_attempt=before_attempt,
+            )
 
 
 def routing_enabled() -> bool:

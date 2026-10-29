@@ -357,6 +357,38 @@ def create_extractor_from_env_or_config(
     )
 
 
+def create_routed_extractor(
+    workload: str,
+    *,
+    purpose: str | None = None,
+    legacy_model: str | None = None,
+    default_tier: str | None = None,
+    agent_model: str | None = None,
+    ai_config: dict | None = None,
+) -> StructuredExtractor:
+    from .cascade import CascadeExtractor
+    from .routing import LabelledExtractor, resolve_route, routing_enabled
+
+    ai = ai_config if ai_config is not None else _load_ai_config_or_none()
+    decision = resolve_route(
+        workload,
+        purpose,
+        ai_config=ai,
+        agent_model=agent_model,
+        legacy_model=legacy_model,
+        default_tier=default_tier,
+        enabled=routing_enabled(),
+    )
+
+    def build(model: str) -> StructuredExtractor:
+        return create_extractor_from_env_or_config({**ai, "model": model} if ai else None, model=model)
+
+    extractor = build(decision.model)
+    if decision.cascade_model:
+        extractor = CascadeExtractor(extractor, build(decision.cascade_model))
+    return LabelledExtractor(extractor, decision, workload, purpose)
+
+
 def _load_ai_config_or_none() -> dict | None:
     """Best-effort load of the instance.yaml ``ai:`` block.
 

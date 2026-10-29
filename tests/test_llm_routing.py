@@ -1,7 +1,15 @@
 from unittest.mock import patch
 
-from connectors.llm.factory import DEFAULT_MODEL, MODEL_TIERS
-from connectors.llm.routing import resolve_route, resolve_tier, routing_enabled
+from connectors.llm.cascade import CascadeExtractor
+from connectors.llm.exceptions import LLMFormatError
+from connectors.llm.factory import (
+    DEFAULT_MODEL,
+    MODEL_TIERS,
+    create_extractor_from_env_or_config,
+    create_routed_extractor,
+)
+from connectors.llm.routing import LabelledExtractor, RouteDecision, resolve_route, resolve_tier, routing_enabled
+from src.observability.llm_context import LlmCallContext, current_llm_context
 
 
 def test_switch_off_ignores_routes():
@@ -70,3 +78,49 @@ def test_switch_off_keeps_legacy_and_ignores_default_tier():
 def test_routing_enabled_is_false_when_the_switch_cannot_be_read():
     with patch("app.switches.switch_value", side_effect=RuntimeError("boom")):
         assert routing_enabled() is False
+
+
+class _Recorder:
+    def __init__(self, raises=None):
+        self.seen = []
+        self.raises = raises
+        self.last_usage = {"input_tokens": 3}
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+        self.seen.append(current_llm_context())
+        if self.raises:
+            raise self.raises
+        return {"ok": True}
+
+
+def test_routed_extractor_labels_the_call():
+    inner = _Recorder()
+    labelled = LabelledExtractor(inner, RouteDecision("m", None, "route:x"), "verification", "memory_check_grade")
+    assert labelled.extract_json("p", 10, {}, "s") == {"ok": True}
+    ctx = inner.seen[0]
+    assert (ctx.workload, ctx.purpose, ctx.route_source) == ("verification", "memory_check_grade", "route:x")
+    assert labelled.last_usage == {"input_tokens": 3}
+    assert current_llm_context().route_source is None
+
+
+def test_routed_extractor_switch_off_matches_overlay():
+    ai = {"provider": "anthropic", "api_key": "sk-ant-x"}
+    with patch("connectors.llm.routing.routing_enabled", return_value=False):
+        routed = create_routed_extractor("session_analysis", legacy_model="claude-haiku-4-5-20251001", ai_config=ai)
+    expected = create_extractor_from_env_or_config({**ai, "model": "claude-haiku-4-5-20251001"})
+    assert routed._model == expected._model == "claude-haiku-4-5-20251001"
+    assert routed.decision.source == "legacy"
+
+
+def test_cascade_call_keeps_purpose():
+    first = _Recorder(raises=LLMFormatError("bad"))
+    second = _Recorder()
+    labelled = LabelledExtractor(
+        CascadeExtractor(first, second), RouteDecision("a", "b", "route:x"), "verification", "memory_check_grade"
+    )
+    labelled.extract_json("p", 10, {}, "s")
+    assert [c.purpose for c in first.seen + second.seen] == ["memory_check_grade", "memory_check_grade"]
+
+
+def test_route_source_reaches_the_span():
+    assert LlmCallContext(route_source="route:x").span_attributes()["agnes.route_source"] == "route:x"
