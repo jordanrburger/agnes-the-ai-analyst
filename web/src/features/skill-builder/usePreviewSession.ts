@@ -76,11 +76,14 @@ export function usePreviewSession(builder: SkillBuilder, active: boolean) {
   }, [active, live, body, key, readyKey, type, client, name, text, archive])
 
   useEffect(() => {
-    const leave = () => archive()
+    const leave = () => {
+      archive()
+      setState({ kind: 'idle' })
+    }
     window.addEventListener('pagehide', leave)
     return () => {
       window.removeEventListener('pagehide', leave)
-      leave()
+      archive()
     }
   }, [archive])
 
