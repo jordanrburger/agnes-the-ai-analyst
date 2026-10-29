@@ -203,3 +203,52 @@ def test_route_overrides_legacy_key(routes, sections, build, expected, instance_
     instance_config(ai=_ai(routes=routes), **sections)
     with patch("connectors.llm.routing.routing_enabled", return_value=True):
         assert extractor_model(build(None)) == expected
+
+
+class _Answering:
+    def __init__(self, model):
+        self._model = model
+
+    def extract_json(self, *args, **kwargs):
+        return {"ok": True, "model": self._model}
+
+
+def test_memory_purpose_route_serves_only_that_purpose(instance_config, monkeypatch):
+    from src.corporate_memory.llm_client import build_memory_extractor
+    from src.observability.llm_context import llm_context
+
+    def factory(_ai_config, model=None):
+        return _Answering(model)
+
+    instance_config(ai=_ai(routes={"corporate_memory/memory_check_grade": "claude-opus-5-5"}))
+    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", factory)
+    monkeypatch.setattr("connectors.llm.factory.create_extractor_from_env_or_config", factory)
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        extractor = build_memory_extractor()
+        with llm_context(workload="corporate_memory", purpose="memory_check_grade"):
+            assert extractor.extract_json("p", 10, {}, "s")["model"] == "claude-opus-5-5"
+        assert extractor._model == "claude-opus-5-5"
+        with llm_context(workload="corporate_memory", purpose="memory_check_draft"):
+            assert extractor.extract_json("p", 10, {}, "s")["model"] == "claude-haiku-5-5"
+        assert extractor._model == "claude-haiku-5-5"
+
+
+def test_code_review_probe_tests_the_wanted_model(instance_config, monkeypatch):
+    from src.artifacts.code_review import probe_model
+
+    instance_config(ai=_ai(routes={"artifacts": "claude-opus-5-5"}))
+    monkeypatch.setattr(
+        "connectors.llm.factory.create_extractor_from_env_or_config", lambda _ai_config, model=None: _Answering(model)
+    )
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        assert probe_model(LEGACY)["model"] == LEGACY
+
+
+@pytest.mark.parametrize(("enabled", "expected"), [(True, "claude-opus-5-5"), (False, MODEL)])
+def test_approver_is_priced_on_the_model_that_runs(enabled, expected):
+    from src.workflows.approvals import approver_model, approver_route_model
+
+    ai = _ai(routes={"verification": "claude-opus-5-5"})
+    with patch("connectors.llm.routing.routing_enabled", return_value=enabled):
+        assert approver_route_model({}, ai) == expected
+    assert approver_model({}, ai) == MODEL

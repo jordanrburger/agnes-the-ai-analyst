@@ -311,7 +311,10 @@ def _model_client() -> tuple[Any, str]:
             "no server-side model is configured",
             hint="an admin sets one in the AI settings",
         ) from exc
-    return extractor, str(override or getattr(extractor, "_model", None) or "")
+    model = getattr(extractor, "_model", None)
+    if str(getattr(getattr(extractor, "decision", None), "source", "")).startswith("route:"):
+        return extractor, str(model or override or "")
+    return extractor, str(override or model or "")
 
 
 def rejection(exc: ProposalRejected, detail: dict, model: str) -> ProposalRejected:

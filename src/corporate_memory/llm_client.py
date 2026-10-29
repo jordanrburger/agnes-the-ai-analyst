@@ -93,18 +93,75 @@ def _default_model_extractor(
     return DefaultModelExtractor(primary, lambda: _build(ai, fallback_model), owner=owner, setting=setting)
 
 
+MEMORY_WORKLOAD = "corporate_memory"
+
+
+def _has_purpose_routes(ai: dict | None, workload: str) -> bool:
+    prefix = f"{workload}/"
+    for name in ("routes", "cascades"):
+        section = (ai or {}).get(name)
+        if isinstance(section, dict) and any(str(key).startswith(prefix) for key in section):
+            return True
+    return False
+
+
 def build_memory_extractor() -> StructuredExtractor:
+    from connectors.llm.routing import routing_enabled
+
     ai = ai_block()
     pinned = configured_memory_model()
-    return build_default_model_extractor(
-        ai,
-        pinned=pinned,
-        default_model=MEMORY_DEFAULT_MODEL,
-        fallback_model=_session_analysis_model() if ai else "",
-        owner="corporate memory",
-        setting="corporate_memory_v2.model",
-        workload="corporate_memory",
-    )
+    fallback_model = _session_analysis_model() if ai else ""
+
+    def build(purpose: str | None) -> StructuredExtractor:
+        return build_default_model_extractor(
+            ai,
+            pinned=pinned,
+            default_model=MEMORY_DEFAULT_MODEL,
+            fallback_model=fallback_model,
+            owner="corporate memory",
+            setting="corporate_memory_v2.model",
+            workload=MEMORY_WORKLOAD,
+            purpose=purpose,
+        )
+
+    if routing_enabled() and _has_purpose_routes(ai, MEMORY_WORKLOAD):
+        return PurposeRoutedExtractor(build)
+    return build(None)
+
+
+class PurposeRoutedExtractor:
+    def __init__(self, build: Callable[[str | None], StructuredExtractor]) -> None:
+        self._build = build
+        self._lock = threading.Lock()
+        default = build(None)
+        self._by_purpose: dict[str | None, StructuredExtractor] = {None: default}
+        self._last = default
+
+    def _for(self, purpose: str | None) -> StructuredExtractor:
+        with self._lock:
+            extractor = self._by_purpose.get(purpose)
+            if extractor is None:
+                extractor = self._build(purpose)
+                self._by_purpose[purpose] = extractor
+            self._last = extractor
+            return extractor
+
+    @property
+    def last_usage(self) -> Any:
+        return getattr(self._last, "last_usage", None)
+
+    @property
+    def _model(self) -> str:
+        return extractor_model(self._last)
+
+    @property
+    def model(self) -> str:
+        return extractor_model(self._last)
+
+    def extract_json(self, *args: Any, **kwargs: Any) -> dict:
+        from src.observability.llm_context import current_llm_context
+
+        return self._for(current_llm_context().purpose).extract_json(*args, **kwargs)
 
 
 class DefaultModelExtractor:

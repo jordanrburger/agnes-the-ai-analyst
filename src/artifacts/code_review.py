@@ -661,7 +661,7 @@ def _parser_differential(html: str, scan: ScanResult, chunks: list[str]) -> bool
     )
 
 
-def _extractor(cfg: dict | None = None, purpose: str = "artifact_code_review") -> Any:
+def _extractor(cfg: dict | None = None, purpose: str = "artifact_code_review", pinned: str | None = None) -> Any:
     """The instance's server-side structured-output client (same resolution
     as summaries; ``artifacts.code_review.model`` overrides the ``ai:``
     block's model). Raises ``ValueError`` when none is configured. A seam
@@ -677,6 +677,7 @@ def _extractor(cfg: dict | None = None, purpose: str = "artifact_code_review") -
         "artifacts",
         purpose=purpose,
         legacy_model=(cfg or {}).get("model"),
+        agent_model=pinned,
         ai_config=ai_config if isinstance(ai_config, dict) else {},
     )
 
@@ -735,7 +736,9 @@ def probe_model(model: str | None) -> dict:
     wanted = (model or "").strip()
     out: dict = {"ok": False, "provider": None, "model": wanted or None, "latency_ms": None}
     try:
-        extractor = _extractor({"model": wanted} if wanted else None, purpose="artifact_code_review_probe")
+        extractor = _extractor(
+            {"model": wanted} if wanted else None, purpose="artifact_code_review_probe", pinned=wanted or None
+        )
     except ValueError as exc:
         return {**out, "reason": "not_configured", "detail": _not_configured_detail(exc)}
     except Exception as exc:  # noqa: BLE001 - a broken setup is an answer, not a 500

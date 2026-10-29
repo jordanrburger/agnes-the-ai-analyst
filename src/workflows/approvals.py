@@ -220,16 +220,39 @@ def actual_cost_usd(model: str, usage: Mapping[str, int]) -> Decimal:
     )
 
 
+APPROVER_WORKLOAD = "verification"
+APPROVER_PURPOSE = "workflow_approval"
+
+
+def approver_pin(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str | None:
+    model = approver_model(agent, ai_config)
+    return model if agent.get("model") else None
+
+
+def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str:
+    from connectors.llm.routing import resolve_route, routing_enabled
+
+    model = approver_model(agent, ai_config)
+    if not routing_enabled():
+        return model
+    return resolve_route(
+        APPROVER_WORKLOAD,
+        APPROVER_PURPOSE,
+        ai_config=dict(ai_config or {}),
+        agent_model=model if agent.get("model") else None,
+        enabled=True,
+    ).model
+
+
 def approver_extractor(agent: Mapping[str, Any]) -> Any:
     from connectors.llm import create_routed_extractor
     from connectors.llm.factory import _load_ai_config_or_none
 
     ai_config = _load_ai_config_or_none()
-    model = approver_model(agent, ai_config)
     return create_routed_extractor(
-        "verification",
-        purpose="workflow_approval",
-        agent_model=model if agent.get("model") else None,
+        APPROVER_WORKLOAD,
+        purpose=APPROVER_PURPOSE,
+        agent_model=approver_pin(agent, ai_config),
         ai_config=ai_config or {},
     )
 
@@ -573,7 +596,7 @@ class WorkflowApprovalGate:
     ) -> tuple[Verdict | None, str | None, Decimal | None, str | None]:
         escalation = bool(action.get("escalation_allowed"))
         try:
-            model = approver_model(agent, ai_config)
+            model = approver_route_model(agent, ai_config)
         except UnsupportedApprover as exc:
             return Verdict(False, str(exc), unavailable=True), None, None, None
         bound = approver_bound_usd(approver_system(agent, escalation), approver_prompt(action), model)

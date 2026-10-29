@@ -380,10 +380,12 @@ def create_routed_extractor(
         enabled=routing_enabled(),
     )
 
-    def build(model: str) -> StructuredExtractor:
+    def build(model: str | None) -> StructuredExtractor:
+        if model is None:
+            return create_extractor_from_env_or_config(ai or None)
         return create_extractor_from_env_or_config({**ai, "model": model} if ai else None, model=model)
 
-    extractor = build(decision.model)
+    extractor = build(None if decision.source == "default" else decision.model)
     if decision.cascade_model:
         extractor = CascadeExtractor(extractor, build(decision.cascade_model))
     return LabelledExtractor(extractor, decision, workload, purpose)

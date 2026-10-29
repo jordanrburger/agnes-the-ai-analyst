@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 from connectors.llm.cascade import CascadeExtractor
 from connectors.llm.exceptions import LLMFormatError
 from connectors.llm.factory import (
@@ -111,6 +113,20 @@ def test_routed_extractor_switch_off_matches_overlay():
     assert routed._model == expected._model == "claude-haiku-4-5-20251001"
     assert routed.decision.source == "legacy"
 
+
+
+def test_routed_extractor_keeps_a_missing_model_unset():
+    ai = {"provider": "google", "api_key": "x"}
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=False),
+        patch("connectors.llm.factory.runtime_enabled", return_value=True),
+    ):
+        with pytest.raises(ValueError) as expected:
+            create_extractor_from_env_or_config(ai)
+        with pytest.raises(ValueError) as routed:
+            create_routed_extractor("session_analysis", ai_config=ai)
+    assert str(routed.value) == str(expected.value)
+    assert "ai.model is required" in str(routed.value)
 
 def test_cascade_call_keeps_purpose():
     first = _Recorder(raises=LLMFormatError("bad"))
