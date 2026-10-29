@@ -96,21 +96,6 @@ def wallet_spending(user_id: str) -> dict[str, Any] | None:
 
 
 def daily_spend_limit(app: Any, email: str) -> dict[str, Any] | None:
-    """The per-person daily spend cap and the viewer's spend against it, for
-    the builder's Boundaries section.
-
-    That cap (`chat.daily_anthropic_spend_usd`) is what stops a person
-    building an agent — the builder's preview and conversation are chat turns
-    keyed on them — yet no page named it, so a refusal read as coming from a
-    limit the page said was "No cap". The value is the RUNNING config the
-    send gate enforces (read once at boot, like the gate's), not the overlay
-    an admin may have saved since. `None` when this process has no readable
-    chat config; a cap of `0` is off and is not metered, exactly as the gate
-    skips it; a failed read keeps the cap and drops the figure, because a
-    courtesy readout must not take the page down. The figure is a page-load
-    snapshot: the page redraws it as reached when the gate refuses a turn
-    (`agnes:daily-limit-reached`, js/components/builder_preview.js).
-    """
     raw_cap = getattr(getattr(app.state, "chat_config", None), "daily_anthropic_spend_usd", None)
     try:
         cap = float(raw_cap)
@@ -119,10 +104,6 @@ def daily_spend_limit(app: Any, email: str) -> dict[str, Any] | None:
     if cap <= 0:
         return {"daily_cap_usd": 0.0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
     spent: float | None = None
-    # Taken BEFORE the read: the counter is keyed on the UTC date at read
-    # time, so a read that straddles midnight must be dated to the earlier
-    # day — the page then drops it as stale — never to the new day, which
-    # would pass yesterday's balance off as today's for the rest of the day.
     as_of = datetime.now(UTC)
     repo = getattr(app.state, "chat_repo", None)
     if repo is not None and email:
@@ -136,12 +117,7 @@ def daily_spend_limit(app: Any, email: str) -> dict[str, Any] | None:
         return {"daily_cap_usd": cap, "spent_today_usd": None, "limit_reached": None, "as_of": None}
     return {
         "daily_cap_usd": cap,
-        # Cents are for display only. Whether the limit is reached is decided
-        # on the unrounded figure with the gate's own comparison: $7.496 of a
-        # $7.50 cap reads "$7.50" and is still admitted.
         "spent_today_usd": round(spent, 2),
         "limit_reached": spent >= cap,
-        # The day the figure belongs to — the counter clears at midnight UTC,
-        # so a tab left open past it must stop showing yesterday's spend.
         "as_of": as_of.isoformat(timespec="seconds"),
     }
