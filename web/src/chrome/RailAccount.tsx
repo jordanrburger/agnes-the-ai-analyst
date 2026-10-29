@@ -291,12 +291,7 @@ export function RailAccount({
           >
             How {brand.short} works
           </MenuLink>
-          <MenuLink
-            className="rail-help-item"
-            icon="plug"
-            href="/home#connect"
-            id="nav-connect"
-          >
+          <MenuLink className="rail-help-item" icon="plug" href="/home#connect" id="nav-connect">
             Take {brand.short} to your tools
           </MenuLink>
           {can.can_agnes_features ? (

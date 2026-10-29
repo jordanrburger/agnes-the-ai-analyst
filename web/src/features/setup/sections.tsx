@@ -53,9 +53,8 @@ function signedInQuickInstall(setup: SetupInstall, brand: string, script: string
             One click copies the setup script to your clipboard. Paste the result into Claude Code
             to finish. The script reads your login token from <code>~/.agnes/token</code> and this
             page doesn't create it — save one from step 1 of{' '}
-            <a href="/home#cli">the install guide</a> first. That step stays available
-            whether or not you have onboarded already, so it is also the way to set up a second
-            machine.
+            <a href="/home#cli">the install guide</a> first. That step stays available whether or
+            not you have onboarded already, so it is also the way to set up a second machine.
           </p>
           <CopyValue
             label="Setup a new Claude Code"

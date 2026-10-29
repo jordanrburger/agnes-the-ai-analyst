@@ -211,8 +211,8 @@ export function Surfaces({
           eyebrow="Connect it"
           steps={[
             <>
-              <AppLink href="/home#connect">Take {brandShort} to your tools</AppLink> —
-              connect your AI agent via the connector URL or grab a single plugin package.
+              Open a plugin in <AppLink href="/library">your Library</AppLink> and choose{' '}
+              <strong>Download for Cowork</strong> — one package per plugin.
             </>,
             <>
               In Claude Desktop → Cowork, open <strong>Customize</strong>.

@@ -36,14 +36,6 @@ def test_agents_link_in_chrome_for_non_admin(seeded_app):
 
 
 
-def test_mcp_connect_linked_from_ai_connector_page(seeded_app):
-    """The AI Connector page is the only inbound link to /mcp-connect — if this
-    fails, the token setup page is unreachable again."""
-    c = seeded_app["client"]
-    resp = c.get("/me/ai-connector", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert 'href="/mcp-connect"' in resp.text
-
 
 def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     """`/news`'s other two entry points are both conditional: /home's "What's

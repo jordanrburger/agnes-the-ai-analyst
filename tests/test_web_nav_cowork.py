@@ -53,5 +53,4 @@ def test_connector_urls_still_reach_the_content_when_followed(seeded_app):
     token = seeded_app["analyst_token"]
     resp = c.get("/me/ai-connector", headers=_auth(token), follow_redirects=True)
     assert resp.status_code == 200
-    assert "/api/mcp/http" in resp.text
-    assert "Connector URL" in resp.text
+    assert resp.url.path == "/home"

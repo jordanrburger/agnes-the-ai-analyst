@@ -139,7 +139,7 @@ class TestUserMenuKeepsAnOrientationEntry:
         token = seeded_app["analyst_token"]
 
         def _rail_orientation_entry_present() -> bool:
-            body = c.get("/_legacy/library", headers=_auth(token)).text
+            body = c.get("/skills", headers=_auth(token)).text
             rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
             return 'href="/documentation/getting-started"' in rail and "<span>How Agnes works</span></a>" in rail
 

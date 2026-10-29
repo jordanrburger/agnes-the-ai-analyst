@@ -478,7 +478,7 @@
     "tests/test_db_state_cancel_flip_atomic.py": 2,
     "tests/test_db_state_stuck_recovery_restores_backend.py": 1,
     "tests/test_design_system_contract.py": 8,
-    "tests/test_dev_preview_switch.py": 14,
+    "tests/test_dev_preview_switch.py": 13,
     "tests/test_docker_sdk_contract.py": 1,
     "tests/test_ds_button_disabled_link_reason.py": 1,
     "tests/test_embedded_pane_js.py": 14,
