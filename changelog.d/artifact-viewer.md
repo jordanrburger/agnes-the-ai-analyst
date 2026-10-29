@@ -22,3 +22,10 @@
   it opens Settings to reopen it as a draft. Links with `?edit=1` (the list's Edit, the document menu) open the
   editor directly in the viewer too, and a public tag in Details opens Artifacts filtered by it, like the classic
   page. `GET /api/artifacts/{id}?include=viewer` adds `viewer.edit` (`state`, `route`, `reason`, `agnes_url`).
+  In the viewer, comments are a "Comments" button with the open count. Each comment shows who wrote it, the
+  passage it is about and the comment itself, with Reply and Resolve on the card. Selecting text in the page
+  starts a comment on that passage; commented passages are highlighted, clicking one opens its comment and
+  clicking a comment's quote scrolls the page to it. Final artifacts show Final in the bar. Settings has a section
+  index (General, Comments, Reader view, Live data, Activity, Automations, Ownership) and shows one section at
+  a time; the reader menu's items sit behind Customize. The "Unpublished in the editor" band on Artifacts is
+  one line until you show its list.

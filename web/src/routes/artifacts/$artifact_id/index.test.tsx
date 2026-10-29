@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -29,9 +29,13 @@ beforeEach(() => {
     return handler(req)
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  threads = []
+})
 
 const ID = 'a1'
+let threads: Record<string, unknown>[] = []
 
 function artifact(level: string, extra: Record<string, unknown> = {}) {
   return {
@@ -63,9 +67,9 @@ function mount(level: string, extra: Record<string, unknown> = {}, url = `/artif
   handlers.set('GET /api/artifacts/access-requests', () => json({ data: [] }))
   handlers.set(`GET /api/artifacts/${ID}/comments`, () =>
     json({
-      data: [],
+      data: threads,
       scope: 'all',
-      counts: { open: 0, addressed: 0, dismissed: 0 },
+      counts: { open: threads.length, addressed: 0, dismissed: 0 },
       may_comment: true,
       may_moderate: true,
     }),
@@ -96,7 +100,7 @@ function mount(level: string, extra: Record<string, unknown> = {}, url = `/artif
 }
 
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(screen.getByRole('button', { name: /^Side panel/ }))
+  await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
   await user.click(await screen.findByRole('radio', { name: new RegExp(`^${name}`) }))
 }
 
@@ -130,7 +134,7 @@ describe('artifact viewer', () => {
     mount('read', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Present/ })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /^Side panel/ }))
+    await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
     expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
@@ -140,7 +144,7 @@ describe('artifact viewer', () => {
     mount('manage', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.getByRole('button', { name: /^Present/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /^Side panel/ }))
+    await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
     expect(await screen.findByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
   })
 
@@ -264,9 +268,23 @@ describe('artifact viewer', () => {
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Settings…' }))
-    expect(await screen.findByText('Who sees what')).toBeInTheDocument()
+    expect(await screen.findByText('Sharing')).toBeInTheDocument()
     expect(await screen.findByText('Lifecycle')).toBeInTheDocument()
-    expect(screen.getByText('For readers')).toBeInTheDocument()
+    const sections = screen.getByRole('navigation', { name: 'Settings sections' })
+    for (const name of [
+      'General',
+      'Comments',
+      'Reader view',
+      'Live data',
+      'Activity',
+      'Automations',
+    ])
+      expect(
+        within(sections).getByRole('button', { name: new RegExp(`^${name}`) }),
+      ).toBeInTheDocument()
+    await userEvent.setup().click(within(sections).getByRole('button', { name: /^Reader view/ }))
+    expect(await screen.findByText('Show document menu')).toBeInTheDocument()
+    expect(screen.queryByText('Lifecycle')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   })
 
@@ -334,6 +352,41 @@ describe('artifact viewer', () => {
       vi.unstubAllGlobals()
       window.history.replaceState(null, '', '/')
     })
+  })
+
+  it('shows open comments on the bar, and replies to and resolves one on its card', async () => {
+    threads = [
+      {
+        id: 't1',
+        kind: 'passage',
+        status: 'open',
+        version_number: 2,
+        selector: { exact: 'Revenue grew 12%', prefix: '', suffix: '' },
+        body: 'Can we add APAC?',
+        author_name: 'Dana',
+        replies: [],
+      },
+    ]
+    const replies: unknown[] = []
+    const patches: unknown[] = []
+    handlers.set(`POST /api/artifacts/${ID}/comments/t1/replies`, async (req) => {
+      replies.push(await req.json())
+      return json({ id: 'r1' }, 201)
+    })
+    handlers.set(`PATCH /api/artifacts/${ID}/comments/t1`, async (req) => {
+      patches.push(await req.json())
+      return json({ id: 't1' })
+    })
+    const user = userEvent.setup()
+    mount('manage')
+    await user.click(await screen.findByRole('button', { name: 'Comments, 1 open' }))
+    expect(await screen.findByText('Can we add APAC?')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reply' }))
+    await user.type(screen.getByPlaceholderText('Reply…'), 'Adding it')
+    await user.click(screen.getByRole('button', { name: 'Reply' }))
+    await waitFor(() => expect(replies).toEqual([{ body: 'Adding it' }]))
+    await user.click(screen.getByRole('button', { name: 'Resolve' }))
+    await waitFor(() => expect(patches).toEqual([{ status: 'addressed', addressed_in_version: 2 }]))
   })
 
   it('links a public tag to the list filtered by it, in the editor’s format', () => {
