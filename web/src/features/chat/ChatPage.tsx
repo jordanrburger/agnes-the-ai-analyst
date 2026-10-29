@@ -1012,13 +1012,13 @@ export const ChatPage = ({
       ) : (
         <ChatLayout
           sideOpen={
-            chatId !== null &&
-            (sidePane.isOpen('artifact') ||
-              sidePane.isOpen('files') ||
-              (sidePane.isOpen('deck') && deckPane.target !== null) ||
-              (sidePane.isOpen('citation') && citationPane.claim !== null) ||
-              (sidePane.isOpen('app') && appPreview.state !== null) ||
-              (sidePane.isOpen('agent') && panelAgent !== null))
+            (sidePane.isOpen('agent') && panelAgent !== null) ||
+            (chatId !== null &&
+              (sidePane.isOpen('artifact') ||
+                sidePane.isOpen('files') ||
+                (sidePane.isOpen('deck') && deckPane.target !== null) ||
+                (sidePane.isOpen('citation') && citationPane.claim !== null) ||
+                (sidePane.isOpen('app') && appPreview.state !== null)))
           }
           side={
             <>
