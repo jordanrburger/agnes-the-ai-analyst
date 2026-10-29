@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 import { ChoiceList, Note, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { AccountPicker } from './AccountPicker'
-import { KEYS, type ArtifactDetailApi, type DataPanel } from './api'
+import { KEYS, type ArtifactDetailApi, type DataPanel, type DataSettingsUpdate } from './api'
 import { CodeReviewPanel } from './CodeReviewPanel'
 import { DATA_MODES, cadenceItems, dataBody, dataForm, dataStatus, type DataForm } from './data'
 import { DataQueries } from './DataQueries'
@@ -47,12 +47,12 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
   })
   const set = (patch: Partial<DataForm>) => setForm((current) => ({ ...current, ...patch }))
   const reload = () => {
-    void queryClient.invalidateQueries({ queryKey: KEYS.context(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId), exact: true })
     void queryClient.invalidateQueries({ queryKey: KEYS.data(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.codeReview(artifactId) })
   }
   const save = useMutation({
-    mutationFn: () => client.saveDataSettings(artifactId, dataBody(form, panel)),
+    mutationFn: (body: DataSettingsUpdate) => client.saveDataSettings(artifactId, body),
     onSuccess: () => {
       toast.success('Data settings saved')
       reload()
@@ -120,7 +120,11 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
           disabled={save.isPending || (form.mode === 'viewer' && locked)}
           onClick={() => {
             setProblem(null)
-            save.mutate()
+            try {
+              save.mutate(dataBody(form, panel))
+            } catch (failure) {
+              setProblem(failure instanceof Error ? failure.message : String(failure))
+            }
           }}
         >
           {save.isPending ? 'Saving…' : 'Save data settings'}
