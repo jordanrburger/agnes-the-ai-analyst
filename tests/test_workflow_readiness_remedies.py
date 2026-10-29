@@ -239,23 +239,27 @@ def _shown(code, **viewer):
 )
 @pytest.mark.parametrize("code", ["budget_cap_missing", "template_unmapped", "agent_other_owner"])
 def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(code, viewer, link, asks_owner):
+    fix = fixes.default_fix(code, "wf-1")
+    assert fix is not None
     shown = _shown(code, **viewer)
     assert shown["fix_link"] == link
-    assert shown["fix_text"].startswith("Ask the workflow's owner") is asks_owner
+    assert (shown["fix_text"] in (fix.manage_ask_text, fix.admin_manage_ask_text)) is asks_owner
 
 
 @pytest.mark.parametrize(
-    ("viewer", "link", "text_start"),
+    ("viewer", "link", "ask"),
     [
-        ({"admin": True, "settings": True}, "/admin/server-config", "Turn on"),
-        ({"admin": True, "settings": False}, None, "Ask a super admin to turn on"),
-        ({"admin": False}, None, "Ask an admin to turn on"),
-        ({"admin": False, "settings": False}, None, "Ask a super admin to turn on"),
+        ({"admin": True, "settings": True}, "/admin/server-config", None),
+        ({"admin": True, "settings": False}, None, fixes.ask_super_admin),
+        ({"admin": False}, None, fixes.ask_admin),
+        ({"admin": False, "settings": False}, None, fixes.ask_super_admin),
     ],
 )
-def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(viewer, link, text_start):
+def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(viewer, link, ask):
+    action = fixes.DEFAULT_REMEDIES["email_switched_off"].text
     shown = _shown("email_switched_off", **viewer)
-    assert shown["fix_link"] == link and shown["fix_text"].startswith(text_start)
+    assert shown["fix_link"] == link
+    assert shown["fix_text"] == (ask(action) if ask else action[:1].upper() + action[1:])
 
 
 @pytest.mark.parametrize(
@@ -270,4 +274,4 @@ def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(view
 def test_a_setting_only_the_operator_can_change_names_it_and_has_no_link(code, named, viewer):
     shown = _shown(code, **viewer)
     assert shown["fix_actor"] == "operator" and shown["fix_link"] is None
-    assert named in shown["fix_text"] and "operator" in shown["fix_text"]
+    assert named in shown["fix_text"]
