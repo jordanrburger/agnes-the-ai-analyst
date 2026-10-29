@@ -575,7 +575,7 @@ class Selector:
         frontend = tuple(rules["frontend_trees"])
         if suffix in docs["suffixes"] or path.startswith(tuple(docs["trees"])):
             self.add_named(path)
-            self.add_helper_users(path)
+            self.add_change_helper_users(change)
             self.sel.note(path, "docs")
             return
         if (
@@ -586,7 +586,7 @@ class Selector:
             self.sel.full.append(f"{path}: unknown file type")
             return
         self.add_named(path)
-        self.add_helper_users(path)
+        self.add_change_helper_users(change)
         roots = load_rules()["reference_roots"]
         if path.startswith((roots["templates"], roots["static"])):
             self.follow_references(path, 0)
@@ -607,6 +607,10 @@ class Selector:
                 self.sel.note(change.path, "test data no test names alone: tests in its directory")
         if tree_data["quarantine_file"] in (change.path, change.old_path):
             self.select_quarantine_entries(change)
+
+    def add_change_helper_users(self, change: Change) -> None:
+        for path in dict.fromkeys(p for p in (change.path, change.old_path) if p):
+            self.add_helper_users(path, change.path)
 
     def add_helper_users(self, path: str, noted: str = "") -> set[str]:
         helpers = self.helpers_naming(path)
