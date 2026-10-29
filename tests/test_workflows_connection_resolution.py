@@ -138,16 +138,51 @@ def test_a_provider_without_a_binding_resolves_to_the_connection_of_that_name_in
     assert missing.value.code == "connection_missing"
 
 
-def test_a_blocked_run_gets_the_readiness_remedy_for_each_red_connection(sources, monkeypatch):
+def test_an_action_uses_the_connection_the_activation_pinned_whatever_the_name_resolves_to_now(sources, monkeypatch):
+    from src.workflows.actions.errors import ActionBlocked
+
+    monkeypatch.setattr("src.workflows.agent_steps.pinned_connections", lambda activation_id: {"linear": "lin-1"})
+    ctx = SimpleNamespace(bindings={}, activation_id="act-1")
+    assert common.find_connection(ctx, "linear")["id"] == "lin-1"
+    sources["lin-1"]["name"] = "Renamed"
+    sources["lin-2"] = {"id": "lin-2", "name": "linear", "enabled": True}
+    assert common.find_connection(ctx, "linear")["id"] == "lin-1"
+    sources["lin-1"]["enabled"] = False
+    with pytest.raises(ActionBlocked) as off:
+        common.find_connection(ctx, "linear")
+    assert off.value.code == "connection_disabled"
+    del sources["lin-1"]
+    with pytest.raises(ActionBlocked) as gone:
+        common.find_connection(ctx, "linear")
+    assert gone.value.code == "connection_missing"
+
+
+def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_including_lent_ones(sources, monkeypatch):
     from src.workflows import readiness
 
-    monkeypatch.setattr(
-        rights, "connection_rights", lambda user, ref: rights.RightsResult(False, "connection_unknown", "no such")
-    )
-    definition = {"bindings": {}, "do": [{"note": {"call": "linear.create_comment", "input": {"issue": "x"}}}]}
-    [check] = readiness.connection_problems("wf-1", definition, "owner-1")
-    admin = check.public(admin=True, owner=False)
-    other = check.public(admin=False, owner=False)
-    assert check.code == "connection_not_configured"
-    assert admin["fix_link"] == "/admin/mcp-sources/new" and "linear" in admin["fix_text"]
-    assert other["fix_link"] is None and other["fix_text"]
+    seen = []
+
+    def fake_rights(user_id, source_id, label=None):
+        seen.append((user_id, source_id))
+        if source_id == "lin-1":
+            return rights.RightsResult(False, "connection_disabled", "turned off", source_id)
+        if source_id == "s-ok":
+            return rights.RightsResult(False, "connection_not_connected", "not connected", source_id)
+        return rights.RightsResult(True, "ok", "")
+
+    monkeypatch.setattr(rights, "source_rights", fake_rights)
+    monkeypatch.setattr(readiness, "person_name", lambda user_id: "Lena")
+    sources["lin-2"] = {"id": "lin-2", "name": "linear", "enabled": True}
+    pins = {
+        "connections": {"linear": "lin-1", "slack": "s-ok", "jira": "lin-2"},
+        "consents": [{"person_user_id": "lender-1", "connection": "slack", "operations": ["slack.post_message"]}],
+    }
+    definition = {"bindings": {}, "do": []}
+    checks = {c.subject: c for c in readiness.pinned_connection_problems("wf-1", definition, "owner-1", pins)}
+    assert set(seen) == {("owner-1", "lin-1"), ("lender-1", "s-ok"), ("owner-1", "lin-2")}
+    assert set(checks) == {"linear", "slack"}
+    assert checks["linear"].code == "connection_disabled"
+    assert checks["linear"].public(admin=True, owner=False)["fix_link"]
+    lent = checks["slack"].public(admin=False, owner=True)
+    assert checks["slack"].code == "connection_not_connected"
+    assert lent["fix_actor"] == "person:Lena"
