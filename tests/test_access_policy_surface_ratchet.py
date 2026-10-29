@@ -414,7 +414,7 @@ EXEMPT: frozenset[str] = frozenset(
         # Row COUNT of one part the app itself published earlier (idempotent
         # replay of a keyed append) — a number, never row content.
         "src/data_apps/tables_store.py::part_row_count",
-        # Declare and additive evolve create the same inner glob view (DDL text only).
+        # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
         "src/data_apps/tables_store.py::_create_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin

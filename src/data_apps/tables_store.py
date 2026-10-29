@@ -14,7 +14,6 @@ Layout under `${DATA_DIR}/extracts/<source>/`::
 
     extract.duckdb                                  # _meta row + inner view per table
     .locks/<view>.lock                               # fcntl advisory lock, outside data/
-    .locks/extract.duckdb.lock                       # serializes `_extract_writer`
     data/<view>/_schema.parquet                      # 0-row typed part, rewritten on evolve
     data/<view>/<YYYYMMDDTHHMMSSffffffZ>-<uuid8>.parquet   # one part per append
     data/<view>/compact-<YYYYMMDDTHHMMSSZ>-<uuid8>.parquet # nightly/inline merge output
@@ -36,14 +35,6 @@ Two DuckDB facts pinned by tests here, both verified on 1.5.2:
   new column — the glob re-reads at query time, so `append_part` and
   `write_schema_part` never touch the view/`extract.duckdb` at all (append
   best-effort-refreshes `_meta`'s stats; evolve does not even do that).
-
-`extract.duckdb` is never opened read-write in place: `_extract_writer`
-copies it to a private temp path, writes there and renames it back. DuckDB
-refuses a read-write open of a file any other connection in the process has
-attached ("Unique file handle conflict", a `BinderException`), and the
-per-request analytics readers and the view rebuild attach every extract for
-as long as they run. A reader keeps the inode it attached and sees the whole
-old file or, on its next attach, the whole new one.
 
 All paths derive from validated identifiers (`src.data_apps.tables`) only;
 `source_dir_for` enforces containment inside the extracts root, and every
@@ -262,26 +253,22 @@ def _write_schema_parquet(dest: Path, columns: list[dict]) -> int:
 
 @contextmanager
 def _extract_writer(source_dir: Path) -> Iterator[duckdb.DuckDBPyConnection]:
-    """A read-write connection on a private copy of `extract.duckdb`, published
-    over the original by an atomic rename once the block finishes; on an
-    exception nothing is published. Serialized per source by the
-    `.locks/extract.duckdb.lock` advisory lock, taken after any table lock."""
     ext_db = source_dir / _EXTRACT_DB_NAME
     wal = ext_db.with_name(f"{_EXTRACT_DB_NAME}.wal")
-    with table_lock(source_dir, _EXTRACT_DB_NAME):
-        with atomic_publish(ext_db) as staged:
-            staged_wal = staged.with_name(f"{staged.name}.wal")
-            staged_wal.unlink(missing_ok=True)
-            if ext_db.exists():
-                shutil.copyfile(ext_db, staged)
-                if wal.exists():
-                    shutil.copyfile(wal, staged_wal)
-            conn = _open_duckdb(str(staged))
-            try:
-                yield conn
-                conn.execute("CHECKPOINT")
-            finally:
-                conn.close()
+    with table_lock(source_dir, _EXTRACT_DB_NAME), atomic_publish(ext_db) as staged:
+        staged_wal = staged.with_name(f"{staged.name}.wal")
+        staged.unlink(missing_ok=True)
+        staged_wal.unlink(missing_ok=True)
+        if ext_db.exists():
+            shutil.copyfile(ext_db, staged)
+            if wal.exists():
+                shutil.copyfile(wal, staged_wal)
+        conn = _open_duckdb(str(staged))
+        try:
+            yield conn
+            conn.execute("CHECKPOINT")
+        finally:
+            conn.close()
         wal.unlink(missing_ok=True)
 
 
@@ -303,11 +290,7 @@ def bootstrap_table(source_dir: Path, view: str, columns: list[dict], *, descrip
     The schema part is written BEFORE `extract.duckdb` is ever opened — a
     `CREATE VIEW` over an empty glob raises `duckdb.IOException` on DuckDB
     1.5.2 (verified in `tests/test_data_app_tables_store.py`), so a table
-    without at least one parquet part could never get a view at all. The
-    view and its `_meta` row are published together or not at all
-    (`_extract_writer`); a failure leaves the schema part behind as an inert
-    file, and a later retry of the whole declaration is idempotent:
-    `_write_schema_parquet` just rewrites the same content.
+    without at least one parquet part could never get a view at all.
     """
     table_dir = _table_dir(source_dir, view)
     table_dir.mkdir(parents=True, exist_ok=True)
@@ -806,10 +789,7 @@ def recount(source_dir: Path, view: str) -> tuple[int, int, int]:
 
 
 def refresh_meta(source_dir: Path, view: str, *, rows: int, size_bytes: int) -> bool:
-    """Best-effort `_meta` stats refresh. NEVER raises on `duckdb.Error` or
-    `OSError`: a failure is logged at INFO and nightly compaction's own
-    `refresh_meta` call is the authoritative catch-up.
-    """
+    """Best-effort `_meta` stats refresh. NEVER raises on `duckdb.Error`."""
     try:
         with _extract_writer(source_dir) as conn:
             conn.execute(

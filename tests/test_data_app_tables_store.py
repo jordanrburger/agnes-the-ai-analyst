@@ -676,11 +676,11 @@ def test_every_extract_write_succeeds_while_a_reader_in_the_process_has_the_file
             assert refresh_meta(source_dir, "v1", rows=3, size_bytes=99) is True
         with table_lock(source_dir, "v2"):
             assert drop_table(source_dir, "v2") is False
-        held = reader.execute("SELECT table_name FROM data_app_x._meta ORDER BY 1").fetchall()
+        held = reader.execute("SELECT table_name, rows FROM data_app_x._meta ORDER BY 1").fetchall()
     finally:
         ingest.close()
         reader.close()
-    assert held == [("v1",)]
+    assert held == [("v1", 0)]
 
     reader = _attached_reader(source_dir)
     try:
@@ -712,3 +712,54 @@ def test_a_failed_extract_write_publishes_nothing(tmp_path):
         reader.close()
     assert views == []
     assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
+
+
+def test_a_wal_left_by_a_crashed_writer_is_applied_once(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+    conn = _open_duckdb(str(source_dir / "extract.duckdb"))
+    try:
+        conn.execute("PRAGMA disable_checkpoint_on_shutdown")
+        conn.execute("SET wal_autocheckpoint = '1GB'")
+        conn.execute("UPDATE _meta SET rows = 7 WHERE table_name = 'v1'")
+        conn.execute("INSERT INTO _meta (table_name, rows) VALUES ('crashed', 1)")
+    finally:
+        conn.close()
+    assert (source_dir / "extract.duckdb.wal").exists()
+
+    with table_lock(source_dir, "v2"):
+        bootstrap_table(source_dir, "v2", ANSWERS_COLUMNS)
+
+    assert not (source_dir / "extract.duckdb.wal").exists()
+    reader = _attached_reader(source_dir)
+    try:
+        meta = reader.execute("SELECT table_name, rows FROM data_app_x._meta ORDER BY 1").fetchall()
+    finally:
+        reader.close()
+    assert meta == [("crashed", 1), ("v1", 7), ("v2", 0)]
+
+
+def test_a_staged_copy_left_by_a_crashed_writer_is_never_published(tmp_path):
+    from src.parquet_publish import atomic_publish_temp_path
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    source_dir.mkdir(parents=True)
+    conn = _open_duckdb(str(atomic_publish_temp_path(source_dir / "extract.duckdb")))
+    try:
+        conn.execute(
+            "CREATE TABLE _meta (table_name VARCHAR, description VARCHAR, rows BIGINT, size_bytes BIGINT, extracted_at TIMESTAMP, query_mode VARCHAR)"
+        )
+        conn.execute("INSERT INTO _meta (table_name) VALUES ('ghost')")
+    finally:
+        conn.close()
+
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    reader = _attached_reader(source_dir)
+    try:
+        meta = reader.execute("SELECT table_name FROM data_app_x._meta").fetchall()
+    finally:
+        reader.close()
+    assert meta == [("v1",)]
