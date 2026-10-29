@@ -46,12 +46,10 @@ export function usePreviewSession(builder: SkillBuilder, active: boolean) {
       setState({ kind: 'opening' })
       const open =
         type === 'agent'
-          ? client
-              .previewAgent(name, body)
-              .then(async (slug) => ({
-                id: await client.openPreview({ agentSlug: slug }),
-                agent: slug,
-              }))
+          ? client.previewAgent(name, body).then(async (slug) => ({
+              id: await client.openPreview({ agentSlug: slug }),
+              agent: slug,
+            }))
           : client.openPreview({ skill: { name, body: text } }).then((id) => ({ id, agent: null }))
       open.then(
         ({ id, agent }) => {
