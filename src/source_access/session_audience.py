@@ -15,9 +15,35 @@ logger = logging.getLogger(__name__)
 
 SHARED_ORIGIN = "shared"
 
+REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
+REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm"}
+AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper"})
+REPOSITORY_HINT = (
+    "Your Personal Knowledge Repository is read only in a conversation that is yours alone, with no agent "
+    "or with an agent you own (in a Slack direct message, private notes are left out). Ask in a conversation "
+    "of your own."
+)
+
 
 def _legacy_allowed_surfaces() -> list[str]:
     return sorted(surface for surface, origin in LEGACY_SURFACE_ORIGINS.items() if origin in ALLOWED_ORIGINS)
+
+
+def _audit_claimed(user_id: str, newly: list[str], reason: str | None) -> None:
+    if not newly:
+        return
+    from src.audit_helpers import log_safe
+
+    for private_id in newly:
+        params = {"session_id": private_id}
+        if reason:
+            params["reason"] = reason
+        log_safe(
+            user_id=user_id,
+            action="source_access.session_private",
+            resource=f"chat_session:{private_id}",
+            params=params,
+        )
 
 
 def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
@@ -34,16 +60,81 @@ def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
     )
     if newly is None:
         raise SourceAccessRefusal("session_not_private", user_id=person.user_id, session_id=session_id)
-    if newly:
-        from src.audit_helpers import log_safe
+    _audit_claimed(person.user_id, newly, None)
 
-        for private_id in newly:
-            log_safe(
-                user_id=person.user_id,
-                action="source_access.session_private",
-                resource=f"chat_session:{private_id}",
-                params={"session_id": private_id},
-            )
+
+def repository_origins() -> list[str]:
+    return sorted(REPOSITORY_ORIGINS - AGENT_TO_AGENT_ORIGINS)
+
+
+def _repository_legacy_surfaces() -> list[str]:
+    allowed = set(repository_origins())
+    return sorted(surface for surface, origin in LEGACY_SURFACE_ORIGINS.items() if origin in allowed)
+
+
+def claim_private_for_repository(session_id: str, user_id: str) -> None:
+    from src.repositories import chat_session_repo
+
+    newly = chat_session_repo().claim_private(
+        session_id,
+        user_id,
+        allowed_origins=repository_origins(),
+        legacy_surfaces=_repository_legacy_surfaces(),
+        legacy_slack=_LEGACY_SLACK,
+        refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
+        mark_repository=True,
+    )
+    if newly is None:
+        raise SourceAccessRefusal(
+            "session_not_private",
+            connection="knowledge_repository",
+            hint=REPOSITORY_HINT,
+            user_id=user_id,
+            session_id=session_id,
+        )
+    _audit_claimed(user_id, newly, "knowledge_repository")
+
+
+def may_read_repository(session_id: str, user_id: str) -> bool:
+    from src.repositories import chat_session_repo
+
+    return bool(
+        chat_session_repo().may_claim_private(
+            session_id,
+            user_id,
+            allowed_origins=repository_origins(),
+            legacy_surfaces=_repository_legacy_surfaces(),
+            legacy_slack=_LEGACY_SLACK,
+            refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
+        )
+    )
+
+
+def repository_reads_private_notes(session_id: str) -> bool:
+    from src.repositories import chat_session_repo
+    from src.source_access.session_origin import effective_origin
+
+    try:
+        session = chat_session_repo().get_session(session_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("session audience: session %s unreadable; reading normal notes only", session_id)
+        return False
+    return session is not None and effective_origin(session) in REPOSITORY_FULL_ORIGINS
+
+
+def repository_touched(session_id: str | None) -> bool:
+    if not session_id:
+        return False
+    from src.repositories import chat_session_repo, use_pg
+
+    if not use_pg():
+        return False
+    try:
+        session = chat_session_repo().get_session(session_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("session audience: session %s unreadable; treating it as repository-touched", session_id)
+        return True
+    return session is not None and getattr(session, "knowledge_repository_touched_at", None) is not None
 
 
 def is_private(session_id: str | None) -> bool:
@@ -115,3 +206,28 @@ def hidden_under_view_as(session: object, user: object) -> bool:
     from src.source_access.principal import is_view_as
 
     return is_view_as(user)
+
+
+def repository_touched_ids(session_ids: list[str]) -> set[str]:
+    wanted = [sid for sid in dict.fromkeys(session_ids) if sid]
+    if not wanted:
+        return set()
+    from src.repositories import chat_session_repo, use_pg
+
+    if not use_pg():
+        return set()
+    try:
+        return set(chat_session_repo().repository_touched_ids(wanted))
+    except Exception:  # noqa: BLE001
+        logger.warning("session audience: could not read which sessions read a Personal Knowledge Repository")
+        return set(wanted)
+
+
+def mark_repository_touched(session_ids: list[str]) -> None:
+    wanted = [sid for sid in dict.fromkeys(session_ids) if sid]
+    if not wanted:
+        return
+    from src.repositories import chat_session_repo, use_pg
+
+    if use_pg():
+        chat_session_repo().mark_repository_touched(wanted)

@@ -61,6 +61,7 @@ from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
+from cli.commands.agent import resolve_agent_ref
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.lib.upload_name import safe_upload_name
@@ -1423,6 +1424,21 @@ def _post_conversation(slug: str) -> Any:
 
 
 def _open_agent_session(slug: str, *, new: bool) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
+    result = _open_agent_session_once(slug, new=new)
+    err = result[2]
+    if err is not None and agent_not_found_access_hint(err[0], err[1]) is not None:
+        try:
+            resolved = resolve_agent_ref(slug)
+        except typer.Exit:
+            return result
+        if resolved != slug:
+            return _open_agent_session_once(resolved, new=new)
+    return result
+
+
+def _open_agent_session_once(
+    slug: str, *, new: bool
+) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
     if not new:
         resp = _post_conversation(slug)
         if 200 <= resp.status_code < 300:
@@ -2473,6 +2489,25 @@ def _mutate(as_json: bool, fn, summary) -> None:
         typer.echo(summary(body))
 
 
+def _is_agent_not_found(exc: V2ClientError) -> bool:
+    if exc.status_code != 404 or not isinstance(exc.body, dict):
+        return False
+    detail = exc.body.get("detail")
+    return isinstance(detail, dict) and "agent_not_found" in (detail.get("code"), detail.get("kind"))
+
+
+def _for_agent(ref: str, call):
+    try:
+        return call(ref)
+    except V2ClientError as exc:
+        if not _is_agent_not_found(exc):
+            raise
+        resolved = resolve_agent_ref(ref)
+        if resolved == ref:
+            raise
+        return call(resolved)
+
+
 def _conversation_path(agent: str) -> str:
     return f"/api/chat/agents/{encode_segment(agent)}/conversation"
 
@@ -2485,7 +2520,7 @@ def chat_conversation(
     """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
     _mutate(
         as_json,
-        lambda: api_get_json(_conversation_path(agent)),
+        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
         _conversation_summary,
     )
 
@@ -2497,32 +2532,13 @@ def _conversation_summary(body: dict) -> str:
     return f"{sid}  {link}" if link else str(sid)
 
 
-@chat_app.command("conversations")
-def chat_conversations(
-    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """Your earlier conversations with an agent, newest first."""
-
-    def summary(body: dict) -> str:
-        rows = body.get("items") or []
-        lines = [
-            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
-            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
-            for r in rows
-        ]
-        return "\n".join(lines) or "No conversations."
-
-    _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
-
-
 @chat_app.command("conversation-runs")
 def chat_conversation_runs(
     agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
     session: str | None = typer.Option(
         None,
         "--session",
-        help="Conversation id (see `agnes chat conversations`). Leave out before your first conversation "
+        help="Conversation id (see `agnes chat conversations <agent>`). Leave out before your first conversation "
         "with the agent to see the runs it will start with",
     ),
     as_json: bool = typer.Option(False, "--json"),
@@ -2540,7 +2556,7 @@ def chat_conversation_runs(
 
     _mutate(
         as_json,
-        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", **params),
+        lambda: _for_agent(agent, lambda ref: api_get_json(f"/api/chat/agents/{encode_segment(ref)}/runs", **params)),
         summary,
     )
 
@@ -2593,7 +2609,7 @@ def chat_topics(
     if cursor:
         params["cursor"] = cursor
     try:
-        body = api_get_json(f"/api/v1/agents/{encode_segment(slug)}/threads", **params)
+        body = _for_agent(slug, lambda ref: api_get_json(f"/api/v1/agents/{encode_segment(ref)}/threads", **params))
     except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
@@ -2621,7 +2637,9 @@ def chat_topic_new(
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
     _mutate(
         as_json,
-        lambda: api_post_json(f"/api/v1/agents/{encode_segment(slug)}/topics", {"title": title}),
+        lambda: _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title})
+        ),
         lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
     )
 
@@ -2727,7 +2745,9 @@ def chat_conversation_read(
 ) -> None:
     """Mark your main conversation with an agent read up to the agent post `--seq` you showed the user; topics are not touched."""
     try:
-        body = api_post_json(f"/api/v1/agents/{encode_segment(slug)}/conversation/read", {"seq": seq})
+        body = _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/read", {"seq": seq})
+        )
     except (V2ClientError, AuthError) as exc:
         _render_read_error(
             exc, as_json=as_json, hint=f"No conversation with {slug} to mark read. See: agnes chat conversations"
@@ -2763,17 +2783,33 @@ def _conversation_rows(body: object) -> list[dict]:
 
 @chat_app.command("conversations")
 def chat_conversations(
+    agent: str | None = typer.Argument(
+        None, help="Agent slug or id: list your earlier conversations with that one agent instead"
+    ),
     as_json: bool = typer.Option(
-        False, "--json", help="Emit {data: [...], source: server}; each row adds main_unread and a relative url"
+        False,
+        "--json",
+        help="Emit {data: [...], source: server}, each row with main_unread and a relative url; "
+        "with an agent, the server's {live_session_id, items}",
     ),
 ) -> None:
-    """Your main conversation with each agent you can run, with its open topics; `*` marks unread.
+    """List your conversations with agents, or your earlier ones with one agent.
+
+    Without an agent: your main conversation with each agent you can run, with
+    its open topics; `*` marks what you have not read. With an agent: your
+    conversations with that agent, newest first, with the id
+    `agnes chat conversation-runs --session` takes; `*` marks the live one.
+    Where agent conversations are on, that is your main conversation with it;
+    otherwise every web chat you had with it.
 
     Server-only: conversations are server app-state, never pulled locally, so
     there is no --scope; the output ends with `source: server`. A row's
     `unread` covers the main conversation and its open topics, `main_unread`
     the main conversation alone.
     """
+    if agent is not None:
+        _agent_conversation_history(agent, as_json=as_json)
+        return
     try:
         body = api_get_json("/api/v1/agent-conversations")
     except (V2ClientError, AuthError) as exc:
@@ -2802,6 +2838,24 @@ def chat_conversations(
                 typer.echo(f"        {topic_link}")
     typer.echo("Open one: agnes chat <agent>  ·  a topic: agnes chat <agent> --topic <id>")
     typer.echo("source: server")
+
+
+def _agent_conversation_history(agent: str, *, as_json: bool) -> None:
+    def summary(body: dict) -> str:
+        rows = body.get("items") or []
+        lines = [
+            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
+            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
+            for r in rows
+        ]
+        listing = "\n".join(lines) or f"No conversations with {agent} yet. Start one: agnes chat {agent}"
+        return f"{listing}\nsource: server"
+
+    _mutate(
+        as_json,
+        lambda: _for_agent(agent, lambda ref: api_get_json(f"/api/chat/agents/{encode_segment(ref)}/conversations")),
+        summary,
+    )
 
 
 def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:

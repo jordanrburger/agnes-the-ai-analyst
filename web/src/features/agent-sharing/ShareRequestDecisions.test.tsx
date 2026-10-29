@@ -517,7 +517,7 @@ describe('Requests list', () => {
     ).toBeInTheDocument()
     expect(within(everyone).getByText('yesterday')).toBeInTheDocument()
     expect(within(pricing).getByText('Changes Tracker as Dana · 2 new')).toBeInTheDocument()
-    expect(within(finance).getByText('3 days ago')).toHaveClass('tw:text-warning')
+    expect(within(finance).getByText('3 days ago')).toHaveClass('status-mark__label')
     expect(within(sales).getByText('Gets the agent · nothing new')).toBeInTheDocument()
     expect(within(ops).getByText('Owner deactivated. Decline it.')).toBeInTheDocument()
     expect(within(ops).getByText('30 minutes ago')).toBeInTheDocument()
@@ -540,7 +540,7 @@ describe('Requests list', () => {
     ])
   })
 
-  it('switches how the list is grouped from Display, and remembers it', async () => {
+  it('groups the list by agent from Display, and remembers it', async () => {
     mount()
     await listRows()
     await chooseDisplay('Group by', 'Agent')
@@ -554,7 +554,11 @@ describe('Requests list', () => {
       group: 'agent',
       sort: 'oldest',
     })
+  })
 
+  it('groups the list by owner from Display', async () => {
+    mount()
+    await listRows()
     await chooseDisplay('Group by', 'Owner')
     expect(groupHeaders()).toEqual([
       'Ada Lovelace 1 request',
@@ -562,16 +566,28 @@ describe('Requests list', () => {
       'Hugo Lindqvist 2 requests',
       'Max Weber 1 request',
     ])
+  })
 
+  it('groups the list by who it would be shared with from Display', async () => {
+    mount()
+    await listRows()
     await chooseDisplay('Group by', 'Shared with')
     expect(groupHeaders()[0]).toBe('Everyone 1 request')
+  })
 
+  it('groups the list by the day it was requested from Display', async () => {
+    mount()
+    await listRows()
     await chooseDisplay('Group by', 'Date requested')
-    // “Today” follows the runner's calendar day, so only the shape is fixed.
     const dates = groupHeaders()
     expect(dates[0]).toMatch(/^Today \d requests?$/)
     expect(dates.at(-1)).toMatch(/^This week \d requests?$/)
+  })
 
+  it('ungroups the list from Display', async () => {
+    mount()
+    await listRows()
+    await chooseDisplay('Group by', 'Agent')
     await chooseDisplay('Group by', 'None')
     expect(groupHeaders()).toEqual([])
     expect(bodyRows()).toHaveLength(6)

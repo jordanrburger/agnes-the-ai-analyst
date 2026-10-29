@@ -186,7 +186,7 @@ class TestRegistryIntegrity:
 
     def test_default_on_since_follows_the_rollout_default(self):
         for s in SWITCHES:
-            if s.purpose == "rollout" and s.default is True:
+            if s.purpose == "rollout" and s.default in (True, "on"):
                 assert s.default_on_since, f"{s.name} is a rollout switch on by default with no `default_on_since`"
             else:
                 assert s.default_on_since is None, (
@@ -209,7 +209,8 @@ class TestRegistryIntegrity:
     def test_rollout_switch_is_off_by_default_unless_flipped(self):
         for s in SWITCHES:
             if s.purpose == "rollout" and not s.default_on_since:
-                assert s.default is False, f"{s.name}: a rollout switch defaults to False until its default is flipped"
+                off = "off" if s.kind == "select" else False
+                assert s.default is off, f"{s.name}: a rollout switch defaults to off until its default is flipped"
 
     def test_switches_are_frozen(self):
         import dataclasses
@@ -637,3 +638,33 @@ class TestChatUserMemorySwitch:
         sw = get_switch("chat_user_memory")
         assert sw.config_keys == ("features", "chat_user_memory")
         assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (False, "bool", "live", True, "")
+
+
+class TestRemoteFlagSweepCoverage:
+    def test_every_editable_live_off_by_default_switch_is_swept_or_excluded(self):
+        from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
+
+        unswept = sorted(
+            s.name
+            for s in SWITCHES
+            if s.kind == "bool"
+            and s.editable is True
+            and s.effect == "live"
+            and s.default is False
+            and s.name not in SWEEP
+            and s.name not in EXCLUDED_FROM_SWEEP
+        )
+        assert not unswept, (
+            "add a SweptFlag to SWEEP, or a reasoned EXCLUDED_FROM_SWEEP entry, in "
+            f"tests/remote/test_admin_config.py for: {unswept}"
+        )
+
+    def test_sweep_entries_name_registered_switches_at_their_config_keys(self):
+        from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
+
+        keys = {s.name: s.config_keys for s in SWITCHES}
+        parents = {parent for flag in SWEEP.values() for parent in (*flag.inert_while_off, *flag.surface_needs_on)}
+        unknown = sorted(name for name in {*SWEEP, *EXCLUDED_FROM_SWEEP, *parents} if name not in keys)
+        assert not unknown, f"sweep entries for switches the registry does not have: {unknown}"
+        drifted = {name: (flag.path, keys[name]) for name, flag in SWEEP.items() if flag.path != keys[name]}
+        assert not drifted, f"SweptFlag path differs from the switch's config_keys: {drifted}"

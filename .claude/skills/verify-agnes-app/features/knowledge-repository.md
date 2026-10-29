@@ -13,10 +13,14 @@ sizes and can erase one, never read it.
 - `kr-local-only` edits the Local-Only Paths; covered files leave `main` in a server commit.
 - `kr-admin` lists counts and erases one person's repository.
 - `kr-isolation` refuses agent and service-account tokens on the git route.
+- `kr-search` searches, reads and follows backlinks in the owner's index (CLI, REST, MCP).
+- `kr-session` claims the owner's own conversation private on the first read and refuses any other.
+- `kr-withheld` withholds a repository-marked conversation from admin transcript routes.
 
 ## How to get to it (user POV)
 
 - `agnes knowledge-repo create|status|delete`, `agnes knowledge-repo local-only list|add|remove`.
+- `agnes knowledge-repo search|read|links`; MCP `knowledge_repository_search|read|links`.
 - `git clone <server>/knowledge-repository.git` with the personal access token as the password.
 - `agnes admin knowledge-repo list`, `agnes admin user knowledge-repo erase <user id> --yes`.
 - No web page.
@@ -57,7 +61,45 @@ Preconditions:
 - **Audit.** `psql -h 127.0.0.1 -p 55100 -U agnes -d agnes -c "select action, params from audit_log where action like 'knowledge_repository.%'"`:
   codes, SHAs and sizes, never a path.
 
+- **Search.** After a push the `knowledge-repository-index` job runs in-process
+  (`psql … -c "select status from jobs where kind='knowledge-repository-index'"` → `done`).
+  `cli knowledge-repo search "vendor discount"` prints the note's path, section and a
+  snippet labelled `(your repository)` and ends `source: server (lexical_only)`;
+  `cli knowledge-repo links sam` lists the linking note under `Linked from:`;
+  `cli knowledge-repo read <path>` prints the file. Push a
+  `.scout-state/privacy-policy.json` with a `visibility_defaults` glob and the notes
+  under it search as `[private]`.
+- **Server commit.** `cli knowledge-repo local-only add <folder>/` removes the
+  files from `main`; a few seconds later search no longer finds them.
+- **MCP.** With the launch's `AGNES_MCP_INTERNAL_URL=http://127.0.0.1:<port>`, an
+  MCP client on `/api/mcp/http/` or `/api/mcp/sse` with the CLI PAT lists the three
+  `knowledge_repository_*` tools and they answer with fenced (untrusted) content.
+- **Session boundary.** Needs real bearers, so start a second uvicorn on the same
+  state without `LOCAL_DEV_MODE` (same `DATA_DIR`, `CONFIG_DIR`, `DATABASE_URL`,
+  `TESTING=1`, another port, no `AGNES_ROLE`). Create two conversations on the dev
+  instance: `curl -X POST /api/chat/sessions -d '{}'` (own default agent) and one on
+  an agent another user owns (`POST /api/v1/agents`, `POST
+  /api/admin/agents/<id>/transfer-ownership`, an `agent` grant to Everyone, then
+  `{"agent_slug":"<agent id>"}`). Mint the tokens the runtime mints
+  (`app.auth.access.mint_session_jwt`, `mint_agent_session_jwt`) and call
+  `/api/me/knowledge-repository/search` on the second server: the other agent's
+  conversation answers `403 session_not_private`; the own one answers the hits, and
+  `chat_sessions.private_since` and `knowledge_repository_touched_at` are set.
+- **Withheld.** On the second server with the PAT,
+  `GET /api/admin/sessions/<user id>/chat-<id>.jsonl/transcript`, `/download`,
+  `/api/admin/users/<user id>/sessions/chat-<id>.jsonl/download` and
+  `POST /admin/chat/<id>/tail-ticket` answer `403 transcript_withheld` for the marked
+  conversation; the tail ticket for an unmarked one is still issued.
+
 ## Gotchas
+
+- The SSE and streamable MCP self-calls go to `AGNES_MCP_INTERNAL_URL`, default
+  `http://localhost:8000`: without the override the tools call whatever runs there.
+  `launch.sh` sets it to its own port; the second server of the session-boundary
+  check needs `AGNES_MCP_INTERNAL_URL=http://127.0.0.1:<its port>` too.
+- Under `LOCAL_DEV_MODE` every bearer is ignored, so a chat-session token reads as
+  the owner outside chat and nothing is claimed: drive `kr-session` and `kr-withheld`
+  on the second, non-dev server.
 
 - Under `LOCAL_DEV_MODE` every REST call is `dev@localhost` whatever bearer it
   carries, so the REST refusals of agent tokens, service accounts and view-as

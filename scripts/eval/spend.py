@@ -13,7 +13,7 @@ import httpx
 
 from scripts.bench_memory import agnes
 from scripts.eval.records import RunRecord, TokenCounts
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 
 AGNES_ARMS = frozenset({"A4", "A4g-"})
 SPEND_KIND = {"A4": "relay", "A4g-": "relay", "A3r": "answer", "A0": "answer", "A3": "answer"}
@@ -71,7 +71,7 @@ def round_lock(runs_dir: Path, round_id: str) -> Iterator[None]:
 
 def anthropic_cost_usd(record: RunRecord, model: str) -> float:
     t = record.tokens
-    return cost_usd(
+    return aggregate_cost_usd(
         model=model,
         input_tokens=t.input_tokens or 0,
         output_tokens=t.output_tokens or 0,

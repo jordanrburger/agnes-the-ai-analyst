@@ -50,7 +50,15 @@ anthropic = softwareSystem "Anthropic API" "Claude models, reached through the b
     tags "Vendor" "AI"
 }
 
-vertex = softwareSystem "Google Vertex AI" "Claude models on Vertex with workload identity." {
+vertex = softwareSystem "Google Vertex AI" "Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime." {
+    tags "Vendor" "AI"
+}
+
+geminiApi = softwareSystem "Google Gemini API" "Gemini models the in-process LLM runtime reaches with the AI key." {
+    tags "Vendor" "AI"
+}
+
+openaiApi = softwareSystem "OpenAI API" "OpenAI models the in-process LLM runtime reaches with the AI key." {
     tags "Vendor" "AI"
 }
 
@@ -86,11 +94,11 @@ acmeCa = softwareSystem "Public ACME CA" "The certificate authority Caddy obtain
     tags "Vendor"
 }
 
-googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist." {
+cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
     tags "Vendor"
 }
 
-cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
+gravatar = softwareSystem "Gravatar" "secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email." {
     tags "Vendor"
 }
 
@@ -114,7 +122,7 @@ telegram = softwareSystem "Telegram" "Bot API: verification codes, notifications
     tags "Vendor" "Messaging"
 }
 
-twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams in, enrolment calls out." {
+twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out." {
     tags "Vendor" "Messaging"
 }
 
@@ -123,6 +131,14 @@ apns = softwareSystem "Apple Push Notification service" "Delivers push notificat
 }
 
 smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expiry and grant emails." {
+    tags "Vendor" "Messaging"
+}
+
+publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies." {
+    tags "Vendor"
+}
+
+replyMailbox = softwareSystem "Reply mailbox" "The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only." {
     tags "Vendor" "Messaging"
 }
 

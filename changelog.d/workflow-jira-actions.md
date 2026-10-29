@@ -1,0 +1,2 @@
+### Added
+- **Workflows can create Jira issues.** Behind `workflow_jira_actions` (off by default, needs `agent_workflows`), the `jira.create_issue` action creates an issue through the Atlassian connection. The site, project and issue type are fixed by a `jira_project` binding, readiness refuses an issue type that requires fields beyond summary and description, a test run only simulates the call, and a Linear-to-Jira disclosure pair needs the owner's acknowledgement. See `docs/workflows.md`.

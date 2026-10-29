@@ -9,6 +9,7 @@ import typer
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError
 from cli.commands.chat import _mutate, _render_chat_error, _typed_error
+from cli.lib.user_input import decode_user_text
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_patch_json, api_post_json, api_put_json
 
 channel_app = typer.Typer(
@@ -97,9 +98,9 @@ def channel_create(
     name: str = typer.Argument(..., help="Channel name"),
     agent: str = typer.Option(..., "--agent", help="Slug of the shared agent (its owner must allow channels)"),
     scope: list[str] = typer.Option(
-        ...,
+        [],
         "--scope",
-        help="One data item the agent may use, as <type>:<id> where type is data_package, table or collection. Repeat.",
+        help="One data item the agent may use, as <type>:<id> where type is data_package, table or collection. Repeat; omit it for a channel whose agent uses no data.",
     ),
     description: str = typer.Option("", "--description", help="What the channel is for"),
     as_json: bool = typer.Option(False, "--json"),
@@ -484,7 +485,7 @@ def channel_post(
     message_text = text
     if file is not None:
         try:
-            message_text = file.read_text(encoding="utf-8")
+            message_text = decode_user_text(file)
         except (OSError, UnicodeError) as exc:
             _typed_error(
                 "message_file_unreadable",

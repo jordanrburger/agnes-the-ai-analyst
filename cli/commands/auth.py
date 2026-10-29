@@ -1,13 +1,11 @@
-"""Auth commands — agnes auth login, agnes auth logout, agnes auth status,
-agnes whoami, agnes auth import-token."""
-
+import json
 import socket
 
 import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import RedirectHardStop, api_patch, api_post, error_detail, error_detail_object
+from cli.client import RedirectHardStop, api_get, api_patch, api_post, error_detail, error_detail_object
 from cli.config import (
     clear_token,
     get_server_url,
@@ -66,7 +64,7 @@ def _manual_token_hint() -> None:
         "\nManual fallback — create a token in your browser, then import it:\n"
         f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
-        "  3. agnes auth import-token --token <paste-token>",
+        "  3. agnes auth import-token  (paste the token when asked)",
         err=True,
     )
 
@@ -128,10 +126,11 @@ def _login_with_password() -> None:
         detail = resp.json().get("detail", resp.text)
     except Exception:
         detail = resp.text
-    if resp.status_code == 401 and "external authentication" in str(detail).lower():
+    if resp.status_code == 401 and detail == "Invalid email or password":
         typer.echo(
-            "This account has no password — it signs in via Google / magic link. "
-            "Run `agnes auth login` (without --password) to use the browser flow.",
+            "Login failed: invalid email or password. "
+            "If this account signs in via Google, SSO or magic link, it has no password: "
+            "run `agnes auth login` (without --password) to use the browser flow.",
             err=True,
         )
     elif resp.status_code == 403 and detail == "password_change_required":
@@ -607,6 +606,26 @@ def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
         typer.echo(message, err=True)
 
 
+def super_admins(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Show who the super admins are: whom to ask when something needs a super admin."""
+    resp = api_get("/api/me/super-admins")
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if body.get("mode") != "on":
+        typer.echo("Super admin mode is off on this instance; an admin can do everything.")
+        return
+    rows = body.get("super_admins") or []
+    if not rows:
+        typer.echo("No super admins are set up.")
+    for row in rows:
+        typer.echo(f"{row['name']} <{row['email']}>" if row.get("name") else row["email"])
+
+
 @auth_app.command()
 def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
     """Show current user info (spec §5.5).
@@ -917,7 +936,6 @@ def import_token(
     Example:
 
         agnes auth import-token --server https://agnes.example.com
-        agnes auth import-token --token "$AGNES_PAT"
     """
     import os
 

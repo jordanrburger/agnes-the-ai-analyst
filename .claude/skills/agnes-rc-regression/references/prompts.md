@@ -73,7 +73,7 @@ Finish
 **C1 Route and page sweep**
 ```
 Charter focus C1: open every page (all web/pages/*.json routes, plus the `mirror.legacy_route` twin of each record that declares one; a page without a mirror has no twin) as uiadmin AND as each non-admin persona and anon.
-For each: HTTP status, console errors, failed network calls, broken layout at 1280 px and 375 px, empty states, links that 404. When a page's status, final URL or refusal looks wrong, compare it with the baseline for the same persona (GET only).
+For each: HTTP status, console errors, failed network calls, broken layout at 1280 px and 768 px (phone widths are out of scope), empty states, links that 404. When a page's status, final URL or refusal looks wrong, compare it with the baseline for the same persona (GET only).
 With each feature flag that is OFF: guarded pages must redirect or 404 consistently and must not render data; nav items for disabled features must be absent.
 Check the bootstrap data embedded in pages (<script id="agnes-bootstrap">, its routes list) and report which disabled or admin-only paths it exposes to non-admins.
 ```
@@ -169,7 +169,7 @@ Empty, maximal and malformed inputs on the new write endpoints, on your own obje
 
 **W2B Accessibility, compatibility, usability**
 ```
-Focus W2B: axe-core (WCAG 2.2 AA) on the React pages and key Jinja pages as uiadmin and analyst_a; keyboard-only paths through login, chat send, library item, admin access; Chromium, WebKit and Firefox at 1280 px and 375 px; a short heuristic pass on the new pages. Read-only browsing, at most 2 chat turns. Report third-party requests a page makes (fonts, avatars, analytics) with what they carry.
+Focus W2B: axe-core (WCAG 2.2 AA) on the React pages and key Jinja pages as uiadmin and analyst_a; keyboard-only paths through login, chat send, library item, admin access; Chromium, WebKit and Firefox at 1280 px and 768 px (phone widths are out of scope); a short heuristic pass on the new pages. Read-only browsing, at most 2 chat turns. Report third-party requests a page makes (fonts, avatars, analytics) with what they carry.
 ```
 
 **W2C Performance**

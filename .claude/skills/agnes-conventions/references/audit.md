@@ -43,7 +43,22 @@ Everything else is `exempt:<reason>` from the closed vocabulary
 (`health`, `self`, `ui_support`, `static`, `noise`). The vocabulary is
 closed on purpose: wanting a reason outside it is a signal the surface
 probably deserves an action. `tests/test_audit_read_posture.py` pins the
-categories that may never be exempt.
+categories that may never be exempt, and refuses `exempt:ui_support` on an
+`/api/admin/.../users/{user_id}/...` read outside a short, named set of
+access-configuration lookups.
+
+`exempt:self` holds only while the caller is the person. Under read-only
+view-as it is not, so `AuditFallbackMiddleware` writes `view_as.read` for
+those routes on the viewer's trail, one row per resource per five minutes.
+Declare a route that returns the caller's own records `exempt:self` and that
+coverage comes with it; an admin route reading someone else's records still
+needs its own action.
+
+A request the chat broker replays from a sandbox writes its rows with
+`client_kind` `broker` and `params.broker_session_id`, filled in by the
+repositories (`apply_broker_replay_attribution`), so a handler never threads
+that through. A kind the handler passed itself is kept in
+`params.replayed_client_kind`, never in the column.
 
 ## Naming
 
@@ -98,10 +113,12 @@ middleware skips unconditionally. The read path deliberately has no
 correlation-id tie-break query — that is a DB round-trip per request, and the
 read path is far hotter than the mutating one.
 
-**Windowed writers must not also be declared.** `data_app.access` is written
-by the subdomain middleware with a 15-minute per-user/per-app window.
-Declaring the same route in `READ_POSTURE` would make the read path emit an
-unwindowed row on every repeat, defeating the dedup. Its entry says so.
+**Windowed writers must not also be declared.** `data_app.access` (written by
+the subdomain middleware and the app proxy) and `artifact.view` (written by the
+artifacts reader host) use a 15-minute per-user, per-item window, through
+`WindowedAuditGate`. Declaring their routes in `READ_POSTURE` would make the
+read path emit an unwindowed row on every repeat, defeating the dedup, so the
+routes stay `exempt:noise`.
 
 **A shared secret is compared in constant time.** `hmac.compare_digest` plus
 a length floor that treats a too-short secret as auth disabled — see

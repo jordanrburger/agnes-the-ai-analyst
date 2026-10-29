@@ -198,7 +198,7 @@ conversations finishes its turn or is deleted:
 |---|---|
 | Concurrent sessions per user (`chat.concurrency_per_user`) | 3 |
 | Idle TTL | 30 min |
-| LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`) | $20 / day (`0` disables) |
+| LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`); the memory check runner is capped by `corporate_memory_v2.check_daily_budget_usd` instead | $20 / day (`0` disables) |
 | Tokens billed per conversation, cumulative (`chat.max_session_tokens`) | 2 M (`0` disables) |
 | Messages per sender per hour (`chat.rate_messages_per_hour`) | 100 |
 | Per-tool-call wall clock | 90 s |
@@ -297,6 +297,18 @@ The session history remains in the DB for the user to browse.
 turn is in flight (e.g. an admin kill or idle-TTL expiry during streaming),
 the partial token output accumulated so far is persisted as an interrupted
 assistant message so the conversation history is never silently truncated.
+
+**Crash respawn.** When a native runner exits mid-turn, the manager respawns it
+up to twice (a third crash ends the session). The work the crashed sandbox had
+done in that turn is saved first, as an assistant message marked interrupted
+with reason `subprocess_crashed`, carrying its tool calls. A run's transcript
+therefore keeps every sandbox lifetime's tool calls. The unanswered request is
+then redelivered to the fresh runner with a note saying that the sandbox was
+restarted and listing the tool calls already made, so the agent continues the
+work instead of starting it again. The run record counts the restarts in
+`end_detail.sandbox_restarts`. The server log has a warning for each crash,
+with the runner's exit code and the container state the apps-runner reported:
+`absent` means something outside this gateway removed the container.
 
 **Kill-on-disconnect.** Set `chat.on_detach: kill` to hard-kill the
 sandbox when the last WS disconnects instead of pausing. (The removed
@@ -584,7 +596,7 @@ read-only. For the tool named exactly `mcp__host__remember` the provider
 (`app/chat/kai_engine_provider.py`) answers that request itself, so no generic
 approval card appears and the call is not denied when chat approvals are off;
 the server-side tool keeps every check. The gate for a proposal is the line
-under the answer (`app/web/static/js/chat.js`): Save is
+under the answer (`web/src/features/chat/`, state in `memory.ts`): Save is
 `PATCH /api/v1/agents/{id}/memories/{mid}` with `{"action": "approve"}`
 (optionally with `content`, the edited text), Undo is `{"action": "revert"}`,
 and Dismiss is a `DELETE` deferred by a few seconds so Undo can cancel it. In
@@ -1041,6 +1053,15 @@ deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 ### Configuration
 
+The chat runtime reads its `chat:` section only from the admin overlay,
+`${STATE_DIR}/instance.yaml` (default `${DATA_DIR}/state/instance.yaml`).
+Unlike the rest of the app, it does not merge in the static
+`CONFIG_DIR/instance.yaml`, so a `chat:` block placed there is ignored and every
+`docker_*` key below runs on its default. When `provider: docker` is on and the
+overlay has no `chat:` section, startup logs a warning naming the path it
+read, the defaults in effect and, if the static file has a `chat:` section,
+that it was not read.
+
 ```yaml
 chat:
   enabled: true
@@ -1233,7 +1254,21 @@ server-side behind the broker, and per-session tickets arrive over stdin.
   of `chat.concurrency_per_user`; a spawn past it fails rather than
   oversubscribing the host.
 - Leftover containers from a crashed gateway are reconciled by ownership label
-  at gateway start and on the reaper tick.
+  at gateway start and on the reaper tick. The sweep removes only containers
+  this instance spawned: every sandbox carries an `agnes.instance` label with
+  the instance id (`instance.id`, else `AGNES_INSTANCE_ID`, else the id
+  persisted in `${STATE_DIR}/.instance_id`), and only containers on this
+  instance's `chat.docker_network` (or its internal sibling) are considered.
+  Two instances on one Docker daemon, even on the same `docker_network`,
+  therefore never sweep each other's sandboxes, though they share the
+  `docker_max_total_sandboxes` count for that network. A stack on an older
+  release still destroys the other stacks' sandboxes on its network (any
+  stack older than the network check does so on every network), so give such
+  stacks different networks until all of them are upgraded. A container
+  without the label, from a release before it existed, is never swept; remove
+  such leftovers with `docker rm`. The id is read once per process, so a
+  changed `instance.id` takes effect at the next restart, and the sandboxes
+  spawned under the old id are then unsweepable in the same way.
 
 ## kai-agent provider (embedded turn engine)
 
@@ -1409,7 +1444,7 @@ The provider translates each engine SSE event into at most one runner frame.
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
-| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done`; on a session whose agent's execution profile sets a `run_budget_usd` at or below the engine's own per-turn spend fuse ($15), an `error` frame `{kind: "run_budget_exhausted", message}` instead (see below) |
 
 **A turn the engine paused for spend.** The engine's per-turn spend fuse
 stops a turn that has used an unusually large amount of AI in one go: the
@@ -1431,6 +1466,51 @@ renders the notice under the answer. A turn bound to an agent job writes that
 row through the job protocol like any answer, with an `error` outcome of kind
 `turn_paused` whose message is `interrupted_message`. Any other
 `message-metadata` is ignored.
+
+**A turn the engine paused at the agent's run budget.** An agent whose
+execution profile sets `run_budget_usd` reaches the engine as the
+`sandbox_profile` claim's `turn_budget_usd`. The engine pauses a turn with
+`turn-budget` once its cost passes the lower of that claim and its own
+per-turn spend fuse ($15, `ENGINE_TURN_SPEND_FUSE_USD` in
+`app/agent_execution_policy.py` mirrors it), usually before the broker's own
+`run_budget_exhausted` refusal can fire. When the paused turn's session
+belongs to an agent whose run budget is at or below that fuse, the pause is
+taken to mean the run reached its budget (by the engine's own cost estimate,
+which can be a little ahead of the recorded spend), and the provider ends it
+as a run-budget refusal rather than a pause. A larger run budget leaves the
+pause as `turn_paused`: it was the engine's own fuse, and the run budget is
+enforced by the broker's refusal and the pre-turn check. For a run-budget
+refusal the provider posts a best-effort stop to the engine (whether that clears
+the engine's paused state is the engine's behaviour; once the recorded spend
+reaches the budget, the pre-turn budget check refuses the next message
+anyway), then sends an `error` frame `{kind: "run_budget_exhausted", message}`
+with the run-budget message and no `resumable`, then an `assistant_message`
+without `interrupted_reason` when the turn wrote text or called a tool, then
+`run_end` with `local_cause: "run_budget_exhausted"` and `done`. The manager
+stores that answer with the `{interrupted: true, reason: "turn_failed",
+error_kind, error_message}` marker even when it has text (for either budget
+refusal kind), so a reload shows the run-budget notice under the partial
+answer; like any failed turn's row, it is finalized as interrupted and sends
+no away-reply notification. What a caller of
+`POST /api/v1/agents/{slug}/responses` gets follows the
+`agent_job_durable_runs` switch. With it on, every agent run (synchronous or
+`background: true`) is a durable `agent_run` job whose turn is bound to the
+job, and a budget-refused turn fails with `run_budget_exhausted` and no
+answer, text or not: a synchronous call answers
+`502 {code: "run_budget_exhausted"}`. With it off (the default), the turn is
+collected by `run_one_shot`, and a turn that wrote no text fails with
+`run_budget_exhausted` (a synchronous call answers `502`, the run is
+`failed`) while a turn that wrote text first returns that text as its answer
+(`200`, the run `succeeded`), as for every failed turn that wrote text on that
+path. The same holds for a `background: true` run (the legacy
+`agent_response` job ends `done` with the text or `failed`) and for the
+continue job behind a synchronous call that returned `202`, which reads the
+stored row when another replica owns the session; its result arrives through
+`GET /api/v1/jobs/{id}`, never as a `502`. The pause keeps the `turn_paused` ending when the profile
+lookup fails, when the turn already failed on an engine `error` event, and when
+a Stop or another local cause (a question or approval timeout) ended it first;
+a turn that already failed on a broker budget refusal keeps that refusal and
+sends no `turn_paused` frames.
 
 Dropped on purpose:
 
@@ -1795,6 +1875,7 @@ clamps saved profiles at the next run. How each field lands per provider:
 | `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
 | `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
 | `egress_allow` | **not supported** — the sandbox's network is `chat.docker_egress_mode`, instance-wide | `sandbox_profile.allow_out` (E2B backend only) |
+| `max_run_minutes` | how long the `agent_response` job waits for the run, in place of the default 30 minutes; needs `scout_runtime` | same |
 
 `chat.docker_images` is a mapping like `docker_image` itself
 (`{python-heavy: agnes-chat-sandbox:heavy}`); the apps-runner's
@@ -1805,6 +1886,73 @@ no profile, so an engine that predates it sees the token it always did. The
 profile table is Postgres-only; on the DuckDB app-state backend the routes
 answer `501` and every enforcement point runs with the instance defaults.
 
+`max_run_minutes` is bounded by `agents.execution.max_run_minutes_ceiling`
+(default 30, so nothing changes until an operator raises it; 60 is the
+recommendation for Scout Runs). It sets how long one agent API, schedule or
+trigger run waits on the `agent_response` job path, and only while
+`scout_runtime` is on; with the switch off a saved value is kept but ignored. A durable `agent_run`
+(`agent_job_durable_runs` on) has no wall-clock limit of its own, so the
+setting does not shorten it. Three other clocks still apply to a long run and
+are not changed by it: the runner's per-turn idle limit
+(`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
+should print progress), the per-turn tool-call budget
+(`chat.tool_calls_per_turn_budget`, 50), and the session's active-time cap
+(`chat.max_session_seconds`, four hours).
+
+### Sandbox templates
+
+A template is a second image an agent's profile may pick. The repository
+ships one, `scout`, for Scout Runs: `Dockerfile.scout` next to the chat
+sandbox `Dockerfile` builds on that image and adds the Scout engine's runtime
+dependencies (`jinja2`, `python-ulid`, `watchdog`, `requests`, the `hatchling`
+build backend), `uv` and the GitHub CLI `gh`. It carries no Scout code: the
+engine comes from the Scout plugin the marketplace installs per session, and
+installs offline over these packages, so a Scout Run works under
+`docker_egress_mode: none`.
+
+```bash
+docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
+docker build -f app/initial_workspace_default/docker-sandbox/Dockerfile.scout \
+  --build-arg BASE_IMAGE=agnes-chat-sandbox:latest \
+  -t agnes-chat-sandbox:scout app/initial_workspace_default/docker-sandbox
+```
+
+```yaml
+chat:
+  docker_images: {scout: "agnes-chat-sandbox:scout"}
+agents:
+  execution:
+    allowed_templates: [scout]
+    max_run_minutes_ceiling: 60
+```
+
+Rebuild the `scout` image whenever you rebuild the base image. On-prem builds
+the same two images.
+
+### The sandbox repository route
+
+With `scout_runtime` and `knowledge_repository` on, a sandbox of an agent its
+starter owns gets `AGNES_KNOWLEDGE_REPOSITORY_URL`, the relay's
+`/knowledge-repository` leg, and clones and pushes the owner's Personal
+Knowledge Repository there with plain `git`. The relay forwards it on the
+session's `main` ticket to `/api/broker/knowledge-repository`, which serves the
+repository in-process through the same receive checks as
+`/knowledge-repository.git`; no credential enters the sandbox and nothing
+leaves the server. The first use makes the conversation private. A push takes
+the Repository Writer Lease for the run (`agnes:<run id>`), or for the
+conversation when there is no run; the chat manager renews it every minute
+while the sandbox is live and frees it as soon as the run ends, and the TTL
+(`knowledge_repository.lease_ttl_minutes`) covers a gateway that died. A
+conversation's lease (`agnes:<session id>`) is not tied to a run: it lapses at
+the TTL once the sandbox stops, unless the conversation gives it back with
+`DELETE $AGNES_KNOWLEDGE_REPOSITORY_URL/lease`. A Slack DM conversation, which
+may read only non-private notes, is refused
+`knowledge_repository_private_notes_excluded`: a clone cannot leave notes out. A run
+that holds the lease is not respawned after a sandbox crash. `POST
+$AGNES_KNOWLEDGE_REPOSITORY_URL/lease` takes the lease before a clone, which is
+what a run that will write should do first. Reference:
+[api-reference.md](api-reference.md) → `/api/broker/knowledge-repository`.
+
 ### Refused turns — named frames
 
 A refusal the engine answers on `POST /api/chat` is passed to the chat by name where its cause is known, and every other refusal stays an `error` frame of kind `engine_error`:
@@ -1812,10 +1960,14 @@ A refusal the engine answers on `POST /api/chat` is passed to the chat by name w
 | Engine answer | Frame |
 |---|---|
 | `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
-| `429` naming `run_budget_exhausted` | `{kind: "run_budget_exhausted", message}` |
+| `429` naming `run_budget_exhausted` or `budget_exhausted` | `{kind: "run_budget_exhausted" \| "budget_exhausted", message}` |
 | anything else | `{kind: "engine_error", message}` |
 
-A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget in the preceding five minutes, in which case the frame is `run_budget_exhausted`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
+Before it sends a turn to the engine, the provider checks the session's agent against the same two budgets the broker enforces (`app/api/broker_agent_policy.py::session_budget_refusal`): an agent past its `token_budget_monthly` or a session past its `run_budget_usd` fails the turn at once with `budget_exhausted` or `run_budget_exhausted`, and the engine never receives the message. Without this the engine kept retrying the broker's refusal for about two minutes and then reported a generic failure. A failed check is logged and the turn goes ahead, because the broker still refuses every completion.
+
+A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget or its agent's monthly token budget in the preceding five minutes, in which case the frame is `run_budget_exhausted` or `budget_exhausted`. Both broker refusals carry `x-should-retry: false`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
+
+A Stop on an engine turn belongs to that turn: repeated Stops merge into one engine stop, and the turn does not end, so the next queued message does not start, until that stop has landed or its 5-second budget has run out (a stop that overruns is cancelled). This holds for a turn that ends without ever being submitted as well, so a stop can never reach the next message in the ordinary case. A stop already on the wire when its 5-second budget runs out cannot be recalled, so a very slow engine can still process it late. A Stop pressed while the previous turn's stop is still landing is ignored, so a double press never cancels the next queued message.
 
 ### Pre-warm — engine wire contract
 

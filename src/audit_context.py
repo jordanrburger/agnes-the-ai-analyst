@@ -21,6 +21,8 @@ this module, just defined here alongside the rest of the request context.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 _request_started: ContextVar[float | None] = ContextVar("audit_request_started", default=None)
@@ -73,6 +75,8 @@ class _WriteCounter:
 
 
 _written: ContextVar["_WriteCounter | None"] = ContextVar("audit_written_count", default=None)
+
+_broker_replay_session: ContextVar[str | None] = ContextVar("audit_broker_replay_session", default=None)
 
 
 def mark_request_start() -> None:
@@ -198,6 +202,26 @@ def apply_view_as_attribution(user_id: "str | None", params: "dict | None") -> "
     return ticket.viewer_user_id, enriched
 
 
+@contextmanager
+def broker_replay(session_id: str) -> Iterator[None]:
+    token = _broker_replay_session.set(session_id)
+    try:
+        yield
+    finally:
+        _broker_replay_session.reset(token)
+
+
+def apply_broker_replay_attribution(client_kind: str | None, params: dict | None) -> tuple[str | None, dict | None]:
+    session_id = _broker_replay_session.get()
+    if session_id is None:
+        return client_kind, params
+    enriched = dict(params or {})
+    enriched.setdefault("broker_session_id", session_id)
+    if client_kind not in (None, "web", "broker"):
+        enriched.setdefault("replayed_client_kind", client_kind)
+    return "broker", enriched
+
+
 def begin_request_write_tracking() -> None:
     """Install a fresh write counter for this request.
 
@@ -245,3 +269,4 @@ def _reset_for_tests() -> None:
     _client_kind.set(None)
     _audit_identity.set(None)
     _written.set(None)
+    _broker_replay_session.set(None)

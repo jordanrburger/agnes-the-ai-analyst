@@ -89,11 +89,16 @@ see its module docstring for why and what that leaves unaudited.
 
 from __future__ import annotations
 
+import anyio
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from src.audit_context import audit_written_count, auto_audit_identity, auto_correlation_id
-from src.audit_helpers import identity_for_audit, log_safe
-from src.audit_posture import MUTATING, READ_SELF_AUDITING, declared_action, declared_read_action
+from src.audit_helpers import WindowedAuditGate, identity_for_audit, log_safe
+from src.audit_posture import MUTATING, READ_POSTURE, READ_SELF_AUDITING, declared_action, declared_read_action
+
+VIEW_AS_READ_AUDIT_WINDOW_SECONDS = 300
+_VIEW_AS_READ_GATE = WindowedAuditGate(window_s=VIEW_AS_READ_AUDIT_WINDOW_SECONDS)
 
 
 def resource_from_scope(scope) -> str:
@@ -114,6 +119,42 @@ def resource_from_scope(scope) -> str:
         return template
     pairs = " ".join(f"{k}={v}" for k, v in sorted(path_params.items()))
     return f"{template} {pairs}"
+
+
+def _log_for_request(scope, **row) -> None:
+    from app.auth.view_as import reset_for_request, set_active_for_request, ticket_from_scope
+
+    ticket = ticket_from_scope(scope)
+    if ticket is None:
+        log_safe(**row)
+        return
+    token = set_active_for_request(ticket)
+    try:
+        log_safe(**row)
+    finally:
+        reset_for_request(token)
+
+
+def _log_view_as_read(scope, template: str, status) -> None:
+    from app.auth.view_as import ticket_from_scope
+
+    ticket = ticket_from_scope(scope)
+    if ticket is None or AuditFallbackMiddleware._resolve_user_id(scope) != ticket.target_user_id:
+        return
+    resource = resource_from_scope(scope)
+    if not _VIEW_AS_READ_GATE.should_log((ticket.viewer_user_id, ticket.target_user_id, resource, status)):
+        return
+    log_safe(
+        user_id=ticket.viewer_user_id,
+        action="view_as.read",
+        resource=resource,
+        params={"viewed_as": ticket.target_user_id, "route": template, "status": status},
+    )
+
+
+async def _off_loop(fn, *args, **kwargs):
+    with anyio.CancelScope(shield=True):
+        return await run_in_threadpool(fn, *args, **kwargs)
 
 
 class AuditFallbackMiddleware:
@@ -147,7 +188,7 @@ class AuditFallbackMiddleware:
 
         if audit_written_count() > 0:
             return
-        if self._already_covered_by_correlation_id():
+        if await _off_loop(self._already_covered_by_correlation_id):
             return
 
         user_id = self._resolve_user_id(scope)
@@ -166,7 +207,9 @@ class AuditFallbackMiddleware:
             # a runtime concern here.
             return
 
-        log_safe(
+        await _off_loop(
+            _log_for_request,
+            scope,
             user_id=user_id,
             action=action,
             resource=resource_from_scope(scope),
@@ -204,13 +247,17 @@ class AuditFallbackMiddleware:
             # Exempt, or an undeclared route — the latter is caught by the
             # route-posture ratchet (tests/test_audit_read_posture.py), not
             # a runtime concern here.
+            if READ_POSTURE.get(key) == "exempt:self":
+                await _off_loop(_log_view_as_read, scope, template, status_holder.get("status"))
             return
 
         user_id = self._resolve_user_id(scope)
         if user_id is None:
             return
 
-        log_safe(
+        await _off_loop(
+            _log_for_request,
+            scope,
             user_id=user_id,
             action=action,
             resource=resource_from_scope(scope),
@@ -219,17 +266,6 @@ class AuditFallbackMiddleware:
 
     @staticmethod
     def _resolve_user_id(scope):
-        # Read-only view-as (app/auth/view_as.py) makes the resolved caller the
-        # TARGET's user row, so both reads below would name them. They did
-        # nothing: the row describes what the VIEWING ADMIN read while looking
-        # through their surfaces, and attributing it to the target would put a
-        # false action in a person's audit trail.
-        from app.auth.view_as import active_viewer_user_id
-
-        viewer_id = active_viewer_user_id()
-        if viewer_id is not None:
-            return viewer_id
-
         request = Request(scope)
         state_user = getattr(request.state, "user", None)
         if state_user is not None:

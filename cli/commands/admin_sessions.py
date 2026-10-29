@@ -10,7 +10,7 @@ Three subcommands mirroring the new /api/admin/sessions/* endpoints:
 `<user>` is the e-mail the listing prints in its User column (the server
 resolves it to the on-disk session directory) or that directory name itself.
 
-All require admin auth.
+All need transcript access (the admin role while super admin mode is off); `annotate` also needs admin.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import typer
 from cli.client import api_delete, api_get, api_put
 from cli.commands.admin_activity import _handle_error, _parse_since
 
-sessions_app = typer.Typer(help="Browse Claude Code sessions across all users")
+sessions_app = typer.Typer(help="Browse Claude Code sessions across all users (needs transcript access)")
 
 
 #: `{username}` / `{session_file}` are URL path SEGMENTS — percent-encode
@@ -149,7 +149,12 @@ def list_sessions(
     ),
     rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
-    offset: int = typer.Option(0, "--offset"),
+    offset: int = typer.Option(0, "--offset", help="Rows to skip (up to 50000)"),
+    cursor: str | None = typer.Option(
+        None,
+        "--cursor",
+        help="Resume after a previous page: the cursor its 'Next page' line printed, with the same options; replaces --offset",
+    ),
     sort: str = typer.Option(
         "tool_errors:desc",
         "--sort",
@@ -170,9 +175,12 @@ def list_sessions(
         "since_minutes": _parse_since(since),
         "anchor": anchor,
         "limit": limit,
-        "offset": offset,
         "sort": sort,
     }
+    if cursor:
+        params["cursor"] = cursor
+    else:
+        params["offset"] = offset
     if user:
         params["username"] = user
     if model:
@@ -247,11 +255,11 @@ def list_sessions(
 
     typer.echo("")
     total = data.get("total", 0)
-    shown_lo = offset + 1 if rows else 0
-    shown_hi = offset + len(rows)
+    shown = f"Showing {len(rows)} of {total}." if cursor else f"Showing {offset + 1}-{offset + len(rows)} of {total}."
+    next_cursor = data.get("next_cursor")
     typer.echo(
-        f"Showing {shown_lo}–{shown_hi} of {total}."
-        + (f"  Next page: --offset {data['next_offset']}" if data.get("next_offset") is not None else "")
+        shown
+        + (f"  Next page: the same options, with --cursor {next_cursor} in place of --offset" if next_cursor else "")
     )
 
 
@@ -367,7 +375,7 @@ def search_sessions(
     `--scope auto` would be this. The command-UX standard's scope model
     governs commands that must decide BETWEEN places to look (`agnes query`,
     `agnes search`); what it asks of a single-scope command is that the
-    output say where it looked and never narrow silently — the `[scope]`
+    output say where it looked and never narrow silently — the `\\[scope]`
     note below and the coverage line do exactly that.
     """
     params: dict = {

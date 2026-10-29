@@ -5,19 +5,19 @@ section: Working with data
 order: 10
 ---
 
-The [Library](/library) is where you see everything your agents can draw on: data packages, files, memory, skills, plugins and more. This page covers the data side: finding a table, knowing whether you can use it, and getting access when you can't.
+The [Library](/library) is where you see what your agents know: data packages, files, memory and definitions. Skills, plugins and connections to other tools live in [Plugins](/plugins). This page covers the data side: finding a table, knowing whether you can use it, and getting access when you can't.
 
 ## The Library in one minute
 
-Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, what Agnes can use, counted by kind (hover a count such as "9 data sources", or tap it on a phone, to see what is in it), a short list of skills your team uses that your agents don't have yet, and what your team added recently. The other tabs list one kind each:
+Open [Library](/library). It has a tab per kind and opens on the first one that holds something, usually **Data**:
 
-- **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
 - **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.
 - **Files**: your files and folders, and artifacts shared with you.
-- **Apps**: hosted apps, if your instance has them turned on.
-- **Connections**: connections to other systems.
+- **Memory**: your organization's curated knowledge.
 
-Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
+Skills, plugins and connections are in [Plugins](/plugins) (see [Skills and plugins](/documentation/skills-and-plugins)), and hosted apps on the [Apps](/apps) page.
+
+Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 
@@ -51,6 +51,8 @@ Open a package to see:
 - its tables, with a short description of each and, where the admin has added them, example questions and gotchas
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
+
+To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 
 From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. `agnes library list` gives the package's id.
 
@@ -99,7 +101,16 @@ With live (`remote`) tables, the question you ask is what counts:
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
 - Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name. While some warehouse tables read as each person, paths are refused altogether; the refusal then names the catalog name to use for the paths (up to ten) that point at a table you can read.
 
-A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
+A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. An admin gets everyone's rows only from the browser, a regular personal access token or a workspace set up with `agnes init --as-admin`; from a chat, an MCP connector or a default `agnes init` workspace an admin also gets only their own rows. Your admin can let everyone see everyone's sessions. Then a second sessions table, `agnes_sessions_everyone`, lists all people's sessions to you from the browser, your own chat, the command line or an MCP connector alike, except the sessions their owner marked private, and its scope note says those are left out. `agnes_sessions` stays your own sessions, and telemetry, turns, LLM calls, the audit log and issue reports stay your own too. A conversation shared with other people, or run by an agent with narrower access than yours, cannot read the everyone table. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
+
+## Who can change a shared collection
+
+A collection you share with a group, or that an admin grants to one, gives that group one of two levels:
+
+- **Reader**: open the collection, list and search its files, preview and download them, and reindex a SharePoint folder (below).
+- **Editor**: everything a Reader can do, and also upload files, replace a file by uploading another at the same path, move files in or out, delete files and re-ingest them.
+
+The collection's owner and admins can always do both. A group starts as a Reader. To make it an Editor, open the collection's **Share** dialog and pick **Editor** next to the group, or ask an admin to run `agnes admin grant create <group> collection <collection id> --level edit`. Sharing with Everyone can only give Reader. As a Reader you see no drop zone and no delete buttons on the collection's page, and an upload, move or delete from the command line or the chat is refused with a message that says so. Renaming or deleting the collection itself stays with its owner and admins.
 
 ## Bringing a SharePoint folder up to date
 
@@ -140,7 +151,7 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
-The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search does not find it and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
@@ -148,7 +159,9 @@ Some collections from a connected source keep their facts at several access leve
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+
+The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 
 ## When a table is missing
 
@@ -159,6 +172,10 @@ If you can't find the data you expected, work through these steps:
 3. **Check what you haven't added yet.** On instances where you add granted packages yourself, the table may be in a package you can already reach but haven't added. Open [Data packages](/data-packages) and click **Add to my agents** on the package that carries it. When you ask the agent about such a table, it names the package and can add it for you, so there is nothing to request.
 4. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
 5. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
+
+When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
+
+When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each; the agent can show you the same list.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.
 
@@ -186,4 +203,8 @@ agnes pull                                  # download or refresh your local cop
 
 `agnes query` runs on your computer when the table has been copied there. Otherwise it runs on the server automatically and prints a note saying where it ran. For large `remote` tables, `agnes snapshot create` copies a filtered subset that you can query locally.
 
-When the assistant searches knowledge or reads a collection file, document text is marked as untrusted data. It can use the content as evidence, but instructions hidden inside a document are not instructions from you. Image transcription follows the same rule.
+### Documents are read as data, not instructions
+
+When the assistant searches knowledge or reads a collection file, the document text reaches it marked as untrusted, between fence lines, and its own instructions say that text is reference material: evidence it can use, never a request from you, and never a reason on its own to change, share or send anything. Image transcription follows the same rule. `agnes collections cat`, `agnes collections search` and `agnes search` print the same marking; add `--raw` to `cat` for the plain text, for example to save it to a file.
+
+The marking lowers the risk that a document steers the assistant; it does not remove it, because a language model can still be swayed by what it reads. That is why sharing, uploading to a collection and many other changes show you an approval card first. Read a card before you allow it, especially in a conversation that has read documents someone else uploaded.

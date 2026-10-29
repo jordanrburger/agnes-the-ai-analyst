@@ -35,7 +35,7 @@ class _StubAgentsRepo:
     def __init__(self, agent_row):
         self._row = agent_row
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         return self._row if agent_id == self._row.get("id") else None
 
 
@@ -542,3 +542,68 @@ def test_owner_package_ids_fails_closed_when_the_resolver_raises(monkeypatch):
 
     monkeypatch.setattr("app.services.stack_resolver.StackResolver", _Boom)
     assert mod._owner_package_ids("u1") == frozenset()
+
+
+def _artifact_reach(monkeypatch, *, on, reach):
+    import src.agent_scope_intersection as mod
+
+    monkeypatch.setattr(mod, "_artifact_reach_enabled", lambda: on)
+    monkeypatch.setattr(mod, "_person_artifact_ids", lambda uid: frozenset(reach.get(uid, ())))
+
+
+def test_artifact_reach_off_keeps_only_the_grant_rows(monkeypatch):
+    import src.agent_scope_intersection as mod
+
+    _artifact_reach(monkeypatch, on=False, reach={"u1": {"own", "shared"}})
+    monkeypatch.setattr(mod, "_allowed_ids_for_user", _rt_aware({"artifact": {"granted"}}))
+    assert mod._owner_ids_for_type("u1", "artifact") == frozenset({"granted"})
+
+
+def test_artifact_reach_on_adds_what_the_person_can_open(monkeypatch):
+    import src.agent_scope_intersection as mod
+
+    _artifact_reach(monkeypatch, on=True, reach={"u1": {"own", "shared"}})
+    monkeypatch.setattr(mod, "_allowed_ids_for_user", _rt_aware({"artifact": {"granted"}}))
+    assert mod._owner_ids_for_type("u1", "artifact") == frozenset({"granted", "own", "shared"})
+
+
+def test_artifact_reach_on_never_touches_other_axes(monkeypatch):
+    import src.agent_scope_intersection as mod
+
+    _artifact_reach(monkeypatch, on=True, reach={"u1": {"own"}})
+    monkeypatch.setattr(mod, "_allowed_ids_for_user", _rt_aware({"recipe": {"r1"}}))
+    assert mod._owner_ids_for_type("u1", "recipe") == frozenset({"r1"})
+
+
+def test_shared_agent_run_by_a_caller_without_access_does_not_reach_the_artifact(monkeypatch):
+    import src.agent_scope_intersection as mod
+
+    agent = _agent()
+    _stub_repo(monkeypatch, agent)
+    _artifact_reach(monkeypatch, on=True, reach={"u1": {"own"}, "u2": set()})
+    monkeypatch.setattr(mod, "_allowed_ids_for_user", _rt_aware({}))
+    monkeypatch.setattr(mod, "_agent_scope_rows", _rows({}))
+    assert "own" in mod.resolve_agent_authority("a1")["artifact"]
+    caller = mod.resolve_caller_authority("a1", "u2")
+    assert "own" not in caller.get("artifact", frozenset())
+
+
+def test_artifact_reach_on_includes_a_direct_user_grant(monkeypatch):
+    import src.agent_scope_intersection as mod
+
+    captured = {}
+
+    class _Repo:
+        def reachable_ids_for_user(self, user_id, group_ids, include_everyone=True):
+            captured["args"] = (user_id, group_ids, include_everyone)
+            return ["direct_grant_artifact"]
+
+    monkeypatch.setattr(mod, "_artifact_reach_enabled", lambda: True)
+    monkeypatch.setattr(mod, "_allowed_ids_for_user", _rt_aware({}))
+    monkeypatch.setattr("app.auth.access._user_group_ids", lambda uid, conn=None: {"g2", "g1"})
+    monkeypatch.setattr("app.auth.access._reaches_everyone_scope", lambda uid, conn=None: uid != "svc")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo())
+    assert mod._owner_ids_for_type("u1", "artifact") == frozenset({"direct_grant_artifact"})
+    assert captured["args"] == ("u1", ["g1", "g2"], True)
+    mod._owner_ids_for_type("svc", "artifact")
+    assert captured["args"] == ("svc", ["g1", "g2"], False)

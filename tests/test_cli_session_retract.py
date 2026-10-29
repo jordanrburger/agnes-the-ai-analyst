@@ -72,8 +72,8 @@ def _push_env(monkeypatch, workspace, files=(), other=()):
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
     write_policy(workspace, enabled=True, recorded_by="test")
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
-    monkeypatch.setattr("cli.commands.push._other_client_candidates", lambda *a, **k: (list(other), []))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.other_client_candidates", lambda *a, **k: (list(other), []))
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: (_ for _ in ()).throw(RuntimeError("no probe")))
     monkeypatch.setattr("cli.commands.push.api_post", lambda *a, **k: _Resp())
 
@@ -281,6 +281,21 @@ def test_mark_private_drops_live_telemetry_on_the_server(tmp_path, monkeypatch, 
     assert result.exit_code == 0
     assert puts == ["/api/upload/private-sessions/abc-123"]
     assert read_private_sent(tmp_path) == {"abc-123"}
+
+
+def test_mark_private_outside_any_workspace_tells_the_server_and_writes_no_files(tmp_path, monkeypatch, deletes, puts):
+    project = tmp_path / "some-project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    monkeypatch.setattr("cli.commands.mark_private.get_workspace_root", lambda: None)
+    monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: None)
+
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+
+    assert result.exit_code == 0, result.output
+    assert puts == ["/api/upload/private-sessions/abc-123"]
+    assert list(project.iterdir()) == []
 
 
 def test_push_retries_a_telemetry_mark_the_server_did_not_receive(tmp_path, monkeypatch, deletes, puts):

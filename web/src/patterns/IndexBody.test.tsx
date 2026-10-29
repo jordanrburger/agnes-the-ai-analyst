@@ -182,3 +182,26 @@ describe('IndexBody selection slot', () => {
     expect(screen.getAllByText('some selected')).toHaveLength(2)
   })
 })
+
+describe('IndexBody lone header', () => {
+  it('hides the header row when the name is the only column shown', () => {
+    render(body({ hideLoneHeader: true, compact: true }))
+    expect(screen.queryByRole('columnheader', { name: 'Name' })).toBeNull()
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+  })
+
+  it.each<[string, Partial<IndexBodyProps<Row>>, string]>([
+    ['once another column is on', {}, 'Owner'],
+    [
+      'when it carries select all',
+      {
+        compact: true,
+        selection: { selected: new Set(), onChange: () => {}, label: (r) => `Select ${r.name}` },
+      },
+      'Name',
+    ],
+  ])('keeps the header row %s', (_case, props, header) => {
+    render(body({ hideLoneHeader: true, ...props }))
+    expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument()
+  })
+})

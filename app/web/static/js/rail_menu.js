@@ -283,14 +283,6 @@
     });
   }
 
-  /* Published, because the rail's menus contain controls whose own handlers
-   * need the menu gone — and those handlers used to close it by hand, naming
-   * the panel they expected to be in. `chat_onboarding.js` closed
-   * `#userMenuPanel` because "Start over onboarding" lived in the account menu
-   * when it was written; the item moved to the `?` and the close silently
-   * started hiding a menu that was not open, leaving the one that was standing
-   * behind the checklist it had just pinned. An id in someone else's module is
-   * not a contract — this is. */
   window.railMenu = { closeAll: closeAll };
   window.addEventListener("pagehide", closeAll);
   window.addEventListener("popstate", closeAll);
@@ -414,6 +406,10 @@
     var canChat = !!link || (!!search && search.dataset.canChat === "1");
     if (!canChat) return;
     e.preventDefault();
+    if (search && search.dataset.unified === "1" && window.AgnesSearch && window.AgnesSearch.open) {
+      window.AgnesSearch.open();
+      return;
+    }
     if (link) link.click();
     else window.location.assign("/chat");
   }
@@ -673,8 +669,10 @@
   }
 
   function syncUnreadBadge(counts, doc) {
+    var root = doc.documentElement;
+    var waiting = root.hasAttribute("data-agents-inbox-next") ? (counts.agents_need_you || 0) + (counts.admin_signals || 0) : 0;
     var c = {
-      needs_you: counts.needs_you || 0,
+      needs_you: (counts.needs_you || 0) + waiting,
       needs_you_new: counts.needs_you_new || 0,
       updates_unread: counts.updates_unread || 0,
     };

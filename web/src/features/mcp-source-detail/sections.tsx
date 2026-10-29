@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   EditableRows,
   FactList,
   IndexBody,
   Note,
   RowActions,
+  StatusMark,
   type Column,
   type DetailSection,
   type EditableRowEntry,
@@ -22,7 +23,8 @@ import {
   staleAuthMessage,
   TRANSPORT_OPTIONS,
 } from './settings'
-import { creatorLabel, sourceStatus, type SourceStatus } from '../mcp-sources/status'
+import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { sourceStatusMark } from '../mcp-sources/columns'
 import {
   authLabel,
   endpointText,
@@ -39,6 +41,7 @@ import {
   vaultStatus,
 } from './copy'
 import { initialValues, validateExposedName, validateSchedule } from './tools'
+import { instructionsSection, type InstructionsContext } from './instructions'
 import type {
   MCPSourceDetail,
   MCPToolProposal,
@@ -51,17 +54,8 @@ function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
-const STATUS_COLOR: Record<SourceStatus['dot'], PageHeaderStatus['color']> = {
-  success: 'green-inverse',
-  warning: 'orange-inverse',
-  info: 'gray-inverse',
-  destructive: 'red',
-  neutral: 'gray-inverse',
-}
-
 export function headerStatus(source: MCPSourceDetail): PageHeaderStatus {
-  const status = sourceStatus(source)
-  return { label: status.label, color: STATUS_COLOR[status.dot] }
+  return sourceStatusMark(source)
 }
 
 export function headerFacts(source: MCPSourceDetail): PageHeaderFact[] {
@@ -167,6 +161,7 @@ export interface SourceSectionsContext {
     onDirtyChange: (dirty: boolean) => void
   }
   onSaveSettings: (values: FormValues) => Promise<unknown>
+  instructions: InstructionsContext
   tools: {
     onMaterialize: (tool: MCPToolSummary) => void
     onDelete: (tool: MCPToolSummary) => void
@@ -526,7 +521,7 @@ const TOOL_COLUMNS: Column<MCPToolSummary>[] = [
         {!t.enabled && (
           <span title={DISABLED_TITLE}>
             {' '}
-            <Badge color="gray-inverse">disabled</Badge>
+            <StatusMark tone="stopped" label="Disabled" />
           </span>
         )}
       </>
@@ -652,10 +647,10 @@ export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext
   if (showsPerUserCoverage(source)) sections.push(coverageSection(source))
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
-  sections.push(
-    discoverSection(source, ctx),
-    registeredToolsSection(source, ctx),
-    settingsSection(source, ctx),
-  )
+  sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
+  if (source.instructions) {
+    sections.push(instructionsSection(source, source.instructions, ctx.instructions))
+  }
+  sections.push(settingsSection(source, ctx))
   return sections
 }

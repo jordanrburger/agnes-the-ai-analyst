@@ -96,14 +96,13 @@
 {% set _menu_items = [] %}
 {# Removing the file was CLI-only (`agnes collections rm-file`), so the page a
    reader lands on to look at a file they just uploaded by mistake could not
-   undo it. Owner-or-admin (`can_manage`), and withheld on a source-managed
-   collection where the next crawl would restore the file anyway.
+   undo it.
 
    Rendered TWICE, once per chrome, because `detail.hero` drops its `menu`
    argument outside the redesign: in the overflow menu here (where this page
    already keeps its secondary actions), and as a main-column section in the
    legacy branch below. Same attrs both times, so one handler wires both. #}
-{% set _can_delete = can_manage and not source_managed_by %}
+{% set _can_delete = can_edit and not source_managed_by %}
 {% if _can_delete and detail.redesign %}
   {# No leading separator: with "Open collection" gone there is nothing above
      this to separate it from. #}
@@ -295,7 +294,7 @@
   {{ detail.side_rows([
        {'key': 'Format', 'val': _type or 'Unknown'},
        {'key': 'Size', 'val': file_size_display},
-       {'key': 'Indexing', 'html': True, 'val': detail.status(_status_label, _status_tone)|trim},
+       {'key': 'Indexing', 'html': True, 'val': detail.status(_status_label, _status_tone, mark={'indexed': 'ready', 'rejected': 'failed', 'needs_review': 'needs-you'}.get(_status, 'running'))|trim},
        {'key': 'Added', 'html': True,
         'val': ('<time datetime="' ~ file.created_at.isoformat() ~ '">' ~ file.created_at.isoformat()[:10] ~ '</time>') if file.created_at else ''},
      ]) }}

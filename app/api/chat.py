@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketState
 
 from app.api.chat_models import (
     ChatCost,
+    ChatLanding,
     ChatMessage,
     ChatSessionRow,
     ChatSessionsPage,
@@ -40,6 +41,7 @@ from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, inbound
 from app.chat.agent_conversations import (
     is_agent_thread,
+    is_main_conversation,
     is_topic,
     main_conversation_runnable,
     refuse_agent_thread,
@@ -67,6 +69,7 @@ from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
 from app.chat.durable_turns import enabled as durable_turns_enabled
 from app.chat.frame_seq import stamp_frame
+from app.chat.history_list import answered, curate_history, default_agent_ids, read_heads
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     SENDER_LIMIT_REASONS,
@@ -92,7 +95,7 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
@@ -105,11 +108,12 @@ from app.chat.skills_catalog import (
 )
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import read_turn
-from app.chat.types import Surface
+from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
+    MAX_INT4,
     check_limit,
     decode_id_cursor,
     decode_key_cursor,
@@ -119,6 +123,7 @@ from app.cursor import (
 )
 from app.resource_types import ResourceType
 from app.services.chats_list import ChatsList, build_chats_list
+from app.web.look import look_next
 from src.audit_helpers import log_safe
 from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
@@ -550,6 +555,11 @@ async def create_session(
                 "hint": "use profile artifact-discuss with profile_context {artifact_id, ask: true}",
             },
         )
+    if body.profile == WORKFLOW_DESIGNER_SLUG and not body.profile_context:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": "the workflow designer needs {artifact_id}"},
+        )
     context_text: str | None = None
     bound = None
     from app.chat.artifact_chat import is_bound_discuss_request
@@ -691,16 +701,7 @@ def _conversation_agent(agent_ref: str, user: dict) -> dict:
     return row
 
 
-def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
-    """The caller's conversations with ``agent_id``, newest first. With agent
-    conversations on, that is only the main conversation; otherwise the
-    ordinary web chats with the agent: no builder/profile sessions, no
-    co-sessions, no topics, no automated runs."""
-    from app.chat.agent_conversations import conversations_enabled, is_main_conversation
-
-    listed = repo.list_agent_sessions(user["email"], agent_id)
-    if conversations_enabled():
-        return [s for s in listed if is_main_conversation(s) and not s.archived]
+def _plain_web_conversations(listed: list[Any]) -> list[Any]:
     rows = [
         s
         for s in listed
@@ -712,6 +713,24 @@ def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
     ]
     unattended = unattended_session_ids(s.id for s in rows)
     return [s for s in rows if s.id not in unattended]
+
+
+def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    listed = repo.list_agent_sessions(user["email"], agent_id)
+    if conversations_enabled():
+        return [s for s in listed if is_main_conversation(s) and not s.archived]
+    return _plain_web_conversations(listed)
+
+
+def _earlier_web_conversations(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    if not conversations_enabled():
+        return []
+    listed = [s for s in repo.list_agent_sessions(user["email"], agent_id) if not is_agent_thread(s)]
+    return [s for s in _plain_web_conversations(listed) if s.message_count and not s.archived]
 
 
 def _live_conversation(rows: list[Any]) -> Any | None:
@@ -869,10 +888,11 @@ async def list_agent_conversations(
     user: dict = Depends(require_chat_access),
 ):
     _reject_restricted_principal(user, "list agent conversations")
-    _agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    agent, repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
-    return {"live_session_id": live_id, "items": _conversation_items(rows, live_id)}
+    earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
+    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier], live_id)}
 
 
 def _owned_agent_runs(agent: dict, user: dict) -> bool:
@@ -1145,6 +1165,12 @@ def _project_sessions(
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
     return [_session_row(s, agent_label_cache, subject_of) | _attribution_fields(s, display, unattended) for s in rows]
+
+
+def _with_answered(rows: list[dict], heads: dict[str, ConversationHead] | None) -> list[dict]:
+    if heads is None:
+        return rows
+    return [row | {"answered": answered(heads.get(row["id"]))} for row in rows]
 
 
 def _attribution_fields(s: Any, display: dict[str, AgentDisplay], unattended: set[str]) -> dict:
@@ -1457,7 +1483,7 @@ async def get_chats_overview(
     page's filters offer.
     """
     _reject_restricted_principal(user, "list conversations")
-    return await asyncio.to_thread(build_chats_list, request.app, user)
+    return await asyncio.to_thread(build_chats_list, request.app, user, look_next(request))
 
 
 @router.get(
@@ -1490,6 +1516,13 @@ def list_sessions(
     ),
     version: int | None = Query(
         None, ge=1, description="With profile=artifact-companion: the bound artifact version the conversation is about"
+    ),
+    collapse: bool = Query(
+        False,
+        description=(
+            "Show only the newest of several conversations that asked the same single question, "
+            "as the web sidebar does. Off by default, so every conversation is listed"
+        ),
     ),
     user: dict = Depends(require_chat_access),
 ):
@@ -1527,6 +1560,13 @@ def list_sessions(
         # a page showing v3 never found v3's conversation once a v4 one
         # existed. Ignored for any other profile (nothing is bound there).
         bound = version if profile == ARTIFACT_COMPANION_SLUG else None
+        if profile == WORKFLOW_DESIGNER_SLUG:
+            from app.chat.workflow_designer import require_designer_access
+
+            try:
+                require_designer_access(subject, user)
+            except CompanionRefused as refused:
+                raise refused.http() from refused
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the
@@ -1568,8 +1608,18 @@ def list_sessions(
             ),
             user,
         )
+        heads = read_heads(repo, sessions) if look_next(request) else None
+        sessions = curate_history(
+            sessions,
+            heads,
+            keep_unasked=True,
+            collapse_repeats=collapse,
+            plain_agents=default_agent_ids(user.get("id")) if collapse else (),
+        )
         subject_map = _resolve_session_subjects(sessions, user)
-        return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
+        return _with_answered(
+            _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map)), heads
+        )
 
     mode = _sessions_filter_mode(archived, all_)
     try:
@@ -2841,6 +2891,25 @@ async def get_suggestions(
     return build_suggestions(auth, _chat_capability_snapshot(conn, user))
 
 
+@router.get("/landing", response_model=ChatLanding)
+def get_landing(
+    request: Request,
+    preview: str | None = Query(
+        None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."
+    ),
+    user: dict = Depends(require_chat_access),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
+    del preview
+    _reject_restricted_principal(user, "read the chat landing")
+    from app.web.router import _chat_landing
+    from src.request_memo import request_memo
+
+    with request_memo():
+        return _chat_landing(request, user, conn)
+
+
 class JourneyUpdateBody(BaseModel):
     """Partial update — every field optional; only the ones present change."""
 
@@ -2851,7 +2920,7 @@ class JourneyUpdateBody(BaseModel):
     use_anywhere: bool | None = None
     agent_created: bool | None = None
     onboarded: bool | None = None
-    successful_answers: int | None = None
+    successful_answers: int | None = Field(default=None, ge=0, le=MAX_INT4)
 
 
 @router.get("/journey", response_model=JourneyState)
@@ -4278,6 +4347,18 @@ def _text_about_run(repo: Any, chat_id: str, user_email: str, run_id: Any, text:
         return text
 
 
+def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import day_context
+    from app.instance_config import get_home_dashboard_enabled
+
+    if not get_home_dashboard_enabled():
+        return text
+    session = repo.get_session(chat_id)
+    if session is None or session.user_email != user_email:
+        return text
+    return day_context.compose(raw, text)
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -4608,6 +4689,10 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             user_email,
                             frame.get("reply_to_run_id"),
                             text,
+                        )
+                    elif frame.get("about") is not None and frame.get("selection") is None and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_about_day, ws.app.state.chat_repo, chat_id_v, user_email, frame.get("about"), text
                         )
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is

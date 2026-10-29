@@ -236,7 +236,7 @@ class TestPushSpoolUpload:
         monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
         monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
         monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeResp(200))
-        monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: [])
+        monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: [])
 
     def test_successful_upload_drains_spool(self, workspace, monkeypatch):
         from cli.commands.push import push_app

@@ -199,6 +199,21 @@ fall through to a paid model call). Every other role/process is
 unaffected. The resolved pool settings are logged once, at engine
 creation.
 
+Worker threads (FastAPI's sync handlers, `asyncio.to_thread`, the job
+worker, and any thread running its own `asyncio.run` loop) share all but two
+of those connections; the last two are kept for code running on the app's
+event loop, which the lifespan registers at startup. A pool of three or fewer
+connections keeps one for the threads and reserves only the rest. A synchronous database call on the loop
+blocks every request until it gets a connection, so without the reserve a
+burst of threads that drains the pool froze the whole process for up to
+`pool_timeout` (live finding, 2026-10-28: about 90 memory-check sessions in
+20 minutes on the default 5 + 10 pool). Threads queue for their share first
+come, first served. A thread waits up to `pool_timeout` for its turn and
+then fails with the pool's usual `TimeoutError`. If the event loop is
+holding more than its two connections at that moment, the thread can wait up
+to `pool_timeout` once more for a connection. New code still keeps database
+calls off the loop.
+
 ## Running migrations
 
 ```bash
@@ -238,16 +253,51 @@ your own line without re-parenting leaves two heads that the same test catches
 on the pull request.
 
 `scripts/dev/pr_next_step.py` reports such a pull request as
-`migration-parent-taken` and prints the steps below. When a migration lands on
-`main`, the `migration-reparent-notice` workflow
-(`scripts/ci/migration_reparent_notice.py`) also comments the renumber plan on
-every open, non-draft pull request it left on an old parent. It reads the
-revision files as data and never runs a pull request's code, and it edits its
-comment instead of adding one until the author pushes. To resolve it, merge
-`main` and run:
+`migration-parent-taken` and prints the steps below.
+
+**Usually nobody has to.** When a migration lands on `main`, the
+`migration-renumber` workflow (`scripts/ci/migration_auto_renumber.py`) looks
+at every open, non-draft pull request from this repository that it left on an
+old parent, and renumbers it itself when merging `main` conflicts in
+`migrations/HEAD` and nowhere else:
+
+1. *select* lists them, reading revision files as data. A fork, a pull request
+   based on another branch, an id `main` now holds with other content, and the
+   `no-auto-renumber` label each leave a pull request to the notice below.
+2. *prepare* merges `main` at the commit that triggered the run and runs
+   `renumber_migration.py --merge` on the branch with `main`'s copy of the
+   script. It refuses, untouched, a merge that conflicts outside
+   `migrations/HEAD`, and a renumber that prints a warning (a pushed copy whose
+   repair cannot be right).
+3. *prove* runs the checks a person would, in a job whose token can only read:
+   `alembic heads` names the one new head, `tests/test_alembic_revision_ratchet.py`
+   and `tests/test_alembic_revision_id_length.py` pass, an empty database
+   upgrades to the head, and for each old id with a boot repair a database
+   upgraded to that id on the branch's previous commit reaches the head through
+   `ensure_pg_at_head()`. Postgres is the `pixeltable-pgserver` binary the test
+   suite uses, so no container image is pulled.
+4. *push*, in the `migration-renumber` environment, prepares again with
+   `main`'s script, without running the branch's code, and pushes only a merge
+   commit whose parents are the selected head and `main` and whose tree is the
+   proven one. The push is a fast-forward: a branch that moved meanwhile is
+   left alone. It comments the old and new ids, the repair files and the proof
+   on the pull request.
+
+The new head needs CI and an approval again, and the author pulls before their
+next push. Anything the workflow refuses gets the notice below, with the reason
+on top. Without the `MIGRATION_RENUMBER_TOKEN` secret, or when run from a
+branch other than `main`, it pushes nothing and only comments: a push with the
+default Actions token would start no CI on the new head.
+
+Otherwise, the same workflow's notice job
+(`scripts/ci/migration_reparent_notice.py`) comments the renumber plan on every
+open, non-draft pull request it left on an old parent. It reads the revision
+files as data and never runs a pull request's code, and it edits its comment
+instead of adding one until the author pushes. To resolve it by hand, merge
+`main` and run the script, or let the script do both:
 
 ```bash
-python3 scripts/dev/renumber_migration.py
+python3 scripts/dev/renumber_migration.py --merge
 ```
 
 Before resolving anything, list the conflicts (`git diff --name-only
@@ -429,6 +479,65 @@ branch image stamped (`0179_source_user_credentials`,
 `main` revisions that branch never ran, up to `0183_artifact_search_reindex`,
 then re-stamps to `0184_source_user_credentials` or
 `0185_chat_session_origin`, and the merge brings in the rest.
+
+## A migration a patch release carries
+
+A patch release (`release_cut.py --patch` on `release/YYYY.W`, see
+[`RELEASING.md`](RELEASING.md#cutting-on-a-release-branch-release-branch-cutyml))
+is cut from the release tag, not from `main`. When the fix it carries adds an
+Alembic revision `F`, that revision names `F`'s parent on `main`, `P`, which
+the release branch does not have. `R` is the release's head
+(`git show vYYYY.W.P:migrations/HEAD`). Neither obvious pick works:
+
+- **Cherry-pick as it is.** The release tree no longer loads (`KeyError: '<P>'`),
+  so the patch image does not start.
+- **Re-parent `F` onto `R` on the release branch only.** The patched database
+  is stamped `F`. The next full release has `F` after `P`, so Alembic treats
+  every revision between `R` and `P` as applied and skips them: the instance
+  boots without an error, with those tables missing.
+
+When `P` is `R` (`F` is the first revision `main` added after the release), the
+pick needs no lift. Otherwise `F` is first **lifted** on `main`, in an ordinary
+pull request, and the patch then picks that file byte-identical to `main`, so
+every later release carries `F` exactly as the patched database has it. `C` is
+the revision whose `down_revision` is `F`:
+
+- `F`: `down_revision = "<R>"` (and `Revises: <R>` in its header).
+- `C`: `down_revision = ("<P>", "<F>")`. `C` keeps its body and becomes the
+  merge point of the two lines.
+- Only when `F` is `main`'s head, so there is no `C`: add an empty merge
+  revision `M` after it with `down_revision = ("<P>", "<F>")`, its
+  `migrations/shipped/<M>` marker, and `migrations/HEAD` set to `M`.
+
+```text
+before   R ─ … ─ P ─ F ─ C ─ … ─ head
+after    R ─ … ─ P ─ C ─ … ─ head
+         └── F ──────┘
+release  R ─ F
+```
+
+No revision id changes, so nothing goes into `migrations/renumbered/` and
+`scripts/dev/renumber_migration.py` is not used: it re-parents a branch's own
+revisions onto a moved head, the opposite of what the lift needs.
+
+After the lift, `F` and the revisions between `R` and `P` sit on two sibling
+lines, so they run in either order: the patched database runs `F` first, one
+already at `P` runs `F` after them. `F` must therefore commute with them: when
+`F` needs something one of them creates, or both touch the same table, column,
+index, constraint, default or rows (a backfill counts), treat the order as
+changing the result: proving otherwise takes more review than a patch is worth,
+so the fix waits for the next full release.
+
+A database that a `main` build migrated to exactly `F` (its build had `F` as the
+head) really holds both lines, but the lifted chain reads a lone `F` as missing
+everything between `R` and `P`. Before the lifted `main` reaches it, restamp it
+to `(P, F)` with the application stopped, in one transaction:
+`BEGIN; DELETE FROM alembic_version; INSERT INTO alembic_version VALUES ('<P>'), ('<F>'); COMMIT;`.
+Never restamp a database the patch migrated: it is also at `F` but lacks those
+revisions. A database at any other revision upgrades without help.
+
+The full procedure, with the commands for the pick and its checks, is the fleet's
+[hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
 
 ## The PG-first ratchet (A3)
 

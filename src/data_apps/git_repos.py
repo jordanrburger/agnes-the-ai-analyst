@@ -11,6 +11,7 @@ pinned, deploy-gated ref rather than whatever the analyst last pushed.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -33,6 +34,14 @@ def init_app_repo(slug: str) -> Path:
         subprocess.run(["git", "init", "--bare", "-b", "main", str(p)], check=True, capture_output=True)
         subprocess.run(["git", "-C", str(p), "config", "http.receivepack", "true"], check=True, capture_output=True)
     return p
+
+
+def remove_app_repo(slug: str) -> None:
+    p = repo_path(slug)
+    try:
+        shutil.rmtree(p)
+    except FileNotFoundError:
+        pass
 
 
 def resolve_ref(slug: str, ref: str = "HEAD") -> Optional[str]:

@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from src.corporate_memory.scope import MemoryReader
+from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
 
 RESOLVE_CONFLICT = "resolve_conflict"
 SIGNAL_EVIDENCE = "signal"
@@ -26,6 +27,11 @@ def contradicted_item_ids(proposal: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(i) for i in named if i))
 
 
+def reached_item_ids(proposal: dict[str, Any]) -> list[str]:
+    target = [str(proposal["target_id"])] if proposal.get("target_id") else []
+    return list(dict.fromkeys([*contradicted_item_ids(proposal), *target]))
+
+
 def is_conflict(proposal: dict[str, Any]) -> bool:
     return (proposal.get("target_kind") or "memory") == "memory" and bool(contradicted_item_ids(proposal))
 
@@ -36,6 +42,8 @@ def _confirmed(row: dict[str, Any]) -> bool:
 
 def signal_author(signal: dict[str, Any]) -> str | None:
     if signal.get("withdrawn_at") is not None or not _confirmed(signal):
+        return None
+    if signal.get("source") == PROMOTION_SOURCE:
         return None
     if signal.get("origin") == SESSION_ANALYSIS_ORIGIN:
         author = signal.get("author_user_id")
@@ -139,16 +147,30 @@ def conflict_owner(proposal: dict[str, Any], *, conn: Connection | None = None) 
     if not is_conflict(proposal):
         return None
     author = statement_author(proposal)
-    if author is None:
-        return None
+    return author if author is not None and _settles(author, proposal, conn) else None
+
+
+def could_settle(user_id: str, proposal: dict[str, Any]) -> bool:
+    from src.corporate_memory.policy import ORG_WIDE_HINT
+
+    payload = proposal.get("payload") or {}
+    return (
+        is_conflict(proposal)
+        and len(_ids(payload.get("domain_ids"))) == 1
+        and payload.get("audience_hint") in (None, ORG_WIDE_HINT)
+        and _settles(user_id, proposal, None)
+    )
+
+
+def _settles(user_id: str, proposal: dict[str, Any], conn: Connection | None) -> bool:
     named = contradicted_item_ids(proposal)
-    if not _reaches_only_the_organisation(proposal, named, conn):
-        return None
+    if not _reaches_only_the_organisation(proposal, reached_item_ids(proposal), conn):
+        return False
     domains = item_domains(named, conn=conn)
     proposed = _ids((proposal.get("payload") or {}).get("domain_ids"))
     if not _keeps_domains(proposal, named, domains, proposed):
-        return None
-    return author if owns_all(author, [*(domains.get(i, []) for i in named), proposed]) else None
+        return False
+    return owns_all(user_id, [*(domains.get(i, []) for i in named), proposed])
 
 
 def _keeps_domains(

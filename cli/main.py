@@ -82,28 +82,33 @@ _prefer_http_proxy_over_unusable_socks()
 
 import typer
 
-# Force UTF-8 on Windows stdout/stderr at import time. The default Windows
-# console codepage (cp1250 on cs-CZ, cp1252 on en-US, …) cannot encode the
-# Braille spinner glyphs Rich uses for `agnes pull` progress, nor the
-# em-dash / accented chars that show up in skill markdown via
-# `agnes skills list`. Both crash with UnicodeEncodeError /
-# UnicodeDecodeError before any command-level code runs. `reconfigure` is
-# a no-op on non-TextIOWrapper streams (pytest capture, pipes wrapped by
-# other tooling) — swallow the AttributeError there.
-if sys.platform == "win32":
+
+def _force_utf8_stdio() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError):
         pass
+    try:
+        sys.stdin.reconfigure(encoding="utf-8-sig")
+    except (AttributeError, OSError):
+        pass
+
+
+if sys.platform == "win32":
+    _force_utf8_stdio()
 
 from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
 from cli.commands.artifact import artifact_app
+from cli.commands.workflow import workflow_app
+from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
+from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
 from cli.commands.certification_request import certification_request_app
+from cli.commands.report import report_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.version import version_app
@@ -122,12 +127,13 @@ from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.desktop import desktop_app
+from cli.commands.directory import directory_app
 from cli.commands.docs import docs_app
 from cli.commands.groups import groups_app
 from cli.commands.knowledge_repo import knowledge_repo_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
-from cli.commands.explore import explore_app
+from cli.commands.explore import explore
 from cli.commands.graph import graph_app
 from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
@@ -150,8 +156,8 @@ from cli.commands.push_devices import push_devices_app
 from cli.commands.query import query_command
 from cli.commands.refresh_marketplace import refresh_marketplace_app
 from cli.commands.sample import sample
-from cli.commands.schema import schema_app
-from cli.commands.search import search_app
+from cli.commands.schema import schema
+from cli.commands.search import search
 from cli.commands.self_upgrade import self_upgrade_app
 from cli.commands.semantic_model import semantic_model_app
 from cli.commands.setup import setup_app
@@ -561,9 +567,11 @@ app.add_typer(auth_app, name="auth", rich_help_panel=_PANEL_GETTING_STARTED)
 # implementation, two names, exactly like self-upgrade / self-update above
 # (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
 # under `auth`).
+from cli.commands.auth import super_admins as _super_admins
 from cli.commands.auth import whoami as _whoami
 
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
+app.command("super-admins", rich_help_panel=_PANEL_GETTING_STARTED)(_super_admins)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)
@@ -586,15 +594,20 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
-app.add_typer(schema_app, name="schema", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(report_app, name="report", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("schema", help="Show column metadata for a table", rich_help_panel=_PANEL_DATA_QUERIES)(schema)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
 # CLAUDE.md and the agent-rails protocol have referenced `sample` for a
 # while; AI analysts following docs literally now Just Work. Issue #254.
 app.command("sample", rich_help_panel=_PANEL_DATA_QUERIES)(sample)
-app.add_typer(explore_app, name="explore", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("explore", help="Explore data tables", rich_help_panel=_PANEL_DATA_QUERIES)(explore)
 app.command("query", rich_help_panel=_PANEL_DATA_QUERIES)(query_command)
-app.add_typer(search_app, name="search", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command(
+    "search",
+    help="Unified search across documents, knowledge, and the catalog.",
+    rich_help_panel=_PANEL_DATA_QUERIES,
+)(search)
 app.add_typer(snapshot_app, name="snapshot", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(disk_info_app, name="disk-info", rich_help_panel=_PANEL_DATA_QUERIES)
 # `agnes watch` — poll for sync completion (issue #2535, polling re-scope
@@ -613,6 +626,7 @@ app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDG
 # written against the old name keep working. Remove with the 0166 view drop.
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(directory_app, name="directory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)
@@ -654,6 +668,7 @@ app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_ST
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(workflow_app, name="workflow", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(personal_agent_app, name="personal-agent", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(content_system_app, name="content-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
@@ -776,6 +791,16 @@ def main() -> None:
         raise
     except (KeyboardInterrupt, SystemExit):
         raise
+    except UnicodeDecodeError as exc:
+        from cli.lib.user_input import bad_byte
+
+        log = _log_traceback(exc, context="text that is not UTF-8")
+        typer.echo(
+            f"Error: text that is not UTF-8 ({bad_byte(exc)}); if you passed a file or "
+            f"piped input, save it as UTF-8 and try again. Details logged to {log}.",
+            err=True,
+        )
+        sys.exit(1)
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
         if isinstance(exc, ModuleNotFoundError):
             from typer.main import get_command

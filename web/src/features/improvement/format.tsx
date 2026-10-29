@@ -1,3 +1,4 @@
+import type { StatusTone } from '../../patterns/statusWords'
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
@@ -19,6 +20,7 @@ export const STATUS_LABELS: Record<string, string> = {
   verified: 'Waiting',
   applied: 'Applied',
   rejected: 'Rejected',
+  merged: 'Merged',
 }
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -74,9 +76,16 @@ const EVIDENCE_VERBS: Record<string, string> = {
 
 const REVIEWER_KIND = 'reviewer'
 
+export function statusTone(status: string): StatusTone {
+  if (status === 'applied' || status === 'verified') return 'ready'
+  if (status === 'rejected' || status === 'merged') return 'stopped'
+  if (status === 'drafted' || status === 'evaluating') return 'running'
+  return 'needs-you'
+}
+
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
-  if (status === 'rejected') return 'gray-inverse'
+  if (status === 'rejected' || status === 'merged') return 'gray-inverse'
   return 'orange-inverse'
 }
 
@@ -196,7 +205,8 @@ export function nextStep(
     | 'retargeted_from'
     | 'target_kind'
     | 'check_wait'
-  >,
+  > &
+    Partial<Pick<ProposalSummary, 'effects' | 'action'>>,
   domains: readonly Domain[],
   canOpenAccess = true,
 ): NextStep | null {
@@ -244,6 +254,13 @@ export function nextStep(
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
+  if (proposal.effects && proposal.action === 'retire')
+    return {
+      label: 'Decide: retire or keep',
+      detail:
+        'Retire proposals are not checked. Read why it was proposed, then retire it or keep it.',
+      action: { kind: 'approve', label: 'Retire' },
+    }
   const check = checkState(proposal)
   if (check.failed)
     return {
@@ -292,7 +309,11 @@ export function nextStep(
 }
 
 export type DecisionWarningCode =
-  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+  | 'check_failed'
+  | 'check_incomplete'
+  | 'check_pending'
+  | 'directive'
+  | 'admins_only'
 
 export interface DecisionWarning {
   code: DecisionWarningCode

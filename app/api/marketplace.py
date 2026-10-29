@@ -49,7 +49,9 @@ from src.repositories import (
     users_repo,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.super_admin import user_reaches_private_content
 from app.chat.session_principal_guard import refuse_principal_read
+from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -61,12 +63,14 @@ from src.marketplace_filter import (
     everyone_required_plugin_keys,
     granted_plugin_keys,
     is_unserved_path,
+    plugin_hidden_on_this_instance,
     required_plugin_keys,
     resolve_allowed_plugins,
     resolve_manifest_name,
     served_plugin_keys,
     served_store_installs,
     store_prefixed_name,
+    switched_off_plugin_ids,
 )
 from src.marketplace_listing import _parse_frontmatter
 from src.marketplace_urls import internal_asset_url, mirrored_url
@@ -91,6 +95,7 @@ metadata. To be replaced once ``marketplace_plugins.curator_owner`` lands."""
 # anyone; an admin who needs them has the Archived tab on
 # ``/admin/store/submissions``.
 ADMIN_BROWSE_VISIBILITY = ["pending", "approved", "hidden"]
+_ADMIN_NOT_PRIVATE_VISIBILITY = ["approved"]
 
 # ---------------------------------------------------------------------------
 # Pydantic response models
@@ -942,6 +947,7 @@ async def _browse_items(
             category=category or None,
             skip=0,
             limit=10000 if sort != "recent" else window,
+            exclude_ids=switched_off_plugin_ids(),
         )
         marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         for mp_id in {r["marketplace_id"] for r in curated_rows}:
@@ -982,6 +988,8 @@ async def _browse_items(
         # Everything except soft-deleted rows — see ADMIN_BROWSE_VISIBILITY.
         visibility_filter: Optional[List[str]] = list(ADMIN_BROWSE_VISIBILITY)
         include_owner = None
+        if not user_reaches_private_content(user["id"], conn):
+            visibility_filter, include_owner = _ADMIN_NOT_PRIVATE_VISIBILITY, user["id"]
     else:
         visibility_filter = ["approved"]
         include_owner = user["id"]
@@ -1042,7 +1050,7 @@ async def list_items(
     category: Optional[str] = Query(None),
     type: Optional[Literal["skill", "agent", "plugin"]] = Query(None),
     sort: Literal["recent", "most_used", "most_adopted", "trending"] = Query("recent"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_OFFSET),
     page_size: int = Query(24, ge=1, le=100),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1098,6 +1106,7 @@ async def list_items(
                 category=category or None,
                 skip=0,
                 limit=10000,
+                exclude_ids=switched_off_plugin_ids(),
             )
         else:
             all_rows, total = marketplace_plugins_repo().list_with_filters(
@@ -1106,6 +1115,7 @@ async def list_items(
                 category=category or None,
                 skip=skip,
                 limit=page_size,
+                exclude_ids=switched_off_plugin_ids(),
             )
         marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         if all_rows:
@@ -1146,9 +1156,11 @@ async def list_items(
         # rows — see ADMIN_BROWSE_VISIBILITY.
         from app.auth.access import is_user_admin
 
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and user_reaches_private_content(user["id"], conn):
             visibility_filter = list(ADMIN_BROWSE_VISIBILITY)
             include_owner = None
+        elif is_user_admin(user["id"], conn):
+            visibility_filter, include_owner = _ADMIN_NOT_PRIVATE_VISIBILITY, user["id"]
         else:
             visibility_filter = ["approved"]
             include_owner = user["id"]
@@ -1357,12 +1369,16 @@ async def list_categories(
 
     if tab == "browse" and (type is None or type == "plugin"):
         group_ids = _user_group_ids(user["id"], conn) or set()
-        counts.update(marketplace_plugins_repo().category_counts(group_ids=group_ids))
+        counts.update(
+            marketplace_plugins_repo().category_counts(group_ids=group_ids, exclude_ids=switched_off_plugin_ids())
+        )
 
     if tab in ("curated", "my"):
         group_ids = _user_group_ids(user["id"], conn) or set()
         if tab == "curated":
-            counts.update(marketplace_plugins_repo().category_counts(group_ids=group_ids))
+            counts.update(
+                marketplace_plugins_repo().category_counts(group_ids=group_ids, exclude_ids=switched_off_plugin_ids())
+            )
         else:  # my — direct read mirroring the items endpoint's `my` branch.
             granted = resolve_allowed_plugins(conn, user)
             subs, _required = _curated_stack_sets(
@@ -1392,12 +1408,16 @@ async def list_categories(
         # grid). Admin counts everything.
         from app.auth.access import is_user_admin
 
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and user_reaches_private_content(user["id"], conn):
             # Admin counts everything the admin grid shows — i.e. everything
             # except soft-deleted rows, so the facet totals match it.
             cat_counts = store_entities_repo().category_counts(
                 type=type,
                 visibility_status=list(ADMIN_BROWSE_VISIBILITY),
+            )
+        elif is_user_admin(user["id"], conn):
+            cat_counts = store_entities_repo().category_counts(
+                type=type, visibility_status=_ADMIN_NOT_PRIVATE_VISIBILITY, owner_id=user["id"]
             )
         else:
             # Non-admin: approved for everyone, plus own non-archived
@@ -1783,7 +1803,7 @@ def _require_visible_plugin(
     like the nonexistent case on that endpoint.
     """
     row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
-    if row is None or row.get("admin_disabled"):
+    if row is None or plugin_hidden_on_this_instance(row):
         raise HTTPException(status_code=404, detail=detail)
     return row
 
@@ -1832,7 +1852,7 @@ def curated_detail_payload(
     place for the two answers to drift.
     """
     plugin_row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
-    if plugin_row is None or plugin_row.get("admin_disabled"):
+    if plugin_row is None or plugin_hidden_on_this_instance(plugin_row):
         return None
 
     _reject_unsafe_segment(marketplace_id, plugin_name)
@@ -2133,13 +2153,9 @@ async def flea_detail(
 
     # Mirror POST /api/store/entities/{id}/install's gate so the detail page's
     # install button reflects what the server would actually do (#1178).
-    from app.api.store import is_own_unflagged_private
+    from app.api.store import entity_installable
 
-    installable = (
-        (entity.get("visibility_status") or "approved") == "approved"
-        or is_admin_user
-        or is_own_unflagged_private(entity, user.get("id") or "")
-    )
+    installable = entity_installable(entity, user, conn)
 
     return PluginDetailResponse(
         source="flea",
@@ -2190,6 +2206,162 @@ async def flea_detail(
         # is the same string Claude Code writes in the JSONL local-part).
         telemetry=_build_telemetry("flea", entity["synthetic_name"]),
     )
+
+
+class FleaViewerBack(BaseModel):
+    href: str
+    label: str
+
+
+class FleaViewerVersion(BaseModel):
+    n: int
+    hash: Optional[str] = None
+    created_at: Optional[str] = None
+    size: Optional[int] = None
+    restorable: bool
+    review_state: Optional[Literal["blocked", "review_error", "in_review"]] = None
+
+
+class FleaViewerSubmission(BaseModel):
+    id: str
+    status: str
+    inline_checks: Optional[Dict[str, Any]] = None
+    llm_findings: Optional[Dict[str, Any]] = None
+    override_reason: Optional[str] = None
+
+
+class FleaViewerResponse(BaseModel):
+    entity_id: str
+    type: str
+    visibility_status: str
+    version_no: Optional[int] = None
+    publisher_kind: str
+    verification_state: str
+    verification_note: Optional[str] = None
+    owner_label: str
+    trust_level: Optional[Literal["org", "verified", "community"]] = None
+    marketplace_tab: Literal["verified", "community"]
+    back: FleaViewerBack
+    is_owner: bool
+    is_admin: bool
+    store_verification_enabled: bool
+    edit_in_flight: bool = False
+    own_private: bool = False
+    owner_may_withdraw: bool = False
+    versions: List[FleaViewerVersion] = []
+    submission: Optional[FleaViewerSubmission] = None
+
+
+_REVIEW_STATE: Dict[str, Literal["blocked", "review_error", "in_review"]] = {
+    "blocked_inline": "blocked",
+    "blocked_llm": "blocked",
+    "review_error": "review_error",
+    "pending_inline": "in_review",
+    "pending_llm": "in_review",
+}
+
+
+def _iso_or_none(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+@router.get("/flea/{entity_id}/viewer", response_model=FleaViewerResponse)
+def flea_viewer(
+    entity_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> FleaViewerResponse:
+    """What the caller may do with a flea entity on its detail page: the
+    owner/admin ladder, the review state, the version history and the
+    publisher row the page renders around the shared detail payload."""
+    from app.api.store import (
+        _enforce_visibility,
+        _resolve_owner_display,
+        entity_has_adverse_verdict,
+        is_own_unflagged_private,
+    )
+    from app.instance_config import get_store_verification_enabled
+    from app.web.router import _detail_back, _show_unverified_trust
+
+    repo = store_entities_repo()
+    base = repo.get(entity_id)
+    if not base:
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    _enforce_visibility(base, user, conn)
+    refuse_principal_read(user)
+
+    user_id = user.get("id") or ""
+    is_owner = base.get("owner_user_id") == user_id
+    from app.auth.elevation import admin_reach
+
+    is_admin = admin_reach(user, conn)
+    entity = (repo.get_with_version_approvals(entity_id) or base) if (is_owner or is_admin) else base
+
+    publisher_kind = entity.get("publisher_kind") or "user"
+    verification_state = entity.get("verification_state") or "none"
+    if publisher_kind == "organization":
+        trust_level: Optional[Literal["org", "verified", "community"]] = "org"
+    elif verification_state == "verified":
+        trust_level = "verified"
+    else:
+        trust_level = "community" if _show_unverified_trust() else None
+    marketplace_tab: Literal["verified", "community"] = (
+        "verified" if publisher_kind == "organization" or verification_state == "verified" else "community"
+    )
+    back = _detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
+
+    response = FleaViewerResponse(
+        entity_id=entity_id,
+        type=entity["type"],
+        visibility_status=entity.get("visibility_status") or "approved",
+        version_no=entity.get("version_no"),
+        publisher_kind=publisher_kind,
+        verification_state=verification_state,
+        verification_note=entity.get("verification_note"),
+        owner_label=_resolve_owner_display(entity["owner_user_id"]) or entity.get("owner_username") or "Someone",
+        trust_level=trust_level,
+        marketplace_tab=marketplace_tab,
+        back=FleaViewerBack(href=back["href"], label=back["label"]),
+        is_owner=is_owner,
+        is_admin=is_admin,
+        store_verification_enabled=get_store_verification_enabled(),
+    )
+    if not (is_owner or is_admin):
+        return response
+
+    sub = store_submissions_repo().latest_for_entity(entity_id)
+    response.edit_in_flight = bool(sub and sub.get("status") in ("pending_inline", "pending_llm"))
+    response.own_private = is_own_unflagged_private(entity, user_id)
+    response.owner_may_withdraw = (
+        is_owner
+        and entity.get("visibility_status") not in ("approved", "archived")
+        and not entity_has_adverse_verdict(entity_id)
+    )
+    versions: List[FleaViewerVersion] = []
+    for v in sorted(entity.get("version_history") or [], key=lambda row: row.get("n") or 0, reverse=True):
+        status = v.get("submission_status") if "submission_status" in v else ""
+        versions.append(
+            FleaViewerVersion(
+                n=int(v.get("n") or 0),
+                hash=v.get("hash") if isinstance(v.get("hash"), str) else None,
+                created_at=_iso_or_none(v.get("created_at")),
+                size=v.get("size") if isinstance(v.get("size"), int) else None,
+                restorable=status in ("approved", None),
+                review_state=_REVIEW_STATE.get(status or ""),
+            )
+        )
+    response.versions = versions
+    if sub:
+        response.submission = FleaViewerSubmission(
+            id=sub["id"],
+            status=sub["status"],
+            inline_checks=sub.get("inline_checks") if isinstance(sub.get("inline_checks"), dict) else None,
+            llm_findings=sub.get("llm_findings") if isinstance(sub.get("llm_findings"), dict) else None,
+            override_reason=sub.get("override_reason"),
+        )
+    return response
 
 
 def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:

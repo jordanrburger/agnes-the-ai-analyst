@@ -201,15 +201,19 @@ class WebChat:
         self.base_url = base_url.rstrip("/")
         self.session_token = session_token
 
-    def open(self) -> tuple[str, str]:
-        response = httpx.post(
-            f"{self.base_url}/api/chat/sessions",
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        response = httpx.request(
+            method,
+            f"{self.base_url}{path}",
             headers={"Authorization": f"Bearer {self.session_token}"},
-            json={"surface": "web"},
             timeout=60.0,
+            **kwargs,
         )
         response.raise_for_status()
-        body = response.json()
+        return response
+
+    def open(self) -> tuple[str, str]:
+        body = self._request("POST", "/api/chat/sessions", json={"surface": "web"}).json()
         parsed = urlparse(self.base_url)
         scheme = "wss" if parsed.scheme == "https" else "ws"
         return str(body["id"]), f"{scheme}://{parsed.netloc}{body['ws_url']}"
@@ -221,10 +225,60 @@ class WebChat:
 
         session_id, ws_url = self.open()
         started = time.monotonic()
-        with connect(ws_url, max_size=None, open_timeout=60) as socket:
-            for text in messages:
-                metered(partial(_turn, socket, text, timeout_s=timeout_s))
+        try:
+            with connect(ws_url, max_size=None, open_timeout=60, ping_interval=None) as socket:
+                for text in messages:
+                    metered(partial(_turn, socket, text, timeout_s=timeout_s))
+        except BaseException:
+            self.archive_quietly(session_id)
+            raise
         return {"session_id": session_id, "seconds": round(time.monotonic() - started, 1), "turns": len(messages)}
+
+    def ask(self, text: str, *, timeout_s: float) -> dict[str, Any]:
+        from src.tool_call_capture import extract_tool_calls
+
+        result = self.conversation([text], timeout_s=timeout_s)
+        try:
+            messages = self.messages(result["session_id"])
+        finally:
+            self.archive_quietly(result["session_id"])
+        replies = [m for m in messages if m.get("role") == "assistant"]
+        return result | {
+            "answer": str((replies[-1].get("content") if replies else "") or ""),
+            "tools": [call.name for call in extract_tool_calls(messages)],
+        }
+
+    def messages(self, session_id: str) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"limit": 500}
+        out: list[dict[str, Any]] = []
+        while True:
+            body = self._request("GET", f"/api/chat/sessions/{session_id}/messages", params=params).json()
+            out += body["messages"]
+            if not body.get("next_cursor"):
+                return out
+            params = {"limit": 500, "cursor": body["next_cursor"]}
+
+    def archive(self, session_id: str) -> None:
+        self._request("DELETE", f"/api/chat/sessions/{session_id}")
+
+    def archive_quietly(self, session_id: str) -> None:
+        try:
+            self.archive(session_id)
+        except httpx.HTTPError:
+            pass
+
+    def archive_history(self) -> int:
+        live: list[str] = []
+        params: dict[str, Any] = {"limit": 100}
+        while True:
+            body = self._request("GET", "/api/chat/sessions", params=params).json()
+            live += [str(session["id"]) for session in body["sessions"]]
+            if not body.get("next_cursor"):
+                break
+            params = {"limit": 100, "cursor": body["next_cursor"]}
+        for session_id in live:
+            self.archive(session_id)
+        return len(live)
 
 
 def _turn(socket: Any, text: str, *, timeout_s: float) -> None:
@@ -339,7 +393,78 @@ def drain_capture(
     unrouted = unrouted_signals(user)
     if unrouted:
         raise CaptureFailed(f"personal routing left {len(unrouted)} captured signals without a note or a decision")
-    return {"jobs": len(job_ids), "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6)}
+    return {"mode": "jobs", "jobs": len(job_ids), "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6)}
+
+
+def backdate_conversation(session_id: str, moment: datetime) -> int:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    first_message = sa.text("SELECT min(created_at) FROM chat_messages WHERE session_id = :id")
+    messages = sa.text("UPDATE chat_messages SET created_at = created_at + :shift WHERE session_id = :id")
+    session = sa.text(
+        "UPDATE chat_sessions SET started_at = started_at + :shift, last_message_at = last_message_at + :shift, "
+        "private_since = private_since + :shift WHERE id = :id"
+    )
+    with get_engine().begin() as conn:
+        first = conn.execute(first_message, {"id": session_id}).scalar()
+        if first is None:
+            return 0
+        params = {"id": session_id, "shift": moment - first}
+        moved = int(conn.execute(messages, params).rowcount or 0)
+        conn.execute(session, params)
+        return moved
+
+
+def capture_in_process(user: BenchUser, thread_ids: list[str]) -> dict[str, Any]:
+    from app.instance_config import get_session_analysis_config
+    from app.worker.kinds_session_facets import _chat_records, record_from_conversation, resolve_ai_config
+    from connectors.llm import create_extractor_from_env_or_config
+    from scripts.bench_memory.refusal import raise_if_refused
+    from src.corporate_memory.capture import CaptureStatus, capture_memory_signals
+    from src.corporate_memory.llm_client import build_memory_extractor
+    from src.observability.llm_context import llm_context
+    from src.repositories import session_facets_repo
+    from src.session_analysis.extract import FacetExtractionError, extract_facets
+    from src.session_analysis.llm_model import extractor_model
+
+    cfg = get_session_analysis_config()
+    if cfg is None:
+        raise CaptureFailed("session analysis is off")
+    extractor = create_extractor_from_env_or_config(resolve_ai_config(cfg["model"]))
+    memory_extractor = build_memory_extractor()
+    model = extractor_model(extractor) or cfg["model"] or "unknown"
+    label = f"bench-capture-{uuid.uuid4().hex}"
+    with _capture_lock, llm_context(job_id=label):
+        for thread_id in thread_ids:
+            rows = _chat_records([thread_id])
+            if not rows:
+                raise CaptureFailed(f"conversation {thread_id} cannot be read back for capture")
+            record = record_from_conversation(rows[0])
+            try:
+                facets = extract_facets(record, extractor, model=model, knowledge_signals=True, personal_signals=True)
+            except FacetExtractionError as exc:
+                for cause in (exc, exc.__cause__):
+                    if cause is not None:
+                        raise_if_refused(cause)
+                raise CaptureFailed(f"facet extraction failed for {thread_id}: {exc}") from exc
+            session_facets_repo().upsert(facets.to_row())
+            status = capture_memory_signals(
+                facets,
+                memory_extractor,
+                model=extractor_model(memory_extractor) or model,
+                arrived_at=datetime.now(UTC),
+            )
+            if status is not CaptureStatus.STORED:
+                raise CaptureFailed(f"capture of {thread_id} ended {status}")
+    missing = sorted(t for t, done in captured(thread_ids).items() if not done)
+    if missing:
+        raise CaptureFailed(f"capture never completed for {len(missing)} conversations: {missing}")
+    unrouted = unrouted_signals(user)
+    if unrouted:
+        raise CaptureFailed(f"personal routing left {len(unrouted)} captured signals without a note or a decision")
+    return {"mode": "inprocess", "jobs": 0, "capture_label": label}
 
 
 def notes_with_ids(user: BenchUser, ids: set[str]) -> list[dict]:

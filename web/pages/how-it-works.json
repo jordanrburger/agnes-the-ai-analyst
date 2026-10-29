@@ -1,10 +1,9 @@
 {
   "path": "/how-it-works",
-  "status": {
-    "state": "jinja"
-  },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [],
+    "skip": "Retired (TEAG-1033): folded into /home's Set up your tools section and the documentation, and redirects to /home unconditionally (app/web/router.py::how_it_works_page); no page of its own. /home is gated directly.",
+    "redirectOnly": true
   }
 }

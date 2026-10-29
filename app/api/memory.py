@@ -2,7 +2,7 @@
 
 import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import identity_for_audit, log_safe
 from src.repositories import memory_domains_repo
 from src.sharepoint_access import turn_marks
@@ -60,7 +61,7 @@ async def list_memory_domains(
 
 @router.get("/admin/detection-runs")
 async def admin_detection_runs(
-    page: int = 1,
+    page: Annotated[int, Query(le=MAX_OFFSET)] = 1,
     per_page: int = 20,
     user: dict = Depends(require_admin),
 ):
@@ -359,6 +360,11 @@ def memory_impact(
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
     """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only."""
+    from app.auth.super_admin import reads_transcript_derived
     from src.corporate_memory.impact import compute_impact
 
-    return ImpactOut(**compute_impact(days, datetime.now(UTC)))
+    body = compute_impact(days, datetime.now(UTC))
+    if not reads_transcript_derived(_user):
+        for key in ("topics", "categories", "themes"):
+            body[key] = [{**node, "name": None} for node in body[key]]
+    return ImpactOut(**body)

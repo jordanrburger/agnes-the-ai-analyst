@@ -200,6 +200,7 @@ class CorpusFileSource(Base):
     source_doc_id: Mapped[str | None] = mapped_column(String, nullable=True)
     source_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     source_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_modified_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
 
 class CorpusFileEvent(Base):

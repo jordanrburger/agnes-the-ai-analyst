@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.corporate_memory.scope import ALL, widens
+
 AUTO_ACTIONS = frozenset({"create", "update"})
 OWNER_ACTIONS = frozenset({"resolve_conflict"})
+SCOPE_KEEPING_ACTIONS = frozenset({"update", "resolve_conflict"})
 ORG_WIDE_HINT = "org-wide"
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 CONFLICT_AWARE_KEY = "conflict_aware"
+PROMOTION_EVIDENCE = "promotion"
 
 
 def _legacy_agent_update(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
@@ -45,14 +49,31 @@ def _contradicts(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
     return proposal.get("action") == "resolve_conflict" or bool(payload.get("conflict_item_ids"))
 
 
+def holds_promotion(proposal: dict[str, Any]) -> bool:
+    return any(
+        e.get("evidence_kind") == PROMOTION_EVIDENCE and e.get("withdrawn_at") is None
+        for e in proposal.get("evidence") or []
+    )
+
+
+def widened_scope(proposal: dict[str, Any], target_scope: str | None) -> str | None:
+    if proposal.get("action") not in SCOPE_KEEPING_ACTIONS or target_scope is None:
+        return None
+    proposed = str((proposal.get("payload") or {}).get("scope") or ALL)
+    return target_scope if widens(target_scope, proposed) else None
+
+
 def policy_decision(
     proposal: dict[str, Any],
     config: dict[str, Any] | None,
     *,
     manifest_unknown: bool = False,
     conflict_owner: str | None = None,
+    target_scope: str | None = None,
 ) -> str:
     if (proposal.get("target_kind") or "memory") != "memory":
+        return "review"
+    if holds_promotion(proposal):
         return "review"
     if not config:
         return "review"
@@ -62,6 +83,8 @@ def policy_decision(
     if payload.get("admin_only") is True:
         return "review"
     if _legacy_agent_update(proposal, payload):
+        return "review"
+    if widened_scope(proposal, target_scope) is not None:
         return "review"
     if _contradicts(proposal, payload):
         return "auto" if conflict_owner and _owner_resolves(proposal, payload, config) else "review"

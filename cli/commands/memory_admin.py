@@ -11,6 +11,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
+from cli.commands.admin_memory_notes import notes_app
 from cli.query_hints import open_question_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
@@ -18,7 +19,9 @@ memory_admin_app = typer.Typer(
     no_args_is_help=True,
 )
 
-signals_app = typer.Typer(help="List memory signals recorded by session analysis.", no_args_is_help=True)
+signals_app = typer.Typer(
+    help="List memory signals recorded by session analysis (needs transcript access).", no_args_is_help=True
+)
 memory_admin_app.add_typer(signals_app, name="signals")
 
 proposals_app = typer.Typer(help="Review memory proposals.", no_args_is_help=True)
@@ -34,6 +37,8 @@ memory_admin_app.add_typer(questions_app, name="questions")
 
 checks_app = typer.Typer(help="List and re-run memory checks.", no_args_is_help=True)
 memory_admin_app.add_typer(checks_app, name="checks")
+
+memory_admin_app.add_typer(notes_app, name="notes")
 
 
 def _plain_excerpt(value: object) -> str:
@@ -69,7 +74,7 @@ def signals_list(
     limit: int = typer.Option(50, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List memory signals, newest first."""
+    """List memory signals, newest first. Needs transcript access."""
     params: dict = {"limit": limit}
     if kind:
         params["kind"] = kind
@@ -118,7 +123,7 @@ def _echo_json(payload) -> None:
 
 @proposals_app.command("list")
 def proposals_list(
-    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
+    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected, applied or merged"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
     target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model, source_gap or skill"),
@@ -295,6 +300,55 @@ def proposals_edit(
         _fail(resp, "edit memory proposal statement")
     result = resp.json()
     typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
+
+
+@proposals_app.command("cosign")
+def proposals_cosign(
+    proposal_id: str = typer.Argument(..., help="A waiting proposal that names a domain you curate and one you don't"),
+    domain_id: str = typer.Argument(..., help="The domain you curate that it looks right for"),
+):
+    """Co-sign a waiting proposal for a domain you curate.
+
+    An admin still decides the proposal; the co-sign shows on it as a note.
+    """
+    resp = api_put(f"/api/memory/proposals/{proposal_id}/cosign", json={"domain_id": domain_id})
+    if resp.status_code != 200:
+        _fail(resp, "co-sign memory proposal")
+    typer.echo(f"{proposal_id}: co-signed for {domain_id}")
+
+
+@proposals_app.command("merge")
+def proposals_merge(
+    keep_id: str = typer.Argument(..., help="The proposal that stays open and keeps both evidence sets"),
+    other_id: str = typer.Argument(..., help="The proposal merged into it; it closes as merged"),
+    statement: str | None = typer.Option(
+        None, "--statement", help="The combined statement; defaults to both statements, the kept one first"
+    ),
+    title: str | None = typer.Option(None, "--title"),
+):
+    """Merge a waiting memory proposal into another of the same domain."""
+    shown = {}
+    for proposal_id in (keep_id, other_id):
+        resp = api_get(f"/api/memory/proposals/{proposal_id}")
+        if resp.status_code != 200:
+            _fail(resp, "read memory proposal")
+        shown[proposal_id] = resp.json()["statement"]
+    body: dict = {
+        "other_id": other_id,
+        "statement": statement or f"{shown[keep_id]} {shown[other_id]}".strip(),
+        "expected_statement": shown[keep_id],
+        "expected_other_statement": shown[other_id],
+    }
+    if title:
+        body["title"] = title
+    resp = api_post(f"/api/memory/proposals/{keep_id}/merge", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "merge memory proposals")
+    result = resp.json()
+    typer.echo(
+        f"{other_id}: merged into {keep_id}; {result['moved_evidence']} evidence moved, "
+        f"checks {result['checks']}, {result['retired_checks']} retired"
+    )
 
 
 @proposals_app.command("retarget")
@@ -541,6 +595,23 @@ def questions_list(
     resp = api_get("/api/memory/open-questions", params=params)
     if resp.status_code != 200:
         _fail(resp, "list open knowledge questions")
+    rows = resp.json()["questions"]
+    if as_json:
+        _echo_json(rows)
+        return
+    for row in rows:
+        _echo_question(row)
+
+
+@questions_app.command("curated")
+def questions_curated(
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the open knowledge questions in the domains you curate, read-only."""
+    resp = api_get("/api/memory/curated-questions", params={"limit": limit})
+    if resp.status_code != 200:
+        _fail(resp, "list curated open knowledge questions")
     rows = resp.json()["questions"]
     if as_json:
         _echo_json(rows)

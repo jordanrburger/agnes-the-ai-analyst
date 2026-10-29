@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_TURNS_CEILING = 200
 DEFAULT_TOOL_TIMEOUT_S_CEILING = 3600
 DEFAULT_RUN_BUDGET_USD_CEILING = 50.0
+DEFAULT_MAX_RUN_MINUTES_CEILING = 30
 
 #: An egress list is a short allowlist, not a crawl target. Bounded so a JWT
 #: claim (every engine call carries it) stays small.
@@ -57,6 +58,7 @@ MAX_EGRESS_HOSTS = 50
 ENGINE_MAX_TURNS = 1000
 ENGINE_MAX_TOOL_TIMEOUT_MS = 7_200_000
 ENGINE_MAX_TURN_BUDGET_USD = 1000.0
+ENGINE_TURN_SPEND_FUSE_USD = 15.0
 ENGINE_MAX_HOST_LENGTH = 253
 
 #: One hostname, lowercase, optionally with a leading ``*.`` wildcard label,
@@ -69,7 +71,14 @@ _HOST_RE = re.compile(rf"^(?:\*|(?:\*\.)?{_LABEL}(?:\.{_LABEL})*)$")
 #: A template is a name the operator lists, not a path or an image ref.
 _TEMPLATE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
-PROFILE_FIELDS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
+PROFILE_FIELDS = (
+    "sandbox_template",
+    "egress_allow",
+    "max_turns",
+    "tool_timeout_s",
+    "run_budget_usd",
+    "max_run_minutes",
+)
 
 
 @dataclass(frozen=True)
@@ -81,6 +90,7 @@ class ExecutionPolicy:
     max_turns_ceiling: int = DEFAULT_MAX_TURNS_CEILING
     tool_timeout_s_ceiling: int = DEFAULT_TOOL_TIMEOUT_S_CEILING
     run_budget_usd_ceiling: float = DEFAULT_RUN_BUDGET_USD_CEILING
+    max_run_minutes_ceiling: int = DEFAULT_MAX_RUN_MINUTES_CEILING
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
@@ -155,6 +165,7 @@ def policy_from_config(raw: Any) -> ExecutionPolicy:
         max_turns_ceiling=_positive_int(raw.get("max_turns_ceiling"), DEFAULT_MAX_TURNS_CEILING),
         tool_timeout_s_ceiling=_positive_int(raw.get("tool_timeout_s_ceiling"), DEFAULT_TOOL_TIMEOUT_S_CEILING),
         run_budget_usd_ceiling=_positive_float(raw.get("run_budget_usd_ceiling"), DEFAULT_RUN_BUDGET_USD_CEILING),
+        max_run_minutes_ceiling=_positive_int(raw.get("max_run_minutes_ceiling"), DEFAULT_MAX_RUN_MINUTES_CEILING),
     )
 
 
@@ -358,12 +369,21 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
             )
         budget = float(budget)
 
+    max_run_minutes = _validate_int(
+        body.get("max_run_minutes"),
+        ceiling=policy.max_run_minutes_ceiling,
+        invalid="invalid_max_run_minutes",
+        above="max_run_minutes_above_ceiling",
+        label="max_run_minutes",
+    )
+
     return {
         "sandbox_template": template,
         "egress_allow": hosts,
         "max_turns": max_turns,
         "tool_timeout_s": tool_timeout_s,
         "run_budget_usd": budget,
+        "max_run_minutes": max_run_minutes,
     }
 
 
@@ -405,12 +425,14 @@ def effective_profile(row: dict[str, Any] | None, policy: ExecutionPolicy) -> di
     tool_timeout_s = _clamp(row.get("tool_timeout_s"), policy.tool_timeout_s_ceiling)
     budget = row.get("run_budget_usd")
     budget = None if budget is None else float(min(float(budget), policy.run_budget_usd_ceiling))
+    max_run_minutes = _clamp(row.get("max_run_minutes"), policy.max_run_minutes_ceiling)
     eff = {
         "sandbox_template": template or None,
         "egress_allow": hosts,
         "max_turns": int(max_turns) if max_turns is not None else None,
         "tool_timeout_s": int(tool_timeout_s) if tool_timeout_s is not None else None,
         "run_budget_usd": budget,
+        "max_run_minutes": int(max_run_minutes) if max_run_minutes is not None else None,
     }
     return None if is_empty(eff) else eff
 

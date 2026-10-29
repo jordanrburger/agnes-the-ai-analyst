@@ -159,9 +159,11 @@ def install_claude_hooks(workspace: Path) -> None:
     settings_path = workspace / ".claude" / "settings.json"
     settings_path.parent.mkdir(parents=True, exist_ok=True)
 
+    current: str | None = None
     if settings_path.exists():
+        current = settings_path.read_text(encoding="utf-8")
         try:
-            cfg = json.loads(settings_path.read_text(encoding="utf-8"))
+            cfg = json.loads(current)
         except json.JSONDecodeError:
             # Self-heal a corrupt settings.json instead of giving up. The old
             # behaviour (`return`) bricked hook repair entirely: a malformed
@@ -263,7 +265,9 @@ def install_claude_hooks(workspace: Path) -> None:
     _install_statusline(cfg)
     _install_permissions(cfg)
 
-    settings_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    rendered = json.dumps(cfg, indent=2) + "\n"
+    if rendered != current:
+        settings_path.write_text(rendered, encoding="utf-8")
 
 
 # Claude Code's `statusLine` setting tells the editor to invoke a command

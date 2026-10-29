@@ -6,7 +6,7 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
-import { TrackedConnectionCard, type ConnectionModule } from './shared'
+import { TrackedConnectionCard, WriteControls, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
 import { Timestamp } from '../../../patterns'
 
@@ -244,7 +244,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
       about={SSO_ABOUT}
       status={status}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
@@ -337,7 +337,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
               })
             }
           />
-        </>
+        </WriteControls>
       }
       facts={
         registration
@@ -732,7 +732,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={facts}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
@@ -834,7 +834,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
             onCancel={() => setAsking(null)}
             onConfirm={() => void turnOff()}
           />
-        </>
+        </WriteControls>
       }
       fields={[
         {
@@ -1070,7 +1070,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={facts}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
@@ -1126,7 +1126,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
             onCancel={() => setAsking(null)}
             onConfirm={() => void turnOff()}
           />
-        </>
+        </WriteControls>
       }
       fields={[
         {

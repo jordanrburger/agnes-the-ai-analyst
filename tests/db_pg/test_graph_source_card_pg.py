@@ -726,12 +726,6 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
 def test_admin_data_sources_page_route_issues_no_claims_statements(
     tmp_path, monkeypatch, pg_engine_at_head, shared_app
 ):
-    """The literal live regression: `GET /admin/data-sources`, driven through
-    a real `TestClient` (not just the inner `_source_pipelines()` function),
-    must never touch `claims` — the table the fact/edge visibility CTEs scan
-    — regardless of how many SharePoint connections or scopes exist. Eight
-    connections x 50 scopes each is the shape of the live instance that
-    surfaced this."""
     import sqlalchemy as sa
     from fastapi.testclient import TestClient
 
@@ -755,31 +749,19 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/api/admin/data-sources/overview")
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
     assert resp.status_code == 200, resp.text
     claims_statements = [s for s in statements if "claims" in s]
     assert not claims_statements, (
-        f"GET /admin/data-sources issued {len(claims_statements)} statement(s) touching `claims` "
+        f"GET /api/admin/data-sources/overview issued {len(claims_statements)} statement(s) touching `claims` "
         f"across 8 connections x 50 scopes — the page route must issue ZERO: {claims_statements[:3]!r}"
     )
 
 
 def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch, pg_engine_at_head, shared_app):
-    """The other half of the same live regression: the raw HTML response for
-    `GET /admin/data-sources` must stay small regardless of scope count.
-
-    Before this fix (measured on the deployed merge commit of the FIRST
-    perf PR, already carrying the 50-scope cap): 8 connections x 50 scopes
-    rendered ~343 KB — ~171 KB of it the inlined `SOURCE_PIPELINES` JSON's
-    per-scope enriched rows (path, collection, group grants), which nothing
-    on first paint reads (`app.web.router._sharepoint_pipeline_cell` only
-    keeps the cheap `scopes_total` count now; the enriched list is fetched
-    lazily by the card on expand, `GET .../scopes`). Target (coordinator,
-    2026-09-03): well under 200 KB.
-    """
     from fastapi.testclient import TestClient
 
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
@@ -792,11 +774,11 @@ def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch,
     token = create_access_token("admin1", "admin1@test.com")
     client.cookies.set("access_token", token)
 
-    resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    resp = client.get("/api/admin/data-sources/overview")
     assert resp.status_code == 200, resp.text
     size = len(resp.content)
     assert size < 200_000, (
-        f"GET /admin/data-sources returned {size} bytes for 8 connections x 50 scopes — "
+        f"GET /api/admin/data-sources/overview returned {size} bytes for 8 connections x 50 scopes — "
         f"expected well under 200 000 (200 KB)"
     )
     # The enriched per-scope rows (path, collection badges) must not be
@@ -1180,46 +1162,22 @@ def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch,
 def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(
     tmp_path, monkeypatch, pg_engine_at_head, shared_app
 ):
-    """#2595, end to end over HTTP, the way the report was made: `GET
-    /admin/data-sources` as an admin, on a Postgres-backed instance whose
-    SharePoint connection has one finished crawl and NO configured sweep.
-
-    The reporter read this response's HTML directly and found "Never run".
-    The response must now carry the run — inside the inlined
-    `SOURCE_PIPELINES` the card's first paint reads — so the card is right
-    before any poll, and the browser-side ladder (pinned in
-    `tests/test_admin_data_sources_page.py::TestSharePointStateChipLadder`)
-    has the data it needs to say so."""
-    import json
-
     from fastapi.testclient import TestClient
 
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.delenv("SCHEDULER_EXTRACTION_SCHEDULE", raising=False)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
-    run_id = _finished_crawl(conn_id)
+    _finished_crawl(conn_id)
 
     from app.auth.jwt import create_access_token
 
     client = TestClient(shared_app)
     client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
-    resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    resp = client.get("/api/admin/data-sources/overview")
     assert resp.status_code == 200, resp.text
 
-    # `SOURCE_PIPELINES` is inlined as `{{ source_pipelines | tojson }}`; pull
-    # the object back out and assert on the DATA, not on incidental
-    # formatting of the surrounding HTML.
-    marker = "let SOURCE_PIPELINES = "
-    start = resp.text.index(marker) + len(marker)
-    end = resp.text.index("\n", start)
-    pipelines = json.loads(resp.text[start:end].rstrip(";"))
-
-    last_crawl = pipelines[conn_id]["file_source"]["last_crawl"]
-    assert last_crawl is not None, "the page must not serve a finished connection as never run"
-    assert last_crawl["id"] == run_id
-    assert last_crawl["status"] == "done"
-    assert last_crawl["files_done"] == 292_279
-    assert last_crawl["finished_at"]
+    card = next(c for c in resp.json()["sources"] if c["id"] == conn_id)
+    assert card["file_source"]["crawl_status"] == "done", "the page must not serve a finished connection as never run"
 
 
 def test_admin_data_sources_page_costs_one_extraction_runs_statement(
@@ -1250,14 +1208,14 @@ def test_admin_data_sources_page_costs_one_extraction_runs_statement(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/api/admin/data-sources/overview")
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
     assert resp.status_code == 200, resp.text
     run_statements = [s for s in statements if "extraction_runs" in s]
     assert len(run_statements) == 1, (
-        f"GET /admin/data-sources issued {len(run_statements)} statement(s) against `extraction_runs` "
+        f"GET /api/admin/data-sources/overview issued {len(run_statements)} statement(s) against `extraction_runs` "
         f"for 8 connections — expected exactly 1 batched read: {run_statements[:3]!r}"
     )
 
@@ -1347,7 +1305,7 @@ def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/api/admin/data-sources/overview")
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 

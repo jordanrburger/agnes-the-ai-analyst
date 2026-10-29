@@ -183,6 +183,7 @@ def trace_generation(
     purpose: str | None = None,
     subject_id: str | None = None,
     batch: bool = False,
+    external_rates: bool = False,
 ) -> Iterator[_Capture]:
     """Time one LLM call and emit its record to the log, the span and the
     ledger. Re-raises whatever the call raises.
@@ -224,6 +225,7 @@ def trace_generation(
                 trace_id=trace_id,
                 span_id=span_id,
                 batch=batch,
+                external_rates=external_rates,
             )
         except Exception:
             logger.debug("llm tracing: could not build the call record", exc_info=True)
@@ -271,6 +273,7 @@ def trace_generation(
             # allowlist) — a builder generation can carry content while a
             # chat one stays silent under the same base mode.
             workload=context.workload,
+            session_id=context.session_id,
         )
         if record is not None:
             record_call(record)

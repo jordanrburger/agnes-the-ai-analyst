@@ -1,7 +1,14 @@
 import type { FeatureNewsEntry, FeatureTheme } from './types'
 
 export type RangePreset =
-  '7d' | '14d' | '30d' | 'month' | 'last-month' | 'quarter' | 'last-quarter' | 'all'
+  | '7d'
+  | '14d'
+  | '30d'
+  | 'month'
+  | 'last-month'
+  | 'quarter'
+  | 'last-quarter'
+  | 'all'
 
 export const DEFAULT_RANGE: RangePreset = '30d'
 

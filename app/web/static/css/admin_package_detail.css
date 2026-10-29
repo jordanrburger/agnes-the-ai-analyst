@@ -17,12 +17,12 @@
 .apd-tablewrap { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
 .apd-mode, .apd-synced { white-space: nowrap; }
 .apd-bucket { margin-top: 2px; }
-.apd-bucket code { font-size: 11px; color: var(--ds-text-muted); }
+.apd-bucket code { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 .apd-mode code {
-  margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 5px;
+  margin-left: 6px; font-size: var(--fs-11, 11px); padding: 1px 6px; border-radius: 5px;
   background: var(--ds-surface-sunken); color: var(--ds-text-secondary);
 }
-.apd-missing { color: var(--ds-accent-danger-ink); font-size: 12px; }
+.apd-missing { color: var(--ds-accent-danger-ink); font-size: var(--fs-12, 12px); }
 .apd-nil { color: var(--ds-text-muted); }
 
 /* ── Sharing rows ────────────────────────────────────────────────── */
@@ -36,7 +36,7 @@
    the row already carries a control, and an outline here competed with it. */
 .apd-share-row.is-from { background: var(--ds-primary-light); }
 .apd-g-from {
-  font-weight: 500; font-size: 11px; letter-spacing: .02em;
+  font-weight: var(--fw-500, 500); font-size: var(--fs-11, 11px); letter-spacing: .02em;
   color: var(--ds-primary); margin-left: 6px;
 }
 /* The group mark, not initials: "BM" beside "Board Materials" said the
@@ -52,26 +52,21 @@
    group in the list, because it is the one row whose blast radius is the
    whole instance. */
 .apd-ava.is-everyone { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
-.apd-share-row .apd-g-name { font-weight: 600; font-size: 13.5px; color: var(--ds-text-primary); }
-.apd-share-row .apd-g-sub { font-size: 12px; color: var(--ds-text-muted); }
+.apd-share-row .apd-g-name { font-weight: var(--fw-600, 600); font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); }
+.apd-share-row .apd-g-sub { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 /* ── Delivery read-out ───────────────────────────────────────────────
    Shared ≠ delivered. Sits INSIDE the Sharing panel, under the rows that
    cause it, so the claim and its consequence are read together. */
 .apd-delivery {
   background: var(--ds-surface-dim);
-  border-radius: 10px; padding: 12px 14px; margin-top: 14px; font-size: 13px;
+  border-radius: 10px; padding: 12px 14px; margin-top: 14px; font-size: var(--fs-13, 13px);
 }
-.apd-d-line { display: flex; align-items: baseline; gap: 9px; padding: 3px 0; color: var(--ds-text-secondary); }
+.apd-d-line { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; color: var(--ds-text-secondary); }
 .apd-d-line b { color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
-.apd-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; transform: translateY(-1px); }
-.apd-dot--auto { background: var(--ds-primary); }
-.apd-dot--ok { background: var(--ds-accent-success-ink); }
-.apd-dot--stale { background: var(--ds-accent-warn-icon); }
-.apd-dot--none { background: var(--ds-text-muted); }
 
 /* ── At a glance ─────────────────────────────────────────────────── */
-.apd-facts { display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
+.apd-facts { display: flex; flex-direction: column; gap: 9px; font-size: var(--fs-13, 13px); }
 .apd-fact { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .apd-fact__k { color: var(--ds-text-muted); flex: 0 0 auto; }
-.apd-fact__v { color: var(--ds-text-primary); font-weight: 600; text-align: right; min-width: 0; }
+.apd-fact__v { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); text-align: right; min-width: 0; }
 .apd-fact__v.is-warn { color: var(--ds-accent-warn-ink); }

@@ -44,7 +44,7 @@ jobs:
   # behavior). The actual glob-matching rules live in a tested script —
   # `scripts/ci/docs_only_change.py` — rather than bash-in-YAML.
   decide:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -81,7 +81,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'push' && needs.decide.outputs.build != 'false')
       )
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -183,6 +183,8 @@ jobs:
       contents: write
       packages: write
       id-token: write
+    env:
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     outputs:
       image_tag: ${{ steps.meta.outputs.versioned_tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -203,10 +205,21 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Pull Docker Hub images while logged in
+        if: env.DOCKERHUB_USER != ''
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          trap 'docker logout' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          awk 'toupper($1)=="FROM"{print $2}' Dockerfile \
+            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
+            | xargs -n1 docker pull
+
       - name: Fetch the macOS app for the image
         if: needs.macos-app.outputs.available == 'true'
         continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-app
           path: desktop-dist
@@ -451,6 +464,9 @@ jobs:
           AR_CHANNEL: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.channel) || '' }}
           AR_RAPID: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'stable' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:rapid', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO) || '' }}
           AR_VERSIONED: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.versioned_tag) || '' }}
+          AR_SHA: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:sha-{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.short_sha) || '' }}
+          AR_DEV_SLUG: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.branch_slug) || '' }}
+          AR_DEV_PREFIX_LATEST: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'dev' && steps.meta.outputs.user_prefix != '' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:dev-{3}-latest', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.user_prefix) || '' }}
         run: |
           set -euo pipefail
           if [ -n "${GHCR_RELEASE:-}" ]; then
@@ -466,7 +482,8 @@ jobs:
             echo "list<<TAGS_EOF"
             for t in "$GHCR_CHANNEL" "$GHCR_RAPID" "$GHCR_VERSIONED" "$GHCR_SHA" \
                      "$GHCR_DEV_SLUG" "$GHCR_DEV_PREFIX_LATEST" \
-                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED"; do
+                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED" "$AR_SHA" \
+                     "$AR_DEV_SLUG" "$AR_DEV_PREFIX_LATEST"; do
               if [ -n "$t" ]; then echo "$t"; fi
             done
             echo "TAGS_EOF"
@@ -517,6 +534,10 @@ jobs:
       #    because the failure then cleared on its own with provenance still
       #    on — so it is not established as the cause, and a change to what
       #    the published image IS does not belong in a flake workaround.
+      - name: Pick the build cache date
+        id: cachedate
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         id: push
         continue-on-error: true
@@ -531,7 +552,12 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       - name: Build and push (retry)
         id: push_retry
@@ -547,7 +573,12 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       # Without this the job would be green whenever the first attempt was
       # skipped-by-continue-on-error and the retry never ran or also failed
@@ -562,10 +593,12 @@ jobs:
   smoke-test:
     needs: build-and-push
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: read
+    env:
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -596,6 +629,18 @@ jobs:
             echo "login attempt $attempt failed; retrying in $((attempt * 5))s"
             sleep $((attempt * 5))
           done
+
+      - name: Pull Docker Hub images while logged in
+        if: env.DOCKERHUB_USER != ''
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          trap 'docker logout' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          touch .env
+          docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml config --images \
+            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
+            | xargs -n1 docker pull
 
       - name: Start Agnes from built image
         run: |
@@ -651,7 +696,7 @@ jobs:
 
       - name: Upload logs
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-test-logs
           path: smoke-test-logs.txt
@@ -685,7 +730,7 @@ jobs:
   e2e-bind-mount:
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -760,7 +805,7 @@ jobs:
 
       - name: Upload logs
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-bind-mount-logs
           path: bind-mount-logs.txt

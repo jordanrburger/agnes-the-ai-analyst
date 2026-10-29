@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-PORT="${AGNES_VERIFY_PORT:-9100}"
+PORT="$("$(dirname "$0")/port.sh")"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
 RUN_DIR="${RUN_DIR%/}"
@@ -16,9 +16,21 @@ LISTENER="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
 
 HEALTH="$(curl -sf --max-time 5 "$BASE/api/health")" || fail "$BASE/api/health does not answer"
 VERSION="$(curl -sf --max-time 5 "$BASE/api/version")" || fail "$BASE/api/version does not answer"
-ME="$(curl -sf --max-time 5 "$BASE/api/me/profile")" || fail "$BASE/api/me/profile does not answer; LOCAL_DEV_MODE is off?"
+AUTH="$(sed -n 's/^AGNES_VERIFY_AUTH=//p' "$RUN_DIR/env" 2>/dev/null)"
+AUTH="${AUTH:-dev}"
+if [[ "$AUTH" == real ]]; then
+  ANON="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/api/me/profile")"
+  [[ "$ANON" == 401 ]] || fail "$BASE/api/me/profile without a token answered $ANON, expected 401 in real-auth mode"
+  [[ -s "$RUN_DIR/state/cli.token" ]] || fail "admin bootstrap has not finished; read $RUN_DIR/state/bootstrap.log"
+  ME="$(python3 -c 'import sys; print("Authorization: Bearer " + open(sys.argv[1]).read().strip())' "$RUN_DIR/state/cli.token" \
+    | curl -sf --max-time 5 -H @- "$BASE/api/me/profile")" || fail "$BASE/api/me/profile refuses the admin PAT in state/cli.token; delete that file and run bootstrap-admin.sh to mint a new one"
+  EXPECTED="admin@verify.localhost"
+else
+  ME="$(curl -sf --max-time 5 "$BASE/api/me/profile")" || fail "$BASE/api/me/profile does not answer; LOCAL_DEV_MODE is off?"
+  EXPECTED="dev@localhost"
+fi
 
-HEALTH="$HEALTH" ME="$ME" VERSION="$VERSION" python3 - <<'PY' || exit 1
+HEALTH="$HEALTH" ME="$ME" VERSION="$VERSION" EXPECTED="$EXPECTED" AUTH="$AUTH" python3 - <<'PY' || exit 1
 import json, os, sys
 h = json.loads(os.environ["HEALTH"])
 me = json.loads(os.environ["ME"])
@@ -29,10 +41,10 @@ if h.get("status") != "ok":
 if h.get("db_schema") != "ok" or h.get("current") != h.get("expected"):
     problems.append(f"Postgres schema {h.get('current')} is not at head {h.get('expected')}")
 email = (me.get("account") or {}).get("email")
-if email != "dev@localhost":
-    problems.append(f"signed-in user is {email!r}, expected dev@localhost")
+if email != os.environ["EXPECTED"]:
+    problems.append(f"signed-in user is {email!r}, expected {os.environ['EXPECTED']}")
 if problems:
     print("doctor: FAIL " + "; ".join(problems))
     sys.exit(1)
-print(f"doctor: OK schema {h['current'][0]}, user {email}, version {v.get('version')}")
+print(f"doctor: OK schema {h['current'][0]}, user {email}, auth {os.environ['AUTH']}, version {v.get('version')}")
 PY

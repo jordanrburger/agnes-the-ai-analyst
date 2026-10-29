@@ -4,17 +4,11 @@ import { modelHref } from './links'
 import type { SemanticObjectDetail } from './types'
 
 function status(detail: SemanticObjectDetail): DetailHeader['status'] {
-  if (!detail.is_imported) return undefined
-  if (detail.sync_mode === 'detached') {
-    return {
-      label: 'Detached',
-      color: 'amber-inverse',
-      hint: `Imported from ${detail.source_label} and no longer kept in sync with it.`,
-    }
-  }
+  if (!detail.is_imported || detail.sync_mode !== 'detached') return undefined
   return {
-    label: 'Read-only',
-    hint: `Imported from ${detail.source_label}. Change it in the source, not here.`,
+    label: 'Detached',
+    tone: 'paused',
+    hint: `Imported from ${detail.source_label} and no longer kept in sync with it.`,
   }
 }
 
@@ -56,7 +50,14 @@ function facts(detail: SemanticObjectDetail): PageHeaderFact[] {
     { label: 'Source', value: detail.is_imported ? detail.source_label : 'Created in Agnes' },
   ]
   if (detail.is_imported && detail.sync_mode !== 'detached') {
-    list.push({ label: 'Sync', value: 'Synced' })
+    list.push(
+      { label: 'Sync', value: 'Synced' },
+      {
+        label: 'Editing',
+        value: 'Read-only',
+        hint: `Imported from ${detail.source_label}. Change it in the source, not here.`,
+      },
+    )
   }
   list.push(...specificFacts(detail), {
     label: 'AI context',

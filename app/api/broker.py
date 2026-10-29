@@ -47,7 +47,7 @@ from app.api.broker_agent_policy import (
     check_model,
     check_model_value,
     check_run_budget,
-    mark_run_budget_refused,
+    mark_budget_refused,
     parse_usage,
     parse_usage_from_edges,
     run_budget_state,
@@ -67,6 +67,7 @@ from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.auth.super_admin import SUPER_ADMIN_GATES
 from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
@@ -78,7 +79,9 @@ from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
+from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
+from src.workflows.agent_claims import note_step_refusal
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -183,7 +186,7 @@ def _route_requires_admin(app: Any, method: str, path: str) -> bool:
     order (a non-admin catch-all like ``/{full_path:path}`` registered before
     the real admin route must not shadow the gate) — the safe direction.
     """
-    return _route_depends_on(app, method, path, require_admin)
+    return any(_route_depends_on(app, method, path, gate) for gate in (require_admin, *SUPER_ADMIN_GATES))
 
 
 def _normalize_broker_path(raw: Any) -> httpx.URL:
@@ -566,12 +569,27 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     refusal = channel_turns.gate_broker_ticket(row)
     if refusal is not None:
         raise HTTPException(status_code=401, detail=refusal)
-    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, session_agent_is_paused, session_run_is_yielded
+    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, agent_is_paused, session_run_is_yielded
+    from src.workflows.agent_claims import ticket_refusal, ticket_session
 
-    if session_agent_is_paused(row.get("session_id")):
+    session = ticket_session(row)
+    if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
+        note_step_refusal(row.get("session_id"), AGENT_PAUSED)
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
+        note_step_refusal(row.get("session_id"), TASK_YIELDED)
         raise HTTPException(status_code=403, detail=TASK_YIELDED)
+    step_refusal = ticket_refusal(row)
+    if step_refusal is not None:
+        log_safe(
+            user_id=_replay_actor_user_id(row.get("session_id")),
+            action="broker_workflow_step_rejected",
+            params={"reason": step_refusal, "scope": row.get("scope"), "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        note_step_refusal(row.get("session_id"), step_refusal)
+        raise HTTPException(status_code=403, detail=step_refusal)
     return row
 
 
@@ -590,6 +608,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
     narrower ticket narrow.
     """
     if row.get("scope") not in scopes:
+        note_step_refusal(row.get("session_id"), "ticket_scope_mismatch")
         try:
             audit_repo().log(
                 action="broker_ticket_scope_mismatch",
@@ -608,7 +627,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
 
 
 _ACTION_MODE_PATH = re.compile(
-    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+)$",
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$",
 )
 
 
@@ -659,7 +678,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     agent_id = getattr(session, "agent_id", None)
     agent = None
     if agent_id:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             # Fail CLOSED, mirroring pat_resolver: a session attributed to a
             # deleted/missing agent must not silently regain the owner's
@@ -695,6 +714,34 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 
+class _BrokerReplayApp:
+    def __init__(self, app: Any, session_id: str) -> None:
+        self.app = app
+        self.session_id = session_id
+
+    async def __call__(self, scope, receive, send) -> None:
+        with broker_replay(self.session_id):
+            await self.app(scope, receive, send)
+
+
+def _replay_actor_user_id(session_id: str | None, session: Any = None) -> str | None:
+    try:
+        if session is None and session_id:
+            session = chat_session_repo().get_session(session_id)
+        if session is None:
+            return None
+        if getattr(session, "channel_thread_id", None):
+            from app.chat import channel_turns
+
+            actor = channel_turns.running_turn_actor(session.id)
+            return str(actor["id"]) if actor else None
+        user = users_repo().get_by_email(session.user_email)
+        return str(user["id"]) if user else None
+    except Exception:
+        logger.warning("broker audit actor lookup failed for session %s", session_id, exc_info=True)
+        return None
+
+
 async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
     """Replay a ``{method, path, body}`` request in-process under a freshly
     minted session JWT for the ticket's resolved identity.
@@ -714,31 +761,34 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     try:
         target = _normalize_broker_path(body.get("path"))
     except HTTPException:
-        try:
-            audit_repo().log(
-                action="broker_path_rejected",
-                params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id")),
+            action="broker_path_rejected",
+            params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise
 
     # The gate decides on the SAME canonical path the dispatch will use
     # (``target.path`` is exactly ``request.url.path`` at replay time).
     match_path = target.path
 
-    session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    if "_session" in row:
+        session_row = row["_session"]
+    else:
+        session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
     if is_action_mode_session(session_row) and not (
         row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
     ):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_action_mode_path_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
             client_kind="broker",
         )
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
 
     # Admin mutations are never brokered — refuse before touching identity,
@@ -756,6 +806,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # review on this PR).
     if _route_requires_session_token(request.app, method, match_path):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_session_route_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -766,38 +817,61 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
     if is_admin_route and not admin_read_allowed:
-        try:
-            audit_repo().log(
-                action="broker_admin_route_rejected",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_route_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
+
+    jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
+    transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
+    import contextlib
+
+    from src.workflows.agent_claims import refresh_ticket_refusal, request_state
+
+    if "_step_refusal" in row:
+        fresh = await asyncio.to_thread(refresh_ticket_refusal, row)
+        if fresh is not None:
+            log_safe(
+                user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+                action="broker_workflow_step_rejected",
+                params={"reason": fresh, "scope": row.get("scope"), "session_id": row.get("session_id")},
                 result="denied",
                 client_kind="broker",
             )
-        except Exception:
-            pass
-        raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
-    if is_admin_route:
-        # Allowed read — keep the same audit trail the deny path has, so an
-        # operator can see exactly which admin surfaces a sandbox session read.
-        try:
-            audit_repo().log(
-                action="broker_admin_read_replayed",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="success",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
-
-    jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
-    transport = httpx.ASGITransport(app=request.app)
+            await asyncio.to_thread(note_step_refusal, row.get("session_id"), fresh)
+            raise HTTPException(status_code=403, detail=fresh)
+    shared = {"refusal": row["_step_refusal"]} if "_step_refusal" in row else {}
+    scope = (
+        request_state(row.get("session_id"), row["_session"], **shared)
+        if "_session" in row
+        else contextlib.nullcontext()
+    )
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
-        return await client.request(
-            method,
-            target,
-            headers={"Authorization": f"Bearer {jwt_token}"},
-            json=body.get("body"),
+        with scope:
+            resp = await client.request(
+                method,
+                target,
+                headers={"Authorization": f"Bearer {jwt_token}"},
+                json=body.get("body"),
+            )
+    if is_admin_route:
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_read_replayed",
+            params={
+                "path": match_path,
+                "method": method,
+                "session_id": row.get("session_id"),
+                "status": resp.status_code,
+            },
+            result="success" if resp.status_code < 400 else "denied",
+            client_kind="broker",
         )
+    return resp
 
 
 def _to_response(resp: httpx.Response, extra_headers: Optional[Dict[str, str]] = None) -> Response:
@@ -866,7 +940,7 @@ def _agent_and_caller_for_ticket(
     if session is None:
         return None, None
     agent_id = getattr(session, "agent_id", None)
-    agent_row = agents_repo().get_by_id(agent_id) if agent_id else None
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if agent_row is None:
         # No bound agent → both halves of the result are unused downstream
         # (every `caller_user_id` consumer sits behind `agent_row is not
@@ -912,6 +986,7 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     """
     _require_scope(row, "foundation_mcp")
     if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
@@ -963,7 +1038,7 @@ def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail="git_not_available_to_co_session")
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
         if not agent_is_passthrough(agent):
@@ -1557,6 +1632,8 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     # `chat` allowlist entry as the broker's own completion spans, never a
     # different one.
     mode = _content_policy.content_export_mode(workload="chat")
+    if mode != "off" and _otel.session_content_withheld(row.get("session_id")):
+        mode = "off"
     encoding: Optional[str] = request.headers.get("content-encoding")
     try:
         if signal == "traces" and mode != "full":
@@ -1761,7 +1838,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         # calls and costs no CPU, which is exactly the shape of the
         # concurrency-ramp latency that made sandbox egress calls miss their
         # caller's deadline. Same rule the `llm`-scope read above states.
-        agent_row, caller_user_id = await asyncio.to_thread(_agent_and_caller_for_ticket, row, llm_scope_session)
+        agent_row, caller_user_id = await asyncio.to_thread(
+            _agent_and_caller_for_ticket, row, llm_scope_session or row.get("_session")
+        )
     if agent_row is not None:
         utility_models = getattr(chat_cfg, "agent_api_utility_models", []) or []
         budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
@@ -1789,7 +1868,12 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # NO Retry-After header — SDKs must not auto-retry a budget
                 # exhaustion (spec §3); `budget_headers` carries only the
                 # x-agnes-budget-* pair, never Retry-After.
-                raise HTTPException(status_code=429, detail={"code": budget_err}, headers=budget_headers or None)
+                await asyncio.to_thread(mark_budget_refused, row.get("session_id"), budget_err)
+                raise HTTPException(
+                    status_code=429,
+                    detail={"code": budget_err},
+                    headers={**budget_headers, "x-should-retry": "false"},
+                )
         # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
         # autonomous-coding-agents design): the priced `llm_calls` spend of
         # THIS chat session against the agent's `run_budget_usd`. Refused
@@ -1797,11 +1881,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         # it is allowed, the next one is not. Same no-Retry-After rule as the
         # monthly budget above: an SDK must not auto-retry an exhaustion.
         # Off the event loop (1-2 repo reads); `None` on the DuckDB backend.
-        run_state = await asyncio.to_thread(run_budget_state, agent_row["id"], row.get("session_id"))
+        run_state = await asyncio.to_thread(
+            run_budget_state, agent_row["id"], row.get("session_id"), llm_scope_session or row.get("_session")
+        )
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]
-            await asyncio.to_thread(mark_run_budget_refused, row.get("session_id"))
+            await asyncio.to_thread(mark_budget_refused, row.get("session_id"), run_err)
             raise HTTPException(
                 status_code=429,
                 detail={"code": run_err},
@@ -2139,6 +2225,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise HTTPException(
                 status_code=503,
@@ -2169,6 +2256,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
         retried_resp: httpx.Response | None = None
@@ -2225,6 +2313,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
     # The response head is the first upstream byte of a buffered reply, and
@@ -2424,6 +2513,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         summary=summary,
                         cost_usd=record.cost_usd if record is not None else None,
                         workload=completion_context.workload if completion_context is not None else None,
+                        session_id=completion_context.session_id if completion_context is not None else None,
                     )
 
         return StreamingResponse(
@@ -2518,6 +2608,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             summary=summary,
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
+            session_id=completion_context.session_id if completion_context is not None else None,
             upstream_error_type=refusal,
         )
 
@@ -2641,3 +2732,7 @@ def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:
 from app.api.broker_git import build_router as _build_git_router  # noqa: E402
 
 router.include_router(_build_git_router(require_broker_ticket))
+
+from app.api.broker_knowledge_repository import build_router as _build_knowledge_repository_router  # noqa: E402
+
+router.include_router(_build_knowledge_repository_router(require_broker_ticket))

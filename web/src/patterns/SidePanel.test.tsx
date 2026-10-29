@@ -316,12 +316,12 @@ describe('SidePanel inside an inline host', () => {
   })
 })
 
-function setPhone(phone: boolean) {
+function stubDesktop() {
   vi.stubGlobal(
     'matchMedia',
     (query: string) =>
       ({
-        matches: phone,
+        matches: false,
         media: query,
         addEventListener: () => {},
         removeEventListener: () => {},
@@ -329,12 +329,18 @@ function setPhone(phone: boolean) {
   )
 }
 
-function Docked({ onOpenChange = () => undefined }: { onOpenChange?: (open: boolean) => void }) {
+function Docked({
+  onOpenChange = () => undefined,
+  docked = true,
+}: {
+  onOpenChange?: (open: boolean) => void
+  docked?: boolean
+}) {
   const [tab, setTab] = useState('runs')
   return (
     <SidePanel
       open
-      docked
+      docked={docked}
       onOpenChange={onOpenChange}
       title="Close checker"
       closeLabel="Close agent panel"
@@ -356,7 +362,7 @@ describe('SidePanel docked', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('sits in place as a named region with its tabs and Close on one header row', async () => {
-    setPhone(false)
+    stubDesktop()
     const onOpenChange = vi.fn()
     const user = userEvent.setup()
     render(<Docked onOpenChange={onOpenChange} />)
@@ -374,7 +380,7 @@ describe('SidePanel docked', () => {
   })
 
   it('renders nothing while closed', () => {
-    setPhone(false)
+    stubDesktop()
     render(
       <SidePanel open={false} docked onOpenChange={() => undefined} title="Panel">
         <p>Body</p>
@@ -383,11 +389,10 @@ describe('SidePanel docked', () => {
     expect(screen.queryByRole('region', { name: 'Panel' })).toBeNull()
   })
 
-  it('falls back to the overlay sheet on a phone, with the tabs pinned above the body', async () => {
-    setPhone(true)
-    render(<Docked />)
+  it('shows an undocked panel as the overlay sheet, with the tabs pinned above the body', async () => {
+    stubDesktop()
+    render(<Docked docked={false} />)
     const dialog = await screen.findByRole('dialog', { name: 'Close checker' })
-    expect(screen.queryByRole('region', { name: 'Close checker' })).toBeNull()
     const tablist = within(dialog).getByRole('radiogroup')
     expect(within(tablist).getByRole('radio', { name: /Runs/ })).toBeInTheDocument()
     expect(
@@ -397,7 +402,7 @@ describe('SidePanel docked', () => {
   })
 
   it('puts the action bar and Close on the header row above the title block', async () => {
-    setPhone(false)
+    stubDesktop()
     const onOpenChange = vi.fn()
     render(
       <SidePanel
@@ -426,7 +431,7 @@ describe('SidePanel docked', () => {
   })
 
   it('exposes the scrolling body to a feed', () => {
-    setPhone(false)
+    stubDesktop()
     const onBodyScroll = vi.fn()
     render(
       <SidePanel
@@ -443,21 +448,65 @@ describe('SidePanel docked', () => {
     expect(onBodyScroll).toHaveBeenCalled()
   })
 
-  it('exposes the scrolling body to a feed on a phone', () => {
-    setPhone(true)
+  it('exposes the scrolling body to a feed in the overlay sheet', async () => {
+    stubDesktop()
     const onBodyScroll = vi.fn()
     render(
-      <SidePanel
-        open
-        docked
-        onOpenChange={() => undefined}
-        title="Feed"
-        onBodyScroll={onBodyScroll}
-      >
+      <SidePanel open onOpenChange={() => undefined} title="Feed" onBodyScroll={onBodyScroll}>
         <p>Body</p>
       </SidePanel>,
     )
+    await screen.findByRole('dialog', { name: 'Feed' })
     fireEvent.scroll(screen.getByText('Body').parentElement as HTMLElement)
     expect(onBodyScroll).toHaveBeenCalled()
+  })
+})
+
+describe('SidePanel fill', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const FILL = 'side-panel__body--fill'
+
+  it('marks the docked body', () => {
+    stubDesktop()
+    render(
+      <SidePanel open docked fill onOpenChange={() => undefined} title="Panel">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect(screen.getByText('Body').parentElement?.className).toContain(FILL)
+  })
+
+  it('marks the sheet body, with and without tabs', async () => {
+    stubDesktop()
+    const { unmount } = render(
+      <SidePanel open fill onOpenChange={() => undefined} title="Plain">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect((await screen.findByText('Body')).parentElement?.className).toContain(FILL)
+    unmount()
+    render(
+      <SidePanel
+        open
+        fill
+        onOpenChange={() => undefined}
+        title="Tabbed"
+        tabs={{ value: 'a', onChange: () => undefined, items: [{ value: 'a', label: 'A' }] }}
+      >
+        <p>Tabbed body</p>
+      </SidePanel>,
+    )
+    expect((await screen.findByText('Tabbed body')).parentElement?.className).toContain(FILL)
+  })
+
+  it('leaves the body alone without fill', () => {
+    stubDesktop()
+    render(
+      <SidePanel open docked onOpenChange={() => undefined} title="Panel">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect(screen.getByText('Body').parentElement?.className).not.toContain(FILL)
   })
 })

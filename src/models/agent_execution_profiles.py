@@ -39,6 +39,7 @@ class AgentExecutionProfile(Base):
     max_turns: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tool_timeout_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
     run_budget_usd: Mapped[float | None] = mapped_column(Numeric(12, 4), nullable=True)
+    max_run_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True

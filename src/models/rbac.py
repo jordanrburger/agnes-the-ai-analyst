@@ -88,6 +88,7 @@ class User(Base):
     # admin names the groups explicitly. An empty list is a real, narrower
     # value meaning "serves no group", not the same thing as NULL.
     artifact_audience_group_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    managed_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class UserGroup(Base):
@@ -218,6 +219,7 @@ class ResourceGrant(Base):
     # raise RequiresPostgresBackend there rather than silently answering
     # "this group only".
     scope: Mapped[str | None] = mapped_column(String, nullable=True)
+    access_level: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'read'"))
 
     # --- Per-type FK columns (migration 0013) ---
     # Exactly one of these is non-NULL for each of the 5 typed ResourceTypes;
@@ -307,6 +309,10 @@ class ResourceGrant(Base):
             AND resource_id_recipe          IS NULL)
         """,
             name="ck_resource_grants_per_type_fk",
+        ),
+        CheckConstraint(
+            "access_level = 'read' OR (access_level = 'edit' AND resource_type = 'collection')",
+            name="ck_resource_grants_access_level",
         ),
         Index("ix_resource_grants_group_id", "group_id"),
         Index("ix_resource_grants_resource_type", "resource_type"),

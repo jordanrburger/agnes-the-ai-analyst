@@ -30,6 +30,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     from app.instance_config import reset_cache
 
     reset_cache()
+    monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
     from app.worker.kinds_session_taxonomy import run_name
 
     run_id = _seed(embedded=True)
@@ -222,6 +223,7 @@ def test_q_finds_conversations_by_every_word_of_their_label_or_summary(world, mo
     import app.api.admin_session_taxonomy_health as gate
 
     client, admin = world["client"], _auth(world["admin_token"])
+    monkeypatch.setattr(gate, "hierarchy_enabled", lambda: False)
     assert client.get(FACETS, params={"q": "late"}, headers=admin).status_code == 404
 
     monkeypatch.setattr(gate, "hierarchy_enabled", lambda: True)
@@ -230,19 +232,13 @@ def test_q_finds_conversations_by_every_word_of_their_label_or_summary(world, mo
     assert client.get(FACETS, params={"q": "late forecast"}, headers=admin).json()["total"] == 0
 
 
-def test_q_reads_like_wildcards_as_plain_text(world, monkeypatch):
-    import app.api.admin_session_taxonomy_health as gate
-
-    monkeypatch.setattr(gate, "hierarchy_enabled", lambda: True)
+def test_q_reads_like_wildcards_as_plain_text(world):
     client, admin = world["client"], _auth(world["admin_token"])
     assert client.get(FACETS, params={"q": "%"}, headers=admin).json()["total"] == 0
     assert client.get(FACETS, params={"q": "late_invoices"}, headers=admin).json()["total"] == 0
 
 
-def test_theme_topic_and_trend_follow_the_taxonomy(world, monkeypatch):
-    import app.api.admin_session_taxonomy_health as gate
-
-    monkeypatch.setattr(gate, "hierarchy_enabled", lambda: True)
+def test_theme_topic_and_trend_follow_the_taxonomy(world):
     client, admin = world["client"], _auth(world["admin_token"])
     tree = client.get(ROOT, params={"trend": "true"}, headers=admin).json()
     topic = next(n for n in tree["nodes"] if n["level"] == "topic")

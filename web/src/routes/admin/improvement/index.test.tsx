@@ -136,6 +136,63 @@ describe('/admin/improvement', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Fiscal year' })).toBeInTheDocument()
   })
 
+  it('shows one Status per row, what the viewer can decide first, when the switch is on', async () => {
+    const rows = [
+      proposal({ id: 'prop_1', title: 'Queued', created_at: '2026-10-12T09:00:00Z' }),
+      proposal({
+        id: 'prop_2',
+        title: 'Not mine',
+        created_at: '2026-10-11T09:00:00Z',
+        can_decide: false,
+        who_decides: { kind: 'admins', domain_ids: [] },
+      }),
+      proposal({
+        id: 'prop_3',
+        title: 'Passed',
+        status: 'verified',
+        evaluation: { status: 'verified', reason: null },
+      }),
+      proposal({
+        id: 'prop_4',
+        target_kind: 'semantic_model',
+        action: 'update',
+        created_at: '2026-10-09T09:00:00Z',
+        semantic: {
+          model_id: 'models/commercial',
+          address: 'models/commercial#metric:net_revenue/description',
+          op: 'replace_text',
+          base_text: 'Revenue.',
+          current_text: 'Revenue.',
+          new_text: 'Revenue after refunds.',
+          probe_verdict: 'not_runnable',
+          probe_reason: null,
+          supersedes_memory_item_ids: [],
+        },
+      }),
+    ]
+    renderAt(
+      '/admin/improvement',
+      {
+        'GET /api/memory/proposals': (req) =>
+          json({
+            proposals: rows.filter(
+              (row) => row.target_kind === new URL(req.url).searchParams.get('target_kind'),
+            ),
+          }),
+      },
+      {
+        isAdmin: false,
+        memoryReview: { curator: true, metric_owner: true, review_status: true },
+      },
+    )
+    await screen.findByRole('link', { name: 'Net revenue · description' })
+    const titles = within(screen.getByRole('table'))
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+    expect(titles).toEqual(['Passed', 'Net revenue · description', 'Queued', 'Not mine'])
+    expect(screen.queryByRole('button', { name: 'Approve Not mine' })).not.toBeInTheDocument()
+  })
+
   it('asks for confirmation before approving a proposal whose checks failed', async () => {
     const failedChecks = proposal({
       status: 'unverified',
@@ -174,7 +231,7 @@ describe('/admin/improvement', () => {
             return json({ detail: { error: 'not_a_curator' } }, 403)
           const first = !params.get('cursor')
           return json({
-            proposals: first ? applied(0, 100) : applied(100, 130),
+            proposals: first ? applied(0, 3) : applied(3, 5),
             next_cursor: first ? 'c1' : null,
             status_counts: counts,
           })
@@ -186,9 +243,9 @@ describe('/admin/improvement', () => {
     await screen.findByRole('link', { name: 'Applied 0' })
     expect(screen.getByRole('link', { name: /Applied\s*130/ })).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Load more' }))
-    await screen.findByRole('link', { name: 'Applied 129' })
+    await screen.findByRole('link', { name: 'Applied 4' })
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
-  }, 20_000)
+  })
 
   it('lists the findings a metric owner may decide, who is not an admin or a curator', async () => {
     const finding = proposal({

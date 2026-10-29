@@ -35,7 +35,9 @@ Every `artifact_*` tool and `agnes artifact` command accepts the link
 
 ## Side A — you are the reviewer (someone sent your user a link)
 
-1. **Read it.** `artifact_get(<link>)` for `status` and `head_version`,
+1. **Read it.** `artifact_knowledge(<link>)` when your tool list has it:
+   one call for status, versions, outline, decisions and comments. Else
+   `artifact_get(<link>)` for `status` and `head_version`,
    `artifact_comments(<link>)` so you do not repeat a point already made,
    and the content from `https://<reader host>/p/<share_id>/export/markdown`
    (`agnes artifact links <link>` prints that URL).

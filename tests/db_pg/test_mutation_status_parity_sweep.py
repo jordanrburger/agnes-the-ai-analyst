@@ -93,6 +93,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
         "body validation"
     ),
+    "PUT /api/admin/directory/sources/{source}": (
+        "a directory import writes `org_sources` and `user_org_attributes`, PG-only tables "
+        "(0377_directory_attributes, A3 ratchet); the gate resolves before body validation"
+    ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "
         "(0172_web_journey_samples, #2951, A3 ratchet); the gate resolves before body validation"
@@ -204,6 +208,21 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/artifacts/usage-telemetry/test": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "POST /api/admin/ops-export/runs": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "POST /api/admin/ops-export/setup": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "PUT /api/admin/ops-export/token": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "DELETE /api/admin/ops-export/token": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "POST /auth/ops-export/provision": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
     "POST /api/admin/product-events/send-test": (
         "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
@@ -249,6 +268,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "resolves user_phone_pins_repo(), PG-only (0238_agent_switchboard, A3 ratchet), before the session check"
     ),
     "POST /api/voice/twilio/extension": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/voice/twilio/outbound/opening": (
         "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
     ),
     "POST /api/voice/twilio/pin": (

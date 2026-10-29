@@ -75,7 +75,7 @@
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
       appr: { data: null, err: null, working: null, busy: false, msg: '', query: '', openAreas: {}, pageByArea: {} },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
-      exec: { data: null, err: null, form: null, busy: false, msg: '' },
+      exec: { data: null, err: null, form: null, busy: false, msg: '', runtime: a.runtime === 'tools' ? 'tools' : 'sandbox' },
       runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, moreErr: null, epoch: 0, detail: {}, cancel: {} }
     };
   }
@@ -164,6 +164,7 @@
     trigger_name_taken: 'This agent already has a trigger with that name — pick another.',
     trigger_not_found: 'That trigger no longer exists — reload the page.',
     agent_not_found: 'This agent no longer exists on the server — reload the page.',
+    tools_runtime_unavailable: 'Tools only is off on this instance, so this agent keeps running in a sandbox.',
     // everyone
     not_available_to_agent_session: 'This can only be changed from an interactive login.'
   };
@@ -377,13 +378,15 @@
     });
   }
 
-  function execFormFrom(profile) {
+  function execFormFrom(profile, runtime) {
     var p = profile || {};
     var n = function (v) { return v == null ? '' : String(v); };
     return {
+      runtime: runtime,
       template: p.sandbox_template || '',
       hosts: (p.egress_allow || []).slice(), hostsDraft: '',
-      maxTurns: n(p.max_turns), toolTimeout: n(p.tool_timeout_s), budget: n(p.run_budget_usd)
+      maxTurns: n(p.max_turns), toolTimeout: n(p.tool_timeout_s), budget: n(p.run_budget_usd),
+      runMinutes: n(p.max_run_minutes)
     };
   }
 
@@ -391,7 +394,7 @@
     return api(idUrl(S.agent, '/execution-profile')).then(function (d) {
       if (!live(g)) return;
       S.exec.data = d;
-      S.exec.form = execFormFrom(d && d.profile);
+      S.exec.form = execFormFrom(d && d.profile, S.exec.runtime);
       refresh('execution');
     }).catch(function (e) {
       if (!live(g)) return;
@@ -437,13 +440,13 @@
 
   var DEFS = {
     triggers: { title: 'Triggers', note: 'when something happens',
-      sub: 'Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each.' },
+      sub: 'Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away.' },
     approvals: { title: 'Unattended approvals', note: 'what it may do alone',
       sub: 'A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking.' },
     credentials: { title: 'Git access', note: 'which repositories it may clone and push',
-      sub: 'A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all.' },
-    execution: { title: 'Execution', note: 'how its runs are bounded',
-      sub: 'Sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets.' },
+      sub: 'A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it.' },
+    execution: { title: 'Execution', note: CONFIG.tools_runtime ? 'where its runs execute and how they are bounded' : 'how its runs are bounded',
+      sub: (CONFIG.tools_runtime ? 'Runtime, sandbox' : 'Sandbox') + ' image, extra network egress and per-run limits — always inside the bounds your admin sets.' },
     runs: { title: 'Runs', note: 'what it did',
       sub: 'Every run of this agent, whatever started it — newest first.' }
   };
@@ -491,7 +494,8 @@
     if (key === 'approvals') {
       if (!S.appr.data) return '…';
       var n = (S.appr.working || []).length;
-      return n ? n + ' approved' : 'Always asks';
+      var label = n ? n + ' approved' : 'Always asks';
+      return approvalsPending() ? label + ' · not saved' : label;
     }
     if (key === 'credentials') {
       if (S.cred.rows === null) return '…';
@@ -500,7 +504,10 @@
     }
     if (key === 'execution') {
       if (!S.exec.data) return '…';
-      return S.exec.data.profile ? 'Customized' : 'Defaults';
+      var shown = CONFIG.tools_runtime && S.exec.runtime === 'tools'
+        ? 'Tools only'
+        : S.exec.data.profile ? 'Customized' : 'Defaults';
+      return execPending() ? shown + ' · not saved' : shown;
     }
     if (S.runs.rows === null) return '…';
     if (!S.runs.rows.length) return 'None yet';
@@ -561,8 +568,29 @@
     if (sum) sum.textContent = summaryOf(key);
   }
 
+  var MARK_TONE = { ok: 'ready', bad: 'failed', warn: 'needs-you', info: 'running', muted: 'stopped', pending: 'draft' };
+
+  function sentence(text) {
+    var word = String(text || '').replace(/_/g, ' ').trim();
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }
+
+  function statusMark(tone, word, title) {
+    if (typeof window !== 'undefined' && window.runStatus) {
+      return window.runStatus.mark(tone, word, { klass: 'ag-sch-status', title: title });
+    }
+    return '<span class="ag-sch-status"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(word) + '</span>';
+  }
+
   function statusChip(text, tone, title) {
-    return '<span class="ag-sch-status aa-tone--' + tone + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>';
+    return statusMark(MARK_TONE[tone] || 'stopped', sentence(text), title);
+  }
+
+  function runMark(r) {
+    var o = (typeof window !== 'undefined' && window.runStatus)
+      ? window.runStatus.outcome(r.status, r.report_kind)
+      : { tone: 'stopped', label: String(r.status || '') };
+    return statusMark(o.tone, o.label);
   }
 
   /* ── Triggers ── */
@@ -777,7 +805,7 @@
     var focus = S.appr.focusKey === item.key;
     return '<div class="ag-row' + (focus ? ' aa-appr--focus' : '') + '">' +
       '<div class="ag-row-body"><div class="ag-row-name">' + esc(item.label) +
-        (item.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
+        (item.mutating ? ' <span class="badge badge--warn" title="Can change state">Mutating</span>' : '') +
       '</div></div>' +
       '<button type="button" class="ag-tglbtn' + (on || covered ? ' on' : '') + '" data-aa-appr="' + esc(item.key) + '"' +
         (covered ? ' disabled title="Covered by the source-wide approval"' : '') +
@@ -822,7 +850,7 @@
         return '<div class="ag-row">' +
           '<div class="ag-row-body"><div class="ag-row-name">' + esc(it.r.label) +
             (it.r.source ? ' <span class="ag-row-meta">' + esc(it.r.source) + '</span>' : '') +
-            (it.r.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
+            (it.r.mutating ? ' <span class="badge badge--warn" title="Can change state">Mutating</span>' : '') +
           '</div></div>' +
           '<button type="button" class="ag-tglbtn on" data-aa-appr="' + esc(it.key) + '" aria-pressed="true" ' +
             'aria-label="Stop running ' + esc(it.r.label) + ' without asking">✓ Without asking</button>' +
@@ -909,7 +937,7 @@
           '</strong> can now run without asking in unattended runs. The flagged run stays on the ' +
           '<a href="/agents/schedules?show=attention">Schedules tab</a> until you dismiss it or a later run succeeds.</p>';
       } else if (fi) focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(fi.label) +
-        '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then save.</p>';
+        '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then press Save at the top.</p>';
     } else if (p.focusMissing) {
       focusNote = '<p class="ag-hint aa-appr-focusnote">This agent can’t use <strong>' + esc(p.focusMissing) +
         '</strong>: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it.</p>';
@@ -920,17 +948,17 @@
         apprApprovedBlock(groups, has) +
         apprAgnesToolsHtml(agnesGroup, has);
 
-    return focusNote + body +
+    return (dirty
+        ? '<div class="ag-sch-foot"><span class="ag-hint">Not saved yet. Use Save at the top.</span>' +
+          '<button type="button" class="cc-btn" data-aa-appr-revert' + (p.busy ? ' disabled' : '') + '>Revert</button></div>'
+        : '') +
+      focusNote + body +
       (stale.length
         ? '<p class="ag-hint aa-stale">' + stale.length + ' earlier approval' + (stale.length === 1 ? ' is' : 's are') +
           ' for tools this agent can no longer reach. They stay inert and are kept unless you clear them. ' +
           '<button type="button" class="aa-link" data-aa-appr-clear-stale>Clear them</button></p>'
         : '') +
       '<div class="ag-sch-err" data-aa-err="approvals"' + (p.msg ? '' : ' hidden') + '>' + esc(p.msg) + '</div>' +
-      '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-aa-appr-save' + (dirty && !p.busy ? '' : ' disabled') + '>' + (p.busy ? 'Saving…' : 'Save approvals') + '</button>' +
-        (dirty ? '<button type="button" class="cc-btn" data-aa-appr-revert>Revert</button>' : '') +
-      '</div>' +
       '<div class="ag-note">Approving never widens what the agent can reach — only whether an unattended run may use it without a card. ' +
         'A <strong>mutating</strong> MCP tool also needs an admin’s <code>allow_mutating</code> grant for this agent; without it the call is still refused.</div>';
   }
@@ -1016,7 +1044,7 @@
           '<span class="ag-hint">Changing the repositories needs the token again — the stored one is never read back.</span>'
         : '') +
       '<div class="ag-sch-err" data-aa-err="credrep"' + (rep.err ? '' : ' hidden') + '>' + esc(rep.err) + '</div>' +
-      '<div class="ag-sch-foot"><button type="button" class="cc-btn cc-btn--primary aa-sm" data-aa-rep-save' + (rep.busy ? ' disabled' : '') + '>' + (rep.busy ? 'Saving…' : 'Save') + '</button></div>' +
+      '<div class="ag-sch-foot"><button type="button" class="cc-btn cc-btn--primary aa-sm" data-aa-rep-save' + (rep.busy ? ' disabled' : '') + '>' + (rep.busy ? 'Replacing…' : 'Replace token') + '</button></div>' +
     '</div>';
   }
 
@@ -1038,6 +1066,24 @@
   }
 
   /* ── Execution ── */
+  function runtimeField() {
+    var e = S.exec, f = e.form;
+    if (!CONFIG.tools_runtime) {
+      if (e.runtime !== 'tools') return '';
+      return '<div class="ag-field"><span>Runtime</span><div class="ag-readonly">Sandbox</div>' +
+        '<span class="ag-hint">It is set to tools only, which is off on this instance, so its unattended runs use a sandbox.</span></div>';
+    }
+    var opt = function (v, label) {
+      return '<option value="' + v + '"' + (f.runtime === v ? ' selected' : '') + '>' + esc(label) + '</option>';
+    };
+    var hint = f.runtime === 'tools'
+      ? 'Scheduled, triggered, API and delegated runs skip the sandbox: they start at once and can use only the tools this agent can reach, with no shell or files. Chats still use a sandbox. The sandbox template and egress hosts do not apply to these runs.'
+      : 'Each scheduled, triggered, API and delegated run starts a sandbox with a shell, files, skills and plugins, like a chat.';
+    return '<label class="ag-field"><span>Runtime <em>— unattended runs</em></span><select data-aa-exec-field="runtime">' +
+      opt('sandbox', 'Sandbox (shell and files)') + opt('tools', 'Tools only (no sandbox)') + '</select>' +
+      '<span class="ag-hint">' + esc(hint) + '</span></label>';
+  }
+
   function executionBody() {
     var e = S.exec;
     if (e.err) return loadErrHtml(e.err, 'Execution settings');
@@ -1065,20 +1111,63 @@
         '<input type="text" inputmode="decimal" data-aa-exec-field="' + field + '" value="' + esc(value) + '" placeholder="Instance default" autocomplete="off">' +
         (hint ? '<span class="ag-hint">' + esc(hint) + '</span>' : '') + '</label>';
     };
-    return tpl + hosts +
+    return runtimeField() + tpl + hosts +
       num('maxTurns', 'Max turns per message', f.maxTurns, pol.max_turns_ceiling, '') +
       // The native runner's SDK cannot time one tool call, so there the value
       // becomes a per-turn wall-clock allowance (value x tool-call budget).
       num('toolTimeout', 'Tool timeout', f.toolTimeout, pol.tool_timeout_s_ceiling, 'seconds',
-        'Per tool call on the kai engine; a per-turn allowance on the native runner.') +
+        CONFIG.tools_runtime
+          ? 'Per tool call on the kai engine and on tools only; a per-turn allowance on the native runner.'
+          : 'Per tool call on the kai engine; a per-turn allowance on the native runner.') +
       num('budget', 'Run budget', f.budget, pol.run_budget_usd_ceiling, 'USD',
         'Per session: a scheduled or triggered run is one session; a chat shares it across its messages.') +
+      num('runMinutes', 'Run duration', f.runMinutes || '', pol.max_run_minutes_ceiling, 'minutes',
+        'How long one agent API, schedule or trigger run may take. Applies only while the agent runtime that enforces it is on.') +
       effectiveHtml() +
       '<div class="ag-sch-err" data-aa-err="execution"' + (e.msg ? '' : ' hidden') + '>' + esc(e.msg) + '</div>' +
-      '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-aa-exec-save' + (e.busy ? ' disabled' : '') + '>' + (e.busy ? 'Saving…' : 'Save execution') + '</button>' +
-        (e.data.profile ? '<button type="button" class="cc-btn" data-aa-exec-clear' + (e.busy ? ' disabled' : '') + '>Reset to defaults</button>' : '') +
-      '</div>';
+      '<div data-aa-exec-foot>' + execFootHtml() + '</div>';
+  }
+
+  function syncExecFoot() {
+    var foot = document.querySelector('[data-aa-exec-foot]');
+    if (foot) foot.innerHTML = execFootHtml();
+    var sum = document.querySelector('[data-sec="execution"] .ag-sec-sum');
+    if (sum) sum.textContent = summaryOf('execution');
+  }
+
+  function execFootHtml() {
+    var e = S.exec;
+    var changed = execPending();
+    var canReset = (!!e.data.profile && !execIsBlank(e.form)) || (e.form.runtime || e.runtime) === 'tools';
+    if (!changed && !canReset) return '';
+    return '<div class="ag-sch-foot">' +
+      (changed ? '<span class="ag-hint">Not saved yet. Use Save at the top.</span>' : '') +
+      (canReset ? '<button type="button" class="cc-btn" data-aa-exec-clear' + (e.busy ? ' disabled' : '') + '>Reset to defaults</button>' : '') +
+      (changed ? '<button type="button" class="cc-btn" data-aa-exec-revert' + (e.busy ? ' disabled' : '') + '>Revert</button>' : '') +
+    '</div>';
+  }
+
+  function execIsBlank(f) {
+    return !f.template && !f.hosts.length && !(f.hostsDraft || '').trim() && !f.maxTurns.trim() && !f.toolTimeout.trim() && !f.budget.trim() && !(f.runMinutes || '').trim();
+  }
+
+  function execPending() {
+    var e = S && S.exec;
+    if (!e || !e.data || !e.form || e.err) return false;
+    var saved = execFormFrom(e.data.profile, e.runtime);
+    var f = e.form;
+    if ((f.hostsDraft || '').trim()) return true;
+    if ((f.runtime || e.runtime) !== e.runtime) return true;
+    return f.template !== saved.template || f.maxTurns.trim() !== saved.maxTurns ||
+      f.toolTimeout.trim() !== saved.toolTimeout || f.budget.trim() !== saved.budget ||
+      (f.runMinutes || '').trim() !== saved.runMinutes ||
+      JSON.stringify(f.hosts) !== JSON.stringify(saved.hosts);
+  }
+
+  function approvalsPending() {
+    var p = S && S.appr;
+    if (!p || !p.data || !p.working || p.err) return false;
+    return JSON.stringify(p.working.slice().sort()) !== JSON.stringify((p.data.approvals || []).slice().sort());
   }
 
   /* A ceiling lowered (or a template withdrawn) since the save quietly
@@ -1090,6 +1179,7 @@
     if ((p.sandbox_template || null) !== (eff.sandbox_template || null)) diffs.push('template → ' + (eff.sandbox_template || 'default image'));
     if ((p.egress_allow || []).length !== (eff.egress_allow || []).length) diffs.push('egress → ' + ((eff.egress_allow || []).join(', ') || 'none'));
     if (p.max_turns !== eff.max_turns) diffs.push('max turns → ' + eff.max_turns);
+    if ((p.max_run_minutes || null) !== (eff.max_run_minutes || null)) diffs.push('run duration → ' + eff.max_run_minutes + ' min');
     if (p.tool_timeout_s !== eff.tool_timeout_s) diffs.push('tool timeout → ' + eff.tool_timeout_s + 's');
     if (p.run_budget_usd != null && Number(p.run_budget_usd) !== Number(eff.run_budget_usd)) diffs.push('budget → ' + fmtCost(eff.run_budget_usd));
     if (!diffs.length) return '';
@@ -1097,8 +1187,6 @@
   }
 
   /* ── Runs ── */
-  var RUN_TONE = { succeeded: 'ok', failed: 'bad', needs_input: 'warn', needs_attention: 'warn', running: 'info', queued: 'info', cancelled: 'muted', expired: 'muted' };
-
   function runsBody() {
     var r = S.runs;
     if (r.err) return loadErrHtml(r.err, 'Runs');
@@ -1128,16 +1216,16 @@
        badge does not count sends the reader hunting for a number that is not
        there. The same rule gives the Dismiss below. */
     var attn = r.asks_owner && runLabel(r.status) !== 'Needs you'
-      ? ' ' + statusChip('needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
+      ? ' ' + statusChip('Needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
     var stop = r.cancel_status === 'stopped' && r.status !== 'cancelled' ? ' ' + statusChip('stopped', 'muted', 'A stop was requested and confirmed.')
-      : r.cancel_status === 'requested' ? ' ' + statusChip('stop requested', 'warn', CANCEL_PENDING_NOTE) : '';
+      : r.cancel_status === 'requested' ? ' ' + statusChip('stop requested', 'pending', CANCEL_PENDING_NOTE) : '';
     var cancel = S.runs.cancel[r.id] || {};
     var cleared = !r.asks_owner && r.cleared_by === 'later_success'
       ? '<span class="aa-muted" title="A later run of this schedule succeeded, so this one stopped asking for attention.">Cleared by a later run</span>' : '';
     return '<div class="ag-row aa-row-col">' +
       '<div class="aa-row-top">' +
         '<div class="ag-row-body">' +
-          '<div class="ag-row-name">' + statusChip(runLabel(r.status), RUN_TONE[r.status] || 'muted') + attn + stop + '</div>' +
+          '<div class="ag-row-name">' + runMark(r) + attn + stop + '</div>' +
           (r.summary ? '<div class="ag-row-desc" title="' + esc(r.summary) + '">' + esc(r.summary) + '</div>' : '') +
           (r.error_message ? '<div class="ag-row-desc aa-err-text">' + esc(r.error_code ? r.error_code + ': ' : '') + esc(r.error_message) + '</div>' : '') +
           (!r.summary && !r.error_message && r.attention_reason ? '<div class="ag-row-desc">' + esc(r.attention_reason) + '</div>' : '') +
@@ -1251,7 +1339,7 @@
     var out = (d.outcome && d.outcome.external_outcome) || null;
     var outcome = out
       ? '<div class="aa-kv"><span>Outcome</span><span>' +
-          statusChip(out.kind + ' · ' + out.result, out.result === 'success' ? 'ok' : 'bad') +
+          statusMark(out.result === 'success' ? 'ready' : 'failed', out.kind + ' · ' + out.result) +
           (isHttpUrl(out.url) ? ' <a href="' + esc(out.url) + '" target="_blank" rel="noopener noreferrer">' + esc(out.url) + '</a>' : '') +
           (out.recorded_at ? ' <span class="aa-muted">recorded ' + esc(fmtTs(out.recorded_at)) + '</span>' : '') +
         '</span></div>'
@@ -1388,14 +1476,15 @@
   function saveApprovals() {
     var p = S.appr, g = gen;
     p.busy = true; p.msg = ''; refresh('approvals');
-    api(idUrl(S.agent, '/tool-approvals'), { method: 'PUT', body: { approvals: p.working.slice() } }).then(function (d) {
-      if (!live(g)) return;
+    return api(idUrl(S.agent, '/tool-approvals'), { method: 'PUT', body: { approvals: p.working.slice() } }).then(function (d) {
+      if (!live(g)) return false;
       p.data = d; p.working = (d.approvals || []).slice(); p.busy = false;
       refresh('approvals');
-      toast('success', 'Approvals saved');
+      return true;
     }).catch(function (e) {
-      if (!live(g)) return;
+      if (!live(g)) return false;
       p.busy = false; p.msg = errMsg(e, 'Could not save the approvals — try again.'); refresh('approvals');
+      return false;
     });
   }
 
@@ -1496,30 +1585,75 @@
     return { value: n };
   }
 
-  function saveExecution(clear) {
+  function saveExecution() {
     var e = S.exec, f = e.form, g = gen;
+    var runtime = f.runtime || e.runtime;
     var body = {};
-    if (!clear) {
-      if (f.hostsDraft && f.hostsDraft.trim()) addChipSilently('exec.hosts');
+    if (f.hostsDraft && f.hostsDraft.trim()) addChipSilently('exec.hosts');
+    if (!execIsBlank(f)) {
       var mt = parseOptionalNumber(f.maxTurns, true, 'Max turns');
       var tt = parseOptionalNumber(f.toolTimeout, true, 'Tool timeout');
       var rb = parseOptionalNumber(f.budget, false, 'Run budget');
-      var bad = mt.error || tt.error || rb.error;
-      if (bad) { e.msg = bad; refresh('execution'); return; }
+      var rm = parseOptionalNumber(f.runMinutes || '', true, 'Run duration');
+      var bad = mt.error || tt.error || rb.error || rm.error;
+      if (bad) { e.msg = bad; refresh('execution'); return Promise.resolve(false); }
       body = {
         sandbox_template: f.template || null, egress_allow: f.hosts.slice(),
-        max_turns: mt.value, tool_timeout_s: tt.value, run_budget_usd: rb.value
+        max_turns: mt.value, tool_timeout_s: tt.value, run_budget_usd: rb.value,
+        max_run_minutes: rm.value
       };
     }
     e.busy = true; e.msg = ''; refresh('execution');
-    api(idUrl(S.agent, '/execution-profile'), { method: 'PUT', body: body }).then(function (d) {
-      if (!live(g)) return;
-      e.data = d; e.form = execFormFrom(d.profile); e.busy = false;
-      refresh('execution');
-      toast('success', clear ? 'Execution reset to defaults' : 'Execution settings saved');
+    return api(idUrl(S.agent, '/execution-profile'), { method: 'PUT', body: body }).then(function (d) {
+      if (!live(g)) return false;
+      e.data = d;
+      return saveRuntime(runtime).then(function () {
+        if (!live(g)) return false;
+        e.form = execFormFrom(d.profile, e.runtime); e.busy = false;
+        refresh('execution');
+        return true;
+      }, function (err) {
+        if (!live(g)) return false;
+        e.form.runtime = e.runtime; e.busy = false;
+        e.msg = errMsg(err, 'The limits were saved, but the runtime could not be changed — try again.');
+        refresh('execution');
+        return false;
+      });
     }).catch(function (err) {
-      if (!live(g)) return;
+      if (!live(g)) return false;
       e.busy = false; e.msg = errMsg(err, 'Could not save the execution settings — try again.'); refresh('execution');
+      return false;
+    });
+  }
+
+  function pending() {
+    if (!S) return [];
+    var out = [];
+    if (approvalsPending()) out.push({ key: 'approvals', title: DEFS.approvals.title });
+    if (execPending()) out.push({ key: 'execution', title: DEFS.execution.title });
+    return out;
+  }
+
+  function commit() {
+    if (!S) return Promise.resolve([]);
+    var failed = [];
+    var g = gen;
+    var step = function (key, run) {
+      return function () {
+        if (!live(g)) return null;
+        return run().then(function (ok) { if (!ok && live(g)) failed.push(key); });
+      };
+    };
+    var chain = Promise.resolve();
+    if (approvalsPending()) chain = chain.then(step('approvals', saveApprovals));
+    if (execPending()) chain = chain.then(step('execution', saveExecution));
+    return chain.then(function () { return failed; });
+  }
+
+  function saveRuntime(runtime) {
+    if (runtime === S.exec.runtime) return Promise.resolve();
+    return api(idUrl(S.agent, ''), { method: 'PUT', body: { runtime: runtime } }).then(function (row) {
+      S.exec.runtime = row && row.runtime === 'tools' ? 'tools' : 'sandbox';
     });
   }
 
@@ -1544,10 +1678,10 @@
 
   var CLICK_SEL = '[data-aa-trig-create],[data-aa-trig-toggle],[data-aa-trig-del],[data-aa-trig-rotate],' +
     '[data-aa-trig-deliv],[data-aa-copy-url],[data-aa-copy-secret],[data-aa-reveal-done],[data-aa-chip-add],' +
-    '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-save],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
+    '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
     '[data-aa-appr-area],[data-aa-appr-more],' +
     '[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
-    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss],[data-aa-run-cancel]';
+    '[data-aa-exec-revert],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss],[data-aa-run-cancel]';
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
@@ -1568,7 +1702,6 @@
       if (ct && ct.holder[ct.prop]) { ct.holder[ct.prop].splice(parseInt(at('data-aa-idx'), 10), 1); refresh(panelOf(at('data-aa-chip-rm'))); }
     }
     else if (t.hasAttribute('data-aa-appr')) toggleApproval(at('data-aa-appr'));
-    else if (t.hasAttribute('data-aa-appr-save')) saveApprovals();
     else if (t.hasAttribute('data-aa-appr-revert')) { S.appr.working = (S.appr.data.approvals || []).slice(); S.appr.msg = ''; refresh('approvals'); }
     else if (t.hasAttribute('data-aa-appr-clear-stale')) {
       var known = {};
@@ -1583,8 +1716,8 @@
     else if (t.hasAttribute('data-aa-cred-replace')) toggleReplace(at('data-aa-cred-replace'));
     else if (t.hasAttribute('data-aa-cred-del')) removeCredential(at('data-aa-cred-del'));
     else if (t.hasAttribute('data-aa-rep-save')) saveReplace();
-    else if (t.hasAttribute('data-aa-exec-save')) saveExecution(false);
-    else if (t.hasAttribute('data-aa-exec-clear')) saveExecution(true);
+    else if (t.hasAttribute('data-aa-exec-revert')) { S.exec.form = execFormFrom(S.exec.data.profile, S.exec.runtime); S.exec.msg = ''; refresh('execution'); }
+    else if (t.hasAttribute('data-aa-exec-clear')) { S.exec.form = execFormFrom(null, 'sandbox'); S.exec.msg = ''; refresh('execution'); }
     else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; S.runs.cancel = {}; refresh('runs'); loadRuns(gen); }
     else if (t.hasAttribute('data-aa-runs-more')) { if (!S.runs.loadingMore) loadRuns(gen, true); }
     else if (t.hasAttribute('data-aa-run-detail')) toggleRunDetail(at('data-aa-run-detail'));
@@ -1599,11 +1732,12 @@
     if ((v = el.getAttribute('data-aa-trig-field'))) { S.trig.form[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-cred-field'))) { if (v !== 'host') S.cred.form[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-rep-field'))) { if (S.cred.replace) S.cred.replace[v] = el.value; return; }
-    if ((v = el.getAttribute('data-aa-exec-field'))) { if (S.exec.form) S.exec.form[v] = el.value; return; }
+    if ((v = el.getAttribute('data-aa-exec-field'))) { if (S.exec.form) { S.exec.form[v] = el.value; syncExecFoot(); } return; }
     if (el.hasAttribute('data-aa-appr-query')) { S.appr.query = el.value; refreshApprovalsSearch(); return; }
     if ((v = el.getAttribute('data-aa-chip-in'))) {
       var ct = chipTarget(v);
       if (ct) ct.holder[ct.draft] = el.value;
+      if (v.indexOf('exec.') === 0) syncExecFoot();
     }
   });
 
@@ -1619,7 +1753,9 @@
     } else if (el.getAttribute('data-aa-cred-field') === 'source') {
       S.cred.form.source = el.value;
     } else if (el.getAttribute('data-aa-exec-field') === 'template') {
-      if (S.exec.form) S.exec.form.template = el.value;
+      if (S.exec.form) { S.exec.form.template = el.value; syncExecFoot(); }
+    } else if (el.getAttribute('data-aa-exec-field') === 'runtime') {
+      if (S.exec.form) { S.exec.form.runtime = el.value; refresh('execution'); }
     }
   });
 
@@ -1637,7 +1773,8 @@
     return !!((S.trig.rows && S.trig.rows.length) ||
       (S.appr.working && S.appr.working.length) ||
       (S.cred.rows && S.cred.rows.length) ||
-      (S.exec.data && S.exec.data.profile));
+      (S.exec.data && S.exec.data.profile) ||
+      S.exec.runtime === 'tools');
   }
 
   window.AgentAutonomy = {
@@ -1647,6 +1784,8 @@
     appliesTo: appliesTo,
     sectionsHtml: sectionsHtml,
     customized: customized,
+    pending: pending,
+    commit: commit,
     // Exposed for the node-level render test only — not part of the host contract.
     _test: {
       state: function () { return S; },

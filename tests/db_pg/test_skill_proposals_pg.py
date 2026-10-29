@@ -51,7 +51,9 @@ def world(seeded_app_both, monkeypatch, tmp_path):
         "findings": {"enabled": True, "low_success_min_conversations": 3, "low_success_min_users": 2},
         "skill_proposals": {"enabled": True},
     }
-    (static / "instance.yaml").write_text(yaml.safe_dump({"instance": {"name": "Test"}, "session_analysis": analysis}))
+    (static / "instance.yaml").write_text(yaml.safe_dump(
+            {"instance": {"name": "Test"}, "session_analysis": analysis, "corporate_memory_v2": {"enabled": True}}
+        ))
     monkeypatch.setenv("CONFIG_DIR", str(static))
     from config import loader
 

@@ -307,7 +307,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     runs so a bad ``collection_id``/``file_id`` pair 404s rather than
     silently reading the wrong document.
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
     if not file_corpora_repo().get(collection_id):
@@ -317,7 +317,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
         raise HTTPException(status_code=404, detail="file_not_found")
 
     user_id = user.get("id") if isinstance(user, dict) else None
-    if not user_id or not can_access_collection(user_id, collection_id):
+    if not user_id or not can_user_access_collection(user, collection_id):
         raise HTTPException(status_code=404, detail="file_not_found")
 
     if not scope.sp_allows_file(file_id):

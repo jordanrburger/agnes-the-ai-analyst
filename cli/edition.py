@@ -5,14 +5,13 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-import click
 import typer
 
 from cli.commands.self_upgrade import APP_BUNDLE_MARKER
 
 APP_EDITION = "app"
 
-OMITTED_PACKAGE_ROOTS = frozenset({"duckdb", "pyarrow", "numpy", "PIL", "anthropic", "openai"})
+OMITTED_PACKAGE_ROOTS = frozenset({"duckdb", "pyarrow", "numpy", "PIL", "anthropic", "openai", "pydantic_ai"})
 
 APP_EDITION_COMMANDS = frozenset(
     {
@@ -34,7 +33,7 @@ APP_EDITION_COMMANDS = frozenset(
 CODE_COMMAND_UNAVAILABLE = "command_unavailable_in_app"
 CODE_BUNDLE_INCOMPLETE = "app_bundle_incomplete"
 
-FULL_CLI_POINTER = "Install the full CLI from the How it works page of your Agnes server (/how-it-works#cli)."
+FULL_CLI_POINTER = "Install the full CLI from the How it works page of your Agnes server (/home#cli)."
 HELP_NOTICE = (
     "This is the Agnes app's built-in CLI: it runs the commands the app needs. "
     "Other commands, such as `agnes query`, need the full CLI."
@@ -73,10 +72,10 @@ def wants_json(command, args: list[str]) -> bool:
     try:
         with command.make_context("agnes", list(args), resilient_parsing=True) as context:
             values = dict(context.params)
-    except click.ClickException:
+    except Exception:
         return False
     for param in command.params:
-        if not isinstance(param, click.Option):
+        if param.param_type_name != "option":
             continue
         value = values.get(param.name)
         if "--json" in param.opts and value is True:

@@ -155,13 +155,11 @@ function TablesButton({
 export function ItemRow({ item, owner }: { item: SharePreviewItem; owner: string }) {
   const meta = itemMeta(item, owner)
   const [expanded, setExpanded] = useState(false)
-  const pieces: ReactNode[] = [
-    ...meta.risks.map((r) => (
-      <em key={r.text} data-risk={r.change ? 'change' : undefined}>
-        {r.text}
-      </em>
-    )),
-  ]
+  const pieces: ReactNode[] = meta.risks.map((r) => (
+    <em key={r.text} data-risk={r.change ? 'change' : undefined}>
+      {r.text}
+    </em>
+  ))
   if (meta.tables) {
     pieces.push(
       <Fragment key="tables">

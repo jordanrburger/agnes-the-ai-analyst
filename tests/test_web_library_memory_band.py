@@ -56,21 +56,5 @@ def _grant_domain(group_name: str, domain_id: str, requirement: str = "available
         conn.close()
 
 
-def test_empty_optional_domain_hidden(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    empty = _make_domain("lib-empty", "Lib Empty")
-    _grant_domain("Everyone", empty, users=["analyst1"])
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert "Lib Empty" not in resp.text
 
 
-def test_empty_required_domain_stays_visible(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    dom = _make_domain("lib-empty-req", "Lib Empty Required")
-    _grant_domain("Everyone", dom, requirement="required", users=["analyst1"])
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert "Lib Empty Required" in resp.text

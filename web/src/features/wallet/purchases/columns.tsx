@@ -1,9 +1,9 @@
-import { Badge, ButtonInline } from '@keboola/design'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { ButtonInline } from '@keboola/design'
+import { useState, type ReactNode } from 'react'
 import type { Column } from '../../../patterns'
-import type { FinancePurchase, PaymentState, PurchaseOrder, PurchaseSort } from '../api/purchases'
+import type { FinancePurchase, PurchaseOrder, PurchaseSort } from '../api/purchases'
 import { explorerUrl, shortHash } from '../format'
-import { Dash } from '../shell/StatusBadge'
+import { Dash, WalletStatus } from '../shell/StatusBadge'
 import {
   AgentName,
   DELIVERY_OUTCOME_TEXT,
@@ -17,16 +17,6 @@ import {
 import { SpaLink } from './SpaLink'
 
 export const PURPOSE_PREVIEW_CHARS = 80
-
-type BadgeColor = ComponentProps<typeof Badge>['color']
-
-const PAYMENT_STATE_COLOR: Record<PaymentState, BadgeColor> = {
-  reserved: 'amber-inverse',
-  signed: 'amber-inverse',
-  settled: 'green-inverse',
-  released: 'gray-inverse',
-  refused: 'red',
-}
 
 export function purchaseHref(id: string): string {
   return `/wallet/purchases/${encodeURIComponent(id)}`
@@ -135,9 +125,10 @@ export function purchaseColumns(sort: SortState): Column<FinancePurchase>[] {
       id: 'payment_state',
       header: 'Payment state',
       cell: (p) => (
-        <Badge color={PAYMENT_STATE_COLOR[p.payment_state] ?? 'gray-inverse'}>
-          {stateText(PAYMENT_STATE_TEXT, p.payment_state)}
-        </Badge>
+        <WalletStatus
+          value={p.payment_state}
+          label={stateText(PAYMENT_STATE_TEXT, p.payment_state)}
+        />
       ),
     },
     {

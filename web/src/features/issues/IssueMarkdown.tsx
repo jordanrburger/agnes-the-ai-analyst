@@ -1,9 +1,10 @@
 import { Component, memo, useMemo } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { DIAGRAM_LANGUAGES, Markdown } from '@keboola/design'
+import { Markdown } from '@keboola/design'
 import remarkBreaks from 'remark-breaks'
 import { ExpandableImage } from '../../patterns'
-import { visit, type MdNode } from '../../patterns/prose'
+import { focusableTablesRemarkPlugin, visit, type MdNode } from '../../patterns/prose'
+import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
 import { limitMarkdown, remarkBoundNesting, remarkLiteralInline } from './markdownLimits'
 import { PLAIN_BODY, PLAIN_BODY_NOTE } from './styles'
 
@@ -41,6 +42,7 @@ const REMARK_PLUGINS: NonNullable<MarkdownProps['remarkPlugins']> = [
   remarkBreaks,
   remarkDiagramFencesStayCode,
   remarkLinkedImagesStayPlain,
+  focusableTablesRemarkPlugin,
 ]
 
 const LITERAL_INLINE_REMARK_PLUGINS: NonNullable<MarkdownProps['remarkPlugins']> = [

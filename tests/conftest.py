@@ -10,6 +10,7 @@ import shutil as _shutil
 import sys
 import time as _time
 import weakref
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -731,6 +732,9 @@ def _reset_module_caches():
         _vc._table_rows_cache.clear()
     except (ImportError, AttributeError):
         pass
+    from src import table_retirement
+
+    table_retirement.invalidate()
     # Schema TTL cache — keyed on table_id (plus the policy identity for a
     # policied table) with a 1h TTL, so two suites registering the SAME id
     # with different columns hand each other the wrong schema. Surfaced when
@@ -763,6 +767,15 @@ def _reset_module_caches():
 
         _reset_audit_context()
     except ImportError:
+        pass
+    try:
+        from app.coordination import factory as _coordination_factory
+        from app.services import activity_summary as _act
+
+        if _coordination_factory._instance is not None:
+            for _days in _act.PERIOD_DAYS_CHOICES:
+                _coordination_factory._instance.kv_delete(_act._leaderboard_rows_key(_days))
+    except (ImportError, AttributeError):
         pass
     yield
     try:
@@ -1277,6 +1290,18 @@ def admin_user(seeded_app):
 
 
 @pytest.fixture
+def super_admin_on(monkeypatch):
+    import app.auth.super_admin as super_admin_module
+
+    def enable(emails: Sequence[str]) -> None:
+        settings = {"super_admin_enabled": True, "super_admins": list(emails)}
+        monkeypatch.setattr(super_admin_module, "access_settings", lambda: settings)
+        monkeypatch.setattr(super_admin_module, "use_pg", lambda: True)
+
+    return enable
+
+
+@pytest.fixture
 def bq_access():
     """Build a BqAccess with pluggable factories and override the FastAPI Depends.
 
@@ -1423,12 +1448,18 @@ def grant_table_via_package(
     just asserted "table visible after grant" stays correct without
     needing an explicit subscribe step.
     """
+    from src.repositories import (
+        data_packages_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
     from src.repositories.data_packages import DataPackagesRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.user_groups import UserGroupsRepository
 
-    groups = UserGroupsRepository(conn)
+    groups = user_groups_repo() if conn is None else UserGroupsRepository(conn)
     grp = groups.get_by_name(group_name)
     if not grp:
         grp = groups.create(
@@ -1436,7 +1467,7 @@ def grant_table_via_package(
             description="test",
             created_by="test",
         )
-    members = UserGroupMembersRepository(conn)
+    members = user_group_members_repo() if conn is None else UserGroupMembersRepository(conn)
     if not members.has_membership(user_id, grp["id"]):
         members.add_member(
             user_id,
@@ -1445,7 +1476,7 @@ def grant_table_via_package(
             added_by="test",
         )
 
-    pkgs = DataPackagesRepository(conn)
+    pkgs = data_packages_repo() if conn is None else DataPackagesRepository(conn)
     pkg_slug = f"_test-pkg-{table_id.lower()}"[:63]
     existing = pkgs.get_by_slug(pkg_slug) if hasattr(pkgs, "get_by_slug") else None
     if existing:
@@ -1461,7 +1492,7 @@ def grant_table_via_package(
         )
     pkgs.add_table(pkg_id, table_id, added_by="test")
 
-    grants = ResourceGrantsRepository(conn)
+    grants = resource_grants_repo() if conn is None else ResourceGrantsRepository(conn)
     if not grants.has_grant([grp["id"]], "data_package", pkg_id):
         grants.create(
             group_id=grp["id"],
@@ -1550,3 +1581,18 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+
+
+@pytest.fixture
+def isolated_data_app_debounce(monkeypatch):
+    import threading
+
+    from src.data_apps import tables_service
+
+    for name in ("_last_rebuild_at", "_pending_rebuild", "_rebuild_failures", "_appended_tables"):
+        monkeypatch.setattr(tables_service, name, {})
+    yield
+    for thread in threading.enumerate():
+        if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
+            thread.cancel()
+            thread.join(timeout=5)

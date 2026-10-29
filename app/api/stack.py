@@ -361,7 +361,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     SAME service function in-process for the `files` kind, never
     re-implementing the ``can_access_collection`` RBAC check."""
     _reject_co_session(user)
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.services.artefact_access import (
         build_artefact_access_context,
         collection_visibility,
@@ -371,10 +371,8 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
 
     uid = user["id"]
     col = file_corpora_repo().get(corpus_id)
-    if not col:
+    if not col or not can_user_access_collection(user, corpus_id):
         raise HTTPException(status_code=404, detail="artefact_not_found")
-    if not can_access_collection(uid, corpus_id):
-        raise HTTPException(status_code=403, detail="no_access")
 
     user_stack_subscriptions_repo().subscribe(uid, ResourceType.COLLECTION.value, corpus_id)
     _emit_event(event_type="stack.artefact_add", user=user, props={"resource_id": corpus_id})
@@ -430,9 +428,10 @@ async def add_artefact_to_stack(
     user: dict = Depends(get_current_user),
 ):
     """Add an artifact (a ``file_corpora`` collection) to the caller's Stack
-    so the default agent can use it. 404 if the collection doesn't exist
-    (or is soft-deleted); 403 if the caller cannot access it (not owned, not
-    shared with one of their groups, not workspace-published). Idempotent —
+    so the default agent can use it. 404 if the collection doesn't exist,
+    is soft-deleted, or the caller cannot access it (not owned, not shared
+    with one of their groups, not workspace-published): the same answer for
+    all three, so the route cannot confirm a collection exists. Idempotent —
     adding an already-in-stack artifact just re-confirms membership.
 
     Returns the same catalog-card shape My Stack renders (``card``), so the

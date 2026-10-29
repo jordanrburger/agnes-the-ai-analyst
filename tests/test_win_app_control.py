@@ -110,7 +110,7 @@ def test_reason_fits_the_persisted_status_field():
     from cli import upgrade_status as us
 
     reason = wac.block_reason(binary=r"C:\Users\a\.local\bin\agnes.exe")
-    assert len(reason) <= us._MAX_REASON_LEN
+    assert len(reason) <= us.MAX_REASON_LEN
     assert us._redact(reason) == reason  # survives the secret scrubber intact
     assert "agnes.exe" in reason
     assert "4551" in reason

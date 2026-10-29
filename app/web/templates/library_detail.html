@@ -35,13 +35,13 @@
   }
   .drop:hover, .drop.is-drag { background: color-mix(in srgb, var(--kind) 10%, var(--ds-surface)); border-color: var(--kind); }
   .drop svg { width: 30px; height: 30px; color: var(--kind); }
-  .drop__hint { font-size: 0.9rem; color: var(--ds-text-secondary); }
+  .drop__hint { font-size: var(--fs-14-4, 0.9rem); color: var(--ds-text-secondary); }
   .drop__hint strong { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
-  .drop__sub { font-size: 0.78rem; color: var(--ds-text-secondary); }
+  .drop__sub { font-size: var(--fs-12-48, 0.78rem); color: var(--ds-text-secondary); }
   .drop input[type="file"] { display: none; }
   .drop__actions { display: flex; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
   /* The promotion note under the drop zone (single-file artifacts only). */
-  .drop__note { margin: var(--space-3) 0 0; font-size: 0.8rem; color: var(--ds-text-secondary); }
+  .drop__note { margin: var(--space-3) 0 0; font-size: var(--fs-12-8, 0.8rem); color: var(--ds-text-secondary); }
   .drop__note strong { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
 
   /* File list */
@@ -60,7 +60,7 @@
   .file__name { color: var(--ds-text-primary); font-weight: var(--font-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file__name a { color: inherit; text-decoration: none; }
   .file__name a:hover { color: var(--kind); text-decoration: underline; }
-  .file__meta { font-size: 0.76rem; color: var(--ds-text-muted); }
+  .file__meta { font-size: var(--fs-12-16, 0.76rem); color: var(--ds-text-muted); }
   {# A crawled/source-managed file carries the folder it came from at the
      source — thrown away until now, though it is often the one thing that
      tells two same-named files apart. A second, quieter meta line, only
@@ -69,17 +69,14 @@
      clipped with an ellipsis put the DEEPEST folder — the one worth clicking
      — permanently out of reach. #}
   .file__meta--path {
-    font-size: 0.72rem; color: var(--ds-text-muted); font-family: var(--ds-font-mono, inherit);
+    font-size: var(--fs-11-52, 0.72rem); color: var(--ds-text-muted); font-family: var(--ds-font-mono, inherit);
     max-width: 100%; overflow-wrap: anywhere;
   }
   .file__pathseg { color: inherit; text-decoration: none; border-radius: 3px; }
   .file__pathseg:hover { color: var(--kind); text-decoration: underline; }
   .file__pathsep { color: var(--ds-text-muted); opacity: .6; margin: 0 4px; }
-  .file__reason { font-size: 0.76rem; color: var(--ds-warn-ink); margin-top: 2px; }
-  .status-pill { flex: none; font-size: 0.72rem; font-weight: var(--font-medium); padding: 2px 10px; border-radius: var(--radius-full); color: var(--ds-text-secondary); background: color-mix(in srgb, var(--ds-text-secondary) 10%, var(--ds-surface)); }
-  .status-pill.ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); }
-  .status-pill.warn { color: var(--ds-warn-ink); background: var(--ds-warn-bg); }
-  .status-pill.blocked { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+  .file__reason { font-size: var(--fs-12-16, 0.76rem); color: var(--ds-warn-ink); margin-top: 2px; }
+  .status-pill { flex: none; font-size: var(--fs-12-48, 0.78rem); font-weight: var(--font-medium); }
   .file:nth-child(1){animation-delay:.02s}.file:nth-child(2){animation-delay:.05s}.file:nth-child(3){animation-delay:.08s}
   .file:nth-child(4){animation-delay:.11s}.file:nth-child(5){animation-delay:.14s}.file:nth-child(n+6){animation-delay:.17s}
   @keyframes file-rise { from { opacity:0; transform: translateY(6px);} to {opacity:1; transform:none;} }
@@ -100,7 +97,7 @@
      two the page already displays. */
   .cedit { display: flex; flex-direction: column; gap: var(--space-3); }
   .cedit__field { display: flex; flex-direction: column; gap: 6px; }
-  .cedit__field label { font-size: 0.8rem; font-weight: var(--font-medium); color: var(--ds-text-secondary); }
+  .cedit__field label { font-size: var(--fs-12-8, 0.8rem); font-weight: var(--font-medium); color: var(--ds-text-secondary); }
   .cedit__field input, .cedit__field textarea {
     font: inherit; color: var(--ds-text-primary); background: var(--ds-surface);
     border: 1px solid var(--ds-border); border-radius: var(--radius-md);
@@ -111,9 +108,9 @@
     border-color: var(--kind);
   }
   .cedit__field textarea { min-height: 5.5em; resize: vertical; }
-  .cedit__hint { font-size: 0.76rem; color: var(--ds-text-muted); }
+  .cedit__hint { font-size: var(--fs-12-16, 0.76rem); color: var(--ds-text-muted); }
   .cedit__actions { display: flex; align-items: center; gap: var(--space-2); }
-  .cedit__err { font-size: 0.82rem; color: var(--ds-accent-danger-ink); }
+  .cedit__err { font-size: var(--fs-13-12, 0.82rem); color: var(--ds-accent-danger-ink); }
   /* Quiet until hover/focus: a delete sitting at full contrast on every row
      of a file list reads as the list's purpose. */
   .file__del {
@@ -146,12 +143,12 @@
   .files-search__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .files-search__row .search-input { flex: 1 1 220px; min-width: 160px; }
   .files-search__row select.search-input { flex: 0 0 auto; min-width: 170px; }
-  .files-search__note { margin: var(--space-2) 0 0; font-size: 0.8rem; color: var(--ds-text-secondary); }
+  .files-search__note { margin: var(--space-2) 0 0; font-size: var(--fs-12-8, 0.8rem); color: var(--ds-text-secondary); }
   .files-search__note a { color: var(--kind); text-decoration: none; font-weight: var(--font-medium); }
   .files-search__note a:hover { text-decoration: underline; }
   .folder-reindex { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-3); }
-  .folder-reindex__status { font-size: 0.85rem; color: var(--ds-text-secondary); }
-  .folder-reindex__confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); font-size: 0.85rem; border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+  .folder-reindex__status { font-size: var(--fs-13-6, 0.85rem); color: var(--ds-text-secondary); }
+  .folder-reindex__confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); font-size: var(--fs-13-6, 0.85rem); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
   .folder-reindex__confirm[hidden] { display: none; }
   .folder-reindex__confirm p { margin: 0; flex: 1 1 20rem; }
   .folder-reindex__confirm--notice { color: var(--ds-warn-ink); background: var(--ds-warn-bg); }
@@ -162,13 +159,13 @@
   .content-search { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--ds-border-light); }
   .content-search__title {
     display: flex; align-items: center; gap: 6px; margin: 0 0 var(--space-1);
-    font-size: 0.85rem; font-weight: var(--font-semibold); color: var(--ds-text-primary);
+    font-size: var(--fs-13-6, 0.85rem); font-weight: var(--font-semibold); color: var(--ds-text-primary);
   }
   .content-search__title svg { width: 14px; height: 14px; color: var(--kind); }
-  .content-search__note { margin: 0 0 var(--space-3); font-size: 0.76rem; color: var(--ds-text-muted); }
+  .content-search__note { margin: 0 0 var(--space-3); font-size: var(--fs-12-16, 0.76rem); color: var(--ds-text-muted); }
   .content-search__body { display: flex; flex-direction: column; gap: var(--space-2); }
   .content-search__loading, .content-search__empty, .content-search__error, .content-search__hint {
-    font-size: 0.82rem; color: var(--ds-text-muted); margin: 0;
+    font-size: var(--fs-13-12, 0.82rem); color: var(--ds-text-muted); margin: 0;
   }
   .content-search__error { color: var(--ds-warn-ink); }
   .cs-hit { padding: var(--space-3) var(--space-4); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-lg); }
@@ -177,11 +174,11 @@
   .cs-hit__name a { color: inherit; text-decoration: none; }
   .cs-hit__name a:hover { color: var(--kind); text-decoration: underline; }
   .cs-hit__badge {
-    flex: none; font-size: 0.68rem; font-weight: var(--font-medium); color: var(--ds-text-muted);
+    flex: none; font-size: var(--fs-10-88, 0.68rem); font-weight: var(--font-medium); color: var(--ds-text-muted);
     background: var(--ds-surface-dim, var(--ds-surface)); border: 1px solid var(--ds-border);
     border-radius: var(--radius-full); padding: 1px 8px;
   }
-  .cs-hit__snippet { margin: 4px 0 0; font-size: 0.8rem; line-height: 1.5; color: var(--ds-text-secondary); }
+  .cs-hit__snippet { margin: 4px 0 0; font-size: var(--fs-12-8, 0.8rem); line-height: 1.5; color: var(--ds-text-secondary); }
 </style>
 {% include "macros/_graph_styles.html" %}
 <style>
@@ -409,7 +406,7 @@
   <div class="files">
     {% for f in files %}
       {% set ft = (f.file_type or "") %}
-      {% set kind = "table" if ft in ["csv","tsv","xlsx","xls","parquet","json","jsonl"] else ("image" if ft in ["png","jpg","jpeg","gif","webp","tif","tiff"] else "doc") %}
+      {% set kind = "table" if ft in ["csv","tsv","xlsx","xlsm","xls","parquet","json","jsonl"] else ("image" if ft in ["png","jpg","jpeg","gif","webp","tif","tiff"] else "doc") %}
       {% set pill = {"indexed": "ok", "processing": "pending", "pending": "pending",
                      "rejected": "blocked", "needs_review": "warn"}.get(f.processing_status, "pending") %}
       {% set reason = (f.processing_detail or {}).get("reason") %}
@@ -486,7 +483,7 @@
             <div class="file__reason">{{ fdetail.get("note") }}</div>
           {% endif %}
         </div>
-        <span class="status-pill {{ pill }}">{{ f.processing_status }}</span>
+        {{ ds.status_mark({"ok": "ready", "pending": "running", "blocked": "failed", "warn": "needs-you"}[pill], (f.processing_status or "pending")|replace("_", " ")|capitalize, klass="status-pill " ~ pill) }}
         {% if f.storage_path %}
           <a class="file__dl" data-download-file="{{ f.id }}"
              href="/api/collections/{{ collection.id | urlencode }}/files/{{ f.id | urlencode }}/raw?download=true"
@@ -494,10 +491,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
           </a>
         {% endif %}
-        {% if is_admin and f.processing_status in ("rejected", "needs_review", "indexed") %}
+        {% if can_edit and f.processing_status in ("rejected", "needs_review", "indexed") %}
           {{ ds.button("Re-ingest", variant="ghost", size="sm", attrs='data-reingest="' ~ f.id ~ '"') }}
         {% endif %}
-        {% if can_manage and not source_managed_by %}
+        {% if can_edit and not source_managed_by %}
           {# Removing a file is the other half of the drop zone below, and it
              lived only in the CLI (`agnes collections rm-file`) — so a reader
              who uploaded the wrong PDF from this page could not undo it from
@@ -608,7 +605,7 @@
   </p>
   {% endif %}
 {{ detail.section_close() }}
-{% else %}
+{% elif can_edit %}
 {{ detail.section_open('Add files', icon='file') }}
   <label class="drop" id="lib-drop">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V6M8 10l4-4 4 4"/><path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2"/></svg>

@@ -44,6 +44,20 @@ export const LongUnbrokenTitleOnPhone: Story = {
   ],
 }
 
+export const LongTitleWithPrimaryActionInNarrowContainer: Story = {
+  args: {
+    title: 'Quarterly customer success review for the enterprise accounts team',
+    primaryAction: <Button>Done</Button>,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 600 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
 const COVER =
   'data:image/svg+xml,' +
   encodeURIComponent(
@@ -150,7 +164,11 @@ export const KindTileAndFacts: Story = {
       { label: 'Updated', value: 'Today', hint: 'Sep 20, 2026' },
       { label: 'Owner', value: 'Jane Doe', hint: 'Revenue Operations' },
     ],
-    status: { label: 'Not downloaded', hint: 'Download it to query it on your laptop.' },
+    status: {
+      label: 'Not downloaded',
+      tone: 'draft',
+      hint: 'Download it to query it on your laptop.',
+    },
     secondaryAction: <Button variant="secondary">Ask Agnes</Button>,
     primaryAction: <Button>Download locally</Button>,
     menu: [

@@ -19,14 +19,6 @@ docs_app = typer.Typer(help="Read in-app documentation from the terminal.")
 
 
 def _api_reference_candidates() -> list[Path]:
-    """Where docs/api-reference.md can be, in lookup order.
-
-    An installed CLI (the wheel from ``/cli/latest``) has no ``docs/``
-    directory, so the wheel force-includes the file as
-    ``cli/_docs/api-reference.md`` (pyproject.toml). A source checkout has
-    only the original, the same file ``app.web.router.documentation_api``
-    renders.
-    """
     here = Path(__file__).resolve()
     return [
         here.parent.parent / "_docs" / "api-reference.md",
@@ -101,7 +93,7 @@ def docs_api(
 
 @docs_app.command("list")
 def docs_list(
-    words: list[str] = typer.Argument(None, help="Search terms; omit to list every page"),
+    words: list[str] = typer.Argument(None, help="Search terms, at most 2,000 characters; omit to list every page"),
     limit: int = typer.Option(50, "--limit", help="Max pages"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:

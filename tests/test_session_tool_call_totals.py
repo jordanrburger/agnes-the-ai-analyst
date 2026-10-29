@@ -18,40 +18,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-TEMPLATES = Path("app/web/templates")
-
-
-class TestTemplatesTotalAllCallKinds:
-    def test_detail_header_totals_and_breaks_down_calls(self):
-        template = (TEMPLATES / "admin_session_detail.html").read_text(encoding="utf-8") + Path(
-            "app/web/static/js/session_transcript.js"
-        ).read_text(encoding="utf-8")
-        assert "mcp_calls" in template and "subagent_dispatches" in template, (
-            "the detail header must total native + MCP + subagent calls, not render s.tool_calls alone"
-        )
-        assert "native" in template and "MCP" in template, (
-            "the detail header must show the per-kind breakdown next to the total"
-        )
-
-    def test_sessions_list_cell_totals_all_call_kinds(self):
-        template = (TEMPLATES / "admin_sessions.html").read_text(encoding="utf-8")
-        assert "mcp_calls" in template and "subagent_dispatches" in template, (
-            "the sessions-list Tool calls column must total native + MCP + subagent calls"
-        )
-
-    def test_user_detail_cell_totals_all_call_kinds(self):
-        template = (TEMPLATES / "admin_user_detail.html").read_text(encoding="utf-8")
-        assert "mcp_calls" in template and "subagent_dispatches" in template, (
-            "the user-detail sessions table must total native + MCP + subagent calls"
-        )
-
-    def test_me_activity_cell_totals_all_call_kinds(self):
-        template = (TEMPLATES / "me_activity.html").read_text(encoding="utf-8")
-        assert "mcp_calls" in template and "subagent_dispatches" in template, (
-            "the self-service sessions table must total native + MCP + subagent calls"
-        )
-
-
 class TestCliTotalsAllCallKinds:
     def test_cli_list_and_show_total_all_call_kinds(self):
         source = Path("cli/commands/admin_sessions.py").read_text(encoding="utf-8")

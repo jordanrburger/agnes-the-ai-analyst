@@ -1,21 +1,3 @@
-"""Role parity between a forced ``spa:true`` route and its ``/_legacy`` twin.
-
-Structural and pixel parity (``structure.spec.ts``, ``parity.spec.ts``) both
-render as an authenticated admin. Neither exercises what a role actually gets
-back — an anonymous 401, a non-admin 403, an admin's real 302 when a switch
-is off — for the SPA shell handler versus the Jinja handler it mirrors. This
-suite forces EVERY registered SPA route to ``spa: True`` (most are
-``spa: False`` on ``main`` today; forcing means the check runs ahead of the
-next flip, not only on the one route already live) and asserts the status
-code — and, for a redirect, the ``Location`` — comes back identical for both
-twins, across every legacy role plus anonymous.
-
-The forced router lives on a dedicated ``create_app()`` for this module only:
-mutating the session-shared app (``tests.conftest._shared_seeded_app``) would
-change the route table every other test file's assertions were written
-against.
-"""
-
 from __future__ import annotations
 
 import dataclasses
@@ -41,9 +23,6 @@ _KNOWN_DIVERGENCES: dict[tuple[str, str], str] = {}
 
 @pytest.fixture(scope="module")
 def _forced_spa_app(tmp_path_factory):
-    """One dedicated app for the whole module, not per test — every
-    ``create_app()`` call re-runs ~90 ``include_router`` calls, and every test
-    below wants the exact same forced route table anyway."""
     import app.main as main_module
 
     data_dir = tmp_path_factory.mktemp("spa_role_parity")
@@ -74,11 +53,18 @@ def _headers(seeded: dict, role: str) -> dict:
 
 
 def _concrete_path(route) -> str:
-    """The route's path with its one parameter, if any, substituted for a
-    freshly created entity's id — dead code today (no parameterized route is
-    registered yet) but required by every future one."""
     if route.entity == "session_transcript":
         return _mk_session_transcript(route.path)
+    if route.entity == "store_entity_inner":
+        return route.path.replace("{entity_id}", _mk_store_entity()).replace("{skill_name}", "probe").replace(
+            "{agent_name}", "probe"
+        )
+    if route.entity == "curated_plugin":
+        return (
+            route.path.replace("{marketplace_id}/{plugin_name}", _mk_curated_plugin())
+            .replace("{skill_name}", "probe")
+            .replace("{agent_name}", "probe")
+        )
     match = _PARAM_RE.search(route.path)
     if match is None:
         return route.path
@@ -93,12 +79,20 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
     if route.entity == "store_submission":
         return route.path.replace(match.group(0), _mk_store_submission())
+    if route.entity == "store_entity":
+        return route.path.replace(match.group(0), _mk_store_entity())
     if route.entity == "user":
         return route.path.replace(match.group(0), "analyst1")
+    if route.entity == "artifact":
+        return route.path.replace(match.group(0), "missing-artifact")
+    if route.entity == "studio_domain":
+        return route.path.replace(match.group(0), "skill")
     if route.entity == "recipe_by_slug":
         return route.path.replace(match.group(0), _mk_recipe())
     if route.entity == "data_app":
         return route.path.replace(match.group(0), _mk_data_app())
+    if route.entity == "memory_domain_by_slug":
+        return route.path.replace(match.group(0), _mk_memory_domain())
     pytest.fail(f"no seed factory for {route.entity!r} — add one")
 
 
@@ -113,6 +107,37 @@ def _mk_store_submission() -> str:
         version="v1",
         status="pending_inline",
     )
+
+
+def _mk_store_entity() -> str:
+    from src.repositories import store_entities_repo
+
+    entity_id = uuid.uuid4().hex
+    store_entities_repo().create(
+        id=entity_id,
+        owner_user_id="analyst1",
+        owner_username="analyst",
+        type="plugin",
+        name=f"parity-{entity_id[:8]}",
+        description="probe",
+        category=None,
+        version="v1",
+        visibility_status="approved",
+    )
+    return entity_id
+
+
+def _mk_curated_plugin() -> str:
+    from src.repositories import marketplace_plugins_repo, marketplace_registry_repo
+
+    marketplace_id = f"parity-{uuid.uuid4().hex[:8]}"
+    marketplace_registry_repo().register(
+        id=marketplace_id, name=marketplace_id, url=f"https://example.test/{marketplace_id}.git"
+    )
+    marketplace_plugins_repo().replace_for_marketplace(
+        marketplace_id, [{"name": "probe", "version": "1.0", "description": "probe"}]
+    )
+    return f"{marketplace_id}/probe"
 
 
 def _mk_session_transcript(path: str) -> str:
@@ -147,6 +172,16 @@ def _mk_data_app() -> str:
 
     slug = f"parity-{uuid.uuid4().hex[:8]}"
     data_apps_repo().create(slug=slug, name="Parity app", owner_user_id="admin1")
+    return slug
+
+
+def _mk_memory_domain() -> str:
+    from src.repositories import memory_domains_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    memory_domains_repo().create(
+        name="Parity domain", slug=slug, description=None, icon=None, color=None, created_by="admin1"
+    )
     return slug
 
 
@@ -197,12 +232,6 @@ def test_status_and_redirect_parity(_forced_spa_app, route, role, request):
 
 
 def _normalize_location(location: str) -> str:
-    """Undo what visiting the MIRROR itself adds to a redirect: an unauthenticated
-    hit on `/_legacy/foo` comes back with `next=%2F_legacy%2Ffoo`, a query value
-    that embeds the prefix rather than leading with it, so a literal
-    ``str.startswith`` strip (fine for the response's own path) misses it. Decode
-    first, then drop every occurrence of the prefix substring — safe because nothing
-    else this suite's routes redirect to legitimately contains ``/_legacy``."""
     return unquote(location).replace(LEGACY_MIRROR_PREFIX, "")
 
 
@@ -229,7 +258,7 @@ _FIRST_TIME_SETUP = next(r for r in _ROUTES if r.path == "/first-time-setup")
 
 
 @pytest.mark.parametrize("scheduler_user", [False, True], ids=["empty", "scheduler-only"])
-def test_first_time_setup_serves_both_twins_on_an_empty_instance(
+def test_first_time_setup_serves_the_wizard_on_an_empty_instance(
     _forced_spa_app, scheduler_user, tmp_path, monkeypatch
 ):
     from app.auth.scheduler_token import ensure_scheduler_user
@@ -244,10 +273,8 @@ def test_first_time_setup_serves_both_twins_on_an_empty_instance(
             ensure_scheduler_user()
         client = _forced_spa_app["client"]
         spa_resp = client.get(_FIRST_TIME_SETUP.path, follow_redirects=False)
-        legacy_resp = client.get(f"{LEGACY_MIRROR_PREFIX}{_FIRST_TIME_SETUP.path}", follow_redirects=False)
     finally:
         close_system_db()
 
     assert spa_resp.status_code == 200, spa_resp.headers.get("location")
     assert 'id="agnes-spa"' in spa_resp.text
-    assert legacy_resp.status_code == 200, legacy_resp.headers.get("location")

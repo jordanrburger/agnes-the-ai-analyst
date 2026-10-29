@@ -31,6 +31,7 @@ import logging
 import shutil
 import threading
 import time
+import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -212,78 +213,117 @@ def _source_dir(source_name: str) -> Path:
     return tables_store.source_dir_for(_extracts_dir(), source_name)
 
 
-# --- durable "a rebuild is still owed" markers -----------------------------
-# `_best_effort_rebuild` never fails the request that triggered it, but on the
-# DuckLake analytics backend a skipped rebuild has a visible consequence: rows
-# just appended stay invisible, a deleted table stays queryable, a new table
-# has no master view. Process-local state (the debounce dicts, a daemon
-# `threading.Timer`) does not survive a worker restart, so every rebuild the
-# platform still OWES is also recorded as a marker file under
-# `${DATA_DIR}/extracts/.data_app_rebuild_pending/<source>`; the next
-# append-side scheduling pass, the next declaration on that source, and the
-# nightly compaction sweep all pick pending markers up and clear them once a
-# rebuild succeeds. A marker is data, never a lock.
 _PENDING_DIR_NAME = ".data_app_rebuild_pending"
+_FULL_PREFIX = "full:"
+REBUILD_JOB_KIND = "data-app-tables-rebuild"
 
 
 def _pending_dir() -> Path:
     return _extracts_dir() / _PENDING_DIR_NAME
 
 
-_APPEND_MARKER = "append"
+_APPEND_PREFIX = "append:"
 
 
-def _mark_rebuild_pending(source_name: str, origin: str = "") -> None:
+def _read_marker(source_name: str) -> str | None:
     try:
-        d = _pending_dir()
-        d.mkdir(parents=True, exist_ok=True)
-        marker = d / source_name
-        if origin and marker.exists():
-            return
-        marker.write_text(origin)
-    except OSError as exc:  # pragma: no cover - a marker is best-effort bookkeeping
-        logger.warning("could not record pending rebuild for %s: %s", source_name, exc)
+        return (_pending_dir() / source_name).read_text()
+    except FileNotFoundError:
+        return None
 
 
-def _clear_rebuild_pending(source_name: str | None = None) -> None:
-    """Clear one source's marker, or every marker when ``source_name`` is None
-    (a FULL rebuild reconciled everything)."""
-    d = _pending_dir()
-    if not d.is_dir():
+def _is_full(marker: str | None) -> bool:
+    return marker is not None and marker.startswith(_FULL_PREFIX)
+
+
+def _is_append(marker: str | None) -> bool:
+    return marker is not None and marker.startswith(_APPEND_PREFIX)
+
+
+def _stamp_rebuild_owed(source_name: str, *, full: bool = False, append: bool = False) -> None:
+    with tables_store.table_lock(_pending_dir(), source_name):
+        marker = _read_marker(source_name)
+        if full or _is_full(marker):
+            prefix = _FULL_PREFIX
+        elif append and (marker is None or _is_append(marker)):
+            prefix = _APPEND_PREFIX
+        else:
+            prefix = ""
+        staged = _pending_dir() / f".{source_name}.tmp"
+        staged.write_text(prefix + uuid.uuid4().hex)
+        staged.replace(_pending_dir() / source_name)
+
+
+def _try_stamp_rebuild_owed(source_name: str, *, full: bool = False, append: bool = False) -> None:
+    try:
+        _stamp_rebuild_owed(source_name, full=full, append=append)
+    except OSError as exc:
+        logger.warning("could not record the owed rebuild for %s: %s", source_name, exc)
+
+
+def _owe_rebuild(source_name: str, *, full: bool = False, stamp: bool = True) -> None:
+    if stamp:
+        _try_stamp_rebuild_owed(source_name, full=full)
+    try:
+        from src.repositories import jobs_repo
+
+        jobs_repo().enqueue(REBUILD_JOB_KIND, payload={"source": source_name})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not queue the owed rebuild for %s (the marker keeps it owed): %s", source_name, exc)
+
+
+@contextmanager
+def _queue_owed_rebuild_on_failure(source_name: str) -> Iterator[None]:
+    try:
+        yield
+    except Exception:
+        if _view_rebuild_owed(source_name):
+            _owe_rebuild(source_name, stamp=False)
+        raise
+
+
+def _clear_if_unchanged(source_name: str, seen: str | None) -> None:
+    if seen is None:
         return
-    targets = [d / source_name] if source_name else list(d.iterdir())
-    for path in targets:
-        path.unlink(missing_ok=True)
-
-
-def _clear_append_pending(source_name: str) -> None:
-    marker = _pending_dir() / source_name
-    if marker.is_file() and marker.read_text() == _APPEND_MARKER:
-        marker.unlink(missing_ok=True)
+    with tables_store.table_lock(_pending_dir(), source_name):
+        if _read_marker(source_name) == seen:
+            (_pending_dir() / source_name).unlink(missing_ok=True)
 
 
 def pending_rebuild_sources() -> list[str]:
     d = _pending_dir()
     if not d.is_dir():
         return []
-    return sorted(p.name for p in d.iterdir() if p.is_file())
+    return sorted(p.name for p in d.iterdir() if p.is_file() and not p.name.startswith("."))
 
 
 def rebuild_pending(source_name: str) -> bool:
     return (_pending_dir() / source_name).is_file()
 
 
-def _rebuild_and_track(source_name: str, *, full_on_ducklake: bool = False) -> bool:
-    """`_best_effort_rebuild` plus the durable bookkeeping: a success clears the
-    source's marker (every marker after a full rebuild), a failure records one."""
-    ok = _best_effort_rebuild(source_name, full_on_ducklake=full_on_ducklake)
-    if ok:
-        from src.analytics_backend import analytics_backend
+def _view_rebuild_owed(source_name: str) -> bool:
+    marker = _read_marker(source_name)
+    return marker is not None and not _is_append(marker)
 
-        _clear_rebuild_pending(None if (full_on_ducklake and analytics_backend() == "ducklake") else source_name)
-    else:
-        _mark_rebuild_pending(source_name)
+
+def _rebuild_and_track(source_name: str) -> bool:
+    seen = _read_marker(source_name)
+    full = _is_full(seen)
+    covered = {s: _read_marker(s) for s in pending_rebuild_sources()} if full else {source_name: seen}
+    ok = _best_effort_rebuild(source_name, full=full)
+    if ok:
+        for covered_source, token in covered.items():
+            _clear_if_unchanged(covered_source, token)
+    elif seen is None:
+        _try_stamp_rebuild_owed(source_name)
     return ok
+
+
+def run_owed_rebuild(source_name: str) -> None:
+    if not rebuild_pending(source_name):
+        return
+    if not _rebuild_and_track(source_name):
+        raise RuntimeError(f"the owed rebuild for {source_name} failed; it stays pending")
 
 
 def rebuild_if_owed(touched_sources: Iterable[str] = ()) -> bool:
@@ -296,13 +336,11 @@ def rebuild_if_owed(touched_sources: Iterable[str] = ()) -> bool:
     failed (markers kept).
     """
     for source_name in touched_sources:
-        _mark_rebuild_pending(source_name)
+        _try_stamp_rebuild_owed(source_name)
     pending = pending_rebuild_sources()
     if not pending:
         return False
-    # Full on every backend: a pending marker may come from a DELETE (which on
-    # DuckLake only a full rebuild reconciles) and the legacy `rebuild_source`
-    # is a full rebuild anyway.
+    seen = {source_name: _read_marker(source_name) for source_name in pending}
     try:
         from src.orchestrator import SyncOrchestrator
 
@@ -310,11 +348,12 @@ def rebuild_if_owed(touched_sources: Iterable[str] = ()) -> bool:
     except Exception as exc:  # noqa: BLE001
         logger.warning("recovering %d pending data-app rebuild(s) failed: %s", len(pending), exc)
         return False
-    _clear_rebuild_pending(None)
+    for source_name, token in seen.items():
+        _clear_if_unchanged(source_name, token)
     return True
 
 
-def _best_effort_rebuild(source_name: str, *, full_on_ducklake: bool = False) -> bool:
+def _best_effort_rebuild(source_name: str, *, full: bool = False) -> bool:
     """Refresh the master views for `source_name`. Never raises; returns
     whether the rebuild succeeded.
 
@@ -322,22 +361,11 @@ def _best_effort_rebuild(source_name: str, *, full_on_ducklake: bool = False) ->
     rows) is already written by the time this runs; a rebuild hiccup must
     not fail the request that triggered it — mirrors
     `src/ingest/tabular.py:170-179`.
-
-    ``full_on_ducklake``: on the DuckLake analytics backend the per-source
-    rebuild (`_do_rebuild_ducklake(only_source=...)`) re-ingests CURRENT
-    tables but never drops a `lake.main` view whose table no longer exists —
-    only the full rebuild reconciles stale views. A caller that just REMOVED
-    a table (`delete_table`) must therefore ask for the full rebuild there,
-    or the deleted rows stay queryable (to admins in particular, whose
-    query path has no per-view denylist) until unrelated work rebuilds
-    everything. On the legacy backend `rebuild_source` is already a full
-    rebuild, so the flag changes nothing.
     """
     try:
-        from src.analytics_backend import analytics_backend
         from src.orchestrator import SyncOrchestrator
 
-        if full_on_ducklake and analytics_backend() == "ducklake":
+        if full:
             SyncOrchestrator().rebuild()
         else:
             SyncOrchestrator().rebuild_source(source_name)
@@ -406,25 +434,14 @@ def _invalidate_schema_caches(view: str) -> None:
 
 
 def _maybe_schedule_rebuild_for_append(source_name: str, table_name: str | None = None) -> None:
+    _try_stamp_rebuild_owed(source_name, append=True)
     if table_name is not None:
         with _debounce_lock:
             _appended_tables.setdefault(source_name, set()).add(table_name)
     now = time.monotonic()
     with _debounce_lock:
         last = _last_rebuild_at.get(source_name, 0.0)
-        remaining = _DEBOUNCE_INTERVAL_S - (now - last)
-        if remaining <= 0:
-            # Leading edge: nothing ran recently, rebuild right away.
-            _last_rebuild_at[source_name] = now
-            run_now = True
-        else:
-            # Trailing edge: inside the window. Arm ONE deferred rebuild for
-            # the moment the window closes (a second suppressed append finds
-            # the timer already armed and adds nothing), so the rows written
-            # now are guaranteed to become queryable without waiting for
-            # unrelated work to rebuild the source.
-            run_now = False
-            _arm_deferred_rebuild_locked(source_name, remaining)
+        _arm_deferred_rebuild_locked(source_name, _DEBOUNCE_INTERVAL_S - (now - last))
         # Restart recovery: a marker left behind by a previous process (a
         # trailing-edge timer that never fired, a rebuild that kept failing)
         # is still owed — arm its trailing edge now instead of leaving those
@@ -432,8 +449,6 @@ def _maybe_schedule_rebuild_for_append(source_name: str, table_name: str | None 
         for other in pending_rebuild_sources():
             if other != source_name:
                 _arm_deferred_rebuild_locked(other, _DEBOUNCE_INTERVAL_S)
-    if run_now:
-        _rebuild_for_append(source_name)
 
 
 def _arm_deferred_rebuild_locked(source_name: str, delay_s: float) -> None:
@@ -452,6 +467,7 @@ def _refresh_after_append(source_name: str) -> bool:
         appended = _appended_tables.pop(source_name, None)
     if analytics_backend() == "ducklake":
         return _rebuild_and_track(source_name)
+    seen = _read_marker(source_name)
     try:
         from src.orchestrator import SyncOrchestrator
 
@@ -461,9 +477,10 @@ def _refresh_after_append(source_name: str) -> bool:
         with _debounce_lock:
             if appended is not None:
                 _appended_tables.setdefault(source_name, set()).update(appended)
-        _mark_rebuild_pending(source_name, _APPEND_MARKER)
+        _try_stamp_rebuild_owed(source_name, append=True)
         return False
-    _clear_append_pending(source_name)
+    if _is_append(seen):
+        _clear_if_unchanged(source_name, seen)
     return True
 
 
@@ -563,7 +580,7 @@ def declare_table(
     # write, the quota count, the bootstrap and both persistence writes happen
     # under it, so concurrent declarations are serialized instead of racing
     # `count_for_app` or overwriting each other's `update_columns`.
-    with tables_store.table_lock(source_dir, _APP_LOCK_NAME):
+    with _queue_owed_rebuild_on_failure(source), tables_store.table_lock(source_dir, _APP_LOCK_NAME):
         existing = repo.get_by_app_table(app_row["id"], table)
         if existing is None:
             registry_row = table_registry_repo().get(view)
@@ -573,6 +590,7 @@ def declare_table(
                 raise QuotaExceeded("tables_quota_exceeded", {"limit": limits.max_tables_per_app})
 
             desc = description or ""
+            _stamp_rebuild_owed(source)
             with tables_store.table_lock(source_dir, view):
                 tables_store.bootstrap_table(source_dir, view, canonical, description=desc)
             # Registry row FIRST, declaration row second: if the second write
@@ -604,7 +622,7 @@ def declare_table(
                 if existing is None:
                     raise
             else:
-                rebuild_ok = _rebuild_and_track(source)
+                rebuild_owed = restamp = True
                 added_names = [c["name"] for c in canonical]
                 created = True
                 metadata_changed = False
@@ -615,10 +633,15 @@ def declare_table(
             meta_changed = (description is not None and description != (existing.get("description") or "")) or (
                 pk_given and list(primary_key or []) != list(existing.get("primary_key") or [])
             )
+            metadata_changed = bool(meta_changed)
+            registry_missing = table_registry_repo().get(view) is None
+            restamp = bool(added) or registry_missing
+            rebuild_owed = restamp or _view_rebuild_owed(source)
+            if restamp:
+                _stamp_rebuild_owed(source)
             if added:
                 with tables_store.table_lock(source_dir, view):
                     tables_store.write_schema_part(source_dir, view, canonical)
-            metadata_changed = bool(meta_changed)
             if added or meta_changed:
                 # `validate_schema` canonicalizes an explicit `[]` to `None`;
                 # the repo reads `None` as "keep", so hand it the empty list
@@ -633,21 +656,15 @@ def declare_table(
             # earlier `register`, or an admin unregister) is not "already
             # declared" — without the registry row the table is absent from the
             # catalog and unqueryable, so put it back and rebuild.
-            registry_missing = table_registry_repo().get(view) is None
             if registry_missing or meta_changed:
                 _register(
                     description if description is not None else (existing.get("description") or ""),
                     primary_key if pk_given else existing.get("primary_key"),
                 )
-            # A rebuild is also owed when an EARLIER one on this source failed
-            # (`rebuild_pending`): the master view this declaration is being
-            # retried for still does not exist, so an unchanged re-declare is
-            # the natural retry, not a no-op.
-            rebuild_ok = True
-            if added or registry_missing or rebuild_pending(source):
-                rebuild_ok = _rebuild_and_track(source)
             created = False
 
+    if rebuild_owed:
+        _owe_rebuild(source, stamp=restamp)
     _invalidate_schema_caches(view)
     log_safe(
         user_id=actor_id,
@@ -667,21 +684,24 @@ def declare_table(
         "metadata_changed": metadata_changed,
         "view": view,
         "table_registry_id": view,
-        # "pending": the durable contract is written but the master view is
-        # not refreshed yet (rebuild failed; retried by the next declaration
-        # or append on this source and by the nightly compaction sweep).
-        "rebuild": "ok" if rebuild_ok else "pending",
+        "rebuild": "pending" if rebuild_owed else "ok",
     }
 
 
 def list_tables(app_id: str) -> list[dict]:
     """Every declared table for `app_id`, stats included (row_count/size_bytes/part_count)."""
-    return data_app_tables_repo().list_for_app(app_id)
+    rebuild = "pending" if _view_rebuild_owed(tables.source_name_for(app_id)) else "ok"
+    return [{**row, "rebuild": rebuild} for row in data_app_tables_repo().list_for_app(app_id)]
 
 
 def get_table(app_id: str, table: str) -> dict | None:
     """One declared table's row, or `None` if `table` was never declared."""
-    return data_app_tables_repo().get_by_app_table(app_id, table)
+    row = data_app_tables_repo().get_by_app_table(app_id, table)
+    return None if row is None else _with_rebuild_state(row)
+
+
+def _with_rebuild_state(row: dict) -> dict:
+    return {**row, "rebuild": "pending" if _view_rebuild_owed(row["source_name"]) else "ok"}
 
 
 def resync_stats(decl_id: str, source_dir: Path, view: str, *, compacted: bool) -> tuple[int, int, int]:
@@ -914,6 +934,7 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
         member_of = [p for p in packages.list_packages_of_table(view) if packages.get(p["id"])]
         if member_of:
             raise TableInDataPackages(table, member_of)
+        _stamp_rebuild_owed(source, full=True)
         empty = tables_store.drop_table(source_dir, view)
         counts = table_registry_repo().unregister(view)
         sync_state_repo().clear_for_table(view)
@@ -935,25 +956,26 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
             (source_dir / "extract.duckdb").unlink(missing_ok=True)
             (source_dir / "extract.duckdb.wal").unlink(missing_ok=True)
 
-    # A REMOVED table needs the stale master view dropped, which on DuckLake
-    # only the full rebuild does — see `_best_effort_rebuild`. A failure here
-    # is recorded as owed (`_rebuild_and_track`): the storage and rows are
-    # gone, but the master view is still queryable until the next declaration,
-    # append or nightly sweep on this instance rebuilds — so the caller and
-    # the audit row both see "pending", never a silent success.
-    rebuild_ok = _rebuild_and_track(source, full_on_ducklake=True)
-    rebuild = "ok" if rebuild_ok else "pending"
+    _owe_rebuild(source, full=True)
 
     log_safe(
         user_id=actor_id,
         action="data_app.table_delete",
         resource=f"data_app:{decl['app_slug']}",
-        params={"table": table, "view": view, "rebuild": rebuild, **counts},
+        params={"table": table, "view": view, "rebuild": "pending", **counts},
     )
-    return {**counts, "rebuild": rebuild}
+    return {**counts, "rebuild": "pending"}
 
 
-def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *, limits: TableLimits) -> dict:
+def apply_tables_file(
+    app_row: dict,
+    repo_slug: str,
+    ref: str,
+    actor_id: str,
+    *,
+    limits: TableLimits,
+    may_change_data_packages: bool = True,
+) -> dict:
     """Apply an `agnes-config/tables.json` blob at deploy time (deploy hook).
 
     Soft-fail throughout — a malformed file or a bad individual table entry
@@ -1086,6 +1108,13 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
     # loop so a table-level Postgres refusal above (which would already have
     # returned) never leaves this half-applied. `None` means the file simply
     # didn't mention the key — leave whatever was recorded before untouched.
+    data_packages_refused = False
+    if data_package_ids is not None and not may_change_data_packages:
+        from src.data_apps.packages import declared_package_ids_of
+
+        if sorted(data_package_ids) != sorted(declared_package_ids_of(app_row)):
+            data_package_ids = None
+            data_packages_refused = True
     if data_package_ids is not None:
         try:
             data_apps_repo().set_data_package_ids(app_row["slug"], data_package_ids)
@@ -1163,7 +1192,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
             "data_package_ids_applied": data_package_ids is not None,
         },
     )
-    return {
+    result = {
         "status": "applied",
         "created": created,
         "columns_added": columns_added,
@@ -1172,6 +1201,9 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         "metadata_updated": metadata_updated,
         "unchanged": unchanged,
     }
+    if data_packages_refused:
+        result["data_packages_refused"] = "collaborator_cannot_change_data_packages"
+    return result
 
 
 def purge_all_for_app(app_row: dict, actor_id: str, *, limits: TableLimits) -> list[str]:

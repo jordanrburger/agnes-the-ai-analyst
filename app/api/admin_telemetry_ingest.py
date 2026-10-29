@@ -6,17 +6,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import TELEMETRY_SCOPE, pat_is_expired
+from app.auth.super_admin import require_transcript_access
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
     client_sessions_repo,
+    otlp_inbox_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
 from src.service_accounts import HUMAN_KIND
+from src.session_telemetry.inbox import store_first_enabled
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
 
@@ -35,6 +39,15 @@ class IdentityCounts(BaseModel):
     unassigned: int
 
 
+class InboxStatus(BaseModel):
+    pending_rows: int
+    pending_bytes: int
+    oldest_pending_at: datetime | None
+    newest_pending_at: datetime | None
+    oldest_pending_age_seconds: float | None
+    failed: dict[str, int]
+
+
 class IngestStatusResponse(BaseModel):
     last_received_at: datetime | None
     sessions: SessionCounts
@@ -43,6 +56,8 @@ class IngestStatusResponse(BaseModel):
     claimed_sessions: int
     identities: IdentityCounts
     duplicate_summaries: int
+    store_first: bool
+    inbox: InboxStatus
 
 
 class ClientIdentityRow(BaseModel):
@@ -89,10 +104,36 @@ class RequiredTelemetryResponse(BaseModel):
     stale_members: int
 
 
+class QuietMemberRow(BaseModel):
+    user_id: str
+    email: str
+    name: str | None
+    token_minted_at: datetime
+    last_received_at: datetime | None
+    last_upload_at: datetime | None
+
+
+class QuietTelemetryResponse(BaseModel):
+    quiet_after_hours: int
+    token_holders: int
+    members: list[QuietMemberRow]
+
+
+def require_quiet_telemetry(user: dict = Depends(get_current_user)) -> None:
+    from src.session_telemetry.quiet import enabled
+
+    if not enabled():
+        raise HTTPException(status_code=404, detail={"code": "quiet_telemetry_disabled"})
+
+
 @router.get("/ingest", response_model=IngestStatusResponse)
 def ingest_status(admin: dict = Depends(require_admin)) -> dict:
-    """Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities."""
+    """Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities, and the inbox of batches stored but not yet processed."""
     status = client_sessions_repo().ingest_status()
+    status["store_first"] = store_first_enabled()
+    status["inbox"] = otlp_inbox_repo().status()
+    arrivals = [at for at in (status["last_received_at"], status["inbox"]["newest_pending_at"]) if at is not None]
+    status["last_received_at"] = max(arrivals) if arrivals else None
     log_safe(user_id=admin["id"], action="telemetry.ingest_status.read", resource="telemetry:ingest", params={})
     return status
 
@@ -151,6 +192,22 @@ def required_telemetry(
     }
 
 
+@router.get("/quiet", response_model=QuietTelemetryResponse, dependencies=[Depends(require_quiet_telemetry)])
+def quiet_telemetry(admin: dict = Depends(require_admin)) -> dict:
+    """People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off."""
+    from src.session_telemetry.quiet import reception
+
+    result = reception()
+    members = [row for row in result.rows if row["quiet"]]
+    log_safe(
+        user_id=admin["id"],
+        action="telemetry.quiet.read",
+        resource="telemetry:quiet",
+        params={"quiet": len(members), "token_holders": len(result.rows)},
+    )
+    return {"quiet_after_hours": result.quiet_after_hours, "token_holders": len(result.rows), "members": members}
+
+
 @router.get("/identities", response_model=ClientIdentityList)
 def list_identities(
     unassigned: bool = Query(False),
@@ -182,7 +239,12 @@ def _assignable_user(ref: str) -> dict:
 
 
 @router.put("/identities/{identity_id}", response_model=AssignedIdentityResponse)
-def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dict = Depends(require_admin)) -> dict:
+def assign_identity(
+    identity_id: str,
+    payload: AssignIdentityRequest,
+    admin: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Assign a client identity to an account; its unassigned and admin-assigned sessions move to that account."""
     repo = client_sessions_repo()
     user = _assignable_user(payload.user)

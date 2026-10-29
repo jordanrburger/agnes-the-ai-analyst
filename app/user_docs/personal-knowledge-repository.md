@@ -1,6 +1,6 @@
 ---
 title: Your Personal Knowledge Repository
-summary: Keep a private copy of your Scout vault in {{ brand }}, which only you can fetch and push, with the folders you choose never leaving your computer.
+summary: Keep a private copy of your Scout vault in {{ brand }}, which only you can fetch, push and search, with the folders you choose never leaving your computer.
 section: Help and privacy
 order: 17
 requires: knowledge_repository
@@ -14,10 +14,10 @@ It is yours:
 
 - Only you can fetch or push it, with your own sign-in or personal access token. Nobody else can even address it: its address has no name in it and always means "the repository of whoever is asking".
 - Admins cannot read it. They see how large it is and when it last changed, and they can erase it, for example when you leave. They never see a file or a file name.
-- An agent's token, a token from a chat sandbox or a connector, and an admin viewing {{ brand }} as you all get "not found".
+- While the feature is on, an agent's token, a token from a chat sandbox or a connector, and an admin viewing {{ brand }} as you all get "not found".
 - The people who run the server machine can read its disk, as with any data on that machine.
 
-Whether you can create one depends on your organization: an admin offers it to chosen groups.
+Whether you can create one depends on your organization: an admin turns the feature on and offers it to chosen groups. While it is off, `agnes knowledge-repo` answers `knowledge_repository_disabled` ("Personal Knowledge Repositories are not turned on on this instance (knowledge_repository switch)"), git answers "not found" and your agent is not offered the tools that search and read it.
 
 ## Creating it and pushing to it
 
@@ -53,6 +53,30 @@ agnes knowledge-repo local-only remove trading/
 A folder ends with `/`; anything else is one file. You can remove only the paths you added. If you add a path that is already in the hosted copy, {{ brand }} removes those files from `main` in a commit of its own. Older commits still hold them; deleting and re-creating the repository is the only way to remove them from its history.
 
 A push carrying a file that usually holds secrets (`.env` files, `.mcp.json`, `*.pem`, `id_rsa` keys, anything under `.scout-secrets/`) is refused with `secret_file_pushed`. A file or a repository larger than your organization allows is refused with `repository_too_large`.
+
+## Searching your notes from {{ brand }}
+
+After every push, {{ brand }} indexes your repository so you can search it. From the command line:
+
+```bash
+agnes knowledge-repo search "vendor discount"
+agnes knowledge-repo read knowledge-base/people/sam.md
+agnes knowledge-repo links sam
+```
+
+`search` finds notes by their words (and by meaning, when your organization has turned that on), `read` shows one file, and `links` shows the notes a note links to and the notes that link to it. Every result is marked as coming from your repository. Private notes are included, because they are yours. The general knowledge search never looks in your repository. The note text is printed between fence lines that mark it as data rather than instructions, so an assistant reading the output treats it that way; `read --raw` prints only the text, for example to save it to a file.
+
+Your own agent can search and read your repository too, but only in a conversation that is yours alone: a conversation you started, with no agent or with an agent you own, that nobody else has joined. The first time your agent reads your repository in a conversation, that conversation becomes private to you:
+
+- Nobody else can read, join or drive it.
+- Admins can see that it exists, but not its messages.
+- Its text is not sent to your organization's tracing system, even if that system normally records conversations.
+
+The same holds for what that conversation passes on: a conversation it hands work to, and a thread your agent posts in from it. Nothing from it is suggested as knowledge for everyone.
+
+In a Slack direct message with your own agent, it can read your repository too, but it leaves out every note that is private, because its answer is posted in Slack. That includes your personal notes and inbox, which are private unless you marked them otherwise.
+
+Anywhere else, for example in a conversation on someone else's agent, in a shared conversation or in a channel, your agent is told it cannot read your repository there, and nothing changes. Ask in a conversation of your own.
 
 ## One writer at a time
 

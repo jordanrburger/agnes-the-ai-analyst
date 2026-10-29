@@ -32,6 +32,8 @@ from src.repositories import agents_repo, resource_grants_repo
 
 logger = logging.getLogger(__name__)
 
+AGENT_SLUG_MAX = 64
+_LEGACY_SLUG_MAX = 100
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 # Reserved for the per-owner seeded default agent (``agents_repo().
 # get_or_create_default``), never claimable by a user-created one. Mirrors
@@ -55,7 +57,7 @@ def _looks_like_agent_id(slug: str) -> bool:
     return bool(_AGENT_ID_SHAPE_RE.match(slug))
 
 
-def _auto_slug(name: str) -> str:
+def _auto_slug(name: str, *, max_length: int = AGENT_SLUG_MAX) -> str:
     """URL-safe slug from an agent name.
 
     Falls back to ``"agent"`` for names with no alphanumerics (e.g. "!!!"),
@@ -63,10 +65,10 @@ def _auto_slug(name: str) -> str:
     collisions on the second such name. Mirrors
     ``app/api/collections.py::_auto_slug``.
     """
-    return _SLUG_RE.sub("-", name.lower()).strip("-")[:100].strip("-") or "agent"
+    return _SLUG_RE.sub("-", name.lower()).strip("-")[:max_length].strip("-") or "agent"
 
 
-def _slug_tracks_name(slug: str, name: Any) -> bool:
+def _slug_tracks_name(slug: str, name: Any, *, allow_legacy: bool = True) -> bool:
     """Is ``slug`` what this module would derive from ``name``?
 
     Accepts the uniqueness suffix (``revenue-analyst-2``), so an agent that
@@ -75,8 +77,16 @@ def _slug_tracks_name(slug: str, name: Any) -> bool:
     derives — the placeholder is not a special case, it is just the slug of
     a nameless agent.
     """
-    base = _auto_slug((name or "").strip() if isinstance(name, str) else "")
-    return slug == base or re.fullmatch(rf"{re.escape(base)}-\d+", slug) is not None
+    text = (name or "").strip() if isinstance(name, str) else ""
+    suffixed = re.fullmatch(r"(.+)(-\d+)", slug)
+    limits = (AGENT_SLUG_MAX, _LEGACY_SLUG_MAX) if allow_legacy else (AGENT_SLUG_MAX,)
+    for limit in limits:
+        base = _auto_slug(text, max_length=limit)
+        if slug == base or (
+            suffixed is not None and suffixed.group(1) == base[: limit - len(suffixed.group(2))].rstrip("-")
+        ):
+            return True
+    return False
 
 
 def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str) -> str | None:
@@ -126,7 +136,13 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
     current = before.get("slug") or ""
     if not _slug_tracks_name(current, before.get("name")):
         return None
-    if _slug_tracks_name(current, name):
+    old_name = (before.get("name") or "").strip() if isinstance(before.get("name"), str) else ""
+    if name == old_name:
+        return None
+    new_base = _auto_slug(name)
+    if _slug_tracks_name(current, name, allow_legacy=False) and (
+        current == new_base or new_base == _auto_slug(old_name) or _unique_slug(new_base, owner_user_id) != new_base
+    ):
         # Already an acceptable slug for the NEW name — including a suffixed
         # form. Bailing here is what stops the slug walking upward: the
         # builder re-sends the unchanged `name` on every field edit, and
@@ -136,7 +152,7 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
         # the unsluggable rename ("!!!" -> the `agent` placeholder the row
         # already holds).
         return None
-    resolved = _unique_slug(_auto_slug(name), owner_user_id)
+    resolved = _unique_slug(new_base, owner_user_id)
     return None if resolved == current else resolved
 
 
@@ -169,6 +185,7 @@ def _unique_slug(base: str, owner_user_id: str) -> str:
     (TEAG-220, Devin review on PR #2865).
     """
 
+    base = base[:AGENT_SLUG_MAX].rstrip("-") or "agent"
     repo = agents_repo()
     if (
         base != _DEFAULT_AGENT_SLUG
@@ -177,14 +194,16 @@ def _unique_slug(base: str, owner_user_id: str) -> str:
     ):
         return base
     for n in range(2, 1000):
-        candidate = f"{base}-{n}"[:100].strip("-")
+        suffix = f"-{n}"
+        candidate = f"{base[: AGENT_SLUG_MAX - len(suffix)].rstrip('-')}{suffix}"
         if repo.get_by_slug(owner_user_id, candidate, include_deleted=True) is None:
             return candidate
     # Pathological (999 same-named agents) — fall back to a random suffix
     # rather than raising, so creation never hard-fails on naming alone.
     import secrets
 
-    return f"{base}-{secrets.token_hex(4)}"[:100]
+    suffix = f"-{secrets.token_hex(4)}"
+    return f"{base[: AGENT_SLUG_MAX - len(suffix)].rstrip('-')}{suffix}"
 
 
 def _decode(raw: Any, fallback: Any) -> Any:

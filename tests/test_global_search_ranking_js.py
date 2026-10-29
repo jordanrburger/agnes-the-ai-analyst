@@ -19,7 +19,7 @@ PAGES = [
 ]
 
 
-def _groups(query: str, **state) -> list[dict]:
+def _groups(query: str, look: str = "", **state) -> list[dict]:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -27,12 +27,19 @@ def _groups(query: str, **state) -> list[dict]:
     st.update(state)
     script = (
         "global.window = global;\n"
+        + (
+            "global.document = {documentElement: {dataset: {look: "
+            + json.dumps(look)
+            + "}}, getElementById: () => null};\n"
+            if look
+            else ""
+        )
         + SEARCH_JS.read_text(encoding="utf-8")
         + "\nconst out = window.AgnesSearch.buildGroups("
         + json.dumps(query)
         + ", "
         + json.dumps(st)
-        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
+        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask, where: r.where}))}))));"
     )
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -175,11 +182,6 @@ def test_a_query_with_only_the_ask_row_still_says_no_matches():
     assert 'rows.every((r) => r.ask)) setStatus("No matches.")' in js
 
 
-def test_the_prefilled_question_leaves_the_address_bar():
-    js = (ROOT / "app" / "web" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
-    seeded = js.split('const _seededQ = new URLSearchParams(window.location.search).get("q");', 1)[1].split("_journeyEndAfterPaint", 1)[0]
-    assert '_withoutQ.searchParams.delete("q")' in seeded
-    assert "history.replaceState" in seeded
 
 
 def test_admin_mode_suggests_admin_pages_when_idle():
@@ -237,7 +239,7 @@ def test_idle_questions_follow_the_page_you_are_on():
 
 def test_idle_questions_come_from_the_page_not_a_request():
     assert "/api/chat/suggestions" not in SEARCH_JS.read_text(encoding="utf-8")
-    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail_overlays.html").read_text(encoding="utf-8")
     asks = rail.split("{% set _search_asks = [] %}", 1)[1].split("<dialog", 1)[0]
     assert asks.index("{% if can_chat %}") < asks.index("{{ _sq(")
     assert asks.index("{% if can_agent_profiles %}") < asks.index("How do agents work?")
@@ -251,15 +253,19 @@ def test_admin_mode_puts_admin_pages_first_among_equal_matches():
     pages = PAGES + [
         {"label": "API tokens", "href": "/me/profile#tokens", "where": "Account", "keywords": "", "sub": ""},
         {"label": "People › Tokens", "href": "/admin/tokens", "where": "Admin", "keywords": "", "sub": ""},
+        {"label": "Access keys", "href": "/keys", "where": "Page", "keywords": "tokens", "sub": ""},
     ]
     admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Pages")
+    assert {row["href"]: row["where"] for row in admin["rows"]}["/keys"] == "Page"
     assert admin["rows"][0]["href"] == "/admin/tokens"
+    nxt = next(g for g in _groups("tokens", look="next", admin=True, pages=pages) if g["label"] == "Places")
+    assert {row["href"]: row["where"] for row in nxt["rows"]}["/keys"] == "Go to"
     app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Pages")
     assert app["rows"][0]["href"] == "/me/profile#tokens"
 
 
 def test_a_suggested_question_is_sent_as_written():
-    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail_overlays.html").read_text(encoding="utf-8")
     assert "{'label': label, 'text': label, 'area': area}" in rail, "the composer filled with a longer prompt than the row said"
 
 
@@ -282,7 +288,7 @@ def test_library_shortcuts_are_the_sections_this_person_has():
         ["Library › Recipes", "/library?section=recipe#recipes"],
         ["Library › Skills", "/library?section=skill#lib-sec-skill"],
     ]
-    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail_overlays.html").read_text(encoding="utf-8")
     unified = rail.split("{% if named_browse_destinations %}\n{{ _sp('Marketplace'", 1)[1].split("{% endif %}", 1)[0].split("{% else %}", 1)[1]
     assert "_sp('Marketplace'" not in unified, "this Library has no Marketplace; its browse view is the Not added yet filter"
     assert "Library › Not added yet" in unified

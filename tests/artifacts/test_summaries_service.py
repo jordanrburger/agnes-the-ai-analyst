@@ -72,13 +72,13 @@ def test_create_stores_the_author_summary_on_v1(svc, jobs):
     assert v1["summary_source"] == "author"
 
 
-def test_a_new_version_inherits_no_summary(svc, jobs):
+def test_a_new_version_inherits_the_tags_but_not_the_summary(svc, jobs):
     pub = _create(svc, summary="First.", keywords=["one"])
     v2 = _submit(svc, pub)
-    assert v2["summary"] is None and v2["keywords"] is None and v2["summary_source"] is None
+    assert v2["summary"] is None and v2["keywords"] == ["one"] and v2["summary_source"] is None
     refreshed = svc.repo.get(pub["id"])
     assert refreshed["head_version"] == 2
-    assert svc.head_summary(refreshed) == {"head_summary": None, "head_keywords": [], "head_summary_source": None}
+    assert svc.head_summary(refreshed) == {"head_summary": None, "head_keywords": ["one"], "head_summary_source": None}
 
 
 def test_over_long_summary_is_refused_before_anything_is_written(svc, store, jobs):

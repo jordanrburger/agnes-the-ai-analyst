@@ -97,6 +97,21 @@ class TestThePage:
             assert resp.status_code == 302, path
             assert resp.headers["location"] == "/", path
 
+    def test_the_new_look_answers_with_the_off_page(self, web_client, admin_cookie, monkeypatch):
+        import dataclasses
+
+        import app.web.router as wr
+        from app.web import feature_off as off_module
+
+        monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
+        monkeypatch.setattr(wr, "look_next", lambda request: True)
+        feature = dataclasses.replace(off_module.FEATURES["agent_profiles"], switched_on=lambda: False)
+        monkeypatch.setitem(off_module.FEATURES, "agent_profiles", feature)
+        resp = web_client.get("/agents/build", cookies=admin_cookie, follow_redirects=False)
+        assert resp.status_code == 404
+        href = off_module.setting_href(feature)
+        assert href and href in resp.text
+
 
 class TestTheAssembly:
     """`app.services.agent_activity.owner_schedules` — shared with the API."""
@@ -376,8 +391,6 @@ class TestTheRailBadge:
     def _rail(self, web_client, admin_cookie) -> str:
         return web_client.get("/agents", cookies=admin_cookie).text
 
-    def _legacy_page(self, web_client, admin_cookie) -> str:
-        return web_client.get("/_legacy/agents", cookies=admin_cookie).text
 
     def test_no_badge_when_nothing_needs_you(self, web_client, admin_cookie):
         assert "rail-i-attn" not in self._rail(web_client, admin_cookie)
@@ -422,46 +435,8 @@ class TestTheRailBadge:
         monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 3)
         assert rail_href(self._rail(web_client, admin_cookie)) == "/agents"
 
-    def test_the_count_is_repeated_on_the_activity_tab(self, web_client, admin_cookie, monkeypatch):
-        """The trail: rail badge → the tab that answers it → the row itself.
 
-        The rail's badge says "1" beside the word Agents, which is a number
-        with no referent — 1 of what. Repeating it on the Activity TAB is what
-        makes it legible: the count sits against the word it counts, one step
-        from the rows it points at. This is also one of the two doors
-        `DYNAMIC_CHROME_LINKS` exempts from the textual link sweep, so the tab
-        has to be proven to render here.
-        """
-        import app.web.router as wr
 
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
-
-        html = self._legacy_page(web_client, admin_cookie)
-
-        assert "tab-strip__count" in html
-        assert "2 schedules need you" in html, "the bare digit has no accessible name"
-        assert 'href="/agents/schedules"' in html
-
-    def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
-        assert "tab-strip__count" not in self._legacy_page(web_client, admin_cookie)
-
-    def test_the_page_the_badge_lands_on_says_what_it_counts(self, web_client, admin_cookie, monkeypatch):
-        """Decision D2 (scheduled-agents UX plan): the badge keeps landing on
-        /agents, so /agents has to say what the number is and hand the reader
-        straight to it. This REVERSES an earlier round that removed a banner
-        here; that banner moved the page as it came and went and left the
-        reader to find the row. This one is server-rendered (it changes only
-        on a page load — Dismiss happens on the Schedules tab) and its Review
-        opens the Schedules tab already on "Needs you"."""
-        import app.web.router as wr
-
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
-
-        html = self._legacy_page(web_client, admin_cookie)
-
-        assert 'id="ag-attention-notice"' in html
-        assert "2 schedules need you" in html
-        assert 'href="/agents/schedules?show=attention"' in html
 
     def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
         """The badge itself is aria-hidden — a bare "3" read aloud is noise —

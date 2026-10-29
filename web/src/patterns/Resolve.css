@@ -1,0 +1,44 @@
+.resolve-row {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 240ms ease,
+    opacity 160ms ease,
+    transform 240ms ease;
+}
+
+.resolve-row[data-leaving] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateX(12px);
+  pointer-events: none;
+}
+
+.resolve-row__inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.inline-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 12px;
+}
+
+.inline-answer__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resolve-row {
+    transition: opacity 120ms linear;
+  }
+
+  .resolve-row[data-leaving] {
+    transform: none;
+  }
+}

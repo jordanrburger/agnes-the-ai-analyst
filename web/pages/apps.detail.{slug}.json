@@ -8,69 +8,15 @@
     "title": "App",
     "chrome": "app",
     "admin": false,
-    "entity": "data_app"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/apps/detail/{slug}",
-    "flipped": "2026-10-12",
-    "heads": {
-      "jinja": [
-        "app/web/templates/data_app_detail.html",
-        "app/web/static/css/filter_toolbar.css"
-      ],
-      "react": [
-        "web/src/routes/apps/detail.$slug.tsx",
-        "web/src/features/data-app-detail/"
-      ]
-    },
-    "shared": []
+    "entity": "data_app",
+    "detail_back": "data_app",
+    "legacy": false,
+    "guard": "data_apps"
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__eyebrow",
-      ".page-header__badges",
-      ".page-header__actions",
-      ".page-header__facts",
-      ".detail-page__aside",
-      "#identity form",
-      "#settings [role='combobox']",
-      "#dda-sleep-mode",
-      "#dda-size-select",
-      ".detail-type",
-      ".detail-hero__meta",
-      ".detail-hero__actions",
-      ".dda-facts",
-      ".dda-handoff",
-      ".dda-actions",
-      "#dda-vis-bottom",
-      "#dda-identity-note",
-      "#dda-identity-form",
-      "#logs pre",
-      "#dda-logs",
-      ".tab-strip",
-      "#readiness",
-      "#secrets",
-      "#deployments",
-      "#data-tables",
-      "#files",
-      "#usage",
-      "#logs",
-      "#delete",
-      "#dda-runtime-card",
-      "#dda-identity-card",
-      "#dda-description-card",
-      "#access",
-      "#identity",
-      "#settings",
-      "#environment",
-      "[aria-label='At a glance']",
-      ".page-header__head > span",
-      ".page-header__subtitle button",
-      "[aria-label='All sections']"
-    ],
+    "masks": [],
     "seed": "data-app",
-    "settleMs": 1500,
-    "reason": "The React head lays the same controls out through the DetailPage header: state is a badge rather than a fact and a hero chip, Slug / Deployed SHA / URL sit in the Details aside, Owner / Sharing / Data packages are header facts, Deploy is the primary action with Stop and Share… in the ⋯ menu instead of a row of buttons and two visibility chips, the local-AI handoff is the header's secondary action without its help line, and Data identity's radiogroup-with-per-option-prose is a design-system Select whose closed trigger shows only the chosen option (its heading and lede still compare; only the control itself, `#identity form`, is masked, matching legacy's own `#dda-identity-form`). Those regions are masked on both sides; the title, description, back link and logs still compare. The log body is masked too: it is whatever the app runner returns, and the gate server runs none (React names the error code, legacy the HTTP status). Legacy lays Settings/Secrets/Deployments/Data/Files/Logs out as a `.tab-strip` of tabs with one panel visible at a time (only Settings, the default, is extracted — the rest are `hidden`); the React head is a DetailPage with every section stacked and visible at once. The tab strip itself and the non-Settings sections (`#readiness`, `#secrets`, `#deployments`, `#data-tables`, `#files`, `#logs`, `#delete`) are masked so the comparison is scoped to the content both heads actually show together: the Settings tab's Runtime settings, Data identity and Description cards. Sleep mode and Size are the same design-system Select pattern — a combobox trigger button showing only the chosen option, not a native multi-option control — so `#settings [role='combobox']` masks just those two controls (Jinja shows every option as plain text via a native <select>); the fields' labels, help text and the idle-timeout/env-vars controls around them still compare. `settleMs` is raised to 1500: the selftest otherwise flakes — the masked-but-still-laid-out Secrets/Deployments/Data/Files/Logs sections each fetch their own data on mount, and the default 300 ms settle can land before one of those queries has resolved on one of the two renders, giving the invisible region a different height and failing the selftest's exact-pixel comparison on total page size alone. The Apps redesign moves the cover/icon mark, the description pencil, the At a glance fact strip and the Expand/Collapse icon bar into the React header, folds Description, Cover and Secrets into the header and a merged Variables & secrets section, and collapses every section by default with its own icon; the legacy Runtime, Data identity and Description cards and the React Access, Identity, Settings and Environment sections, and those header additions, are masked on both sides, leaving the title, back link and remaining sections to compare."
+    "settleMs": 1500
   }
 }

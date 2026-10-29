@@ -22,7 +22,7 @@ from typing import Any
 import duckdb
 import yaml
 
-from src.db import _open_duckdb
+from src.db import _DUCKDB_MAX_TEMP_DIR_SIZE, _apply_memory_caps, _open_duckdb
 from src.profile_json import profile_json_safe
 from src.sql_ident import quote_ident
 
@@ -38,16 +38,22 @@ __all__ = ["quote_ident"]
 # ---------------------------------------------------------------------------
 # Profiler configuration (loaded from instance.yaml, with defaults)
 # ---------------------------------------------------------------------------
+def _valid_sample_size(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    logger.warning("Invalid profiler.sample_size %r: expected a positive integer. Using 500000.", value)
+    return 500_000
+
+
 def _load_profiler_config():
     """Load profiler config from instance.yaml with sensible defaults."""
     try:
-        from config.loader import load_instance_config
+        from app.instance_config import get_value
 
-        config = load_instance_config()
-        profiler_cfg = config.get("profiler", {})
+        profiler_cfg = get_value("profiler", default=None) or {}
 
         return {
-            "sample_size": profiler_cfg.get("sample_size", 500_000),
+            "sample_size": _valid_sample_size(profiler_cfg.get("sample_size", 500_000)),
             "max_categorical_distinct": profiler_cfg.get("max_categorical_distinct", 50),
             "top_values_limit": profiler_cfg.get("top_values_limit", 10),
             "histogram_bins": profiler_cfg.get("histogram_bins", 15),
@@ -76,6 +82,9 @@ def _load_profiler_config():
 
 
 _cfg = _load_profiler_config()
+
+_PROFILER_MEMORY_LIMIT = "2GB"
+_PROFILER_BATCH_COLUMNS = 16
 
 SAMPLE_SIZE = _cfg["sample_size"]
 MAX_CATEGORICAL_DISTINCT = _cfg["max_categorical_distinct"]
@@ -598,32 +607,29 @@ def get_metrics_for_table(table_name: str, metrics_map: dict[str, list[str]]) ->
 # ---------------------------------------------------------------------------
 # Batch statistics functions
 # ---------------------------------------------------------------------------
+def _column_chunks(columns: list[str]) -> list[list[str]]:
+    return [columns[i : i + _PROFILER_BATCH_COLUMNS] for i in range(0, len(columns), _PROFILER_BATCH_COLUMNS)]
+
+
 def _batch_base_stats(
     con: duckdb.DuckDBPyConnection,
     view_name: str,
     columns: list[str],
 ) -> dict[str, tuple[int, int]]:
-    """Get non_null and unique counts for all columns in a single query.
-
-    Returns: {col_name: (non_null_count, unique_count)}
-    """
     if not columns:
         return {}
 
-    parts = []
-    for col_name in columns:
-        safe = quote_ident(col_name)
-        parts.append(f"COUNT({safe})")
-        parts.append(f"COUNT(DISTINCT {safe})")
-
-    sql = f"SELECT {', '.join(parts)} FROM {view_name}"
-    row = con.execute(sql).fetchone()
-
     result: dict[str, tuple[int, int]] = {}
-    idx = 0
-    for col_name in columns:
-        result[col_name] = (row[idx], row[idx + 1])
-        idx += 2
+    for chunk in _column_chunks(columns):
+        parts = []
+        for col_name in chunk:
+            safe = quote_ident(col_name)
+            parts.append(f"COUNT({safe})")
+            parts.append(f"COUNT(DISTINCT {safe})")
+
+        row = con.execute(f"SELECT {', '.join(parts)} FROM {view_name}").fetchone()
+        for i, col_name in enumerate(chunk):
+            result[col_name] = (row[2 * i], row[2 * i + 1])
     return result
 
 
@@ -632,52 +638,43 @@ def _batch_numeric_stats(
     view_name: str,
     numeric_cols: list[str],
 ) -> dict[str, dict[str, Any]]:
-    """Get aggregate statistics for all numeric columns in a single query.
-
-    DuckDB aggregations ignore NULLs, so no WHERE filter needed.
-    """
     if not numeric_cols:
         return {}
 
-    parts = []
-    for col_name in numeric_cols:
-        safe = quote_ident(col_name)
-        parts.extend(
-            [
-                f"MIN({safe})",
-                f"MAX({safe})",
-                f"AVG({safe})",
-                f"MEDIAN({safe})",
-                f"STDDEV({safe})",
-                f"PERCENTILE_CONT(0.05) WITHIN GROUP (ORDER BY {safe})",
-                f"PERCENTILE_CONT(0.25) WITHIN GROUP (ORDER BY {safe})",
-                f"PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY {safe})",
-                f"PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY {safe})",
-                f"SUM(CASE WHEN {safe} = 0 THEN 1 ELSE 0 END)",
-                f"SUM(CASE WHEN {safe} < 0 THEN 1 ELSE 0 END)",
-            ]
-        )
-
-    sql = f"SELECT {', '.join(parts)} FROM {view_name}"
-    row = con.execute(sql).fetchone()
-
     result: dict[str, dict[str, Any]] = {}
-    idx = 0
-    for col_name in numeric_cols:
-        result[col_name] = {
-            "min": row[idx],
-            "max": row[idx + 1],
-            "mean": row[idx + 2],
-            "median": row[idx + 3],
-            "stddev": row[idx + 4],
-            "p5": row[idx + 5],
-            "p25": row[idx + 6],
-            "p75": row[idx + 7],
-            "p95": row[idx + 8],
-            "zeros": row[idx + 9],
-            "negative": row[idx + 10],
-        }
-        idx += 11
+    for chunk in _column_chunks(numeric_cols):
+        parts = []
+        for col_name in chunk:
+            safe = quote_ident(col_name)
+            parts.extend(
+                [
+                    f"MIN({safe})",
+                    f"MAX({safe})",
+                    f"AVG({safe})",
+                    f"STDDEV({safe})",
+                    f"QUANTILE_CONT({safe}, [0.05, 0.25, 0.5, 0.75, 0.95])",
+                    f"SUM(CASE WHEN {safe} = 0 THEN 1 ELSE 0 END)",
+                    f"SUM(CASE WHEN {safe} < 0 THEN 1 ELSE 0 END)",
+                ]
+            )
+
+        row = con.execute(f"SELECT {', '.join(parts)} FROM {view_name}").fetchone()
+        for i, col_name in enumerate(chunk):
+            idx = 7 * i
+            p5, p25, median, p75, p95 = row[idx + 4] or (None,) * 5
+            result[col_name] = {
+                "min": row[idx],
+                "max": row[idx + 1],
+                "mean": row[idx + 2],
+                "median": median,
+                "stddev": row[idx + 3],
+                "p5": p5,
+                "p25": p25,
+                "p75": p75,
+                "p95": p95,
+                "zeros": row[idx + 5],
+                "negative": row[idx + 6],
+            }
     return result
 
 
@@ -811,6 +808,7 @@ def profile_table(
     sync_state: dict[str, Any],
     metrics_map: dict[str, list[str]],
     metric_file_map: dict[str, str] | None = None,
+    spill_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Profile a single table and return its complete profile dict.
 
@@ -823,24 +821,10 @@ def profile_table(
     """
     con = _open_duckdb(":memory:")
 
-    # Limit DuckDB memory to avoid OOM on servers with limited RAM.
-    # DuckDB defaults to using all available memory; the prior 4 GiB
-    # cap matched typical container cgroup limits exactly, leaving zero
-    # headroom for the host Python interpreter + ATTACHed orchestrator
-    # state + sidecar processes — empirically on a 4 GiB cgroup
-    # container the profiler ran right up to the cap during
-    # ``[SYNC] Profiled N tables``, then the OOM killer reaped the
-    # uvicorn process within seconds of orchestrator rebuild completing.
-    # 2 GiB matches the materialize-path cap in
-    # ``connectors/{keboola,bigquery}/extractor.py`` (PR #431/#433) and
-    # leaves ~2 GiB for the rest of the process. Streaming row-group
-    # reads + the in-memory SAMPLE cap mean the profiler rarely needs
-    # more than a few hundred MiB; ``preserve_insertion_order=false``
-    # follows DuckDB's own out-of-memory hint and is safe — profiler
-    # output is per-column statistics, not row-ordered data.
-    con.execute("SET memory_limit = '2GB'")
-    con.execute("SET threads = 2")
-    con.execute("SET preserve_insertion_order=false")
+    _apply_memory_caps(con, _PROFILER_MEMORY_LIMIT, label="profiler")
+    if spill_dir is not None:
+        con.execute(f"SET temp_directory='{str(spill_dir).replace(chr(39), chr(39) * 2)}'")
+        con.execute(f"SET max_temp_directory_size='{_DUCKDB_MAX_TEMP_DIR_SIZE}'")
 
     # Determine read expression. Use a recursive ``**`` glob so a directory of
     # parquets is read whether they are flat (``<dir>/*.parquet``) or nested in
@@ -858,8 +842,15 @@ def profile_table(
     view_name = "tbl"
     sampled = total_rows > SAMPLE_SIZE
     if sampled:
-        con.execute(f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr} USING SAMPLE {SAMPLE_SIZE} ROWS")
+        sample_pct = 100.0 * SAMPLE_SIZE / total_rows
+        con.execute(
+            f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr} USING SAMPLE {sample_pct!r}% (bernoulli)"
+        )
         working_rows = con.execute(f"SELECT COUNT(*) FROM {view_name}").fetchone()[0]
+        if working_rows == 0:
+            con.execute(f"DROP TABLE {view_name}")
+            con.execute(f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr} USING SAMPLE {SAMPLE_SIZE} ROWS")
+            working_rows = con.execute(f"SELECT COUNT(*) FROM {view_name}").fetchone()[0]
     else:
         con.execute(f"CREATE TEMP TABLE {view_name} AS SELECT * FROM {read_expr}")
         working_rows = total_rows
