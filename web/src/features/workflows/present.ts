@@ -53,7 +53,12 @@ export function workflowState(row: {
   return { kind: 'draft', tone: 'draft', label: 'Draft' }
 }
 
-const PRODUCT_NAMES: Record<string, string> = { linear: 'Linear', slack: 'Slack', jira: 'Jira' }
+const PRODUCT_NAMES: Record<string, string> = {
+  linear: 'Linear',
+  slack: 'Slack',
+  jira: 'Jira',
+  gmail: 'Gmail',
+}
 
 export function humanize(name: string): string {
   const words = name.replace(/[-_]+/g, ' ').split(' ')

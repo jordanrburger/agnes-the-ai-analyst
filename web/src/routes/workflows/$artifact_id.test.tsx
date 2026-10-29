@@ -133,25 +133,25 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
     expect(within(dialog).getByText('Changed step: Notify')).toBeInTheDocument()
     expect(
-      within(dialog).getByText('Runs still going on version 1 stop; what they already did stays.'),
+      await within(dialog).findByText(
+        /Runs of version 1 that are still going stop at their next step/,
+      ),
     ).toBeInTheDocument()
     expect(
       within(dialog).getByText('Future scheduled runs will use this version.'),
     ).toBeInTheDocument()
     expect(within(dialog).queryByText(/webhook/)).not.toBeInTheDocument()
-    expect(within(dialog).getByText('Where data goes')).toBeInTheDocument()
-    expect(within(dialog).getByText('Why are you activating it? (required)')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/will no longer start runs/)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Where data goes (required)')).toBeInTheDocument()
     expect(
-      within(dialog).queryByText('Confirm each item under Where data goes to activate.'),
-    ).not.toBeInTheDocument()
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Ship it  ' } })
-    expect(
-      await within(dialog).findByText('Confirm each item under Where data goes to activate.'),
+      within(dialog).getByText(
+        'Tick each item to confirm. Activate stays off until all are ticked.',
+      ),
     ).toBeInTheDocument()
+    expect(within(dialog).getByText('Why are you activating it? (required)')).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Ship it  ' } })
+    expect(confirm).toBeDisabled()
     fireEvent.click(within(dialog).getByRole('checkbox'))
-    expect(
-      within(dialog).queryByText('Confirm each item under Where data goes to activate.'),
-    ).not.toBeInTheDocument()
     await waitFor(() => expect(confirm).toBeEnabled())
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
     expect(asked.some((url) => url.searchParams.get('version') === '2')).toBe(true)
@@ -267,6 +267,26 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Back' } })
     expect(within(dialog).getByRole('button', { name: 'Return to version 1' })).toBeDisabled()
+  })
+
+  it('says so when the version to activate cannot be loaded to list what changes', async () => {
+    renderAt(`${PAGE}?tab=definition`, {
+      [`GET /api/workflows/${WF_ID}`]: (req) =>
+        new URL(req.url).searchParams.get('version') === '1'
+          ? json({ detail: { error: 'boom', message: 'x' } }, 500)
+          : json({ ...SHOW, active_version: 2, active_activation_id: 'a-2' }),
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({ ...READINESS_RED, current_activation_id: 'a-2' }),
+    })
+    const trigger = await screen.findByRole('button', { name: 'Actions for version 1' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Activate this version' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      await within(dialog).findByText('Could not load version 1 to list what changes.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox')).toBeEnabled()
   })
 
   it('keeps confirm disabled and shows the error when the target version cannot be checked', async () => {

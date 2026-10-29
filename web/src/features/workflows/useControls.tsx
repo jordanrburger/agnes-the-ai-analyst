@@ -112,6 +112,16 @@ export function useWorkflowControls(
   const targetDefinition = targetShown
     ? show?.version?.definition
     : targetFetched.data?.version?.definition
+  const activeNumber = show?.active_version ?? null
+  const activeShown = activeNumber !== null && show?.version?.version_number === activeNumber
+  const activeFetched = useQuery({
+    queryKey: VERSION_KEY(id, activeNumber),
+    queryFn: () => client.show(id, activeNumber),
+    enabled: activating && id !== '' && activeNumber !== null && !activeShown,
+  })
+  const activeDefinition = activeShown
+    ? show?.version?.definition
+    : activeFetched.data?.version?.definition
   const baseline = dialogReadiness.data
     ? (dialogReadiness.data.current_activation_id ?? null)
     : undefined
@@ -289,19 +299,12 @@ export function useWorkflowControls(
         setRechecking(false)
       })
   }
-  const consequences = activationConsequences(show?.active_version, targetDefinition)
-  const onlyDisclosuresBlock =
-    activating &&
-    required.length > 0 &&
-    !allAcknowledged &&
-    noteValid &&
-    (dialogReadiness.isSuccess || probeReport !== null) &&
-    !dialogReadiness.isFetching &&
-    !rechecking &&
-    !needsRecheck &&
-    shownBlockers.length === 0 &&
-    problem === undefined &&
-    recheckError === undefined
+  const targetPending = !targetShown && targetFetched.isPending
+  const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
+  const consequencesLoading = target !== null && (targetPending || activePending)
+  const consequencesFailed = targetFetched.isError || activeFetched.isError
+  const failedVersion = targetFetched.isError ? target : activeNumber
+  const consequences = activationConsequences(activeNumber, targetDefinition, activeDefinition)
   const noteId = `workflow-activation-note-${id}`
   const dialogs = (
     <>
@@ -310,8 +313,8 @@ export function useWorkflowControls(
         title={`${targetLabel}?`}
         body={
           returning
-            ? 'Newer versions stay saved. This earlier version will run with your access rights.'
-            : 'This version will run with your access rights. A later version has to be activated again.'
+            ? 'Newer versions stay saved. This earlier version will run with your rights.'
+            : 'This version will run with your rights. A later version has to be activated again.'
         }
         confirmLabel={targetLabel}
         busyLabel="Activating…"
@@ -390,12 +393,18 @@ export function useWorkflowControls(
             )}
           </div>
         )}
-        {consequences.length > 0 && (
-          <ul className="tw:m-0 tw:pl-5 tw:text-sm">
-            {consequences.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
+        {consequencesLoading ? (
+          <p className="tw:m-0 tw:text-sm">Checking what changes…</p>
+        ) : consequencesFailed ? (
+          <p className="tw:m-0 tw:text-sm">{`Could not load version ${failedVersion} to list what changes.`}</p>
+        ) : (
+          consequences.length > 0 && (
+            <ul className="tw:m-0 tw:pl-5 tw:text-sm">
+              {consequences.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )
         )}
         <FormGroup>
           <Label htmlFor={noteId}>Why are you activating it? (required)</Label>
@@ -405,8 +414,12 @@ export function useWorkflowControls(
         </FormGroup>
         {required.length > 0 && (
           <fieldset className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-0 tw:p-0">
-            <legend className="tw:mb-1 tw:text-sm tw:font-semibold">Where data goes</legend>
-            <FormGroup.Help>Tick each item to confirm you agree.</FormGroup.Help>
+            <legend className="tw:mb-1 tw:text-sm tw:font-semibold">
+              Where data goes (required)
+            </legend>
+            <FormGroup.Help>
+              Tick each item to confirm. Activate stays off until all are ticked.
+            </FormGroup.Help>
             {required.map((pair) => (
               <Checkbox
                 key={pair.pair_id}
@@ -424,9 +437,6 @@ export function useWorkflowControls(
               </Checkbox>
             ))}
           </fieldset>
-        )}
-        {onlyDisclosuresBlock && (
-          <Note tone="neutral">Confirm each item under Where data goes to activate.</Note>
         )}
       </ConfirmAction>
       <ConfirmAction

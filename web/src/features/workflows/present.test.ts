@@ -327,6 +327,7 @@ describe.each([
   [{ name: 'notify-slack', change: 'removed' }, 'Removed step: Notify Slack'],
   [{ name: 'file_jira_ticket', change: 'changed' }, 'Changed step: File Jira ticket'],
   [{ name: 'x', change: 'moved' }, 'X: moved'],
+  [{ name: 'send_gmail', change: 'added' }, 'New step: Send Gmail'],
 ])('stepChangeText %j', (item, expected) => {
   it('says what happened to the step in plain words', () => {
     expect(stepChangeText(item)).toBe(expected)
@@ -334,27 +335,50 @@ describe.each([
 })
 
 describe('otherChangesText', () => {
-  it('humanizes the setting names', () => {
+  it('names the settings as the page does', () => {
     expect(otherChangesText(['trigger', 'max_budget'])).toBe(
-      'Other settings changed: trigger, max budget',
+      'Other settings changed: Start, Max budget',
     )
   })
 })
 
+const SCHEDULED = { trigger: { schedule: 'every 3h' } }
+const HOOKED = { trigger: { webhook: true } }
+const MANUAL = { trigger: { manual: true } }
+const RUNS_2 =
+  'Runs of version 2 that are still going stop at their next step and are marked Failed (the activation was replaced); what they already did stays.'
+
 describe.each([
-  [null, { schedule: 'every 3h' }, ['Future scheduled runs will use this version.']],
-  [null, { webhook: true }, ['If its webhook is enabled, calls to it will start this version.']],
-  [null, { form: {} }, []],
+  ['nothing active, schedule', null, SCHEDULED, null, ['Future scheduled runs will use this version.']],
   [
+    'nothing active, webhook',
+    null,
+    HOOKED,
+    null,
+    ["If the workflow's webhook is turned on in Settings, anything that calls it will start this version."],
+  ],
+  ['nothing active, form', null, { trigger: { form: {} } }, null, []],
+  [
+    'active webhook to scheduled',
     2,
-    { webhook: true },
+    SCHEDULED,
+    HOOKED,
     [
-      'Runs still going on version 2 stop; what they already did stays.',
-      'If its webhook is enabled, calls to it will start this version.',
+      RUNS_2,
+      'The webhook will no longer start runs.',
+      'Future scheduled runs will use this version.',
     ],
   ],
-])('activationConsequences active=%s trigger=%j', (active, trigger, expected) => {
+  [
+    'active schedule to manual',
+    2,
+    MANUAL,
+    SCHEDULED,
+    [RUNS_2, 'The schedule of version 2 will no longer start runs.'],
+  ],
+  ['active schedule kept', 2, SCHEDULED, SCHEDULED, [RUNS_2, 'Future scheduled runs will use this version.']],
+])('activationConsequences: %s', (_name, active, target, was, expected) => {
   it('lists only what applies', () => {
-    expect(activationConsequences(active, { trigger })).toEqual(expected)
+    expect(activationConsequences(active, target, was)).toEqual(expected)
   })
 })
