@@ -7284,6 +7284,190 @@
         "title": "AgentRunTranscriptOut",
         "type": "object"
       },
+      "AgentScheduleRowOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "attention_count": {
+            "default": 0,
+            "title": "Attention Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Job Id"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "response_format": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Format"
+          },
+          "run_count": {
+            "default": 0,
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "name",
+          "schedule",
+          "prompt",
+          "enabled"
+        ],
+        "title": "AgentScheduleRowOut",
+        "type": "object"
+      },
+      "AgentSchedulesOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AgentScheduleRowOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "runs_available": {
+            "title": "Runs Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "runs_available"
+        ],
+        "title": "AgentSchedulesOut",
+        "type": "object"
+      },
       "AgentShareEvent": {
         "properties": {
           "actor": {
@@ -96385,6 +96569,52 @@
         "title": "StoredToolCall",
         "type": "object"
       },
+      "StudioDomainDetail": {
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StudioFieldSpec"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "submit_directly": {
+            "title": "Submit Directly",
+            "type": "boolean"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "subtitle",
+          "profile",
+          "endpoint",
+          "submit_directly",
+          "fields"
+        ],
+        "title": "StudioDomainDetail",
+        "type": "object"
+      },
       "StudioDomainSummary": {
         "properties": {
           "slug": {
@@ -96406,6 +96636,52 @@
           "subtitle"
         ],
         "title": "StudioDomainSummary",
+        "type": "object"
+      },
+      "StudioFieldSpec": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "textarea",
+              "select"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "placeholder",
+          "required",
+          "options"
+        ],
+        "title": "StudioFieldSpec",
         "type": "object"
       },
       "SubscribeRequest": {
@@ -166591,7 +166867,7 @@
         ]
       },
       "get": {
-        "description": "Return a collection's metadata + a bounded preview of its files.\n\nRequires the caller to hold a grant on this collection (admins exempt).\nReturns **404** (not 403) when the collection does not exist, so that\nunprivileged callers cannot probe for existence via the error code\ndifference.\n\n``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the\nordering this endpoint always used) \u2014 ``files_total`` is the collection's\nreal file count and ``files_truncated`` says whether ``files`` is the\nwhole thing or a preview of it. A caller that needs the rest, or wants to\nsearch/paginate/filter, uses ``GET /{collection_id}/files``.",
+        "description": "Return a collection's metadata + a bounded preview of its files.\n\nRequires the caller to hold a grant on this collection (admins exempt).\nA caller without one gets the gate's **403** whether or not the\ncollection exists; a caller who passes the gate gets **404** for a\nmissing or soft-deleted one.\n\n``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the\nordering this endpoint always used) \u2014 ``files_total`` is the collection's\nreal file count and ``files_truncated`` says whether ``files`` is the\nwhole thing or a preview of it. A caller that needs the rest, or wants to\nsearch/paginate/filter, uses ``GET /{collection_id}/files``.",
         "operationId": "get_collection_api_collections__collection_id__get",
         "parameters": [
           {
@@ -193301,7 +193577,7 @@
         ]
       },
       "post": {
-        "description": "Add an artifact (a ``file_corpora`` collection) to the caller's Stack\nso the default agent can use it. 404 if the collection doesn't exist\n(or is soft-deleted); 403 if the caller cannot access it (not owned, not\nshared with one of their groups, not workspace-published). Idempotent \u2014\nadding an already-in-stack artifact just re-confirms membership.\n\nReturns the same catalog-card shape My Stack renders (``card``), so the\npicker/Artefacts-page JS can insert the new row live without a reload.",
+        "description": "Add an artifact (a ``file_corpora`` collection) to the caller's Stack\nso the default agent can use it. 404 if the collection doesn't exist,\nis soft-deleted, or the caller cannot access it (not owned, not shared\nwith one of their groups, not workspace-published): the same answer for\nall three, so the route cannot confirm a collection exists. Idempotent \u2014\nadding an already-in-stack artifact just re-confirms membership.\n\nReturns the same catalog-card shape My Stack renders (``card``), so the\npicker/Artefacts-page JS can insert the new row live without a reload.",
         "operationId": "add_artefact_to_stack_api_stack_artefacts__corpus_id__post",
         "parameters": [
           {
@@ -195854,6 +196130,70 @@
           }
         },
         "summary": "List Studio Domains",
+        "tags": [
+          "authoring-suggestions"
+        ]
+      }
+    },
+    "/api/studio/domains/{slug}": {
+      "get": {
+        "operationId": "get_studio_domain_api_studio_domains__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioDomainDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Studio Domain",
         "tags": [
           "authoring-suggestions"
         ]
@@ -204553,7 +204893,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSchedulesOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -204623,7 +204965,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -222944,56 +223288,6 @@
         "summary": "Readyz",
         "tags": [
           "probes"
-        ]
-      }
-    },
-    "/skills": {
-      "get": {
-        "description": "Builder \u2014 one authoring surface for skills, plugins and agent templates.\n\nFormerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,\nthen a type-adapted BUILDER that keeps one shell (identity, access,\nnumbered sections, live preview, advisory check) and swaps only the\ncontent section and its validation.\n\nMarkdown types (skill, agent) publish to\n``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles\nand publish to the multipart ``POST /api/store/entities``. Both honour the\nbuilder's private/everyone ``access`` choice, and both run the same quota,\nguardrail and review pipeline. Category options come from the shared store\ntaxonomy.\n\nThe route keeps its ``/skills`` path: it is the target of the Marketplace\n\"submit\" CTA, the ``?from=skills`` detail back-link and the tour anchors.\n``?type=skill|plugin|agent`` deep-links past the picker.",
-        "operationId": "skills_page_skills_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Skills Page",
-        "tags": [
-          "web"
         ]
       }
     },

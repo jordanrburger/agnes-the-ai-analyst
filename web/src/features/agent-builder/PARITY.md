@@ -108,7 +108,7 @@ deletes the template.
 - [x] Toast "Saved and marked ready." (status ready) or "Saved as a draft." — `createOnServer`
 - [x] Create failure toast "Could not save: {message}" that does not auto-dismiss (`timeout: 0`) — `createOnServer`
 - [ ] On create: adopt server fields, URL replaced with `?open=<new id>`, "More" open state kept, autonomy/spending/voice sections open, standing instructions section added after first save — `adoptCreated`, `replaceBuilderUrl`, `addStandingSectionAfterFirstSave`
-- [ ] Agent created from a template creates its suggested schedule, then schedules load — `adoptCreated`, `createTemplateSchedule`
+- [x] Agent created from a template creates its suggested schedule, then schedules load — `adoptCreated`, `createTemplateSchedule`
 
 #### Edit permission
 
@@ -160,7 +160,7 @@ deletes the template.
 - [ ] Default collapse: Identity open; Knowledge, Capabilities, Surfaces, Schedules, Boundaries, autonomy, spending, voice, action policy, channels, instruction history, standing all collapsed — `openBuilder` `collapsed`
 - [ ] `opts.section` opens that section (Identity collapses; non-core section opens "More"), scrolls it into view after load with re-tries at 600ms/1500ms unless the reader scrolled; smooth unless reduced motion — `openBuilder`, `pendingSection`, `CORE_SECTIONS`
 - [ ] `opts.section === 'identity'` or `opts.focus === 'instructions'` focuses Instructions — `openBuilder`, `focusInstructions`
-- [ ] `opts.schedule` opens that schedule's edit form; `opts.newSchedule` focuses the add form (after plugins render) — `openBuilder`, `startScheduleEdit`, `focusScheduleForm`
+- [x] `opts.schedule` opens that schedule's edit form; `opts.newSchedule` focuses the add form (after plugins render) — `openBuilder`, `startScheduleEdit`, `focusScheduleForm`
 - [ ] `opts.tool` focuses a tool in autonomy sections — `openBuilder` `AgentAutonomy.open({focusTool})`
 - [ ] On open: plugins+connections, schedules, skills, standing, spending, voice, action policy, channels, instruction history load; conversation restored for existing agents; scroll to top — `openBuilder`
 - [ ] Close resets panes, closes all sections, clears state, removes rail hold, remembers last agent for the list's `open` — `closeBuilder`, `leftAgentId`
@@ -190,11 +190,11 @@ deletes the template.
 
 #### Section order and numbering
 
-- [ ] Core sections in order: Identity (1), Standing instructions (2, when on and not a new agent), Data & resources, Capabilities, Schedules; numbers shift by one when Standing instructions shows — `cfgBodyHtml`
+- [x] Core sections in order: Identity (1), Standing instructions (2, when on and not a new agent), Data & resources, Capabilities, Schedules; numbers shift by one when Standing instructions shows — `cfgBodyHtml`
 - [x] Identity header summary "{name or 'Unnamed'} · {tone}", sub "Who it is and how it behaves." — `cfgBodyHtml`
 - [x] Data & resources header note "what it knows", sub "What this agent is allowed to reach. Outside of this it says it cannot help, rather than guessing.", summary "N source(s)" — `cfgBodyHtml`
 - [x] Capabilities header note "what it can do", sub "The tools it can use — plugins, skills and connected systems.", summary "N enabled" (plugins + connections) — `cfgBodyHtml`
-- [ ] Schedules header note "when it runs on its own", sub "Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here apply right away.", summary from `scheduleSummary` — `cfgBodyHtml`
+- [x] Schedules header note "when it runs on its own", sub "Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here apply right away.", summary from `scheduleSummary` (decided: the sub is the section lede; `BuilderSection` has no note slot) — `cfgBodyHtml`
 - [ ] "More settings" `<details>` holding address, Surfaces, autonomy sections, spending, voice, action policy, channels, instruction history and Boundaries in that order — `cfgBodyHtml`, `[data-ag-more]`
 - [x] New agent note inside More settings: "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml`, `.ag-more-note`
 - [ ] Spending section placed after the `execution` autonomy section when `AgentSpending.enabled()`; for a shared agent with no autonomy sections it renders on its own, read-only — `cfgBodyHtml`, `AgentSpending.sectionHtml`
@@ -298,7 +298,7 @@ deletes the template.
 
 - [x] `?open=<id>` opens that agent's builder — `routeFromQuery`
 - [ ] `&section=<key>` opens with that section expanded; `&focus=prompt`; `&tool=<name>` — `routeFromQuery`
-- [ ] `&schedule=<id>` / `&new_schedule=1` open Schedules with that edit or the add form — `routeFromQuery`
+- [x] `&schedule=<id>` / `&new_schedule=1` open Schedules with that edit or the add form — `routeFromQuery`
 - [ ] `&share=1` (owner only) shows the list with the Share dialog — `routeFromQuery`
 - [ ] `?new=1` blank draft; `?template=<id>` draft from template; `?from_template=1` list + picker — `routeFromQuery`
 - [ ] `?from_template=1` with no templates: toast "No agent templates are available to you yet." — `routeFromQuery`
@@ -714,8 +714,8 @@ deletes the template.
 - [ ] `?template=<id>` creates a draft from the server prefill (name, role, instructions, tone, greeting, knowledge) — `createAgent`, `templatePrefill`, `#ag-template-prefill`
 - [ ] Unavailable template: persistent toast "Could not open that template: {error or it is not available to you.}" — `createAgent`
 - [ ] Data gaps note: "This template works best with X data, which isn’t/aren’t on this instance. Pick similar data." / "It also uses X data, which you don’t have access to. Ask an admin, or pick similar data." — `dataGapHtml`
-- [ ] Suggested schedule "Suggested: {words} (your time)" with Keep/Remove chips and hint "It’s added when you save the draft." / "It won’t be added. You can add schedules after you save."; Schedules section opened — `suggestTemplateSchedule`, `templateScheduleHtml`, `keepTemplateSchedule`, `[data-ag-tpl-sched]`
-- [ ] Suggested schedule created on first save (default prompt "Run your usual check and report what you find."); failure toast "Saved, but the suggested schedule could not be added: …" — `createTemplateSchedule`
+- [x] Suggested schedule "Suggested: {words} (your time)" with Keep/Remove chips and hint "It’s added when you save the draft." / "It won’t be added. You can add schedules after you save."; Schedules section opened (decided: Keep/Remove as a `ToggleGroup`) — `suggestTemplateSchedule`, `templateScheduleHtml`, `keepTemplateSchedule`, `[data-ag-tpl-sched]`
+- [x] Suggested schedule created on first save (default prompt "Run your usual check and report what you find."); failure toast "Saved, but the suggested schedule could not be added: …" — `createTemplateSchedule`
 - [ ] Template picker modal "Start from a template" / "A template gives your agent its role and instructions. You choose what it can reach.", rows (fallback "Untitled template"), "Start blank", "Cancel" — `openTemplatePicker`, `closeTemplatePicker`
 - [ ] Picking a template navigates to `/agents/build?template=<id>`; Start blank creates a blank draft — click `[data-ag-tpl]`
 - [ ] New agent opens the picker when templates are installed, else a blank draft (waits for plugins) — click `[data-ag-new]`, `installedTemplates`
@@ -968,207 +968,207 @@ deletes the template.
 
 ### Standing instructions (messages in range)
 
-- [ ] Error copy: "You have reached the limit of instructions for this agent. Remove one first.", "Your instructions for this agent are as long as they can be. Shorten or remove one first.", "Write the instruction first.", "That instruction is too long. Shorten it.", "That instruction no longer exists.", "That change could not be found.", "It changed again since, so it was left as it is.", "That change was already undone.", "Only the agent’s owner can share instructions.", "It changed since you opened it, so your edit was not saved.", "Standing instructions are switched off." — `STANDING_MESSAGES`
+- [x] Error copy: "You have reached the limit of instructions for this agent. Remove one first.", "Your instructions for this agent are as long as they can be. Shorten or remove one first.", "Write the instruction first.", "That instruction is too long. Shorten it.", "That instruction no longer exists.", "That change could not be found.", "It changed again since, so it was left as it is.", "That change was already undone.", "Only the agent’s owner can share instructions.", "It changed since you opened it, so your edit was not saved.", "Standing instructions are switched off." — `STANDING_MESSAGES`
 
 ### Schedules (state in range)
 
-- [ ] Schedules per open agent, latest-request-wins generation token; error states disabled / error — `schedules`, `schedulesErr`, `schedGen`
-- [ ] New schedule form defaults (enabled, no skill, local time zone when runs are available) — `blankSchedForm`, `newScheduleZone`
+- [x] Schedules per open agent, latest-request-wins generation token; error states disabled / error (decided: one React Query per agent slug, so a stale answer lands in its own cache entry) — `schedules`, `schedulesErr`, `schedGen`
+- [x] New schedule form defaults (enabled, no skill, local time zone when runs are available) — `blankSchedForm`, `newScheduleZone`
 
 ### Schedules
 
 #### Loading and states
 
-- [ ] Rows loaded from `GET /api/v1/agents/{slug}/schedules`; a stale response from an earlier agent is dropped — `loadSchedules`, `schedGen`
-- [ ] Shared (not owned) agent: no request, empty list — `loadSchedules` (`ownership.kind === 'shared'`)
-- [ ] `runs_available: false` hides Run now on every row — `loadSchedules`, `schedRunsAvailable`
-- [ ] New agent: the template's suggested schedule, or "Save the draft first, then add schedules here." — `schedulesBody`, `templateScheduleHtml`
-- [ ] No slug: error note "This agent has no address yet — reload the page and try again." — `schedulesBody`
-- [ ] 403 (agents disabled): "Scheduled runs are turned off on this instance (agents are disabled) — ask an admin to enable them." — `schedulesBody`, `schedulesErr === 'disabled'`
-- [ ] Other load failure: "Could not load this agent's schedules right now — try reloading the page." — `schedulesBody`
-- [ ] Loading text "Loading schedules…" — `schedulesBody`
-- [ ] Draft note "This agent is still a draft, so nothing here runs yet. Mark it **Ready** at the top and its schedules start on their own cadence." — `schedulesBody`
-- [ ] Footer note "Each run sends the prompt as a fresh background job, on your identity and the agent's usual scope. Results land in its job history and webhooks." — `schedulesBody`
+- [x] Rows loaded from `GET /api/v1/agents/{slug}/schedules`; a stale response from an earlier agent is dropped — `loadSchedules`, `schedGen`
+- [x] Shared (not owned) agent: no request, empty list — `loadSchedules` (`ownership.kind === 'shared'`)
+- [x] `runs_available: false` hides Run now on every row — `loadSchedules`, `schedRunsAvailable`
+- [x] New agent: the template's suggested schedule, or "Save the draft first, then add schedules here." — `schedulesBody`, `templateScheduleHtml`
+- [x] No slug: error note "This agent has no address yet — reload the page and try again." — `schedulesBody`
+- [x] 403 (agents disabled): "Scheduled runs are turned off on this instance (agents are disabled) — ask an admin to enable them." — `schedulesBody`, `schedulesErr === 'disabled'`
+- [x] Other load failure: "Could not load this agent's schedules right now — try reloading the page." — `schedulesBody`
+- [x] Loading text "Loading schedules…" — `schedulesBody`
+- [x] Draft note "This agent is still a draft, so nothing here runs yet. Mark it **Ready** at the top and its schedules start on their own cadence." — `schedulesBody`
+- [x] Footer note "Each run sends the prompt as a fresh background job, on your identity and the agent's usual scope. Results land in its job history and webhooks." — `schedulesBody`
 
 #### Summary
 
-- [ ] Summary values "Off for this instance", "…" (loading), "1 suggested" / "None yet" (new agent), "None yet", "N · none run while draft", "N running · M paused" — `scheduleSummary`
-- [ ] Toggle/delete refresh only rows and the summary, never the form being typed in — `refreshSchedulesRows`
+- [x] Summary values "Off for this instance", "…" (loading), "1 suggested" / "None yet" (new agent), "None yet", "N · none run while draft", "N running · M paused" — `scheduleSummary`
+- [x] Toggle/delete refresh only rows and the summary, never the form being typed in (decided: React re-renders the rows without touching the form state) — `refreshSchedulesRows`
 
 #### Rows
 
-- [ ] Empty list: "No scheduled runs yet. Add one below to run this agent on its own." — `scheduleRows`
-- [ ] Row: name, cadence in words (with "Paused · " prefix when paused) or raw cadence in `<code>` with "Paused" label, prompt line with full prompt on hover — `scheduleRows`
-- [ ] Cadence label tooltip: raw expression plus " · times in {tz}" or " · times in your time zone ({zone})" — `scheduleRows`
-- [ ] Paused row styled off — `.ag-row--sch-off`
-- [ ] Dispatch badge when there is no `last_run`: "Still queued" (stuck, tooltip about no worker picking up agent_response jobs), "Could not queue" (failed, "The last due tick could not queue a run — check the server logs."), "Queued" / run-status label — `schedStatusBadge`
-- [ ] Last-run line: run status mark, "just now" / "Nm ago" / "Nh ago" / "Nd ago", "· N need(s) you", "· History →" linking `/agents/schedules#schedule-{id}` — `scheduleLastHtml`, `agoText`
-- [ ] No outcome yet: "No outcome recorded yet · History →"; never ran: "Hasn't run yet — its first run is the next time on its cadence" — `scheduleLastHtml`
-- [ ] Row actions: "Run now" (tooltip "Run it once now, to test it. The next scheduled run is not moved."), "Edit" (`aria-pressed` while editing that row), "Pause"/"Resume", "Delete" — `scheduleRows`, `data-ag-sch-run/edit/toggle/del`
+- [x] Empty list: "No scheduled runs yet. Add one below to run this agent on its own." — `scheduleRows`
+- [x] Row: name, cadence in words (with "Paused · " prefix when paused) or raw cadence in `<code>` with "Paused" label, prompt line with full prompt on hover — `scheduleRows`
+- [x] Cadence label tooltip: raw expression plus " · times in {tz}" or " · times in your time zone ({zone})" — `scheduleRows`
+- [x] Paused row styled off (decided: the paused name is in secondary ink) — `.ag-row--sch-off`
+- [x] Dispatch badge when there is no `last_run`: "Still queued" (stuck, tooltip about no worker picking up agent_response jobs), "Could not queue" (failed, "The last due tick could not queue a run — check the server logs."), "Queued" / run-status label (decided: `StatusMark` words: stuck, failed, running "Queued") — `schedStatusBadge`
+- [x] Last-run line: run status mark, "just now" / "Nm ago" / "Nh ago" / "Nd ago", "· N need(s) you", "· History →" linking `/agents/schedules#schedule-{id}` (decided: `StatusMark` from `runStatus`, `relativeAgo` (D35); History opens the agent panel on that schedule (`/agents?open=…&schedule=…`), D38: there is no Schedules page) — `scheduleLastHtml`, `agoText`
+- [x] No outcome yet: "No outcome recorded yet · History →"; never ran: "Hasn't run yet — its first run is the next time on its cadence" (decided: History links to the agent panel, as above) — `scheduleLastHtml`
+- [x] Row actions: "Run now" (tooltip "Run it once now, to test it. The next scheduled run is not moved."), "Edit" (`aria-pressed` while editing that row), "Pause"/"Resume", "Delete" (decided: `RowActions`; the edited row's Edit is drawn primary instead of `aria-pressed`) — `scheduleRows`, `data-ag-sch-run/edit/toggle/del`
 
 #### Add / edit form
 
-- [ ] Heading "Add a scheduled run" or "Edit “{name}”" — `scheduleFormHtml`
-- [ ] Name field "Name — unique per agent", placeholder "e.g. Morning briefing", max 64 — `scheduleFormHtml`
-- [ ] "How often in your time zone ({zone})" with the cadence editor — `scheduleFormHtml`, `[data-ag-cad-block]`
-- [ ] Skill select "Skill — optional; picking one drafts the prompt for you" — `scheduleFormHtml`, `#ag-sch-skill`
-- [ ] "Its last run asked: “…”" note with "Answer it in the prompt, so the next run doesn't need to ask. The question stops asking for you once a run succeeds." when editing a schedule whose last run needs input and is unacknowledged — `askedHtml`
-- [ ] Prompt textarea "Prompt — what the agent is asked on every run", placeholder "e.g. Prepare the morning briefing from the latest data." — `scheduleFormHtml`
-- [ ] "Paused" checkbox — `scheduleFormHtml`, `[data-ag-sch-paused]`
-- [ ] Inline error slot — `[data-sch-err]`, `setSchedErr`
-- [ ] Edit mode buttons "Update schedule" (disabled while busy) and "Cancel", fine print "A changed cadence counts from now — the next run is its next tick, never an immediate one." — `scheduleFormHtml`
-- [ ] Add mode button "Add schedule", or disabled "Limit reached (20)" at 20 schedules; fine print "A new schedule doesn't fire immediately — its first run is the next cadence tick." — `scheduleFormHtml`
-- [ ] Blank form reset after load when runs are available and nothing typed — `loadSchedules`, `blankSchedForm`
-- [ ] Error mapping: invalid_name, invalid_schedule, invalid_timezone, invalid_prompt, invalid_enabled, schedule_name_taken, schedule_limit ("This agent already has the maximum of 20 schedules — delete one first."), agent_not_found; else server message or "Could not save the schedule — try again." — `SCHED_ERR`, `schedErrorMessage`
+- [x] Heading "Add a scheduled run" or "Edit “{name}”" — `scheduleFormHtml`
+- [x] Name field "Name — unique per agent", placeholder "e.g. Morning briefing", max 64 (decided: the hint is the field help) — `scheduleFormHtml`
+- [x] "How often in your time zone ({zone})" with the cadence editor — `scheduleFormHtml`, `[data-ag-cad-block]`
+- [x] Skill select "Skill — optional; picking one drafts the prompt for you" (decided: design-system `Select`) — `scheduleFormHtml`, `#ag-sch-skill`
+- [x] "Its last run asked: “…”" note with "Answer it in the prompt, so the next run doesn't need to ask. The question stops asking for you once a run succeeds." when editing a schedule whose last run needs input and is unacknowledged (decided: a warn `Note`) — `askedHtml`
+- [x] Prompt textarea "Prompt — what the agent is asked on every run", placeholder "e.g. Prepare the morning briefing from the latest data." (decided: the hint is the field help) — `scheduleFormHtml`
+- [x] "Paused" checkbox — `scheduleFormHtml`, `[data-ag-sch-paused]`
+- [x] Inline error slot (decided: a danger `Note` with role alert) — `[data-sch-err]`, `setSchedErr`
+- [x] Edit mode buttons "Update schedule" (disabled while busy) and "Cancel", fine print "A changed cadence counts from now — the next run is its next tick, never an immediate one." — `scheduleFormHtml`
+- [x] Add mode button "Add schedule", or disabled "Limit reached (20)" at 20 schedules; fine print "A new schedule doesn't fire immediately — its first run is the next cadence tick." — `scheduleFormHtml`
+- [x] Blank form reset after load when runs are available and nothing typed — `loadSchedules`, `blankSchedForm`
+- [x] Error mapping: invalid_name, invalid_schedule, invalid_timezone, invalid_prompt, invalid_enabled, schedule_name_taken, schedule_limit ("This agent already has the maximum of 20 schedules — delete one first."), agent_not_found; else server message or "Could not save the schedule — try again." — `SCHED_ERR`, `schedErrorMessage`
 
 #### Cadence editor
 
-- [ ] Kind select (aria "How often"): Every day, Weekdays, Selected days, Monthly, Every few hours, Custom (cron) — `cadenceHtml`
-- [ ] Every few hours: "every [1–23] hour(s)" — `cadenceHtml`
-- [ ] Monthly: "on day [1–28]" — `cadenceHtml`
-- [ ] Time input "at [HH:MM] ({zone})", aria "Time of day, your time" — `cadenceHtml`
-- [ ] Selected days: Mon…Sun chips with `aria-pressed`, group "Days of the week" — `cadenceHtml`, `toggleCadenceDay`
-- [ ] Custom: free text cadence, placeholder "e.g. cron 0 7 1 * *", hint listing formats `every 30m` / `every 2h` · `daily 07:00` · `cron 0 7 * * 1-5`, "Custom times are in {tz}" or "UTC" — `cadenceHtml`
-- [ ] Live preview "{words} ({zone}). Saved as HH:MM UTC." plus DST warning "Schedules run on UTC, so after a daylight-saving change it runs an hour earlier or later on your clock. Edit it to move it back." — `cadencePreview`, `zoneHasDst`
-- [ ] With a schedule time zone: "{words} ({tz}). It keeps this time after daylight-saving changes." — `cadencePreview`
-- [ ] Problems: "Pick at least one day.", "Pick a day from 1 to 28, so it runs every month.", "At this time the run falls on another day of the month in UTC, where schedules run. Pick a different time, or use Custom." — `cadenceProblem`
-- [ ] Local time converted to UTC expression (`every Nh`, `daily HH:MM`, `cron m h * * dow`, `cron m h dom * *`), days shifted across midnight; all seven days collapse to daily — `composeCadence`, `toUtcClock`
-- [ ] Existing expression parsed back to the editor in local time; anything that doesn't round-trip opens as Custom — `parseCadence`
-- [ ] Cadence words in rows: "Every hour"/"Every N hours", "Every day at H:MM", "Weekdays at …", "Mondays, Tuesdays and Fridays at …", "Monthly on the 1st at …"; time zone appended when set — `cadenceWords`, `scheduleCadenceText`
-- [ ] Server `schedule_label` in UTC rewritten to local times with "(next day your time)" / "(previous day your time)" — `localLabel`
-- [ ] Changing kind or committing redraws the block and keeps focus on the edited control or day chip; typing only updates the preview — `onCadenceControl`, `syncCadence`
+- [x] Kind select (aria "How often"): Every day, Weekdays, Selected days, Monthly, Every few hours, Custom (cron) (decided: design-system `Select`) — `cadenceHtml`
+- [x] Every few hours: "every [1–23] hour(s)" (decided: design-system `NumberInput`) — `cadenceHtml`
+- [x] Monthly: "on day [1–28]" (decided: design-system `NumberInput`) — `cadenceHtml`
+- [x] Time input "at [HH:MM] ({zone})", aria "Time of day, your time" (decided: design-system `TimeInput`) — `cadenceHtml`
+- [x] Selected days: Mon…Sun chips with `aria-pressed`, group "Days of the week" (decided: a multiple `ToggleGroup`, which sets `aria-pressed`) — `cadenceHtml`, `toggleCadenceDay`
+- [x] Custom: free text cadence, placeholder "e.g. cron 0 7 1 * *", hint listing formats `every 30m` / `every 2h` · `daily 07:00` · `cron 0 7 * * 1-5`, "Custom times are in {tz}" or "UTC" — `cadenceHtml`
+- [x] Live preview "{words} ({zone}). Saved as HH:MM UTC." plus DST warning "Schedules run on UTC, so after a daylight-saving change it runs an hour earlier or later on your clock. Edit it to move it back." — `cadencePreview`, `zoneHasDst`
+- [x] With a schedule time zone: "{words} ({tz}). It keeps this time after daylight-saving changes." — `cadencePreview`
+- [x] Problems: "Pick at least one day.", "Pick a day from 1 to 28, so it runs every month.", "At this time the run falls on another day of the month in UTC, where schedules run. Pick a different time, or use Custom." — `cadenceProblem`
+- [x] Local time converted to UTC expression (`every Nh`, `daily HH:MM`, `cron m h * * dow`, `cron m h dom * *`), days shifted across midnight; all seven days collapse to daily — `composeCadence`, `toUtcClock`
+- [x] Existing expression parsed back to the editor in local time; anything that doesn't round-trip opens as Custom — `parseCadence`
+- [x] Cadence words in rows: "Every hour"/"Every N hours", "Every day at H:MM", "Weekdays at …", "Mondays, Tuesdays and Fridays at …", "Monthly on the 1st at …"; time zone appended when set (decided: times in the reader's clock format via `clock` (D35), e.g. "9:00 AM") — `cadenceWords`, `scheduleCadenceText`
+- [x] Server `schedule_label` in UTC rewritten to local times with "(next day your time)" / "(previous day your time)" (decided: same, in the reader's clock format) — `localLabel`
+- [x] Changing kind or committing redraws the block and keeps focus on the edited control or day chip; typing only updates the preview (decided: React keeps focus on the control; the preview updates as you type) — `onCadenceControl`, `syncCadence`
 
 #### Skill dropdown
 
-- [ ] Skills fetched once per page from `GET /api/v2/marketplace/skills`; failure leaves an empty list — `loadSkills`
-- [ ] Options "No skill — write the prompt yourself", "Loading skills…" (disabled) while loading, "{skill} — {plugin}" — `skillOptionsHtml`
-- [ ] Groups "From this agent's plugins" and "Other skills you can access" when the agent has picked plugins; flat list otherwise — `skillSplitFor`, `skillOptionsHtml`
-- [ ] Picking a skill drafts the prompt "Run the {label} skill: {description}" / "Run the {label} skill." — `skillPromptFor`
-- [ ] Design-system dropdown mirrors the native select with non-interactive group headers, menu label "Skill" — `syncSkillDropdown`, `skillOptionLi`, `refreshSkillSelect`
+- [x] Skills fetched once per page from `GET /api/v2/marketplace/skills`; failure leaves an empty list (decided: one React Query with `staleTime: Infinity`) — `loadSkills`
+- [x] Options "No skill — write the prompt yourself", "Loading skills…" (disabled) while loading, "{skill} — {plugin}" — `skillOptionsHtml`
+- [x] Groups "From this agent's plugins" and "Other skills you can access" when the agent has picked plugins; flat list otherwise (decided: `Select` item groups) — `skillSplitFor`, `skillOptionsHtml`
+- [x] Picking a skill drafts the prompt "Run the {label} skill: {description}" / "Run the {label} skill." — `skillPromptFor`
+- [x] Design-system dropdown mirrors the native select with non-interactive group headers, menu label "Skill" (decided: design-system `Select` with labelled groups) — `syncSkillDropdown`, `skillOptionLi`, `refreshSkillSelect`
 
 ### Standing instructions
 
 #### Section and summary
 
-- [ ] Section "Your standing instructions", subtitle "how it works for you", lede "What this agent does for you every time. Only you can see your own; the agent follows them in your chats and runs." — `standingSectionHtml`, `section('standing', …)`
-- [ ] Section shown only when the switch is on (`#ag-standing-config` present) — `STANDING_ON`, `loadStanding`
-- [ ] Section summary: "…" while loading, "" on failure, "N instruction(s)" or "None yet" — `standingSummary`, `[data-sec="standing"] .ag-sec-sum`
-- [ ] Section inserted after Identity once a new agent is first saved (not for a new agent or a recipient), section numbers renumbered — `addStandingSectionAfterFirstSave`
+- [x] Section "Your standing instructions", subtitle "how it works for you", lede "What this agent does for you every time. Only you can see your own; the agent follows them in your chats and runs." (decided: the lede is the section's first line; no "how it works for you" note, `BuilderSection` has no note slot) — `standingSectionHtml`, `section('standing', …)`
+- [x] Section shown only when the switch is on (`#ag-standing-config` present) (decided: `switches.standing_instructions` from page context) — `STANDING_ON`, `loadStanding`
+- [x] Section summary: "…" while loading, "" on failure, "N instruction(s)" or "None yet" — `standingSummary`, `[data-sec="standing"] .ag-sec-sum`
+- [x] Section inserted after Identity once a new agent is first saved (not for a new agent or a recipient), section numbers renumbered (decided: the first save navigates to `?open=<id>`, which renders the section in place) — `addStandingSectionAfterFirstSave`
 - [ ] Recipient About view shows "Your standing instructions" with "What this agent does for you every time. Only you can see your own." — `standingAboutHtml`, `renderAbout`
-- [ ] Stale load results ignored after switching agent (generation counter) — `loadStanding`, `standingGen`, `resetStanding`
+- [x] Stale load results ignored after switching agent (generation counter) (decided: one React Query per agent) — `loadStanding`, `standingGen`, `resetStanding`
 
 #### Load and error states
 
-- [ ] Loading text "Loading your instructions…" — `standingBodyHtml`
-- [ ] Load failure "Your instructions could not be loaded." with "Try again" — `standingBodyHtml`, `standingAct('reload')`
-- [ ] Mutation error note (role=status) mapped from error code — `standingBodyHtml`, `standingErrorText`, `STANDING_MESSAGES`
-- [ ] Error copy: too_many_instructions "You have reached the limit of instructions for this agent. Remove one first." — `STANDING_MESSAGES`
-- [ ] Error copy: instructions_too_long "Your instructions for this agent are as long as they can be. Shorten or remove one first." — `STANDING_MESSAGES`
-- [ ] Error copy: instruction_empty "Write the instruction first." — `STANDING_MESSAGES`
-- [ ] Error copy: instruction_too_long "That instruction is too long. Shorten it." — `STANDING_MESSAGES`
-- [ ] Error copy: instruction_not_found "That instruction no longer exists." — `STANDING_MESSAGES`
-- [ ] Error copy: revision_not_found "That change could not be found." — `STANDING_MESSAGES`
-- [ ] Error copy: undo_superseded "It changed again since, so it was left as it is." — `STANDING_MESSAGES`
-- [ ] Error copy: already_undone "That change was already undone." — `STANDING_MESSAGES`
-- [ ] Error copy: only_the_agent_owner_shares "Only the agent’s owner can share instructions." — `STANDING_MESSAGES`
-- [ ] Error copy: revision_superseded "It changed since you opened it, so your edit was not saved." — `STANDING_MESSAGES`
-- [ ] Error copy: standing_instructions_disabled "Standing instructions are switched off." — `STANDING_MESSAGES`
-- [ ] Fallback error "Something went wrong. Try again." — `standingErrorText`
-- [ ] Every mutation disables all row buttons while busy, then re-fetches the list — `standingMutate`
+- [x] Loading text "Loading your instructions…" — `standingBodyHtml`
+- [x] Load failure "Your instructions could not be loaded." with "Try again" (decided: shared `StandingInstructions`: the mapped failure with "Try again") — `standingBodyHtml`, `standingAct('reload')`
+- [x] Mutation error note (role=status) mapped from error code (decided: shared `StandingInstructions` reports mutation errors as error toasts) — `standingBodyHtml`, `standingErrorText`, `STANDING_MESSAGES`
+- [x] Error copy: too_many_instructions "You have reached the limit of instructions for this agent. Remove one first." — `STANDING_MESSAGES`
+- [x] Error copy: instructions_too_long "Your instructions for this agent are as long as they can be. Shorten or remove one first." — `STANDING_MESSAGES`
+- [x] Error copy: instruction_empty "Write the instruction first." — `STANDING_MESSAGES`
+- [x] Error copy: instruction_too_long "That instruction is too long. Shorten it." — `STANDING_MESSAGES`
+- [x] Error copy: instruction_not_found "That instruction no longer exists." — `STANDING_MESSAGES`
+- [x] Error copy: revision_not_found "That change could not be found." — `STANDING_MESSAGES`
+- [x] Error copy: undo_superseded "It changed again since, so it was left as it is." — `STANDING_MESSAGES`
+- [x] Error copy: already_undone "That change was already undone." — `STANDING_MESSAGES`
+- [x] Error copy: only_the_agent_owner_shares "Only the agent’s owner can share instructions." — `STANDING_MESSAGES`
+- [x] Error copy: revision_superseded "It changed since you opened it, so your edit was not saved." — `STANDING_MESSAGES`
+- [x] Error copy: standing_instructions_disabled "Standing instructions are switched off." — `STANDING_MESSAGES`
+- [x] Fallback error "Something went wrong. Try again." — `standingErrorText`
+- [x] Every mutation disables all row buttons while busy, then re-fetches the list — `standingMutate`
 
 #### List, search and rows
 
-- [ ] Empty state "No standing instructions yet. Say one in a chat with this agent, or add it below." — `standingRowsHtml`
-- [ ] Search box "Search instructions…" (aria "Search instructions") only when more than 6 instructions; count "N of M" — `standingBodyHtml`, `STANDING_FILTER_FROM`, `[data-ag-standing-search]`
-- [ ] Search ignores case and diacritics, every term must match; the row being edited always stays visible — `standingNormalize`, `standingShown`
-- [ ] No-match text "Nothing matches your search." — `standingRowsHtml`
-- [ ] Search rerenders only rows and count (keeps caret) — `input` handler `[data-ag-standing-search]`
-- [ ] Row shows instruction text, Edit and Remove — `standingRowHtml`
-- [ ] Owner sharing line "Shared with everyone who uses this agent." / outdated "Shared with everyone who uses this agent, in an earlier wording. Share again to update it." — `standingRowHtml`
-- [ ] Owner buttons: "Share" (unshared), "Share again" (outdated) and "Unshare" (shared) — `standingRowHtml`, `standingAct('share'|'unshare')`
+- [x] Empty state "No standing instructions yet. Say one in a chat with this agent, or add it below." (decided: shared `StandingInstructions` says "No standing instructions yet." under the Add field) — `standingRowsHtml`
+- [x] Search box "Search instructions…" (aria "Search instructions") only when more than 6 instructions; count "N of M" (decided: shared `LongList` quick filter from `QUICK_FILTER_THRESHOLD`) — `standingBodyHtml`, `STANDING_FILTER_FROM`, `[data-ag-standing-search]`
+- [x] Search ignores case and diacritics, every term must match; the row being edited always stays visible (decided: `matchesAllTerms`; editing happens in a dialog, so no row has to stay visible) — `standingNormalize`, `standingShown`
+- [x] No-match text "Nothing matches your search." — `standingRowsHtml`
+- [x] Search rerenders only rows and count (keeps caret) — `input` handler `[data-ag-standing-search]`
+- [x] Row shows instruction text, Edit and Remove (decided: `FactList` rows with `RowActions`) — `standingRowHtml`
+- [x] Owner sharing line "Shared with everyone who uses this agent." / outdated "Shared with everyone who uses this agent, in an earlier wording. Share again to update it." (decided: shared `StandingInstructions`: "Shared in its earlier wording. Share again to update it." for the outdated case) — `standingRowHtml`
+- [x] Owner buttons: "Share" (unshared), "Share again" (outdated) and "Unshare" (shared) (decided: "Stop sharing" instead of "Unshare", the word the agent panel uses) — `standingRowHtml`, `standingAct('share'|'unshare')`
 
 #### Add, edit, remove, undo
 
-- [ ] Add field "Add an instruction — something this agent should always do for you", placeholder "e.g. Answer in Czech.", maxlength 4000, "Add instruction" button; empty text ignored; field clears on success — `standingBodyHtml`, `standingAct('add')`
-- [ ] Limits line "N of M instructions · X of Y characters used." — `standingBodyHtml`
-- [ ] Edit opens inline textarea "Instruction" (maxlength 4000), focuses it, "Update instruction" + "Cancel" — `standingRowHtml`, `standingAct('edit'|'cancel')`
-- [ ] Save sends `expected_revision_id`; empty text ignored — `standingAct('save')`
-- [ ] Save conflict (revision_superseded) shows inline error with "Reload" button ("Reloading…" while busy) — `standingRowHtml`, `standingAct('reload-edit')`
-- [ ] Reload after conflict loads latest text and shows "Your unsaved text: …" — `standingAct('reload-edit')`, `editUnsaved`
-- [ ] Save on deleted instruction closes the editor and shows the page-level error — `standingAct('save')` onFail
-- [ ] Remove deletes immediately and shows "Removed." with "Undo" — `standingAct('remove')`, `standingBodyHtml`
-- [ ] Undo restores via revision undo; undo note cleared on success or failure — `standingAct('undo')`
+- [x] Add field "Add an instruction — something this agent should always do for you", placeholder "e.g. Answer in Czech.", maxlength 4000, "Add instruction" button; empty text ignored; field clears on success (decided: shared `StandingInstructions` wording and placeholder; the server enforces the length) — `standingBodyHtml`, `standingAct('add')`
+- [x] Limits line "N of M instructions · X of Y characters used." — `standingBodyHtml`
+- [x] Edit opens inline textarea "Instruction" (maxlength 4000), focuses it, "Update instruction" + "Cancel" (decided: shared `StandingInstructions` edits in a dialog ("Edit instruction", "Save changes")) — `standingRowHtml`, `standingAct('edit'|'cancel')`
+- [x] Save sends `expected_revision_id`; empty text ignored — `standingAct('save')`
+- [x] Save conflict (revision_superseded) shows inline error with "Reload" button ("Reloading…" while busy) (decided: in the edit dialog) — `standingRowHtml`, `standingAct('reload-edit')`
+- [x] Reload after conflict loads latest text and shows "Your unsaved text: …" — `standingAct('reload-edit')`, `editUnsaved`
+- [x] Save on deleted instruction closes the editor and shows the page-level error (decided: as an error toast) — `standingAct('save')` onFail
+- [x] Remove deletes immediately and shows "Removed." with "Undo" (decided: toast "Instruction removed." with Undo) — `standingAct('remove')`, `standingBodyHtml`
+- [x] Undo restores via revision undo; undo note cleared on success or failure (decided: toast "Change undone." or the error) — `standingAct('undo')`
 
 #### Shared by the owner
 
-- [ ] Heading "Shared by the owner", text "The owner shared these with everyone who uses this agent. Yours win when they disagree.", read-only rows — `standingBodyHtml`, `shared_with_you`
+- [x] Heading "Shared by the owner", text "The owner shared these with everyone who uses this agent. Yours win when they disagree.", read-only rows (decided: shared rows listed with the heading and text, added to `StandingInstructions`) — `standingBodyHtml`, `shared_with_you`
 
 ### Schedules
 
 #### Rows
 
-- [ ] Enable/disable toggle (button disabled while saving), keeps last-run outcome; error toast "Could not update the schedule: …" — `toggleSchedule`, `withOutcome`
-- [ ] Delete with confirm "Delete schedule "{name}"? Future runs stop; already-queued runs are unaffected."; error toast "Could not delete the schedule: …"; re-arms "Add schedule" under 20 — `deleteSchedule`
-- [ ] Run now: "Running…" until the run ends, polls every 3 s (200 tries) — `runScheduleNow`
-- [ ] Run now toasts: "{name} is already running." (409), "Run now needs run history, which this deployment doesn’t keep. Ask an admin." (501), "Couldn’t start {name} — try again.", "{name} succeeded.", "{name} {status}: {error}" — `runScheduleNow`
+- [x] Enable/disable toggle (button disabled while saving), keeps last-run outcome; error toast "Could not update the schedule: …" — `toggleSchedule`, `withOutcome`
+- [x] Delete with confirm "Delete schedule "{name}"? Future runs stop; already-queued runs are unaffected."; error toast "Could not delete the schedule: …"; re-arms "Add schedule" under 20 (decided: `ConfirmAction` "Delete schedule “{name}”?" instead of `window.confirm`) — `deleteSchedule`
+- [x] Run now: "Running…" until the run ends, polls every 3 s (200 tries) (decided: `followRun`) — `runScheduleNow`
+- [x] Run now toasts: "{name} is already running." (409), "Run now needs run history, which this deployment doesn’t keep. Ask an admin." (501), "Couldn’t start {name} — try again.", "{name} succeeded.", "{name} {status}: {error}" (decided: `runNowFailure` / `runOutcomeMessage`) — `runScheduleNow`
 - [ ] Run now refreshes schedules and the rail attention badge — `runScheduleNow`, `runStatus.refreshAttentionCount`
-- [ ] Stale responses dropped after agent switch — `schedGen`, `toggleSchedule`, `deleteSchedule`
+- [x] Stale responses dropped after agent switch — `schedGen`, `toggleSchedule`, `deleteSchedule`
 
 #### Form
 
-- [ ] Edit fills the add form with the schedule — `startScheduleEdit`, `[data-ag-sch-edit]`, `focusScheduleForm`
-- [ ] Save sends only changed fields, toast "Schedule saved."; no change closes the form — `saveScheduleEdit`
-- [ ] Create: POST with optional timezone, fresh form after — `createSchedule`
-- [ ] Validation "Name, cadence and prompt are all required." or cadence problem / "Pick when it runs." — `createSchedule`, `saveScheduleEdit`, `cadenceProblem`, `setSchedErr`
-- [ ] Server errors shown in the form — `schedFetch`, `schedErrorMessage`
-- [ ] Cancel resets the form — `[data-ag-sch-cancel]`
-- [ ] Skill pick fills the prompt from the skill — change `[data-ag-sch-skill]`, `skillPromptFor`
-- [ ] "Paused" checkbox — change `[data-ag-sch-paused]`
-- [ ] Cadence controls and day chips — `onCadenceControl`, `[data-ag-cad]`, `toggleCadenceDay`, `[data-ag-cad-day]`
-- [ ] Form typing doesn't rerender (keeps caret) — input `[data-ag-sch-field]`
-- [ ] Focus the form's Name (or Prompt) with scroll, reapplied at 400/1200 ms while nothing has focus; respects reduced motion — `focusScheduleForm`
+- [x] Edit fills the add form with the schedule — `startScheduleEdit`, `[data-ag-sch-edit]`, `focusScheduleForm`
+- [x] Save sends only changed fields, toast "Schedule saved."; no change closes the form — `saveScheduleEdit`
+- [x] Create: POST with optional timezone, fresh form after — `createSchedule`
+- [x] Validation "Name, cadence and prompt are all required." or cadence problem / "Pick when it runs." — `createSchedule`, `saveScheduleEdit`, `cadenceProblem`, `setSchedErr`
+- [x] Server errors shown in the form — `schedFetch`, `schedErrorMessage`
+- [x] Cancel resets the form — `[data-ag-sch-cancel]`
+- [x] Skill pick fills the prompt from the skill — change `[data-ag-sch-skill]`, `skillPromptFor`
+- [x] "Paused" checkbox — change `[data-ag-sch-paused]`
+- [x] Cadence controls and day chips — `onCadenceControl`, `[data-ag-cad]`, `toggleCadenceDay`, `[data-ag-cad-day]`
+- [x] Form typing doesn't rerender (keeps caret) — input `[data-ag-sch-field]` (decided: controlled React fields keep the caret)
+- [x] Focus the form's Name (or Prompt) with scroll, reapplied at 400/1200 ms while nothing has focus; respects reduced motion — `focusScheduleForm`
 - [ ] Focus Instructions field to the end, same reapply — `focusInstructions`
 
 ### Team channels (`agents_channels.js`)
 
-- [ ] Section shown only to the owner (`a.mine`) of a saved agent, never on a new agent; hidden entirely on 404/501 — `sectionsHtml`, `open`, `load`
-- [ ] Starts collapsed; closed for recipients and on builder close — `openBuilder` (`agents.html`)
-- [ ] Title "Team channels", note "where it works with a team", sub "Let teams seat this agent in shared channels and see where it already sits." — `sectionsHtml`
-- [ ] Summary "…" / "Unavailable" / "Off" / "On · {n} channel(s)" / "On" — `summary`
-- [ ] Loading "Loading…" — `body`
-- [ ] Checkbox "Allow this agent in team channels" (disabled while busy) with hint "Allowing it lets a team seat this agent in a shared channel, where it answers on its members’ budgets. Turning it off stops the agent in every channel at once." — `body`
-- [ ] Channel list of the viewer's channels linking to `/chat?channel={id}` — `channelsHtml`
-- [ ] "And {n} more channel(s) you are not a member of." / "It sits in {n} channel(s) you are not a member of." / "It is not in any channel yet." — `channelsHtml`
-- [ ] "New channel with this agent" button → `/channels/new?agent={id}` when allowed — `body`
-- [ ] Turning off with channels: `window.confirm` "Turning this off stops the agent in {n} channel(s) at once, and any answer it is working on is dropped. Continue?"; cancel reverts the checkbox — `setAllowed`
-- [ ] Toggle applies immediately (PUT), independent of header Save — `setAllowed`
-- [ ] Errors: "Only the agent’s owner can change this.", "This agent no longer exists.", 501 "This needs the Postgres app-state backend, which this instance does not run.", else "Something went wrong. Try again." — `errMsg`, `MESSAGES`
+- [x] Section shown only to the owner (`a.mine`) of a saved agent, never on a new agent; hidden entirely on 404/501 — `sectionsHtml`, `open`, `load`
+- [x] Starts collapsed; closed for recipients and on builder close — `openBuilder` (`agents.html`)
+- [x] Title "Team channels", note "where it works with a team", sub "Let teams seat this agent in shared channels and see where it already sits." — `sectionsHtml`
+- [x] Summary "…" / "Unavailable" / "Off" / "On · {n} channel(s)" / "On" — `summary`
+- [x] Loading "Loading…" — `body`
+- [x] Checkbox "Allow this agent in team channels" (disabled while busy) with hint "Allowing it lets a team seat this agent in a shared channel, where it answers on its members’ budgets. Turning it off stops the agent in every channel at once." (decided: design-system `Checkbox` with field help) — `body`
+- [x] Channel list of the viewer's channels linking to `/chat?channel={id}` — `channelsHtml`
+- [x] "And {n} more channel(s) you are not a member of." / "It sits in {n} channel(s) you are not a member of." / "It is not in any channel yet." — `channelsHtml`
+- [x] "New channel with this agent" button → `/channels/new?agent={id}` when allowed — `body`
+- [x] Turning off with channels: `window.confirm` "Turning this off stops the agent in {n} channel(s) at once, and any answer it is working on is dropped. Continue?"; cancel reverts the checkbox (decided: `ConfirmAction` "Turn off team channels?" with the same text; Cancel leaves it on) — `setAllowed`
+- [x] Toggle applies immediately (PUT), independent of header Save — `setAllowed`
+- [x] Errors: "Only the agent’s owner can change this.", "This agent no longer exists.", 501 "This needs the Postgres app-state backend, which this instance does not run.", else "Something went wrong. Try again." — `errMsg`, `MESSAGES`
 
 ### Instruction history (`agents_instruction_history.js`)
 
-- [ ] Section rendered only when switch on (`#ag-instruction-history-config`), owner (`a.mine`), saved agent, not new; hidden on 404/409/501 — `enabled`, `sectionsHtml`, `load`
-- [ ] Starts collapsed; closed for recipients and on builder close — `openBuilder` (`agents.html`)
-- [ ] Title "Instruction history", note "earlier versions", sub "Every change to its instructions is kept. Restore an earlier version; the restore is saved as a new version too." — `sectionsHtml`
-- [ ] Summary "…" / "Unavailable" / "No versions yet" / "{n}[+] version(s)" — `summary`
-- [ ] Loading "Loading…"; empty "No versions yet. Each time its instructions change, the earlier version is kept here." — `body`
-- [ ] Reloads list when the agent's saved instructions text changes — `sectionsHtml`
-- [ ] Follows-artifact note "This agent follows an instruction artifact. These are the instructions it keeps as a fallback; to go back to earlier instructions, restore an earlier version of the artifact." — `followNote`
-- [ ] Follows-git note "This agent follows a file in the template repository. These are the instructions it keeps as a fallback; change the file to change what it follows." — `followNote`
-- [ ] Row: source label "Edited" / "Suggested change" / "Restored" / "Starting point" · relative time (title full datetime), "Current" badge, "by {name|someone|Agnes} · {n} character(s)", first preview line or "(empty)" — `rowHtml`, `SOURCES`, `when`
-- [ ] "View" / "Hide" fetches full text into a `<pre>` — `toggle`
-- [ ] "Restore" / "Restoring…" only on non-current rows when instructions follow inline; disabled while any restore runs — `rowHtml`
-- [ ] Restore blocked with unsaved edits: "Save or discard your changes first, then restore." — `restore`, `hasUnsaved` hook
-- [ ] Restore confirm (`window.confirm`): "Restore this version? The agent follows it from the next conversation it starts. The current version stays in the history." — `restore`
-- [ ] Restore success toast "Restored. The agent follows this version from its next conversation."; editor instructions + baseline updated if untouched, list reloaded — `restore`, `historyHooks.onRestored` (`agents.html`)
-- [ ] Has-more note "The latest 6 versions are shown. List older ones with agnes agent revisions list {slug}." — `body`
-- [ ] Errors: agent_not_owned, agent_not_found, revision_not_found ("That version no longer exists."), revision_already_current ("The agent already follows this version."), source_owned, instructions_follow_artifact, restore_needs_review ("This change came from a suggested change on a shared agent, so restoring it needs the owner’s and an admin’s approval."), else "Something went wrong. Try again." — `MESSAGES`, `errMsg`
+- [x] Section rendered only when switch on (`#ag-instruction-history-config`), owner (`a.mine`), saved agent, not new; hidden on 404/409/501 — `enabled`, `sectionsHtml`, `load`
+- [x] Starts collapsed; closed for recipients and on builder close — `openBuilder` (`agents.html`)
+- [x] Title "Instruction history", note "earlier versions", sub "Every change to its instructions is kept. Restore an earlier version; the restore is saved as a new version too." — `sectionsHtml`
+- [x] Summary "…" / "Unavailable" / "No versions yet" / "{n}[+] version(s)" — `summary`
+- [x] Loading "Loading…"; empty "No versions yet. Each time its instructions change, the earlier version is kept here." — `body`
+- [x] Reloads list when the agent's saved instructions text changes — `sectionsHtml`
+- [x] Follows-artifact note "This agent follows an instruction artifact. These are the instructions it keeps as a fallback; to go back to earlier instructions, restore an earlier version of the artifact." — `followNote`
+- [x] Follows-git note "This agent follows a file in the template repository. These are the instructions it keeps as a fallback; change the file to change what it follows." — `followNote`
+- [x] Row: source label "Edited" / "Suggested change" / "Restored" / "Starting point" · relative time (title full datetime), "Current" badge, "by {name|someone|Agnes} · {n} character(s)", first preview line or "(empty)" (decided: `Timestamp` for the time (D28), a "Current" `Badge`) — `rowHtml`, `SOURCES`, `when`
+- [x] "View" / "Hide" fetches full text into a `<pre>` (decided: `CodeBlock` instead of `<pre>`) — `toggle`
+- [x] "Restore" / "Restoring…" only on non-current rows when instructions follow inline; disabled while any restore runs — `rowHtml`
+- [x] Restore blocked with unsaved edits: "Save or discard your changes first, then restore." — `restore`, `hasUnsaved` hook
+- [x] Restore confirm (`window.confirm`): "Restore this version? The agent follows it from the next conversation it starts. The current version stays in the history." (decided: `ConfirmAction` "Restore this version?") — `restore`
+- [x] Restore success toast "Restored. The agent follows this version from its next conversation."; editor instructions + baseline updated if untouched, list reloaded (decided: the builder adopts the restored text as saved; restore is blocked while there are unsaved edits) — `restore`, `historyHooks.onRestored` (`agents.html`)
+- [x] Has-more note "The latest 6 versions are shown. List older ones with agnes agent revisions list {slug}." — `body`
+- [x] Errors: agent_not_owned, agent_not_found, revision_not_found ("That version no longer exists."), revision_already_current ("The agent already follows this version."), source_owned, instructions_follow_artifact, restore_needs_review ("This change came from a suggested change on a shared agent, so restoring it needs the owner’s and an admin’s approval."), else "Something went wrong. Try again." — `MESSAGES`, `errMsg`
 
 ### Schedules skill dropdown (ds_dropdown.js)
 
-- [ ] Skill select rendered as a design-system dropdown (aria "Skill"), groups "From this agent's plugins" / "From other plugins" as non-interactive headers — `syncSkillDropdown`, `skillOptionLi`, `dsDropdownInit`
-- [ ] Dropdown keyboard: ↓/↑ move, Enter/Space select, Escape closes; outside click closes — `ds_dropdown.js`
-- [ ] Optional search inside the menu ("Search…", "No matches", case/diacritic-insensitive) — `ds_dropdown.js` `buildSearch`, `foldText`
-- [ ] Dropdown rebuilt after every builder render — `renderBuilder` → `syncSkillDropdown`
+- [x] Skill select rendered as a design-system dropdown (aria "Skill"), groups "From this agent's plugins" / "From other plugins" as non-interactive headers (decided: design-system `Select` with labelled groups) — `syncSkillDropdown`, `skillOptionLi`, `dsDropdownInit`
+- [x] Dropdown keyboard: ↓/↑ move, Enter/Space select, Escape closes; outside click closes (decided: Radix `Select` keyboard (arrows, Enter, Escape, typeahead)) — `ds_dropdown.js`
+- [x] Optional search inside the menu ("Search…", "No matches", case/diacritic-insensitive) (decided: `Select` has no search box; the Jinja skill dropdown never turned it on) — `ds_dropdown.js` `buildSearch`, `foldText`
+- [x] Dropdown rebuilt after every builder render (decided: React renders it from state) — `renderBuilder` → `syncSkillDropdown`
 
 ## Slice 6 — autonomy, boundaries, spending, voice, action policy
 

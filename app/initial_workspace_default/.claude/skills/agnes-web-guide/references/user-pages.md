@@ -6,7 +6,9 @@ user sees there, and when to send them.
 ## Rail destinations
 
 - `/chat` — a new conversation with you. The empty state is the landing
-  dashboard: greeting, composer, task-starter suggestions.
+  dashboard: greeting, composer, task-starter suggestions. With Home on, the
+  way in is the "Ask or search" field at the top of the sidebar (⌘K or ⇧⌘O):
+  its first row starts a new chat, and typing a question asks it right away.
 - `/chats` — every conversation the user has had: tabs (Active, Pinned,
   Shared, Archived, All), search, filter, ordering under Display, rename,
   pin, bulk cleanup. "Where did our conversation from last week go?"
@@ -217,7 +219,7 @@ user sees there, and when to send them.
 - `/auth/password/change` — self-serve password change (Settings › Profile →
   *Change password*); only for password accounts, not SSO.
 - `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
-  `named_browse_destinations` is on): a "Your activity" strip — active days,
+  `named_browse_destinations` is on and Home is off): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
   prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
   usage, Data access and Sync activity tabs. When the admin has turned on

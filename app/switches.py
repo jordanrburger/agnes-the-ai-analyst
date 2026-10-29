@@ -446,7 +446,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item above New chat. Off: /dashboard keeps "
+            "a calendar card) and its rail item. On, the sidebar also leads with one 'Ask or "
+            "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
+            "and moves Wallet into the account menu. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
         ),
     ),

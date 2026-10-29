@@ -129,7 +129,7 @@ export interface UseLibraryArgs {
   brand: string
   branded?: boolean
   instanceName: string
-  onSearch: (next: (previous: LibrarySearch) => LibrarySearch) => void
+  onSearch: (next: (previous: LibrarySearch) => LibrarySearch, options?: { push?: boolean }) => void
   destination?: { key: LibraryDestinationKey; path: string; title: string }
 }
 
@@ -156,6 +156,11 @@ function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string 
 }
 
 const STORAGE_PREFIX: Record<Surface, string> = { library: '', plugins: 'plugins-' }
+
+function historyIndex(): number | null {
+  const index = (window.history.state as { __TSR_index?: unknown } | null)?.__TSR_index
+  return typeof index === 'number' ? index : null
+}
 
 export function useLibraryPage({
   surface = 'library',
@@ -292,15 +297,16 @@ export function useLibraryPage({
   const lookup = (key: string | undefined) =>
     key === undefined ? undefined : (byKey.get(key) ?? folderRows.childOf(key))
 
+  const mapOpenedAt = useRef<number | null>(null)
   const change = useCallback(
-    (patch: Partial<LibrarySearch>) =>
+    (patch: Partial<LibrarySearch>, options?: { push?: boolean }) =>
       onSearch((previous) => {
         const next = { ...previous, ...patch }
         if (patch.sel !== undefined && !('entity' in patch)) next.entity = undefined
         if ('sel' in patch && patch.sel !== previous.sel)
           Object.assign(next, { connected: undefined, connect_error: undefined, retry: undefined })
         return nextSearch(next)
-      }),
+      }, options),
     [onSearch],
   )
 
@@ -651,8 +657,20 @@ export function useLibraryPage({
   const selected = lookup(search.sel)
   const overview = knowledge.overview.data
   const exploring = knowledgeOn && search.map === 'open'
-  const explore = (entity: string | null) =>
-    change({ map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined })
+  const explore = (entity: string | null) => {
+    mapOpenedAt.current = historyIndex()
+    change(
+      { map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined },
+      { push: true },
+    )
+  }
+  const closeMap = () => {
+    const opened = mapOpenedAt.current
+    const now = historyIndex()
+    mapOpenedAt.current = null
+    if (opened !== null && now !== null && now > opened) window.history.go(opened - now)
+    else change({ map: undefined, entity: undefined, doc: undefined })
+  }
   const knowledgeCard =
     knowledgeOn && (overview === undefined || overview.nodes.length > 0) ? (
       <KnowledgeMapCard
@@ -907,7 +925,9 @@ export function useLibraryPage({
       entityId={search.entity}
       claimId={search.doc}
       folderOf={(corpusId) => knowledgeFolders.get(corpusId)}
-      onSelect={(id) => change({ entity: id ?? undefined, doc: undefined })}
+      onSelect={(id) => change({ entity: id ?? undefined, doc: undefined }, { push: true })}
+      onBack={(steps) => window.history.go(-steps)}
+      linkTo={(id) => `${window.location.origin}/library?map=open&entity=${encodeURIComponent(id)}`}
       onOpenClaim={(claimId) => change({ doc: claimId ?? undefined })}
       onShowInLibrary={(param, value) =>
         change({
@@ -927,7 +947,7 @@ export function useLibraryPage({
           ).includes(value),
         )
       }
-      onClose={() => change({ map: undefined, entity: undefined, doc: undefined })}
+      onClose={closeMap}
     />
   ) : null
 
