@@ -2849,6 +2849,7 @@ _SCOPE_MOVE_REFUSALS = {
     "promotion_pending": "This note was already suggested for everyone and is waiting for review",
     "promotion_settled": "The suggestion was already decided, so there is nothing to withdraw",
     "promotion_not_submitted": "This note has no suggestion waiting for review",
+    "invalid_organization_note": _SUGGEST_REFUSALS["invalid_organization_note"],
 }
 
 

@@ -404,3 +404,13 @@ def test_the_organisation_line_shows_only_knowledge_the_person_receives(world, m
 
     memory_items_repo().dismiss("p1", received)
     assert organization_statements_for(rows, user) == {}
+
+
+def test_a_waiting_note_that_cannot_be_suggested_cannot_be_drafted_either():
+    from src.corporate_memory.promotion import check_draftable
+
+    waiting = {"scope": "user:u1", "status": "pending", "origin": "user_stated", "replaces_id": None}
+    check_draftable(waiting, "u1")
+    _refused("invalid_organization_note", check_draftable, {**waiting, "origin": "observed"}, "u1")
+    _refused("invalid_organization_note", check_draftable, {**waiting, "replaces_id": "n0"}, "u1")
+    check_draftable({**waiting, "status": "active", "origin": "observed"}, "u1")

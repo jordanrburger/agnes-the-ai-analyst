@@ -134,7 +134,10 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
     write(
       'suggest',
       content,
-      (row) => setState(row.status === 'suggested' ? 'suggested' : 'gone'),
+      (row) => {
+        setPromoting(null)
+        setState(row.status === 'suggested' ? 'suggested' : 'gone')
+      },
       "Couldn't suggest this note. Try again.",
       true,
       {
@@ -319,18 +322,19 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
         )}
         {error && <span role="status">{error}</span>}
       </div>
-      {promoting && (
+      {promoting && !COLLAPSED.has(state) && (
         <PromoteNoteDialog
           noteId={current.id}
           noteText={promoting.text}
           leavesNotes
           loadDraft={() => Promise.resolve(promoting.draft)}
           busy={busy}
-          onCancel={() => setPromoting(null)}
-          onSubmit={(statement) => {
+          error={error || undefined}
+          onCancel={() => {
+            setError('')
             setPromoting(null)
-            sendSuggestion(statement)
           }}
+          onSubmit={sendSuggestion}
         />
       )}
     </ChatNotice>
