@@ -2409,6 +2409,10 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback that closes a phone call when the caller hangs "
         "up - Twilio is the only caller, signed; no human or agent surface"
     ),
+    "/api/voice/twilio/outbound/opening": (
+        "Twilio Gather callback that opens a workflow phone call after the callee spoke first - Twilio is the "
+        "only caller, signed; a phone call is audio that neither the CLI nor an MCP client can carry"
+    ),
     "/api/voice/twilio/extension": (
         "Twilio Gather callback that routes a switchboard call by agent extension - "
         "Twilio is the only caller, signed; a phone call is audio that neither the "

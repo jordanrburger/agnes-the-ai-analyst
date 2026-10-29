@@ -1,14 +1,16 @@
-import { Checkbox } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction } from '../../patterns'
+import { ConfirmAction, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
-import { isNotReady, workflowError } from './errors'
-import { ALL_OF, LIST_KEY, READINESS_KEY } from './keys'
+import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
+import { ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
 import { canResume, pauseReasonText, type WorkflowState } from './present'
-import type { Disclosure, WorkflowReadiness, WorkflowShow } from './types'
+import { CheckFix } from './ReadinessFix'
+import { checksNeedAttention, isBlocking } from './readiness'
+import type { Disclosure, WorkflowCheck, WorkflowReadiness, WorkflowShow } from './types'
 
 export type Role = 'owner' | 'deputy' | 'none'
 
@@ -24,16 +26,41 @@ export function disclosuresOf(readiness: WorkflowReadiness | undefined): Disclos
   })
 }
 
+export const NOTE_LIMIT = 500
+
+export function noteLength(text: string): number {
+  return Array.from(text).length
+}
+
+export function changesSummary(changes: WorkflowReadiness['changes']): string | null {
+  if (!changes) return null
+  if (changes.against_version == null) return 'Nothing is active yet.'
+  if (changes.steps.length === 0 && changes.other.length === 0)
+    return 'Same as the active version: no step changes.'
+  return `Compared with active version ${changes.against_version}`
+}
+
+interface ActivationRequest {
+  version: number
+  acknowledged: string[]
+  note: string
+  expectedActive: string | null
+}
+
 export interface WorkflowControls {
   canActivate: boolean
   activateLabel: string
   activateBlockedReason: string | undefined
   activateChecking: boolean
+  blockingCount: number
+  readinessFailed: boolean
+  recheck: () => void
   canDeactivate: boolean
   canPause: boolean
   canResume: boolean
   busy: boolean
-  activate: () => void
+  activate: (version?: number) => void
+  versionBlockedReason: (version: number) => string | undefined
   deactivate: () => void
   pause: () => void
   resume: () => void
@@ -53,6 +80,16 @@ export function useWorkflowControls(
   const [deactivating, setDeactivating] = useState(false)
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = useState<string | undefined>()
+  const [target, setTarget] = useState<number | null>(null)
+  const [note, setNote] = useState('')
+  const [refused, setRefused] = useState<WorkflowCheck[]>([])
+  const [needsRecheck, setNeedsRecheck] = useState(false)
+  const [probeReport, setProbeReport] = useState<WorkflowReadiness | null>(null)
+  const [rechecking, setRechecking] = useState(false)
+  const [recheckError, setRecheckError] = useState<string | undefined>()
+  const generation = useRef(0)
+  const [baselineChanged, setBaselineChanged] = useState(false)
+  const [seenBaseline, setSeenBaseline] = useState<string | null | undefined>(undefined)
   const latest = show?.versions[0]?.version_number ?? show?.version?.version_number ?? null
 
   const readiness = useQuery({
@@ -60,19 +97,42 @@ export function useWorkflowControls(
     queryFn: () => client.readiness(id, false, latest),
     enabled: (activating || role === 'owner') && id !== '' && latest !== null,
   })
-  const required = disclosuresOf(readiness.data)
-  const blocking = readiness.data?.checks.find(
-    (c) => (c.status === 'red' || c.status === 'unknown') && c.code !== 'disclosure_unacknowledged',
-  )
+  const dialogReadiness = useQuery({
+    queryKey: READINESS_KEY(id, false, target),
+    queryFn: () => client.readiness(id, false, target),
+    enabled: activating && id !== '' && target !== null,
+  })
+  const baseline = dialogReadiness.data
+    ? (dialogReadiness.data.current_activation_id ?? null)
+    : undefined
+  useEffect(() => {
+    if (baseline === undefined) return
+    if (seenBaseline !== undefined && seenBaseline !== baseline) {
+      setAcknowledged(new Set())
+      setNote('')
+      setBaselineChanged(true)
+    }
+    setSeenBaseline(baseline)
+  }, [baseline, seenBaseline])
+  const judged = probeReport ?? dialogReadiness.data
+  const required = disclosuresOf(judged)
+  const changes = judged?.changes
+  const dialogBlocking = (judged?.checks ?? []).filter(isBlocking)
+  const shownBlockers = refused.length > 0 ? refused : dialogBlocking
+  const blockingCount = readiness.data?.blocking_count ?? 0
   const watching = role === 'owner' && latest !== null
-  const activateChecking = watching && readiness.isPending
+  const activateChecking = watching && readiness.isFetching
+  const readinessFailed = watching && readiness.isError
   const activateBlockedReason = !watching
     ? undefined
     : readiness.isError
-      ? 'Readiness could not be checked. Open the Readiness tab to try again.'
-      : blocking
-        ? `Not ready to activate: ${blocking.message}. See the Readiness tab.`
+      ? 'Could not check readiness - try again'
+      : blockingCount > 0
+        ? checksNeedAttention(blockingCount)
         : undefined
+  const recheck = () => {
+    void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
+  }
 
   const refresh = () =>
     Promise.all([
@@ -81,18 +141,36 @@ export function useWorkflowControls(
     ])
 
   const activate = useMutation({
-    mutationFn: () => client.activate(id, latest as number, [...acknowledged]),
+    mutationFn: (request: ActivationRequest) =>
+      client.activate(
+        id,
+        request.version,
+        request.acknowledged,
+        request.note,
+        request.expectedActive,
+      ),
     onSuccess: (result) => {
       setActivating(false)
       setAcknowledged(new Set())
+      setNote('')
+      setSeenBaseline(undefined)
       setProblem(undefined)
+      resetRecovery()
+      setBaselineChanged(false)
       toast.success(`Version ${result.version_number} is active`)
       return refresh()
     },
-    onError: (error: unknown) => {
-      setProblem(workflowError(error))
-      if (isNotReady(error))
-        void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, latest) })
+    onError: (error: unknown, request) => {
+      const blockers = notReadyBlockers(error)
+      setRefused(blockers)
+      if (isNotReady(error)) setNeedsRecheck(true)
+      setProblem(
+        blockers.length > 0
+          ? `Activation was refused: ${checksNeedAttention(blockers.length)}.`
+          : workflowError(error),
+      )
+      if (isActiveChanged(error))
+        void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, request.version) })
     },
   })
   const deactivate = useMutation({
@@ -136,27 +214,174 @@ export function useWorkflowControls(
   const canPause = role !== 'none' && state.kind === 'active'
   const canResumeNow = canResume(state, show?.paused ? show.paused.reason : null, role)
   const allAcknowledged = required.every((pair) => acknowledged.has(pair.pair_id))
+  const noteText = note.trim()
+  const noteChars = noteLength(noteText)
+  const noteValid = noteChars > 0 && noteChars <= NOTE_LIMIT
+  const returning = target !== null && show?.active_version != null && target < show.active_version
+  const verb = returning ? 'Return to' : 'Activate'
+  const targetLabel = `${verb} version ${target ?? ''}`
 
+  const versionBlockedReason = (version: number): string | undefined =>
+    paused
+      ? 'paused'
+      : show?.active_version === version && show.needs_reactivation !== true
+        ? 'already active'
+        : undefined
+
+  const resetRecovery = () => {
+    generation.current += 1
+    setRefused([])
+    setNeedsRecheck(false)
+    setProbeReport(null)
+    setRechecking(false)
+    setRecheckError(undefined)
+  }
+
+  const open = (version?: number) => {
+    setTarget(version ?? latest)
+    setSeenBaseline(undefined)
+    setNote('')
+    setAcknowledged(new Set())
+    setProblem(undefined)
+    resetRecovery()
+    setBaselineChanged(false)
+    setActivating(true)
+  }
   const close = () => {
     setActivating(false)
     setProblem(undefined)
+    resetRecovery()
+    setBaselineChanged(false)
     setAcknowledged(new Set())
+    setNote('')
+    setSeenBaseline(undefined)
   }
+  const checkAgain = () => {
+    generation.current += 1
+    const mine = generation.current
+    setRechecking(true)
+    setNeedsRecheck(true)
+    setRecheckError(undefined)
+    void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, target) })
+    void client
+      .readiness(id, true, target)
+      .then((report) => {
+        if (generation.current !== mine) return
+        setProbeReport(report)
+        setRefused([])
+        setProblem(undefined)
+        setNeedsRecheck(false)
+        setRechecking(false)
+      })
+      .catch((error: unknown) => {
+        if (generation.current !== mine) return
+        setRecheckError(workflowError(error))
+        setRechecking(false)
+      })
+  }
+  const noteId = `workflow-activation-note-${id}`
   const dialogs = (
     <>
       <ConfirmAction
         open={activating}
-        title={`Activate version ${latest ?? ''}?`}
-        body="Activating records that you, as the owner, allow this version to run with your rights. A new version needs its own activation."
-        confirmLabel={`Activate version ${latest ?? ''}`}
+        title={`${targetLabel}?`}
+        body={
+          returning
+            ? 'Newer versions stay saved. Returning records that you, as the owner, allow this earlier version to run with your rights.'
+            : 'Activating records that you, as the owner, allow this version to run with your rights. A new version needs its own activation.'
+        }
+        confirmLabel={targetLabel}
         busyLabel="Activating…"
         busy={activate.isPending}
-        confirmDisabled={readiness.isPending || !allAcknowledged}
+        confirmDisabled={
+          (!dialogReadiness.isSuccess && probeReport === null) ||
+          dialogReadiness.isFetching ||
+          rechecking ||
+          needsRecheck ||
+          shownBlockers.length > 0 ||
+          !allAcknowledged ||
+          !noteValid
+        }
         tone="primary"
-        error={problem}
+        error={
+          recheckError ??
+          problem ??
+          (dialogReadiness.isError && probeReport === null
+            ? workflowError(dialogReadiness.error)
+            : undefined)
+        }
         onCancel={close}
-        onConfirm={() => activate.mutate()}
+        onConfirm={() =>
+          activate.mutate({
+            version: target as number,
+            acknowledged: [...acknowledged],
+            note: noteText,
+            expectedActive: baseline ?? null,
+          })
+        }
       >
+        {baselineChanged && (
+          <Note tone="warn" heading="The active version changed; review again">
+            Someone activated another version while this was open. Your confirmations and note were
+            cleared; read the changes below and confirm again.
+          </Note>
+        )}
+        {(shownBlockers.length > 0 ||
+          problem !== undefined ||
+          needsRecheck ||
+          recheckError !== undefined) && (
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={rechecking}
+              onClick={checkAgain}
+            >
+              {rechecking ? 'Checking…' : 'Check again'}
+            </Button>
+          </div>
+        )}
+        {shownBlockers.length > 0 && (
+          <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+            <p className="tw:m-0 tw:font-semibold">This version cannot be activated yet</p>
+            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+              {shownBlockers.map((check) => (
+                <li key={`${check.code}-${check.subject ?? ''}-${check.path}`}>
+                  <CheckFix check={check} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {changes && (
+          <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+            <p className="tw:m-0 tw:font-semibold">{changesSummary(changes)}</p>
+            {(changes.steps.length > 0 || changes.other.length > 0) && (
+              <ul className="tw:m-0 tw:pl-5">
+                {changes.steps.map((item) => (
+                  <li key={item.name}>{`${item.name}: ${item.change}`}</li>
+                ))}
+                {changes.other.length > 0 && (
+                  <li>{`Other settings changed: ${changes.other.join(', ')}`}</li>
+                )}
+              </ul>
+            )}
+          </div>
+        )}
+        <ul className="tw:m-0 tw:pl-5 tw:text-sm">
+          <li>
+            Runs still in progress on the current activation stop; they are refused as replaced.
+          </li>
+          <li>What already happened is not undone.</li>
+          <li>An armed webhook keeps calling and will now start this version.</li>
+          <li>A schedule restarts from now.</li>
+        </ul>
+        <FormGroup>
+          <Label htmlFor={noteId}>Why? Everyone who can open this workflow sees this note.</Label>
+          <Textarea id={noteId} minRows={2} maxRows={5} value={note} onValueChange={setNote} />
+          <span className="tw:text-sm">{`${noteChars} / ${NOTE_LIMIT}`}</span>
+        </FormGroup>
         {required.length > 0 && (
           <fieldset className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-0 tw:p-0">
             <legend className="tw:mb-1 tw:text-sm tw:font-semibold">
@@ -203,11 +428,15 @@ export function useWorkflowControls(
         : `Activate version ${latest}`,
     activateBlockedReason,
     activateChecking,
+    blockingCount,
+    readinessFailed,
+    recheck,
     canDeactivate,
     canPause,
     canResume: canResumeNow,
     busy: pause.isPending || resume.isPending,
-    activate: () => setActivating(true),
+    activate: open,
+    versionBlockedReason,
     deactivate: () => setDeactivating(true),
     pause: () => pause.mutate(),
     resume: () => resume.mutate(),

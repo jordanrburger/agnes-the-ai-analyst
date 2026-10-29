@@ -1491,15 +1491,17 @@ The hosted data apps control plane (deploy, readiness, app-owned tables, idle re
 
 *Component · Python, DuckDB*
 
-App-owned tables: validates names and column types, writes parquet parts and the extract.duckdb view through atomic publish under a file lock, then rebuilds that source's views from the request process. The only data-apps module that writes parquet.
+App-owned tables: validates names and column types, writes parquet parts and the extract.duckdb view through atomic publish under a file lock, then records the view rebuild it owes and queues it as a data-app-tables-rebuild job instead of rebuilding in the request; an append refreshes on a debounce timer. The only data-apps module that writes parquet.
 
 - Uses:
   - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish [in-process]
-  - → `wkOrchestrator` SyncOrchestrator — Rebuilds the source after a write [in-process]
+  - → `wkOrchestrator` SyncOrchestrator — Rebuilds the source a write left owed [in-process]
+  - → `wkRuntime` Job runtime — Queues data-app-tables-rebuild [job queue]
   - → `extracts` Extracts tree — Parquet parts and the extract.duckdb view [File]
   - → `appState` App state — Table declarations and audit rows [SQL]
 - Used by:
   - ← `apiDataApps` Hosted data apps — App-owned table routes; applies the tables file on deploy [in-process]
+  - ← `wkRuntime` Job runtime — data-app-tables-rebuild runs the owed view rebuild [in-process]
 
 #### Admin and observability
 
@@ -2282,6 +2284,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
+  - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
@@ -2294,6 +2297,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiJiraConnector` Jira connector — Queues a deduplicated jira-refresh [job queue]
   - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - ← `apiArtifactsLiveData` Artifacts live data — Queues artifacts-refresh [job queue]
+  - ← `apiDataAppTables` Data app tables write-back — Queues data-app-tables-rebuild [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
@@ -2539,7 +2543,7 @@ Scans /data/extracts, validates every source and table identifier, ATTACHes each
   - ← `apiManifest` Distribution and sync API — data-refresh rebuilds master views after extraction [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Rebuilds the collection source after a purge [in-process]
   - ← `apiCollectionsIngest` Collections ingestion — Rebuilds the collection's source after a tabular ingest [in-process]
-  - ← `apiDataAppTables` Data app tables write-back — Rebuilds the source after a write [in-process]
+  - ← `apiDataAppTables` Data app tables write-back — Rebuilds the source a write left owed [in-process]
   - ← `apiInstanceAdmin` Instance admin and operations — Rebuilds the master views in the request after a remote Keboola row is registered, in every role; after a BigQuery materialization only when this process holds the worker role [in-process]
   - ← `wkRuntime` Job runtime — analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance [in-process]
 

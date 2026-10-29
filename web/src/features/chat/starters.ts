@@ -9,6 +9,15 @@ export interface Starter {
   blank: Span | null
 }
 
+export type StarterAction =
+  | { kind: 'send'; text: string }
+  | { kind: 'fill'; text: string; select: Span }
+
+export const starterAction = (starter: Starter): StarterAction =>
+  starter.blank
+    ? { kind: 'fill', text: starter.text, select: starter.blank }
+    : { kind: 'send', text: starter.text }
+
 export interface StarterRow {
   starters: Starter[]
   note: string | null

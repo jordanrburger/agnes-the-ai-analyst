@@ -150,6 +150,13 @@ export const READINESS_RED: WorkflowReadiness = {
   digest: 'sha256:2',
   ready: false,
   authority_epoch: 1,
+  current_activation_id: 'a-1',
+  changes: {
+    against_version: 1,
+    against_activation_id: 'a-1',
+    steps: [{ name: 'notify', change: 'changed' }],
+    other: [],
+  },
   checks: [
     {
       code: 'owner_active',
@@ -176,11 +183,16 @@ export const READINESS_RED: WorkflowReadiness = {
   },
   duration_ms: 12,
   probed_connections: 0,
+  blocking_count: 0,
+  to_confirm_count: 1,
+  probe_scope: 'local',
 }
 
 export const READINESS_PROBED: WorkflowReadiness = {
   ...READINESS_RED,
   probed_connections: 1,
+  blocking_count: 1,
+  probe_scope: 'live',
   checks: [
     ...READINESS_RED.checks,
     {

@@ -12830,21 +12830,6 @@
             ],
             "title": "Base Version"
           },
-          "created_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
           "finalized_at": {
             "anyOf": [
               {
@@ -53432,6 +53417,46 @@
         "title": "LandingStarterSource",
         "type": "object"
       },
+      "LastActivationOut": {
+        "properties": {
+          "activated_at": {
+            "format": "date-time",
+            "title": "Activated At",
+            "type": "string"
+          },
+          "activated_by": {
+            "title": "Activated By",
+            "type": "string"
+          },
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "activation_id",
+          "activated_at",
+          "activated_by",
+          "state"
+        ],
+        "title": "LastActivationOut",
+        "type": "object"
+      },
       "LastDeposit": {
         "properties": {
           "amount_usd": {
@@ -80053,6 +80078,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved version of the workflow this run's activation ran.",
+            "title": "Definition Version"
+          },
           "error": {
             "anyOf": [
               {
@@ -80109,6 +80146,40 @@
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
           },
           "seeded_from_run_id": {
             "anyOf": [
@@ -80473,6 +80544,40 @@
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
           },
           "seeded_from_run_id": {
             "anyOf": [
@@ -98323,6 +98428,19 @@
       },
       "TestRunStart": {
         "properties": {
+          "expected_activation_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With replay_run_id: refuse with version_changed if the active activation is another one.",
+            "title": "Expected Activation Id"
+          },
           "from_step": {
             "anyOf": [
               {
@@ -98359,8 +98477,21 @@
                 "type": "null"
               }
             ],
-            "description": "For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id.",
+            "description": "For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id or replay_run_id.",
             "title": "Input"
+          },
+          "replay_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An earlier run of this workflow: the test run takes its input and event context. Not combined with from_step or seed_run_id.",
+            "title": "Replay Run Id"
           },
           "seed_run_id": {
             "anyOf": [
@@ -108790,6 +108921,30 @@
             "title": "Acknowledged",
             "type": "array"
           },
+          "expected_active_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The activation id the readiness check showed as active (null: nothing was active). Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed.",
+            "title": "Expected Active Activation Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this version is being activated; at most 500 characters, visible to everyone who can open the workflow.",
+            "title": "Note"
+          },
           "version": {
             "anyOf": [
               {
@@ -108842,6 +108997,17 @@
             "title": "Id",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
@@ -108870,11 +109036,93 @@
         "title": "WorkflowActivationOut",
         "type": "object"
       },
+      "WorkflowChangesOut": {
+        "properties": {
+          "against_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Against Activation Id"
+          },
+          "against_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Against Version"
+          },
+          "other": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Other",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepChangeOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "other"
+        ],
+        "title": "WorkflowChangesOut",
+        "type": "object"
+      },
       "WorkflowCheckOut": {
         "properties": {
           "code": {
             "title": "Code",
             "type": "string"
+          },
+          "fix_actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who has to act: owner, admin, person:<name> or none.",
+            "title": "Fix Actor"
+          },
+          "fix_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An internal Agnes path where it can be done; only given to someone who may open that page.",
+            "title": "Fix Link"
+          },
+          "fix_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain text saying what to do about this check.",
+            "title": "Fix Text"
           },
           "kind": {
             "title": "Kind",
@@ -108892,6 +109140,14 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "steps": {
+            "description": "The workflow steps this check affects.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepRefOut"
+            },
+            "title": "Steps",
+            "type": "array"
           },
           "subject": {
             "anyOf": [
@@ -109618,12 +109874,38 @@
             ],
             "title": "Authority Epoch"
           },
+          "blocking_count": {
+            "description": "Checks that block activation, not counting disclosures to confirm.",
+            "title": "Blocking Count",
+            "type": "integer"
+          },
+          "changes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowChangesOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/WorkflowCheckOut"
             },
             "title": "Checks",
             "type": "array"
+          },
+          "current_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Activation Id"
           },
           "digest": {
             "anyOf": [
@@ -109645,6 +109927,16 @@
             "title": "Duration Ms",
             "type": "integer"
           },
+          "probe_scope": {
+            "description": "live: at least one connection was asked in this check; recent: connections were judged from recent answers only; local: connections were not checked.",
+            "enum": [
+              "local",
+              "recent",
+              "live"
+            ],
+            "title": "Probe Scope",
+            "type": "string"
+          },
           "probed_connections": {
             "title": "Probed Connections",
             "type": "integer"
@@ -109652,6 +109944,11 @@
           "ready": {
             "title": "Ready",
             "type": "boolean"
+          },
+          "to_confirm_count": {
+            "description": "Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks.",
+            "title": "To Confirm Count",
+            "type": "integer"
           },
           "version_number": {
             "anyOf": [
@@ -109671,7 +109968,10 @@
           "checks",
           "disclosure",
           "duration_ms",
-          "probed_connections"
+          "probed_connections",
+          "blocking_count",
+          "to_confirm_count",
+          "probe_scope"
         ],
         "title": "WorkflowReadinessOut",
         "type": "object"
@@ -109915,6 +110215,47 @@
         "title": "WorkflowShow",
         "type": "object"
       },
+      "WorkflowStepChangeOut": {
+        "properties": {
+          "change": {
+            "enum": [
+              "added",
+              "removed",
+              "changed"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "change"
+        ],
+        "title": "WorkflowStepChangeOut",
+        "type": "object"
+      },
+      "WorkflowStepRefOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "WorkflowStepRefOut",
+        "type": "object"
+      },
       "WorkflowTaskAnswerBody": {
         "properties": {
           "answer": {
@@ -110096,6 +110437,16 @@
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "last_activation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastActivationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "restored_from": {
             "anyOf": [
@@ -211895,6 +212246,37 @@
         ]
       }
     },
+    "/api/voice/twilio/outbound/opening": {
+      "post": {
+        "description": "Twilio Gather callback of a workflow phone call: answers with the opening and the stream.",
+        "operationId": "twilio_outbound_opening_api_voice_twilio_outbound_opening_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Outbound Opening",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
     "/api/voice/twilio/pin": {
       "post": {
         "description": "Twilio Gather callback for a PIN-protected agent: checks the caller's personal phone PIN before connecting.",
@@ -214702,7 +215084,7 @@
     },
     "/api/workflows/{artifact_id}/runs": {
       "get": {
-        "description": "The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off.",
+        "description": "The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off.",
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
           {
@@ -214743,6 +215125,26 @@
               ],
               "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
               "title": "Before"
+            }
+          },
+          {
+            "description": "Only runs whose activation ran this saved version.",
+            "in": "query",
+            "name": "definition_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs whose activation ran this saved version.",
+              "title": "Definition Version"
             }
           },
           {
@@ -215178,7 +215580,7 @@
     },
     "/api/workflows/{artifact_id}/test-runs": {
       "post": {
-        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step.",
+        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input.",
         "operationId": "start_test_run_api_workflows__artifact_id__test_runs_post",
         "parameters": [
           {

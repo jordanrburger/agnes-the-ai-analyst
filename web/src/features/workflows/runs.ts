@@ -106,6 +106,8 @@ export function triggerLabel(kind: string): string {
       return 'Run again from a step'
     case 'form':
       return 'Form'
+    case 'replay':
+      return 'Replay'
     default:
       return kind
   }
@@ -220,6 +222,8 @@ export function startedBy(
       return triggerLabel(run.trigger_kind)
     case 'rerun':
       return who ? `${who}, run again` : 'Run again'
+    case 'replay':
+      return who ? `${who}, replay` : 'Replay'
     case 'manual':
       return who ? `${who}, by hand` : triggerLabel('manual')
     case 'form':

@@ -63,6 +63,12 @@ def workflow_test_run(
     artifact_id: str = _WORKFLOW,
     from_step: str | None = typer.Option(None, "--from-step", help="Start at this step; needs --seed-run."),
     seed_run: str | None = typer.Option(None, "--seed-run", help="A saved run whose outputs seed earlier steps."),
+    replay: str | None = typer.Option(
+        None, "--replay", help="An earlier run: the active version runs over its input and event context."
+    ),
+    expect_activation: str | None = typer.Option(
+        None, "--expect-activation", help="With --replay: refuse if the active activation is another one."
+    ),
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
     input_text: str | None = typer.Option(
         None, "--input", help="For a workflow that starts from a form: the answers as JSON, @FILE or - for stdin."
@@ -71,7 +77,15 @@ def workflow_test_run(
 ):
     """Start a test run: reads run live, writes are simulated."""
     payload: dict[str, Any] = {
-        k: v for k, v in {"from_step": from_step, "seed_run_id": seed_run, "idempotency_key": key}.items() if v
+        k: v
+        for k, v in {
+            "from_step": from_step,
+            "seed_run_id": seed_run,
+            "idempotency_key": key,
+            "replay_run_id": replay,
+            "expected_activation_id": expect_activation,
+        }.items()
+        if v
     }
     if input_text is not None:
         payload["input"] = _read_input(input_text)
@@ -116,7 +130,9 @@ def workflow_runs(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     for run in body["data"]:
-        typer.echo(f"{run['id']}  {run['mode']}  {run['state']}  {run['trigger_kind']}  {run['created_at']}")
+        version = run.get("definition_version")
+        shown = f"  version {version}" if version is not None else ""
+        typer.echo(f"{run['id']}  {run['mode']}  {run['state']}  {run['trigger_kind']}  {run['created_at']}{shown}")
     if not body["data"]:
         typer.echo("No runs yet.")
 

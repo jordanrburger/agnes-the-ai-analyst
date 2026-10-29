@@ -30,7 +30,9 @@
     "0425_cant_answer_reports",
     "0426_voice_outbound_calls",
     "0427_workflow_form_trigger",
-    "0428_usage_turn_prompts"
+    "0428_usage_turn_prompts",
+    "0429_workflow_activation_note",
+    "0430_workflow_replay"
   ],
-  "stamp": "0429_agent_max_run_minutes"
+  "stamp": "0431_agent_max_run_minutes"
 }

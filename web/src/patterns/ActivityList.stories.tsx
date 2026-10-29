@@ -299,6 +299,49 @@ export const TableCurrentRow: Story = {
   ),
 }
 
+export const TableRowsThatOpen: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A table row that opens a record (a run) may still carry its own actions and ⋯ menu: they sit beside the row button, never inside it.',
+      },
+    },
+  },
+  args: {
+    label: 'Runs of Monthly close checker',
+    layout: 'table',
+    columns: ['Run', 'Result', 'Started'],
+    items: [
+      {
+        id: 'run1',
+        tone: 'ready',
+        title: 'Test run',
+        context: 'Started by Dana',
+        outcome: 'Done',
+        when: 'Oct 9, 08:00',
+        onOpen: () => {},
+        menu: [{ label: 'Replay as test run', onSelect: () => {} }],
+      },
+      {
+        id: 'run2',
+        tone: 'failed',
+        title: 'Live run',
+        context: 'Webhook',
+        outcome: <b>Failed</b>,
+        when: 'Oct 8, 17:00',
+        onOpen: () => {},
+        menu: [{ label: 'Replay as test run', onSelect: () => {} }],
+      },
+    ],
+  },
+  render: (args) => (
+    <div style={{ maxWidth: 820 }}>
+      <ActivityList {...args} />
+    </div>
+  ),
+}
+
 export const Compact: Story = {
   parameters: {
     docs: {
