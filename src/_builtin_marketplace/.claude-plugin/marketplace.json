@@ -17,7 +17,7 @@
     {
       "name": "artifact-publisher",
       "description": "Publish HTML/Markdown documents to Agnes Artifacts — a self-hosted document service backed by Agnes's own Postgres and object store, with Reader/Commenter/Editor roles, comments, live data and readership. Use when the user wants to share a report, diagram or dashboard as a stable link, version it, invite comments, wire up a live data panel, or apply a design system to it, or add a chart, dashboard, map, 3D visual, data table or formula to one — and, through the artifact-collaboration skill, when they hand you someone else's artifact link to review and comment on, or ask you to incorporate and close the comments on their own.",
-      "version": "1.7.3",
+      "version": "1.7.4",
       "source": "./plugins/artifact-publisher"
     },
     {
@@ -27,9 +27,15 @@
       "source": "./plugins/agent-wallet"
     },
     {
+      "name": "workflow-designer",
+      "description": "Design an Agnes workflow from a conversation: interview the user about a repeating or multi-step process, write the definition, check it with the validator until it is clean, show a plain description and diagram, and save it as a version the owner reviews and activates. Ships a Linear-watch example with placeholder bindings. Only listed while agentic workflows are on.",
+      "version": "1.0.1",
+      "source": "./plugins/workflow-designer"
+    },
+    {
       "name": "data-app-builder",
       "description": "Build and deploy hosted data apps from chat: the Agnes cadence (scaffold-first, draft branch, in-chat preview, promote), the nodejs-dashboard starter scaffold carried inside the skill, and the general data-app development guidance (app types, storage access, authentication, styling, troubleshooting). Only listed while hosted data apps are on.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "source": "./plugins/data-app-builder"
     }
   ]

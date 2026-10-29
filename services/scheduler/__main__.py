@@ -659,6 +659,18 @@ def _agent_task_sweep_schedule() -> "str | None":
     return "every 1m"
 
 
+def _workflow_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no workflow-sweep row")
+        return None
+    return "every 1m"
+
+
 def _artifact_follow_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -816,7 +828,7 @@ def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
     return "every 1m", "daily 00:15"
 
 
-def _product_events_schedules() -> "tuple[str, str] | None":
+def _product_events_schedules() -> "tuple[str, str, str] | None":
     try:
         from src.product_events.sink import settings
         from src.repositories import use_pg
@@ -827,7 +839,7 @@ def _product_events_schedules() -> "tuple[str, str] | None":
     except Exception:
         logger.exception("scheduler: could not read the product events settings; no product-events rows")
         return None
-    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10"
+    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m"
 
 
 def _ops_export_schedule() -> "str | None":
@@ -890,6 +902,20 @@ def _session_failure_issues_schedule() -> "str | None":
         logger.exception("scheduler: failed to read session_analysis.failure_issues config")
         return None
     return "daily 06:30"
+
+
+def _issue_triage_sweep_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+        triage_on = bool(switch_value("issue_triage"))
+    except Exception:
+        logger.exception("scheduler: failed to read the issue_triage switch")
+        return None
+    return "every 10m" if triage_on else "every 1h"
 
 
 def _session_topic_findings_schedule() -> "str | None":
@@ -1124,6 +1150,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
     },
+    "issue-triage-sweep": {
+        "kind": "issue-triage-sweep",
+        "idempotency_key": "issue-triage-sweep",
+    },
     "session-topic-findings": {
         "kind": "session-topic-findings",
         "idempotency_key": "session-topic-findings",
@@ -1158,6 +1188,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-task-sweep": {
         "kind": "agent-task-sweep",
         "idempotency_key": "agent-task-sweep",
+    },
+    "workflow-sweep": {
+        "kind": "workflow-sweep",
+        "idempotency_key": "workflow-sweep",
+    },
+    "workflow-event-deliveries": {
+        "kind": "workflow-event-deliveries",
+        "idempotency_key": "workflow-event-deliveries",
     },
     "certified-queries-check": {
         "kind": "certified-queries-check",
@@ -1221,6 +1259,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "product-events-prune": {
         "kind": "product-events-prune",
         "idempotency_key": "product-events-prune",
+    },
+    "product-events-unfinished-turns": {
+        "kind": "product-events-unfinished-turns",
+        "idempotency_key": "product-events-unfinished-turns",
     },
     "ops-export": {
         "kind": "ops-export",
@@ -1735,6 +1777,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    triage_sweep_sched = _issue_triage_sweep_schedule()
+    if triage_sweep_sched is not None:
+        jobs.append(
+            (
+                "issue-triage-sweep",
+                triage_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["issue-triage-sweep"],
+            )
+        )
+
     topic_findings_sched = _session_topic_findings_schedule()
     if topic_findings_sched is not None:
         jobs.append(
@@ -1825,6 +1880,29 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-task-sweep"],
+            )
+        )
+
+    workflow_sweep_sched = _workflow_sweep_schedule()
+    if workflow_sweep_sched is not None:
+        jobs.append(
+            (
+                "workflow-sweep",
+                workflow_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["workflow-sweep"],
+            )
+        )
+        jobs.append(
+            (
+                "workflow-event-deliveries",
+                workflow_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["workflow-event-deliveries"],
             )
         )
 
@@ -1979,7 +2057,9 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     product_events_scheds = _product_events_schedules()
     if product_events_scheds is not None:
-        for name, sched in zip(("product-events-flush", "product-events-prune"), product_events_scheds):
+        for name, sched in zip(
+            ("product-events-flush", "product-events-prune", "product-events-unfinished-turns"), product_events_scheds
+        ):
             jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     ops_export_sched = _ops_export_schedule()

@@ -655,6 +655,12 @@ class ArtifactsService:
 
         return bool(switch_value("artifact_web_editor"))
 
+    @staticmethod
+    def _open_counts_on() -> bool:
+        from app.switches import switch_value
+
+        return bool(switch_value("open_counts"))
+
     @classmethod
     def _markdown_page(cls, content: Any) -> bool:
         return isinstance(content, dict) and isinstance(content.get("markdown"), str) and cls._web_editor_on()
@@ -804,8 +810,8 @@ class ArtifactsService:
     def _latest_version_number(self, artifact_id: str) -> int | None:
         """The newest live or in-flight version number — the pre-transaction
         view a dry run can check ``require_head`` against."""
-        numbers = [int(v["number"]) for v in self.repo.list_versions(artifact_id, states=("live", "reserved"))]
-        return max(numbers) if numbers else None
+        with self.repo.engine.begin() as conn:
+            return self.repo.newest_version_number(conn, artifact_id, states=("live", "reserved"))
 
     @staticmethod
     def _parse_selector_or_refuse(selector: Any) -> Selector:
@@ -850,6 +856,7 @@ class ArtifactsService:
         require_head: bool = False,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -984,6 +991,8 @@ class ArtifactsService:
                 self.repo.set_version_actions(
                     conn, artifact_id, number, actions=actions, actions_hash=actions_hash(actions)
                 )
+            if in_version_txn is not None:
+                in_version_txn(conn, artifact_id, number)
             if state == "live":
                 previous_head = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -1231,7 +1240,7 @@ class ArtifactsService:
         if state != "live":
             return
         cap = self.limits["max_live_versions"]
-        if len(self.repo.list_versions(artifact_id, states=(state,))) >= cap:
+        if self.repo.count_versions(artifact_id, states=(state,)) >= cap:
             raise RetentionFull(
                 f"this artifact already has {cap} versions",
                 hint="delete an old version (never the head, a pinned or a commented one) or trash the artifact",
@@ -1263,6 +1272,7 @@ class ArtifactsService:
         cover: Any = None,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1316,6 +1326,7 @@ class ArtifactsService:
                 preassign_id=cover_key is not None,
                 publish_token=publish_token,
                 snapshot_cover=snapshot_cover,
+                in_version_txn=in_version_txn,
             )
         except Exception:
             if cover_key is not None:
@@ -1367,6 +1378,7 @@ class ArtifactsService:
         preassign_id: bool = False,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1413,6 +1425,7 @@ class ArtifactsService:
             keywords=keywords,
             publish_token=publish_token,
             snapshot_cover=snapshot_cover,
+            in_version_txn=in_version_txn,
         )
         return artifact
 
@@ -1430,28 +1443,33 @@ class ArtifactsService:
         actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
-        require_head: bool = False,
+        require_head: bool = True,
         content_system_ref: Any = None,
         writing_style_ref: Any = None,
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
+        in_version_txn: Callable[[Connection, str, int], None] | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
 
-        ``require_head`` (opt-in) refuses the publish with ``base_not_head``
-        (409, naming the current head) when ``base_version`` is no longer the
-        latest version — checked inside the write transaction, after the
-        version-number allocation that serializes concurrent publishes, so a
-        publish that lands between the caller's read and this call cannot
-        be overwritten. Off by default: a non-head base is legitimate
-        elsewhere (republishing an older version)."""
+        ``require_head`` (on by default) refuses the publish with
+        ``base_not_head`` (409, naming the current head) when ``base_version``
+        is no longer the latest live or reserved version — checked inside the
+        write transaction, after the version-number allocation that
+        serializes concurrent publishes, so a publish that lands between the
+        caller's read and this call cannot be overwritten. ``False`` is the
+        explicit override for publishing on purpose from an older base."""
         from app.artifacts.access import at_least
 
         change = RefChange.of(design_system_ref)
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
+        if in_version_txn is None:
+            from src.workflows.lifecycle import refuse_generic_publish
+
+            refuse_generic_publish(artifact_id)
         if not at_least(self._level(actor, artifact), "manage"):
             raise InsufficientLevel(
                 "only an Editor publishes versions of this artifact",
@@ -1525,6 +1543,7 @@ class ArtifactsService:
             require_head=require_head,
             publish_token=publish_token,
             snapshot_cover=snapshot_cover,
+            in_version_txn=in_version_txn,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -1617,6 +1636,9 @@ class ArtifactsService:
             version = self._require_version(artifact_id, number)
             if version["state"] != "live":
                 raise InvalidState(f"v{number} is {version['state']}, not live")
+            from src.workflows.lifecycle import refuse_delete_of_pinned_version
+
+            refuse_delete_of_pinned_version(artifact_id, number)
             if artifact["head_version"] == number:
                 hint = (
                     "set the head back to latest first"
@@ -1938,7 +1960,15 @@ class ArtifactsService:
         except Exception:  # noqa: BLE001 - naming is advice; a count is the safe answer
             return False
 
-    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
+    def _write_settings(
+        self,
+        artifact_id: str,
+        patch: dict[str, Any],
+        *,
+        bump: bool,
+        actor: Any = None,
+        in_txn: Callable[[Connection], None] | None = None,
+    ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
         reach dies with the write rather than when it expires.
@@ -1986,6 +2016,8 @@ class ArtifactsService:
                     )
                 )
                 self.repo.update_settings_in(conn, artifact_id, **patch)
+                if in_txn is not None:
+                    in_txn(conn)
                 if revision_bump:
                     self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
@@ -2328,6 +2360,7 @@ class ArtifactsService:
         """
         if queries is None:
             return None
+        from src.artifacts import reader_params
         from src.artifacts.certified_entries import pin_entry as pin_certified
         from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
@@ -2338,6 +2371,7 @@ class ArtifactsService:
             catalog=table_registry_repo(),
             metric_pinner=pin_entry,
             certified_pinner=pin_certified,
+            parameters_gate=reader_params.require_enabled,
         )
 
     @staticmethod
@@ -2421,15 +2455,19 @@ class ArtifactsService:
     def trash(self, *, actor: Any, artifact_id: str) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
         artifact = self._require(artifact_id)
+        from src.workflows.lifecycle import pause_on_trash, pause_on_trash_in
+
         if artifact["status"] == "trashed":
+            pause_on_trash(artifact_id)
             return self._decorated(artifact)
-        return self._decorated(
-            # Bump share_generation with the status: a data token minted
-            # before trashing must stay dead after a restore.
-            self._write_settings(
-                artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True, actor=actor
-            )
+        trashed = self._write_settings(
+            artifact_id,
+            {"status": "trashed", "trashed_at": datetime.now(UTC)},
+            bump=True,
+            actor=actor,
+            in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
         )
+        return self._decorated(trashed)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
         """Bring it back out of the bin — as a ``draft``.
@@ -2466,6 +2504,9 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+        from src.workflows.lifecycle import refuse_purge_of_activated_workflow
+
+        refuse_purge_of_activated_workflow(artifact_id)
         from src.artifacts.access_requests import pending_request_ids
 
         request_ids = pending_request_ids(artifact_id)
@@ -3133,16 +3174,11 @@ class ArtifactsService:
         anonymous: bool = False,
         source: str = "page",
     ) -> bool:
-        """Record one read, when the artifact opted in.
-
-        A no-op (returns ``False``) when ``readership_enabled`` is off — the
-        feature is off by default (spec §3), and a reader route that calls
-        this unconditionally must stay silent rather than branch on the
-        setting itself. Best-effort: a repository failure here must never
-        fail the document response it's riding on.
-        """
         artifact = self.repo.get(artifact_id)
-        if artifact is None or not artifact.get("readership_enabled"):
+        if artifact is None:
+            return False
+        named = bool(artifact.get("readership_enabled"))
+        if not named and not self._open_counts_on():
             return False
         try:
             recorded = self.reads.record(
@@ -3152,11 +3188,12 @@ class ArtifactsService:
                 anonymous=anonymous,
                 source=source,
                 window_s=READ_WINDOW_SECONDS,
+                named=named,
             )
         except Exception:
             log.exception("record_read failed for artifact=%s", artifact_id)
             return False
-        if recorded:
+        if recorded and named:
             self.notify_changed(artifact_id, "read")
         return recorded
 
@@ -3169,7 +3206,7 @@ class ArtifactsService:
         self._require(artifact_id)
         limit = int(self.limits.get("max_reads_listed", 200) or 200)
         return {
-            "summary": self.reads.summary(artifact_id),
+            "summary": self.reads.summary(artifact_id, every_read=self._open_counts_on()),
             "recent": self.reads.list(artifact_id, limit=limit),
             "readers": self._named_readers(artifact_id, self.reads.readers(artifact_id, limit=limit)),
         }

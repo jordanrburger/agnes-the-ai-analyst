@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, Optional
 
 from app.coordination import CoordinationUnavailable
 from src.repositories.store_submissions import TERMINAL_STATUSES
+from src.store_versions import review_quarantined, version_no_for_submission
 
 from . import (
     content_check,
@@ -45,6 +46,7 @@ from . import (
 logger = logging.getLogger(__name__)
 
 _AWAITING_VERDICT = "pending_llm"
+_HINT_HISTORY = 20
 
 
 def _skip_reason(subs_repo: Any, submission_id: str, review_token: str | None = None) -> str:
@@ -188,6 +190,7 @@ def run_llm_review(
     audit: Any = None,
     precheck_verdict: Optional[Dict[str, Any]] = None,
     review_token: str | None = None,
+    reuse_earlier: bool = True,
 ) -> LlmResult:
     """Background-task entry point. Resolves the LLM verdict and persists it.
 
@@ -293,6 +296,11 @@ def run_llm_review(
         version = sub.get("version") or ""
         submitter_id = sub.get("submitter_id")
         claimed_at = sub.get("updated_at")
+        earlier = (
+            subs_repo.recent_reviews(entity_id, exclude_id=submission_id, limit=_HINT_HISTORY)
+            if entity_id and llm_review.review_gates_enabled()
+            else []
+        )
 
         if precheck_verdict is not None and not precheck_verdict.get("error"):
             # Reuse the synchronous pre-check verdict — skip the Anthropic call.
@@ -327,7 +335,8 @@ def run_llm_review(
                 )
                 return LlmResult(error=f"config:{e}")
 
-            verdict = llm_review.review_bundle(
+            reusable = earlier if reuse_earlier else []
+            verdict = llm_review.reused_verdict(sub.get("bundle_sha256"), model, reusable) or llm_review.review_bundle(
                 plugin_dir,
                 type_=type_,
                 name=name,
@@ -337,6 +346,7 @@ def run_llm_review(
                 model=model,
             )
 
+        model = verdict.get("reviewed_by_model") or model
         if verdict.get("error"):
             _record_review_error(
                 submission_id,
@@ -348,6 +358,10 @@ def run_llm_review(
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
+        if llm_review.uses_gate_rules(verdict):
+            verdict = llm_review.accept_followed_hints(
+                verdict, plugin_dir, [r["llm_findings"] for r in earlier if isinstance(r.get("llm_findings"), dict)]
+            )
         passed = llm_review.is_safe(verdict)
         if passed:
             written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
@@ -402,19 +416,22 @@ def run_llm_review(
             promoted_to: Optional[int] = None
             superseded_reason: Optional[str] = None
             if entity_id:
-                visibility_flipped = ents_repo.set_visibility_if_pending(
-                    entity_id,
-                    "approved",
-                )
+                before = ents_repo.get(entity_id) or {}
+                approved_n = version_no_for_submission(before, submission_id)
+                advances = approved_n is not None and approved_n > int(before.get("version_no") or 0)
+                if approved_n is None or not review_quarantined(before, subs_repo.list_for_entity(entity_id)):
+                    visibility_flipped = ents_repo.set_visibility_if_pending(
+                        entity_id,
+                        "approved",
+                    )
                 ent_row = ents_repo.get(entity_id) or {}
                 current_visibility = ent_row.get("visibility_status")
-                # Only promote when the entity is actually in a
-                # serve-able state. Archive / hidden-by-admin paths
-                # leave alone.
-                from app.api.store import is_own_unflagged_private
-
                 owner_id = ent_row.get("owner_user_id") or ""
-                if current_visibility == "approved" or (bool(owner_id) and is_own_unflagged_private(ent_row, owner_id)):
+                if (
+                    current_visibility == "approved"
+                    or (current_visibility == "hidden" and bool(owner_id))
+                    or (current_visibility == "pending" and advances)
+                ):
                     # v48 (#329): attribution lookup is live — the next
                     # UsageProcessor tick preloads the approved entity by
                     # name against marketplace_plugins / store_entities;
@@ -451,6 +468,8 @@ def run_llm_review(
                             target_version_no,
                             ents_repo,
                         )
+                    if current_visibility == "pending" and promoted_to is not None:
+                        visibility_flipped = ents_repo.set_visibility_if_pending(entity_id, "approved")
                     if target_version_no == 1:
                         from app.api.store import add_for_author
 

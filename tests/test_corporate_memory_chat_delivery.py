@@ -114,6 +114,25 @@ def test_an_empty_bundle_still_prunes_a_directory_that_exists(tmp_path):
     assert rules.is_dir(), "an existing directory is pruned, not removed"
 
 
+def test_a_convergence_rewrites_only_the_files_that_changed(tmp_path):
+    rules = tmp_path / ".claude" / "rules"
+    first = render_rule_files([dict(REQUIRED, id="ki_a"), dict(REQUIRED, id="ki_b")], [], writer=WRITER_SANDBOX)
+    write_rule_files(rules, first)
+    for path in rules.glob("km_*.md"):
+        os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+
+    assert write_rule_files(rules, first) == 2
+    assert {p.stat().st_mtime_ns for p in rules.glob("km_*.md")} == {1_000_000_000}
+
+    second = render_rule_files(
+        [dict(REQUIRED, id="ki_a", content="NEW"), dict(REQUIRED, id="ki_b")], [], writer=WRITER_SANDBOX
+    )
+    write_rule_files(rules, second)
+    assert (rules / "km_ki_a.md").read_text(encoding="utf-8") == second["km_ki_a.md"]
+    assert (rules / "km_ki_a.md").stat().st_mtime_ns != 1_000_000_000
+    assert (rules / "km_ki_b.md").stat().st_mtime_ns == 1_000_000_000
+
+
 class TestConcurrentConvergences:
     """One chat workspace is shared by every session of that user, and every
     spawn converges it — so two convergences genuinely overlap. Per-file
@@ -494,7 +513,7 @@ def test_the_spawn_seam_narrows_a_scoped_agents_session(workdir, seeded_app, mon
         "connections_mode": "all",
         "memory_mode": "selected",
     }
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped_agent))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: scoped_agent))
     monkeypatch.setattr(
         repos,
         "users_repo",
@@ -537,7 +556,7 @@ def test_a_passthrough_agent_is_left_on_the_shared_workspace_set(workdir, seeded
         "connections_mode": "all",
         "memory_mode": "all",
     }
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: passthrough))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: passthrough))
     monkeypatch.setattr(
         repos, "users_repo", lambda: SimpleNamespace(get_by_email=lambda _e: owner, get_by_id=lambda _i: owner)
     )

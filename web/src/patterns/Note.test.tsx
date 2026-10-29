@@ -100,6 +100,11 @@ describe('Note items', () => {
     },
   ]
 
+  it('exposes the role it is given on a list, as a single note does', () => {
+    render(<Note role="status" items={items} />)
+    expect(screen.getByRole('status')).toBeInTheDocument()
+  })
+
   it('renders one list item per problem, each with its fix and its own close button', async () => {
     const onLedger = vi.fn()
     const onAccruals = vi.fn()

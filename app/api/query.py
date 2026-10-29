@@ -10,6 +10,7 @@ import math
 import os
 import re
 import time
+from collections.abc import Callable
 from typing import Any, Literal, NoReturn
 
 import duckdb
@@ -24,9 +25,9 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # the handler (reaches the patched attribute on each call). Same for
 # get_bq_access — sibling module, dep direction doesn't matter (both are
 # leaves under app.api).
-from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
-from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
-from app.auth.access import is_unrestricted_admin, is_user_admin
+from app.api.v2_quota import KIND_DAILY_BYTES, QuotaExceededError, _build_quota_tracker
+from app.api.v2_scan import _ESTIMATE_QUOTA_REASONS, _bq_dry_run_bytes, refuse_local_copy_in_passthrough
+from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
@@ -39,6 +40,7 @@ from connectors.bigquery.access import (
     bq_query_parameters_from_policy_params,
     get_bq_access,
     run_bq_query_to_arrow,
+    run_bq_query_to_arrow_stream,
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
@@ -48,6 +50,7 @@ from connectors.internal.access import (
     find_internal_refs,
     is_aggregate_table,
     is_internal_table,
+    is_switch_gated,
 )
 from src.access_policy import (
     PolicyError,
@@ -926,7 +929,7 @@ def _execute_internal_statement(
     *,
     timeout_s: float | None = None,
     plan_only: bool = False,
-) -> tuple[list[str], list[tuple], bool, bool, list[str]]:
+) -> tuple[list[str], list[tuple], bool, bool, dict | None]:
     from src.db import _get_state_dir
 
     system_db_path = str(_get_state_dir() / "system.duckdb")
@@ -994,7 +997,7 @@ def _execute_internal_statement(
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
         raise _refused("duckdb_error", f"DuckDB error: {exc}")
-    return columns, rows, truncated, is_admin, scoped_refs
+    return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
 def _run_internal_query(
@@ -1013,7 +1016,7 @@ def _run_internal_query(
     user SQL, and writes an audit row. Errors are converted to 400 with
     a hint that points at ``agnes catalog`` for the registered ids.
     """
-    columns, rows, truncated, is_admin, scoped_refs = _execute_internal_statement(
+    columns, rows, truncated, is_admin, row_scope = _execute_internal_statement(
         request, user, conn, t0, internal_refs, timeout_s=timeout_s
     )
     audit_user_id, _audit_email = _identity_for_audit(user)
@@ -1041,7 +1044,7 @@ def _run_internal_query(
         rows=serializable,
         row_count=len(serializable),
         truncated=truncated,
-        row_scope=_internal_row_scope(scoped_refs),
+        row_scope=row_scope,
     )
 
 
@@ -1049,6 +1052,8 @@ AUDIT_LOG_TABLE_ID = "agnes_audit"
 
 
 def internal_rows_unscoped(user, table_id: str, conn) -> bool:
+    if table_id in SHARED_USAGE_TABLE_IDS:
+        return False
     if table_id == AUDIT_LOG_TABLE_ID:
         return (
             isinstance(user, dict)
@@ -1060,11 +1065,7 @@ def internal_rows_unscoped(user, table_id: str, conn) -> bool:
 
 
 def internal_rows_shared(user, table_id: str, conn) -> bool:
-    return (
-        table_id in SHARED_USAGE_TABLE_IDS
-        and _usage_visible_to(user)
-        and not internal_rows_unscoped(user, table_id, conn)
-    )
+    return table_id in SHARED_USAGE_TABLE_IDS and _usage_visible_to(user)
 
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
@@ -1072,7 +1073,7 @@ def internal_transcript_derived_withheld(user, conn) -> bool:
 
 
 def _usage_visible_to(user) -> bool:
-    from app.switches import switch_value
+    from connectors.internal.registry import usage_visible_to_everyone
     from src.service_accounts import is_service_account, is_system_identity
 
     return (
@@ -1081,7 +1082,7 @@ def _usage_visible_to(user) -> bool:
         and bool(user.get("id"))
         and not is_service_account(user)
         and not is_system_identity(user)
-        and bool(switch_value("usage_visible_to_everyone"))
+        and usage_visible_to_everyone()
     )
 
 
@@ -1093,15 +1094,19 @@ def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
     ]
 
 
-def _internal_row_scope(internal_refs: list[str]) -> dict | None:
+def _internal_row_scope(internal_refs: list[str], shared_refs: list[str] | None = None) -> dict | None:
     ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
-    if not ids:
+    shared = list(dict.fromkeys(shared_refs or []))
+    notes = []
+    if ids:
+        names = ", ".join(f"'{i}'" for i in ids)
+        notes.append(f"rows in {names} are limited to your own rows — this is your slice, not the whole table")
+    if shared:
+        names = ", ".join(f"'{i}'" for i in shared)
+        notes.append(f"rows in {names} leave out the sessions other people marked private")
+    if not notes:
         return None
-    names = ", ".join(f"'{i}'" for i in ids)
-    return {
-        "policied_tables": ids,
-        "note": f"rows in {names} are limited to your own rows — this is your slice, not the whole table",
-    }
+    return {"policied_tables": ids + shared, "note": "; ".join(notes)}
 
 
 # Functions that take `FROM` as an *argument separator* rather than a clause
@@ -2397,7 +2402,7 @@ def _catalog_request_prelude(
         parsed = local_gate.enforce()
         if isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
-                if is_aggregate_table(_rid):
+                if is_switch_gated(_rid):
                     raise HTTPException(
                         status_code=403,
                         detail=f"Table '{_rid}' is not available to chat and agent sessions.",
@@ -2422,14 +2427,14 @@ def _catalog_request_prelude(
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
         if dry_run:
-            *_planned, scoped_refs = _execute_internal_statement(
+            *_planned, row_scope = _execute_internal_statement(
                 request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
             )
             report = QueryDryRunResponse(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=_internal_row_scope(scoped_refs),
+                row_scope=row_scope,
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)
@@ -2512,7 +2517,7 @@ def run_catalog_query(
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     try:
         analytics = get_analytics_db_readonly(attach_remote=False)
     except Exception:
@@ -2595,7 +2600,10 @@ def run_catalog_query(
         # touches actually carries a policy.
         try:
             policy_rewritten_sql, policy_params, policied_table_ids = rewrite_sql(
-                request.sql, user, dialect=_policy_parse_dialect(request.sql, sql_lower)
+                request.sql,
+                user,
+                dialect=_policy_parse_dialect(request.sql, sql_lower),
+                fallback_dialect="bigquery" if bq_routing.pushes_down else None,
             )
         except PolicyNameCollision as exc:
             raise HTTPException(
@@ -3330,11 +3338,22 @@ from connectors.bigquery.access import bq_row_target as _bq_row_target
 
 
 def _bq_path_admin(user, sys_conn=None) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
+    return is_unrestricted_admin(user, sys_conn)
 
-    return is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
+
+def _allowed_tables_for_gates(user, conn):
+    allowed = get_accessible_tables(user, conn)
+    if allowed is not None or not isinstance(user, dict):
+        return allowed
+    from app.auth.elevation import admin_bypass_paused
+    from src.rbac import _hidden_derived_ids
+
+    user_id = user.get("id") or ""
+    if not user_id or not admin_bypass_paused(user_id):
+        return allowed
+    rows = table_registry_repo().list_all()
+    hidden = _hidden_derived_ids(user_id, rows)
+    return [row["id"] for row in rows if row["id"] not in hidden]
 
 
 def _refuse_blocked_bq_path(user, sql: str, sys_conn, blocked: dict) -> NoReturn:
@@ -3423,6 +3442,7 @@ def _bq_guardrail_inputs(
     dry_run: list = []
     name_lookups: list = []
     seen_paths: set = set()
+    reads_ungranted_row = False
     accessible_set = set(allowed) if allowed is not None else None
     # Issue #201: mask backtick segments so a registered bare name like
     # `unit_economics` doesn't false-positive on a user-supplied full
@@ -3442,6 +3462,7 @@ def _bq_guardrail_inputs(
         if accessible_set is not None and row_id not in accessible_set:
             # Forbidden-table loop above will have rejected the request
             # before we get here. Defensive skip.
+            reads_ungranted_row = reads_ungranted_row or bigquery_reads(str(name).lower())
             continue
         # Issue #1322: a bare `\bname\b` match also fires on the keyword
         # half of ORDER BY / GROUP BY / PARTITION BY when a registered
@@ -3581,7 +3602,7 @@ def _bq_guardrail_inputs(
                     seen_paths.add(key)
                     dry_run.append((bucket, source_table, 0))
 
-    if dry_run and not is_admin:
+    if (dry_run or reads_ungranted_row) and not is_admin:
         blocked, reached = _bq_physical_reference_block(
             sql,
             repo,
@@ -3872,15 +3893,7 @@ def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     Extracted from ``_bq_guardrail_inputs``'s inline logic so the Databricks
     gate cannot drift from the BigQuery one.
     """
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    from src.rbac import _credential_surface
-
-    return bool(
-        is_user_admin(user.get("id") or user.get("email") or "", sys_conn) and _credential_surface(user) == "all"
-    )
+    return is_unrestricted_admin(user, sys_conn)
 
 
 def _policied_row_over_physical_source(
@@ -4247,6 +4260,10 @@ class _BqRouting:
     def skips_local_gate(self) -> bool:
         return self.databricks or self.error is not None or (self.plan[1] and self.plan[3] is not None)
 
+    @property
+    def pushes_down(self) -> bool:
+        return self.plan[1]
+
     def execution_plan(self) -> tuple[str, bool, str | None, str | None]:
         if self.error is not None:
             raise self.error
@@ -4512,7 +4529,7 @@ def _dependency_reading(text: str, text_lower: str):
     return _relation_names_test(parsed), [(r.catalog, r.schema, r.name) for r in parsed.relations]
 
 
-def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
+def resolve_table_dependencies(sql: str, *, catalog=None, require_resolved: bool = False) -> list[str]:
     """Registry ids of every table ``sql`` reads, resolved the way execution
     resolves them — or :class:`UnresolvedTableDependency`.
 
@@ -4626,12 +4643,40 @@ def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
                 continue  # resolved by its path pass above
             if cat or schema not in _PLAIN_SCHEMAS:
                 raise UnresolvedTableDependency(".".join(p for p in (cat, schema, table) if p))
+            if require_resolved and schema != "information_schema" and schema != "pg_catalog":
+                known = {i.lower() for i in ids}
+                known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
+                if table.lower() not in known:
+                    raise UnresolvedTableDependency(table)
     else:
         masked = mask_backticks(_mask_sql_for_guard(text_lower, mask_comments=True))
         for m in _THREE_PART_PATH.finditer(masked):
             if m.group(1).strip('"') not in _PATH_PREFIXES:
                 raise UnresolvedTableDependency(m.group(0))
+        if require_resolved:
+            _require_bigquery_relations_resolved(text, ids, repo)
     return ids
+
+
+def _require_bigquery_relations_resolved(text: str, ids: list[str], repo) -> None:
+    import sqlglot
+    from sqlglot import exp
+
+    rule = "For BigQuery tables in a workflow, write full dataset paths; use UNNEST for arrays; CTEs are not supported"
+    try:
+        statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
+    except sqlglot.errors.SqlglotError:
+        raise UnresolvedTableDependency(f"query cannot be verified. {rule}") from None
+    if len(statements) != 1 or statements[0].find(exp.CTE) is not None:
+        raise UnresolvedTableDependency(f"query cannot be verified. {rule}")
+    for table in statements[0].find_all(exp.Table):
+        if not table.name or not (table.db or table.catalog):
+            raise UnresolvedTableDependency(f"{table.name or 'a table'} is not a full dataset path. {rule}")
+        row = repo.find_by_bq_path(table.db or table.catalog, table.name)
+        if row is None:
+            raise UnresolvedTableDependency(f"{table.sql(dialect='bigquery')} is not a registered table. {rule}")
+        if str(row.get("id")) not in ids:
+            ids.append(str(row.get("id")))
 
 
 class _PolicyResolutionFailed(Exception):
@@ -5203,14 +5248,16 @@ def _rewrite_bq_table_refs_to_native(
         # found each one) is documented at the definition.
         out = rewrite_bare_names(out, name_to_target, dialect="bigquery")
 
-    # Pass 2: bq."ds"."tbl" / bq.ds.tbl → `<project>.<ds>.<tbl>`.
+    return _rewrite_bq_paths_to_native(out, project)
+
+
+def _rewrite_bq_paths_to_native(sql: str, project: str) -> str:
     def _bq_path_repl(m: re.Match) -> str:
         ds = m.group(1).strip('"')
         tbl = m.group(2).strip('"')
         return f"`{project}.{ds}.{tbl}`"
 
-    out = BQ_PATH.sub(_bq_path_repl, out)
-    return out
+    return BQ_PATH.sub(_bq_path_repl, sql)
 
 
 def _rewrite_user_sql_for_bq_dry_run(
@@ -5519,13 +5566,6 @@ def _bq_policied_execution_sql(
     would have already turned the caller's own reference into an opaque
     backtick path sqlglot no longer recognises as the same table, §7.3).
 
-    Safe to call `rewrite_sql` a second time (the first, `dialect='duckdb'`
-    call already ran in the caller to decide whether to reach this
-    function at all): collision detection and identity resolution are
-    dialect-independent, so the only NEW failure mode here is the
-    BigQuery transpile itself, surfaced as `PolicyError` exactly like
-    every other resolution failure (§16).
-
     `name_lookups` is the SAME bare-name -> (dataset, table, project)
     mapping the non-policied push-down already computed from the
     caller's original SQL (`_bq_guardrail_inputs`) -- it covers every
@@ -5539,12 +5579,13 @@ def _bq_policied_execution_sql(
     `PolicyError` exactly like `rewrite_sql` -- callers map these the
     same way they already map the `dialect='duckdb'` call's exceptions.
     """
+    data_project = bq.projects.data
     spliced_sql, params, policied_table_ids = rewrite_sql(
-        sql,
+        _rewrite_bq_paths_to_native(sql, data_project),
         principal,
         resolve=functools.partial(policied_relation, dialect="bigquery"),
+        dialect="bigquery",
     )
-    data_project = bq.projects.data
     bq_sql = _rewrite_bq_table_refs_to_native(spliced_sql, name_lookups, data_project)
     return bq_sql, params, policied_table_ids
 
@@ -5563,6 +5604,7 @@ def _execute_policied_remote_bq(
     job_info_out: dict | None = None,
     dry_run_set: list | None = None,
     dry_run: bool = False,
+    consume: Callable[[Any], Any] | None = None,
 ):
     """Execute a query that touches a policied `query_mode='remote'` table
     directly against the BigQuery jobs API (§7.1) -- never through the
@@ -5623,6 +5665,13 @@ def _execute_policied_remote_bq(
                 max_bytes_billed=max_bytes_billed,
                 timeout_s=timeout_s,
             )
+        elif consume is not None:
+            table, _job_info = run_bq_query_to_arrow_stream(
+                bq,
+                bq_sql,
+                query_parameters=query_parameters,
+                labels=labels,
+            )
         else:
             table, _job_info = run_bq_query_to_arrow(
                 bq,
@@ -5631,6 +5680,8 @@ def _execute_policied_remote_bq(
                 labels=labels,
                 timeout_s=timeout_s,
             )
+        if consume is not None:
+            table = consume(table)
     except (BqQueryTimeout, SourceAccessRefusal):
         raise
     except Exception as exc:
@@ -5654,6 +5705,7 @@ def _materialize_databricks_select(
     quota,
     policied_table_ids,
     policy_info: dict | None,
+    estimate_only: bool = False,
 ):
     """Materialize a Databricks SELECT to a full ``pyarrow.Table`` for
     ``agnes snapshot create --from-query``.
@@ -5693,6 +5745,8 @@ def _materialize_databricks_select(
     _audit_uid, _audit_email = _identity_for_audit(user)
     user_id = _audit_email or _audit_uid or "anon"
     try:
+        if estimate_only:
+            return _estimate_databricks_select(plan, quota=quota, user_id=user_id)
         with quota.acquire(user=user_id):
             table = execute_scan_to_arrow(
                 plan["sql"],
@@ -5712,7 +5766,7 @@ def _materialize_databricks_select(
         raise HTTPException(
             status_code=429,
             detail={
-                "reason": "concurrent_scans_exceeded",
+                "reason": _ESTIMATE_QUOTA_REASONS.get(exc.kind, "concurrent_scans_exceeded"),
                 "kind": exc.kind,
                 "current": exc.current,
                 "limit": exc.limit,
@@ -5721,6 +5775,87 @@ def _materialize_databricks_select(
         )
     except DatabricksRemoteError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail())
+
+
+@dataclasses.dataclass(frozen=True)
+class RemoteSelectEstimate:
+    engine: str
+    scan_bytes: int | None
+    result_rows: int | None = None
+
+
+def _estimate_databricks_select(plan: dict, *, quota, user_id: str) -> RemoteSelectEstimate:
+    from app.api.v2_scan import _databricks_estimate_timeout_s
+    from connectors.databricks.remote import execute_scan_to_arrow
+
+    count_sql = f"SELECT COUNT(*) AS n FROM ({terminate_subquery_body(plan['sql'])}) AS _agnes_estimate"
+    quota.check_daily_budget(user=user_id)
+    quota.check_daily_estimates(user=user_id)
+    with quota.acquire(user=user_id):
+        quota.record_estimate(user=user_id)
+        counted = execute_scan_to_arrow(
+            count_sql,
+            settings=plan["settings"],
+            cap_bytes=0,
+            timeout_s=_databricks_estimate_timeout_s(),
+            parameters=plan.get("parameters") or None,
+        )
+    quota.record_bytes(user=user_id, n=int(counted.nbytes or 0))
+    values = counted.column("n").to_pylist() if counted.num_rows else []
+    return RemoteSelectEstimate(engine="databricks", scan_bytes=None, result_rows=int(values[0] or 0) if values else 0)
+
+
+def _estimate_remote_select(
+    sql: str,
+    user,
+    bq,
+    conn,
+    allowed,
+    *,
+    engine: str | None,
+    dry_run_set: list,
+    name_lookups: list,
+    policied_table_ids: list,
+    bq_routing,
+    attach_engine: str | None = None,
+) -> RemoteSelectEstimate:
+    if not (dry_run_set or engine == "bigquery"):
+        if attach_engine:
+            return RemoteSelectEstimate(engine=attach_engine, scan_bytes=None)
+        return RemoteSelectEstimate(engine="local", scan_bytes=0)
+    _assert_googlesql_reading_agrees(sql)
+    labels = job_labels_for(user, "scan")
+    with bq_references.statement_scope():
+        _execution_sql, did_rewrite, _billing_project, _inner_sql = bq_routing.execution_plan()
+        if did_rewrite and policied_table_ids:
+            try:
+                bq_sql, policy_params, substituted = _bq_policied_execution_sql(
+                    sql, user, bq, name_lookups=name_lookups
+                )
+                _assert_policy_substitution_complete(policied_table_ids, substituted)
+            except PolicyNameCollision as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
+                )
+            except PolicyIdentityUnresolvable:
+                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyError as exc:
+                _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
+            query_parameters = bq_query_parameters_from_policy_params(policy_params)
+            from connectors.bigquery import delegated as _sa_bq
+
+            if not isinstance(bq, _sa_bq.UserBqAccess):
+                bq_references.assert_service_statement(
+                    user, bq, bq_sql, labels=labels, query_parameters=query_parameters
+                )
+            dry_run = bq_references.service_dry_run(bq, bq_sql, labels=labels, query_parameters=query_parameters)
+            return RemoteSelectEstimate(engine="bigquery", scan_bytes=int(dry_run.bytes))
+        rewritten = _rewrite_user_sql_for_bq_dry_run(sql, name_lookups, bq.projects.data)
+        return RemoteSelectEstimate(
+            engine="bigquery",
+            scan_bytes=int(_bq_dry_run_bytes(bq, rewritten, user=user, agent_name="scan")),
+        )
 
 
 def _arrow_table_to_rows(table, limit: int, max_bytes: int) -> tuple[list, list, bool]:
@@ -6242,6 +6377,44 @@ def _check_daily_budget_http(quota, user_id: str) -> None:
         )
 
 
+def _quota_exceeded_http(exc: QuotaExceededError) -> HTTPException:
+    if exc.kind == KIND_DAILY_BYTES:
+        return HTTPException(
+            status_code=429,
+            detail={
+                "reason": "daily_byte_cap_exceeded",
+                "kind": exc.kind,
+                "current": exc.current,
+                "limit": exc.limit,
+                "retry_after_seconds": exc.retry_after_seconds,
+            },
+        )
+    return _concurrent_slot_http(exc)
+
+
+def _attach_backed_engine(sql: str, references) -> str | None:
+    from src.remote_engines import get_engine
+    from src.repositories import table_registry_repo
+
+    masked = _mask_comments_for_path_scan(sql)
+    if SF_PATH.search(masked):
+        return "snowflake"
+    if KBC_PATH.search(masked):
+        return "keboola"
+    try:
+        rows = table_registry_repo().list_all()
+    except Exception:
+        return None
+    for row in rows:
+        source_type = str(row.get("source_type") or "")
+        if (row.get("query_mode") or "") != "remote" or not source_type or get_engine(source_type) is not None:
+            continue
+        name = str(row.get("name") or "").lower()
+        if name and references(name):
+            return source_type
+    return None
+
+
 def _concurrent_slot_http(exc: QuotaExceededError) -> HTTPException:
     return HTTPException(
         status_code=429,
@@ -6270,7 +6443,17 @@ def _snapshot_sql_prelude(sql: str | None) -> tuple[str, str]:
     return sql, sql_lower
 
 
-def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict | None = None):
+def run_remote_select_to_arrow(
+    conn,
+    user,
+    sql,
+    bq,
+    quota,
+    *,
+    policy_info: dict | None = None,
+    estimate_only: bool = False,
+    consume: Callable[[Any], Any] | None = None,
+):
     """Materialize a raw SELECT against a remote engine into an Arrow table (#616).
 
     Databricks statements branch out early to ``_materialize_databricks_select``
@@ -6309,7 +6492,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
     _assert_sql_within_length_cap(sql)
-    allowed = get_accessible_tables(user, conn)
+    allowed = _allowed_tables_for_gates(user, conn)
     analytics = get_analytics_db_readonly()
     try:
         bq_routing = _plan_bq_routing(sql or "", conn)
@@ -6331,7 +6514,10 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         # mirrors it exactly.
         try:
             policy_rewritten_sql, policy_params, policied_table_ids = rewrite_sql(
-                sql, user, dialect=_policy_parse_dialect(sql, sql_lower)
+                sql,
+                user,
+                dialect=_policy_parse_dialect(sql, sql_lower),
+                fallback_dialect="bigquery" if bq_routing.pushes_down else None,
             )
         except PolicyNameCollision as exc:
             raise HTTPException(
@@ -6378,6 +6564,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                 quota=quota,
                 policied_table_ids=policied_table_ids,
                 policy_info=policy_info,
+                estimate_only=estimate_only,
             )
             # `None` means the planner declined because the experimental Unity
             # Catalog ATTACH gave DuckDB a local view for every referenced row.
@@ -6387,7 +6574,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             # unsupported-engine refusal below, so the ATTACH path — the one
             # case this branch exists to let through — was rejected.
             if _dbx_table is not None:
-                return _dbx_table
+                return consume(_dbx_table) if consume is not None else _dbx_table
             local_gate.enforce()
             _engine = None
         if _engine is not None and _engine != "bigquery":
@@ -6444,6 +6631,20 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             _bq_rows = _bigquery_rows_in(_bq_referenced) or referenced_remote_rows(sql, sql_lower).get("bigquery", [])
             refuse_local_copy_in_passthrough(user, _bq_rows)
             _assert_service_catalog_names(user, sql, conn)
+        if estimate_only:
+            return _estimate_remote_select(
+                sql,
+                user,
+                bq,
+                conn,
+                allowed,
+                engine=_engine,
+                dry_run_set=dry_run_set,
+                name_lookups=name_lookups,
+                policied_table_ids=policied_table_ids,
+                bq_routing=bq_routing,
+                attach_engine=_attach_backed_engine(sql, references),
+            )
         quota.check_daily_budget(user=user_id)
         with bq_references.statement_scope(), quota.acquire(user=user_id):
             # Dry-run the rewritten SQL purely to bill the user's daily byte
@@ -6505,6 +6706,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                         name_lookups=name_lookups,
                         labels=job_labels_for(user, "query"),
                         expected_ids=policied_table_ids,
+                        consume=consume,
                     )
                 except PolicyNameCollision as exc:
                     raise HTTPException(
@@ -6565,7 +6767,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                             # `bq.projects.billing` (quota_project_id), matching the
                             # billing_project the extension path passes as
                             # bigquery_query()'s first arg.
-                            table, _job_info = run_bq_query_to_arrow(
+                            table, _job_info = (run_bq_query_to_arrow_stream if consume else run_bq_query_to_arrow)(
                                 bq,
                                 inner_sql,
                                 labels=job_labels_for(user, "query"),
@@ -6596,6 +6798,8 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                                 table = analytics.execute(policy_rewritten_sql).arrow()
                         else:
                             raise
+                    if consume is not None:
+                        table = consume(table)
                 except HTTPException:
                     # Don't re-wrap structured rejections raised below (RBAC,
                     # SELECT-only, registry) — let them propagate.

@@ -17,7 +17,8 @@ Artifacts are served from their own address, separate from the rest of
 {{ brand }}. Each one has:
 
 - **Versions.** Every publish is a new numbered version; older versions stay
-  available.
+  available. If someone published a newer version since you started your
+  edit, your publish is refused instead of overwriting their change.
 - **Sharing.** Groups and individual people get a role; the link can be
   limited to them, open to everyone signed in, or public.
 - **Comments.** Readers can comment on a passage or on the whole document.
@@ -134,6 +135,12 @@ editor when the page can be edited by hand, and becomes **Edit with {{ brand }}*
 Markdown the editor cannot keep safely, such as text with HTML inside it). The document
 menu of a draft shows the same **Edit** to an Editor.
 
+On the [Artifacts](/artifacts) page, the **...** menu of a draft you can edit has **Edit**
+right after **Open in new tab**; it opens the editor the same way. Hold **Shift** while
+you click an artifact to open the editor, or **Alt** (**Option** on a Mac) to open its
+settings. **Ctrl**, **Cmd** and the middle button still open it in a new tab. If the page
+cannot be edited by hand (an HTML page, for example), **Edit** takes you to the same place as **Edit** on its page, which offers **Edit with {{ brand }}**.
+
 What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
@@ -164,7 +171,7 @@ goes away when you publish or discard the working copy.
   {{ brand }} to refine that proposal; the earlier turns of the conversation are sent to
   the AI model with the request. If a follow-up fails or you cancel the wait, the previous
   proposal stays and can still be accepted. A request keeps running when you click
-  elsewhere, select other text or switch tabs; only **Cancel waiting** stops it, and the answer waits
+  elsewhere, select other text or switch tabs; only **Cancel** next to "Agnes is working on it" stops it, and the answer waits
   in the conversation until you accept or reject it. Follow-ups on a proposal end when you select
   other text, edit the document, accept, reject or close the tab. Nothing changes until you
   accept. If you edit the text a proposal was for, the proposal stays with **Ask again**, which
@@ -190,13 +197,12 @@ goes away when you publish or discard the working copy.
   the same daily limit.
   To put a summary at the top of a document, open the **{{ brand }}** tab and choose
   **Add a summary at the top**. {{ brand }} reads the whole document and shows a short
-  paragraph at the top, under the first heading if the document starts with one, of any
+  summary at the top, under the first heading if the document starts with one, of any
   level (on the first slide in Slides).
   The whole text is sent to the AI model your administrator configured, except code,
   images, web addresses and embedded blocks, which are left out (tables are sent as plain text). Ask for
-  a change such as "shorter" in the box below the summary. **Accept** adds the paragraph as
-  one step and **Undo** removes it. If the document already starts with a summary, {{ brand }}
-  says so and adds nothing. Documents over about 16,000 characters are refused: select a
+  a change in the box below the summary, such as "shorter", "as three bullet points" or
+  "in English". **Accept** adds the summary as one step and **Undo** removes it. Documents over about 16,000 characters are refused: select a
   part and use the selection actions instead. The request counts against the same daily limit.
   To add a drawing, open the **{{ brand }}** tab and choose **Diagram**. Describe what to draw in the box, for
   example "diagram of a steam engine", or select text first to turn it into a diagram. {{ brand }}
@@ -204,19 +210,61 @@ goes away when you publish or discard the working copy.
   end of the document if you had no cursor in the text) and **Undo** removes it. Your selection is never replaced.
   Your request, the selected text and up to 2,000 characters of the text around the insertion point
   are sent to the AI model your administrator configured, and the request counts against the same daily limit.
+  {{ brand }} draws what you ask for, in the style you ask for: a plain diagram, a colourful illustration with gradients, patterns, soft
+  shadows or textures, whatever the request describes. She refuses only what could harm a reader of the page: a drawing
+  cannot contain scripts, animation or event handlers, and cannot load anything from outside itself, so no external images,
+  links or fonts inside a drawing; a drawing that is too large or too heavy to display (too many elements or very
+  expensive effects) is refused too.
   A drawing in the editor is shown as a picture; to change it, delete it and ask again.
   The box in the **{{ brand }}** tab sends whatever you type, with or without selected text. {{ brand }} decides what you meant:
   she answers a question about the document, rewrites the selected text, adds new text, or
   draws a diagram (a selected heading is drawn from, not rewritten). New text shows where it
   will go, for example "after the paragraph you were in" or "at the end of the document";
   **Accept** adds it as one step and **Undo** removes it, and it needs fresh text if you edit
-  that paragraph meanwhile. Your message, the selected text and the text of the whole document
-  (without code, diagrams, web addresses behind links and images) are sent to the AI model
-  your administrator configured, and the request counts against the same daily limit; a
-  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. The box empties when you send; if the request is refused, your text comes back into the box. To
-  change the whole document, select the part you want changed and ask again. When a rewrite
+  that paragraph meanwhile. Your message, the selected text and the whole document as text
+  are sent to the AI model your administrator configured, and the request counts against the same daily limit. The
+  document is sent block by block as Markdown, so the model also sees the addresses of your links
+  and images (before this change they were left out; if an address carries a secret such as a
+  signed token, the model and the provider can see it). Drawings, embedded blocks and images
+  stored inside the document are sent as a short label only. A
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, Agnes draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box.
+  {{ brand }} can also move, delete or change any part of the document: "put the drawing under the first
+  heading", "delete the second paragraph" or "fix the typos everywhere". She proposes the changes
+  and the tab lists every one of them: a changed paragraph opens to show the old and the new words
+  side by side, a deleted block shows what goes away, a moved block shows where it was and where it
+  goes, and the affected blocks are marked in the document (choose **Show in the document** on a change to
+  scroll to it). **Accept all N changes** applies all of them as one step that **Undo** reverts at once;
+  **Dismiss** changes nothing. You cannot accept some of them and not others: if one change is
+  unusable, or the document or the Document / Slides mode changed while {{ brand }} worked, nothing is
+  applied and the tab asks you to ask again. A diagram, an embedded block, a horizontal rule and any
+  block that holds a picture stored inside the document can be moved or deleted but not rewritten; they
+  are never changed by a rewrite. Documents over about 16,000 characters of text cannot be edited
+  this way: select the part you want changed and ask again. When a rewrite
   would change the structure of the selected text, **Insert below the selection** adds it
-  under the selection and **Copy text** copies it.
+  under the selection and **Copy text** copies it. A selection inside one paragraph is
+  replaced by one paragraph; to get a list or a table, ask {{ brand }} to add it as new text.
+  {{ brand }} writes what you ask for: a rewrite in any tone, a translation, headings,
+  lists, tables, code blocks, and links or images at addresses you give it or the document
+  already uses. It refuses a few things, always with nothing changed (the request still
+  counts against your daily limit): raw HTML, front matter, footnotes and diagram blocks,
+  which the editor cannot keep safely; a link or image address you did not write and the
+  document does not already use, so text read from the document can never send your readers
+  somewhere you did not choose; links that are not web or mail addresses; hidden control and
+  text-direction characters, which can make text say something other than what it shows; and
+  a horizontal rule on a Slides page, where it would start a new slide. An answer of more than
+  about 20,000 characters is refused as too long.
+  The **{{ brand }}** tab keeps the conversation. What you asked and what {{ brand }}
+  answered stays in the tab when you send the next message, select other text, dismiss an
+  answer or close and reopen the editor. It is saved with your working copy, only you can see it, and
+  it is erased when you publish the working copy or discard it. A proposal that was still open when
+  you left is shown as history, marked as not applied, with **Ask again**, which sends the same
+  request again. Each message also carries the last few turns of the conversation, with the
+  proposals and whether you accepted or dismissed them, so "make it blue" or "shorter than the
+  last one" works; they go to the AI model your administrator configured, like the rest of the
+  request. The conversation keeps the last 50 turns, and a drawing is saved as its caption, not
+  as the picture. **New conversation** in the tab erases it after you confirm; your document is
+  not changed. An answer that arrives after you started a new conversation, or after you
+  published, is dropped and the tab says so.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text and the width of the page (**Normal**, **Wide**
   or **Full**). Each font menu offers **Default** (it names the font it resolves to:
@@ -595,6 +643,12 @@ ways they can run:
   version shows per-reader data only while the current version's author is
   approved and its check has passed too.
 
+The **Data** section header reflects the saved settings: **No live data**
+when live data is off, **Same for everyone** with the refresh status for
+shared data, or **Each reader sees their own** with data held or released
+for per-reader data. Selecting another mode does not change the saved
+settings until you choose **Save data settings**.
+
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
@@ -659,6 +713,20 @@ like any other and can be inspected in *Check numbers* while it is kept; the
 filter a reader chose is shown separately from any limit their access puts on
 the data. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
+
+**A date range readers pick.** When your admin has turned on reader
+parameters, a query in your own SQL can let readers choose the period: it
+declares `from` and `to` dates with a default and the earliest date allowed,
+and the report's period control gets a *Custom range* with From and To (inclusive) dates
+next to presets such as *Last 30 days*. The report opens on the default
+period; each period a reader picks runs the query again, as that reader in a
+report that uses each reader's own access, so what they may see still
+applies. Numbers from your own SQL stay marked *Not verified*. A period
+someone already picked is answered from a short-lived cache, and each new one
+counts against the report's hourly limit. From the command line use `agnes
+artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`. A
+read-only report with a period control is an artifact; an app is for readers
+who need to type free-form input or change data.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish, and its number is marked
@@ -762,7 +830,8 @@ Actions need an agent the reader may run. Read what a version declares with
 
 Tabs above the list are views of your artifacts: **All I can see**, **My work**
 (what you own), **Sent to me** (what was sent to you or one of your groups),
-**Watching**, and for admins **All on instance**. Each starts from its own,
+**Watching**, and for admins **All on instance** (while super admin mode is on,
+only a super admin can open it). Each starts from its own,
 empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
 can open; those are in **All I can see**.
 
@@ -878,7 +947,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, where your
+administrator has turned on open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
@@ -966,6 +1036,13 @@ comma-separated list of at most 20 tags of at most 40 characters, without
 publishing a new version. A new version keeps the current tags unless you send
 its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
+
+The facts box in the side panel shows the **Content system** and the
+**Design system** the current version was written with, by name and version
+(for example "Product proposal v3"). Each links to its page under
+[Systems](/artifacts?view=systems). When the system no longer exists or you
+cannot see it, the row shows its reference without a link; a version written
+without one has no row.
 
 The **⋯** menu on a row also has **Edit my labels…**, which opens the page at **My
 labels**, and **Share…**, which opens it at **People & access**. **Add my label…** on
@@ -1210,6 +1287,22 @@ menu next to the message box has **Artifact**: pick a document you can
 read (or paste its link) and it goes with your next message, as a chip. See
 [Chats, files and sharing](/documentation/chats#attaching-files).
 
+### Everything about an artifact in one read
+
+Where your admin has turned it on, an assistant can read the whole picture of
+one artifact in a single step instead of collecting it piece by piece: its
+details, the outline of the current version, the decisions in force, open
+and recent comments, linked artifacts, the latest versions and the names of
+its live data queries. It sees only what you may see: comments that are
+hidden from you stay hidden, and query SQL is shown only to Editors. When
+there is more than fits, it is told what was left out and how to read it.
+From a terminal:
+
+```bash
+agnes artifact knowledge <id>                 # add --json for the full bundle
+agnes artifact knowledge <id> --max-chars 60000
+```
+
 ## Suggested questions
 
 When readers open an artifact in a chat, an Editor can give them a head
@@ -1256,6 +1349,7 @@ agnes artifact create --html report.html --title "Q3 review"
 agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
+agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish from an older version on purpose
 agnes artifact list --status draft
 agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers
 agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
@@ -1275,6 +1369,7 @@ agnes artifact settings <id> --chat-question "What changed since last quarter?" 
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5
 agnes artifact settings <id> --no-chat-questions        # clear them
 agnes artifact links <id>          # the reader link and friends
+agnes artifact knowledge <id>      # everything about one artifact in one read, where turned on
 agnes artifact connections <id>    # related, references, referenced by
 agnes artifact link add <id> <other-id>
 ```

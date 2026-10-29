@@ -64,9 +64,11 @@ _ARTEFACT_TYPE_FACETS: dict[str, tuple[str, str]] = {
     "tsv": ("spreadsheet", "Spreadsheet"),
     "xls": ("spreadsheet", "Spreadsheet"),
     "xlsx": ("spreadsheet", "Spreadsheet"),
+    "xlsm": ("spreadsheet", "Spreadsheet"),
     "ods": ("spreadsheet", "Spreadsheet"),
     "ppt": ("presentation", "Presentation"),
     "pptx": ("presentation", "Presentation"),
+    "vsdx": ("document", "Document"),
     "png": ("image", "Image"),
     "jpg": ("image", "Image"),
     "jpeg": ("image", "Image"),
@@ -318,7 +320,11 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
     tools = source["tools"]
     per_user = source["scope"] == "per_user"
     allowed = sum(1 for tool in tools if tool["allowed"])
+    for_agents = sum(1 for tool in tools if tool["allowed"] and tool["agents_allowed"])
     count = f"{allowed} tool{'' if allowed == 1 else 's'}"
+    if for_agents < allowed:
+        count = f"{count} · {for_agents} for agents you create"
+    refusals = {tool.get("agents_refusal") for tool in tools if tool["allowed"]}
     status_label = _CONNECTION_STATE_LABELS.get(state or "", "") if per_user else ""
     created = source.get("created_at")
     row = _library_row_base(
@@ -344,9 +350,15 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
         owner_key="workspace",
     )
     row["stack_state"] = "in_stack"
-    row["stack_pill"] = _AGENT_HAS
+    row["stack_pill"] = (
+        _AGENT_HAS
+        if for_agents
+        else vocabulary.NOT_GRANTED
+        if "no_grant" in refusals
+        else vocabulary.WRITES_NOT_ALLOWED
+    )
     row["stack_locked"] = True
-    row["stack_title"] = _GRANTED_STACK_TOOLTIP
+    row["stack_title"] = _GRANTED_STACK_TOOLTIP if for_agents == allowed else vocabulary.NOT_GRANTED_TOOLTIP
     row["trust_level"] = "org"
     row["connection"] = {
         "scope": source["scope"],
@@ -588,6 +600,7 @@ _TAB_LABELS = [(_TAB_KNOWLEDGE, "Knowledge"), (_TAB_CAPABILITIES, "Capabilities"
 #: tooltips above, for the same reason they are: the wording is asserted
 #: verbatim by tests and must not grow a second spelling at a second call site.
 LOCKED_LABEL = "Required by your admin"
+GRANTED_LABEL = "Granted to your group"
 
 #: The closed `actions.*.reason` vocabulary (spec 5.1). Constants, because the
 #: CLI renders a hint per reason and the desktop switches on them: a fifth
@@ -740,11 +753,13 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
                 "label": row.get("stack_action") or None,
             }
         )
+        locked_reason = REASON_REQUIRED_BY_ADMIN if requirement == "required" else REASON_ADMIN_ONLY
+        locked_label = LOCKED_LABEL if requirement == "required" else GRANTED_LABEL
         remove = (
             {
                 "available": bool(row.get("stack_removable")),
-                "reason": None if row.get("stack_removable") else REASON_REQUIRED_BY_ADMIN,
-                "label": row.get("stack_undo") or (LOCKED_LABEL if row.get("stack_locked") else None),
+                "reason": None if row.get("stack_removable") else locked_reason,
+                "label": row.get("stack_undo") or (locked_label if row.get("stack_locked") else None),
             }
             if member
             else {"available": False, "reason": REASON_NOT_MEMBER, "label": None}
@@ -1590,7 +1605,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
     from src.collection_sources import collection_sources
 
-    _col_sources = collection_sources()
+    _col_sources = collection_sources(_facts_scope)
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`
@@ -2345,6 +2360,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 added=g.row.get("created_at"),
                 meta_text="",
                 owner_label="Your workspace",
+                requirement=("required" if g.requirement == "required" else "optional"),
             )
     except Exception as e:
         _lost("recipes", e)

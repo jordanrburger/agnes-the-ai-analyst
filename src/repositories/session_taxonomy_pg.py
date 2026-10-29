@@ -39,6 +39,14 @@ CURRENT_SIGNAL_SQL = (
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 
+def not_private_sql(alias: str) -> str:
+    return (
+        f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
+        "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "
+        f"WHERE {alias}.source = 'analyst' AND pc.client_session_id = {alias}.thread_id)"
+    )
+
+
 _WINDOW_CONVERSATIONS = (
     "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
     "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
@@ -46,7 +54,8 @@ _WINDOW_CONVERSATIONS = (
     "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
     "AS attributed FROM session_conversation_paths p "
     "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until"
+    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until "
+    f"AND {not_private_sql('f')}"
 )
 _CONVERSATION_OUTCOMES = sa.text(
     "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
@@ -300,7 +309,7 @@ class SessionTaxonomyPgRepository:
                 sa.text(
                     "SELECT CASE WHEN placement = 'probe' THEN 'probe' "
                     "WHEN category_id IS NOT NULL THEN 'placed' ELSE 'unplaced' END AS bucket, count(*) AS n "
-                    "FROM session_conversation_paths GROUP BY 1"
+                    f"FROM session_conversation_paths p WHERE {not_private_sql('p')} GROUP BY 1"
                 )
             ).all()
         counts: dict[str, int] = dict.fromkeys(PLACEMENTS, 0)
@@ -341,6 +350,7 @@ class SessionTaxonomyPgRepository:
             if level not in column:
                 return [], 0
             where = f"p.{column[level]} = :node_id"
+            where = f"{where} AND {not_private_sql('p')}"
             total = conn.execute(
                 sa.text(f"SELECT count(*) FROM session_conversation_paths p WHERE {where}"), {"node_id": node_id}
             ).scalar()
@@ -466,7 +476,10 @@ class SessionTaxonomyPgRepository:
     def placement_counts(self) -> dict[str, int]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT placement, count(*) AS n FROM session_conversation_paths GROUP BY placement")
+                sa.text(
+                    "SELECT placement, count(*) AS n FROM session_conversation_paths p "
+                    f"WHERE {not_private_sql('p')} GROUP BY placement"
+                )
             ).all()
         counts: dict[str, int] = dict.fromkeys(PLACEMENTS, 0)
         counts.update({row.placement: int(row.n) for row in rows})
@@ -703,8 +716,8 @@ def _public_node(conn: Connection, node_id: str) -> dict[str, Any] | None:
 def _conversation_counts(conn: Connection) -> dict[str, int]:
     rows = conn.execute(
         sa.text(
-            "SELECT topic_id, category_id, theme_id, count(*) AS n FROM session_conversation_paths "
-            "WHERE placement = 'placed' GROUP BY topic_id, category_id, theme_id"
+            "SELECT topic_id, category_id, theme_id, count(*) AS n FROM session_conversation_paths p "
+            f"WHERE placement = 'placed' AND {not_private_sql('p')} GROUP BY topic_id, category_id, theme_id"
         )
     ).all()
     counts: dict[str, int] = {}

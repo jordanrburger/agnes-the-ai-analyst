@@ -262,6 +262,18 @@ export default defineConfig([
           message:
             'window.appToast is the Jinja pages’ toast; React code uses `toast` from web/src/patterns/toast (#3333).',
         },
+        {
+          object: 'vi',
+          property: 'waitFor',
+          message:
+            'vi.waitFor gives up after 1 s, which a loaded CI runner exceeds; use waitFor from @testing-library/react, which waits the asyncUtilTimeout set in src/test-setup.ts.',
+        },
+        {
+          object: 'vi',
+          property: 'waitUntil',
+          message:
+            'vi.waitUntil gives up after 1 s, which a loaded CI runner exceeds; use waitFor from @testing-library/react, which waits the asyncUtilTimeout set in src/test-setup.ts.',
+        },
       ],
     },
   },

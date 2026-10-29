@@ -234,11 +234,9 @@ def _is_super_admin_in_mode(user_id: str) -> bool:
 
 
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
-        return False
-    from src.rbac import _credential_surface
+    from app.auth.elevation import admin_reach
 
-    return bool(is_user_admin(user.get("id") or user.get("email") or "", conn) and _credential_surface(user) == "all")
+    return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
 
 
 # ---------------------------------------------------------------------------

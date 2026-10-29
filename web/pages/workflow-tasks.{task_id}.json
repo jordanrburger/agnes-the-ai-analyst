@@ -1,0 +1,15 @@
+{
+  "path": "/workflow-tasks/{task_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Workflow question",
+    "chrome": "app",
+    "guard": "agent_workflows",
+    "admin": false,
+    "entity": "workflow_task"
+  }
+}

@@ -40,7 +40,7 @@ This page covers the shared machinery. Each feature page carries its own builder
 
 **Building against Agnes.** Ask an admin for an account, sign in in the browser once, create a token (see the starter project), and point the CLI at the instance with `AGNES_SERVER` and `AGNES_TOKEN`. What you can reach is exactly what your groups are granted (section 8).
 
-**Changing Agnes itself.** `make local-dev` starts the Docker stack with `LOCAL_DEV_MODE=1`: you are signed in as `dev@localhost`, an admin, with no `.env`, OAuth or SMTP needed (`docs/local-development.md`). That stack keeps app state in the frozen DuckDB backend, so Postgres-only features (artifacts, agent runs, anything new) answer `501 requires_postgres_backend`. For those, run on Postgres: the default `docker compose up` includes the Postgres side-car once `POSTGRES_PASSWORD` is set in `.env` (`docs/QUICKSTART.md` → Docker Deployment), or set `DATABASE_URL` for a native `uvicorn app.main:app --reload`. For a native setup install `uv pip install ".[dev,server,extraction,session-analysis]"` in a venv (`CLAUDE.md` → Development). Before you push, run only the impacted test lane; CI runs the rest.
+**Changing Agnes itself.** `make local-dev` starts the Docker stack with `LOCAL_DEV_MODE=1`: you are signed in as `dev@localhost`, an admin, with no `.env`, OAuth or SMTP needed (`docs/local-development.md`). That stack keeps app state in the frozen DuckDB backend, so Postgres-only features (artifacts, agent runs, anything new) answer `501 requires_postgres_backend`. For those, run on Postgres: the default `docker compose up` includes the Postgres side-car once `POSTGRES_PASSWORD` is set in `.env` (`docs/QUICKSTART.md` → Docker Deployment), or set `DATABASE_URL` for a native `uvicorn app.main:app --reload`. For a native setup build the venv from the lock with `uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis` (`CLAUDE.md` → Commands). Before you push, run only the impacted test lane; CI runs the rest.
 
 ### Setup documents
 
@@ -256,7 +256,7 @@ edges: api -> jobs table: enqueue + NOTIFY; gateway -> jobs table: agent jobs; s
 caption: One table, several lanes with fixed concurrency, so a long extraction never starves a webhook delivery.
 ```
 
-Lanes (`app/worker/runtime.py`, chosen with `AGNES_WORKER_LANES`): `heavy` (concurrency 1), `light` (2), `agent` (4), `extraction` (default 1, clamp 1–24). Default lanes are heavy, light and agent. Starting the extraction lane also adds an `interactive` lane (2). Agent kinds register only in a process that also runs a `ChatManager`.
+Lanes (`app/worker/runtime.py`, chosen with `AGNES_WORKER_LANES`): `heavy` (concurrency 1), `light` (2), `agent` (4), `ingest` (4), `extraction` (default 1, clamp 1–24). Default lanes are heavy, light, agent and ingest. The `ingest` lane claims no jobs: its slots drain the telemetry inbox (`otlp_inbox`) that the OTLP receiver fills when `otlp_store_first` is on. Starting the extraction lane also adds an `interactive` lane (2). Agent kinds register only in a process that also runs a `ChatManager`.
 
 Enqueue by hand (admin): `POST /api/jobs` with `{"kind": "...", "payload": {...}, "idempotency_key": "..."}` → 202; `GET /api/jobs/{id}`; CLI `agnes admin jobs enqueue|list|show`; MCP `admin_job_enqueue`, `admin_jobs_list`, `admin_job_get`. An unknown kind answers 400 listing the registered kinds. `agent_run` cannot be enqueued this way — start it through the agent API.
 

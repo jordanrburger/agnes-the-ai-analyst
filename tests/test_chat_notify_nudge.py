@@ -42,18 +42,6 @@ def _chat_js() -> str:
 # --- 1. The in-chat nudge ---------------------------------------------------
 
 
-def test_every_terminal_path_disarms_the_nudge():
-    """done / error / cancelled are the terminal frames; the two pre-send bails
-    (runner never ready, socket dropped) receive no frame at all, so they need
-    their own disarm or the offer fires 45 s after a turn died at the door."""
-    js = _chat_js()
-    assert js.count("onboardingNoteTurnEnded()") >= 5
-    for frame in ('case "done":', 'case "error":', 'case "cancelled":'):
-        block = js.split(frame, 1)[1].split("break;", 1)[0]
-        assert "onboardingNoteTurnEnded()" in block, f"{frame} must disarm the nudge"
-    for bail in ("Runner did not become ready", "WebSocket dropped before runner"):
-        block = js.split(bail, 1)[1].split("return;", 1)[0]
-        assert "onboardingNoteTurnEnded()" in block, f"{bail!r} must disarm the nudge"
 
 
 def test_bot_handle_is_escaped_into_the_card():

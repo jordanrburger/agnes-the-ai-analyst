@@ -190,7 +190,9 @@ Your account menu (your name or picture) holds your personal pages:
 - [Your activity](/me/activity) — your recent sessions, usage and data
   access. A model {{ brand }} has no price for (for example a Codex model) shows
   its cost as "unknown (no price table)", and a total that includes one reads
-  "$X + unknown" — never as $0.
+  "$X + unknown" — never as $0. A model with a higher rate for very long
+  prompts is charged that rate only for the single requests that went over
+  the limit, never for a whole day or session added up.
 - **Sign out**.
 
 Your password is changed from **Change password** on Settings › Profile,

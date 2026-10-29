@@ -32,6 +32,7 @@ export function useDataAppHeaderActions(
   slug: string,
   app: DataAppDetail | undefined,
   canManage: boolean,
+  canDiscuss: boolean,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -107,6 +108,10 @@ export function useDataAppHeaderActions(
         .then(() => toast('Link copied', 'success'))
     },
   }
+  const discussItem: OverflowMenuItem | null =
+    canDiscuss && app.kind === 'hosted'
+      ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
+      : null
 
   if (!canManage)
     return lookNext
@@ -208,6 +213,7 @@ export function useDataAppHeaderActions(
     secondaryAction,
     openShare,
     menu: [
+      ...(discussItem ? [discussItem] : []),
       shareItem,
       copyLinkItem,
       ...(app.state === 'stopped'

@@ -86,7 +86,7 @@ SUCCESS_SIGNAL_SOURCES = (
 #: facet row and reprocesses the whole backlog at real LLM cost.
 PROMPT_VERSION = 2
 SIGNALS_PROMPT_VERSION = 5
-PERSONAL_SIGNALS_PROMPT_VERSION = 6
+PERSONAL_SIGNALS_PROMPT_VERSION = 7
 
 
 def facets_prompt_version(*, knowledge_signals: bool, personal_signals: bool = False) -> int:

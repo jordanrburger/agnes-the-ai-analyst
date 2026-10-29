@@ -77,6 +77,7 @@ function QueryCostReport({ cost, isAdmin }: { cost: DataAppQueryCost; isAdmin: b
       <KpiTiles label="Query cost summary" tiles={tiles} columns={3} />
       <ChartTile
         title="Spend by person"
+        label={`Spend by person: ${PERIODS.find((option) => option.value === cost.period)?.label ?? cost.period}`}
         description={
           ownerMode
             ? 'This app reads data as its owner, so its queries are counted under the owner. Queries from before it was switched may still show the people who ran them. Switch the data identity to viewer to split by the person using the app.'

@@ -1,6 +1,6 @@
 ---
 name: sharepoint-test-tenant
-description: Stand up an isolated Microsoft 365 trial tenant with SharePoint for testing the Agnes SharePoint connector, create the Graph app registrations Agnes connects with, fill it with the fictional enterprise corpus from keboola/agnes-sharepoint-corpus. Use only when the user explicitly asks to set up, fill or tear down a test SharePoint tenant.
+description: Stand up an isolated Microsoft 365 trial tenant with SharePoint for testing the Agnes SharePoint connector, create the Graph app registrations Agnes connects with, fill it with the fictional enterprise corpus from keboola/agnes-sharepoint-corpus. Use only when the user explicitly asks to set up, fill or tear down a test SharePoint tenant, or to test against, connect an Agnes to or reuse the existing Keboola test tenant.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob
 ---
@@ -14,6 +14,37 @@ into Agnes's SharePoint connect wizard (`docs/sharepoint-extraction.md`).
 
 An existing tenant may already fit: ask the user before creating a new one. A new
 tenant costs a payment card, 30 days of trial, and **about five weeks to delete**.
+
+## The tenant that already exists
+
+Check this before anything else: Keboola already has a test tenant, and most
+requests ("test against the test tenant", "connect dev to it") are about it,
+not about building a new one. Ask the person for its domain and ID, its app
+registrations, its certificate files and where the admin login is kept; none
+of that is written in the repository.
+
+- **Shape.** It holds a production-shape mirror site (about a million items,
+  a few hundred ACL sets) and a small fixture with eight personas for the
+  access scenarios in the E2E test plan artifact. Never wipe the mirror, it
+  took a long time to load, and put the ACL baseline back after any test.
+- **Trial.** It is a trial: check the end date before planning work, a lapsed
+  tenant is deleted after about five weeks with everything in it.
+- **Apps.** Apps for loading, crawling, ACL walks and dev sign-in already
+  exist in it. Ask for their certificates instead of creating new apps.
+- **Dev instance caveat.** The shared dev instance may have a SharePoint
+  connection that points at another tenant. Compare the connection's
+  `tenant_id` (`agnes admin connection list --json`) with the tenant you were
+  given before assuming it reaches it, and ask before replacing a connection or
+  changing its Microsoft sign-in.
+- **CLI version.** A dev server refuses sign-in from an older `agnes` CLI.
+  Install the server's own wheel into a separate venv (`GET /cli/latest` names
+  it under `/cli/wheel/`, percent-encode the `+`) and keep a separate
+  `AGNES_CONFIG_DIR` and `AGNES_SERVER` so the other login survives. Do not run
+  `agnes self-upgrade` in the repository venv, worktrees share it.
+- **The production customer instance is read-only** from here. Every change in
+  the tenant goes in `TENANT_CHANGES.md` with its undo, kept in the git-ignored
+  `.scratch/` of the person doing the work and shared with whoever else uses
+  the tenant.
 
 Run every command from the repository root with
 `S=.claude/skills/sharepoint-test-tenant/scripts` set; the commands below call

@@ -511,6 +511,13 @@ class ArtifactDataQuery(_Out):
     last_error: str | None = None
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
+    parameters: list[dict[str, Any]] | None = Field(
+        default=None,
+        description=(
+            "Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates "
+            "resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`."
+        ),
+    )
 
 
 class ArtifactVerification(_Out):
@@ -659,6 +666,15 @@ class ArtifactFilteredRunRequest(BaseModel):
         default=None,
         description="{from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.",
     )
+    params: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "
+            '"YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min '
+            "and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their "
+            "defaults, and the defaults alone are the published result (GET .../data/{name})."
+        ),
+    )
 
 
 class ArtifactFilteredRun(_Out):
@@ -674,7 +690,10 @@ class ArtifactFilteredRun(_Out):
     computed_at: str | None = None
     expires_at: str | None = None
     result_id: str | None = None
-    filters: dict[str, Any] | None = Field(default=None, description="The effective filters and resolved time range.")
+    filters: dict[str, Any] | None = Field(
+        default=None,
+        description="The effective filters and resolved time range, or the resolved parameters (`params`).",
+    )
     error: str | None = None
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = None
@@ -1049,3 +1068,135 @@ class ArtifactContextEdge(_Out):
 class ArtifactContextResponse(_Out):
     nodes: list[ArtifactContextNode]
     edges: list[ArtifactContextEdge]
+
+
+class ArtifactKnowledgeArtifact(_Out):
+    id: str
+    share_id: str | None = None
+    title: str | None = None
+    status: str | None = None
+    visibility: str | None = None
+    head_mode: str | None = None
+    head_version: int | None = None
+    latest_version: int | None = Field(
+        default=None, description="The newest live version, which differs from head_version while the head is pinned."
+    )
+    head_summary: str | None = None
+    head_keywords: list[str]
+    design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    writing_style_ref: str | None = None
+    data_mode: str
+    updated_at: Stamp | None = None
+    url: str | None = None
+
+
+class ArtifactKnowledgeHeading(_Out):
+    level: int
+    text: str
+    offset: int = Field(description="Character offset where the heading starts in the text artifact_read returns.")
+
+
+class ArtifactKnowledgeOutline(_Out):
+    version: int | None = None
+    representation: str | None = None
+    total_chars: int
+    error: str | None = None
+    headings: list[ArtifactKnowledgeHeading]
+
+
+class ArtifactKnowledgeDecision(_Out):
+    id: str
+    title: str | None = None
+    outcome: str | None = None
+    statement: str | None = None
+    statement_truncated: bool
+    decided_by_name: str | None = None
+    decided_at: Stamp | None = None
+    version_number: int | None = None
+
+
+class ArtifactKnowledgeDecisions(_Out):
+    current: list[ArtifactKnowledgeDecision]
+    superseded_count: int
+
+
+class ArtifactKnowledgeComment(_Out):
+    id: str
+    status: str | None = None
+    kind: str | None = None
+    origin: str | None = None
+    author_name: str | None = None
+    version_number: int | None = None
+    addressed_in_version: int | None = None
+    quote: str | None = None
+    title: str | None = None
+    body: str | None = None
+    body_truncated: bool
+    reply_count: int
+    created_at: Stamp | None = None
+    url: str | None = None
+
+
+class ArtifactKnowledgeComments(_Out):
+    scope: str | None = Field(default=None, description="all, or own when the caller sees only their own comments.")
+    counts: ArtifactCommentCounts | None = None
+    open: list[ArtifactKnowledgeComment]
+    recent: list[ArtifactKnowledgeComment]
+
+
+class ArtifactKnowledgeVersion(_Out):
+    number: int
+    title: str | None = None
+    note: str | None = None
+    author_user_id: str | None = None
+    author_agent_id: str | None = None
+    base_version: int | None = None
+    finalized_at: Stamp | None = None
+
+
+class ArtifactKnowledgeVersions(_Out):
+    total: int
+    data: list[ArtifactKnowledgeVersion]
+
+
+class ArtifactKnowledgeQuery(_Out):
+    name: str
+    description: str | None = None
+    refreshed_at: str | None = None
+    stale_seconds: int | None = None
+    row_count: int | None = None
+    last_error: str | None = None
+    sql: str | None = Field(default=None, description="Editors only.")
+
+
+class ArtifactKnowledgeLiveData(_Out):
+    mode: str
+    error: str | None = None
+    queries: list[ArtifactKnowledgeQuery]
+
+
+class ArtifactKnowledgeOmitted(_Out):
+    section: str
+    count: int
+    reason: str = Field(description="budget, cap, truncated or superseded.")
+    mcp: str = Field(description="The MCP call that reads what was left out.")
+    cli: str = Field(description="The CLI command that reads what was left out.")
+
+
+class ArtifactKnowledgeAsOf(_Out):
+    head_version: int | None = None
+    generated_at: str
+
+
+class ArtifactKnowledgeResponse(_Out):
+    artifact: ArtifactKnowledgeArtifact
+    outline: ArtifactKnowledgeOutline
+    decisions: ArtifactKnowledgeDecisions
+    comments: ArtifactKnowledgeComments
+    links: ArtifactLinksResponse
+    versions: ArtifactKnowledgeVersions
+    live_data: ArtifactKnowledgeLiveData | None = None
+    omitted: list[ArtifactKnowledgeOmitted]
+    as_of: ArtifactKnowledgeAsOf
+    max_chars: int

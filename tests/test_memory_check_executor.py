@@ -182,4 +182,4 @@ def test_a_cancelled_wait_still_closes_the_sandbox(executor, fake_manager, monke
 def test_the_error_codes_are_the_closed_vocabulary():
     from app.chat.check_executor import EXECUTOR_ERRORS
 
-    assert EXECUTOR_ERRORS == ("chat_limit", "concurrency_cap", "turn_failed", "timeout")
+    assert EXECUTOR_ERRORS == ("chat_limit", "concurrency_cap", "turn_failed", "timeout", "sandbox_full")

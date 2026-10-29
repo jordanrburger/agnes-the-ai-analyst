@@ -155,8 +155,7 @@ def dismissed_by_all(people: Sequence[str]) -> frozenset[str]:
 
 
 def audience_for(subject: Any) -> DeliveryAudience:
-    from app.auth.access import is_user_admin
-    from app.auth.elevation import elevation_paused
+    from app.auth.elevation import admin_reach
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo, user_group_members_repo, users_repo
@@ -184,7 +183,7 @@ def audience_for(subject: Any) -> DeliveryAudience:
         )
     reader = MemoryReader.member(members.list_groups_for_user(user_id))
     dismissed = dismissed_by_all([user_id])
-    if is_user_admin(user_id) and not elevation_paused(user_id):
+    if admin_reach(user_id):
         return DeliveryAudience(reader=reader, domain_ids=None, dismissed=dismissed, scope=scope)
     granted = resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value)
     return DeliveryAudience(reader=reader, domain_ids=frozenset(granted), dismissed=dismissed, scope=scope)

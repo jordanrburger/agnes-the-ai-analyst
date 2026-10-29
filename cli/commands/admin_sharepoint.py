@@ -465,6 +465,72 @@ def facts_extract(
     typer.echo(f"Enqueued sharepoint-facts-extraction job {body.get('job_id')} (status: {body.get('status')})")
 
 
+@admin_sharepoint_app.command("facts-prune-excluded", rich_help_panel=_SECTION_CRAWLS)
+def facts_prune_excluded(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count the excluded files and their claims; write nothing."),
+    batch: int = typer.Option(2000, "--batch", min=1, max=20000, help="Files whose claims one request deletes."),
+    sweep_limit: int = typer.Option(
+        20000, "--sweep-limit", min=1, max=200000, help="Orphaned edges and nodes one request removes."
+    ),
+    once: bool = typer.Option(False, "--once", help="Send one request instead of repeating until done."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Remove fact-graph evidence from documents the exclude paths keep out.
+
+    Deletes the claims of every document matching the connection's
+    ``exclude_paths`` (set with ``facts-config --exclude-path``), then
+    removes the nodes and edges left with no evidence. Works in bounded
+    requests and repeats until nothing is left, so it can be stopped and
+    run again. ``--dry-run`` reports the counts only. Collections another
+    connection also routes into are left alone.
+
+    Needs the ``facts_exclude_paths`` switch (``404`` while it is off) and at
+    least one exclude path (``409 facts_exclude_paths_empty``). Refuses while
+    a facts-extraction pass runs or a submitted batch is still being
+    collected for the connection.
+    """
+    totals = {"files_pruned": 0, "claims_deleted": 0, "edges_swept": 0, "nodes_swept": 0}
+    while True:
+        resp = api_post(
+            f"/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded",
+            json={"dry_run": dry_run, "max_files": batch, "sweep_limit": sweep_limit},
+        )
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+        if dry_run:
+            if as_json:
+                typer.echo(json.dumps(body, indent=2))
+                return
+            typer.echo(
+                f"[dry run] patterns={body.get('patterns')} files_excluded={body.get('files_excluded')} "
+                f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')} "
+                f"shared_collections_skipped={body.get('shared_collections_skipped')}"
+            )
+            return
+        for key in totals:
+            totals[key] += int(body.get(key) or 0)
+        if as_json:
+            typer.echo(json.dumps(body))
+        else:
+            typer.echo(
+                f"pruned_files={body.get('files_pruned')} claims_deleted={body.get('claims_deleted')} "
+                f"more_files={body.get('more_files')} "
+                f"edges_swept={body.get('edges_swept')} nodes_swept={body.get('nodes_swept')}"
+            )
+        if once or body.get("done"):
+            break
+        if body.get("sweep_skipped"):
+            time.sleep(5)
+    if not as_json:
+        state = "done" if body.get("done") else "stopped after one request"
+        typer.echo(
+            f"{state}: files_pruned={totals['files_pruned']} claims_deleted={totals['claims_deleted']} "
+            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}"
+        )
+
+
 @graph_app.command("reset")
 def facts_reset(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
@@ -2001,6 +2067,18 @@ def facts_config(
         "--clear-cache-user-turn",
         help="Remove the cache_user_turn override — falls back to extraction.facts.cache_user_turn.",
     ),
+    exclude_path: List[str] = typer.Option(
+        [],
+        "--exclude-path",
+        help="A glob, matched case-insensitively against each document's whole stored path ('*' is any "
+        "run of characters, '/' included; '?' is one character), whose documents never reach fact "
+        "extraction — e.g. '*/data room/*'. Repeatable; the "
+        "given list REPLACES the stored one. Needs the facts_exclude_paths switch. Left untouched when not "
+        "given.",
+    ),
+    clear_exclude_paths: bool = typer.Option(
+        False, "--clear-exclude-paths", help="Remove every exclude path — all documents are extracted again."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Set or clear this connection's Claim Extraction settings.
@@ -2051,6 +2129,10 @@ def facts_config(
     touching_provider = clear_provider or provider is not None
     touching_vertex_region = clear_vertex_region or vertex_region is not None
     touching_cache_user_turn = clear_cache_user_turn or cache_user_turn is not None
+    if clear_exclude_paths and exclude_path:
+        typer.echo("Error: pass either --exclude-path or --clear-exclude-paths, not both", err=True)
+        raise typer.Exit(1)
+    touching_exclude_paths = clear_exclude_paths or bool(exclude_path)
     if (
         not clear
         and retry_mode is None
@@ -2058,12 +2140,13 @@ def facts_config(
         and not touching_provider
         and not touching_vertex_region
         and not touching_cache_user_turn
+        and not touching_exclude_paths
     ):
         typer.echo(
             "Error: one of --retry-mode or --clear is required "
             "(or --transport / --clear-transport / --provider / --clear-provider / "
             "--vertex-region / --clear-vertex-region / --cache-user-turn / "
-            "--clear-cache-user-turn)",
+            "--clear-cache-user-turn / --exclude-path / --clear-exclude-paths)",
             err=True,
         )
         raise typer.Exit(1)
@@ -2087,7 +2170,13 @@ def facts_config(
     if (
         not clear
         and retry_mode is None
-        and (touching_transport or touching_provider or touching_vertex_region or touching_cache_user_turn)
+        and (
+            touching_transport
+            or touching_provider
+            or touching_vertex_region
+            or touching_cache_user_turn
+            or touching_exclude_paths
+        )
     ):
         current = api_get(f"/api/admin/source-connections/{connection_id}")
         if current.status_code != 200:
@@ -2107,6 +2196,8 @@ def facts_config(
         payload["vertex_region"] = None if clear_vertex_region else vertex_region
     if touching_cache_user_turn:
         payload["cache_user_turn"] = None if clear_cache_user_turn else cache_user_turn
+    if touching_exclude_paths:
+        payload["exclude_paths"] = None if clear_exclude_paths else list(exclude_path)
 
     resp = api_patch(
         f"/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config",
@@ -2135,6 +2226,9 @@ def facts_config(
     resolved_cut = body.get("cache_user_turn") or {}
     if resolved_cut:
         typer.echo(f"cache_user_turn: {resolved_cut.get('value')} (source: {resolved_cut.get('source')})")
+    if "exclude_paths" in body:
+        patterns = body.get("exclude_paths") or []
+        typer.echo(f"exclude_paths: {', '.join(patterns) if patterns else '(none)'}")
 
 
 @admin_sharepoint_app.command("crawl-config", rich_help_panel=_SECTION_SETTINGS)

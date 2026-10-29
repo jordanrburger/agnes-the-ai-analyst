@@ -966,6 +966,18 @@ issues:
 #                                  # scheduler rounds anything else up).
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
 
+# --- Issue triage (optional, needs the `features.issue_triage` switch) ---
+# How the triage job picks a responder for each new issue report while a
+# rubric is on (`agnes admin issue rubric set`). Editable in
+# /admin/server-config, read per report. The call uses the `ai:` block's key.
+# issue_triage:
+#   model: ""                      # Blank = claude-sonnet-5-5 on Anthropic or
+#                                  # Vertex, the `ai:` model if the provider lacks
+#                                  # it; other providers use the `ai:` model.
+#   confidence_threshold: 0.6      # 0 to 1. Below it, the report goes to the
+#                                  # default responder; the model's pick, its
+#                                  # confidence and reason stay in the history.
+
 # --- Jira integration (optional) ---
 # Non-secret settings, editable in /admin/server-config and read on every
 # call (no restart). The API token and the webhook secret are NOT set here:
@@ -1427,7 +1439,7 @@ sessions:
 # Hosted data apps (user web applications run next to the data)
 data_apps:
   enabled: false
-  runtime_image: "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24"
+  runtime_image: "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24"
   # Serve each app from its OWN origin (`<slug>.<subdomain_base>`) instead of
   # the main host. This is the SUPPORTED fix for the same-origin hazard
   # described under `allow_same_origin` below: a separate origin means CORS
@@ -2578,7 +2590,7 @@ studio:
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
 #     form_response_max_bytes: 32768
-#     max_live_versions: 50
+#     max_live_versions: 9999
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20
 #     diff_max_bytes: 2097152

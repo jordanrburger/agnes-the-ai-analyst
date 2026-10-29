@@ -15,7 +15,6 @@ ALLOWED = {
     "cli/commands/global_scope.py",
     "cli/lib/user_scope.py",
     "cli/lib/hooks.py",
-    "cli/lib/commands.py",
     "cli/lib/session_paths.py",
     "cli/commands/init.py",
     "cli/commands/update_workspace.py",

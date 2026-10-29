@@ -116,9 +116,23 @@ def _baseline_sql(ref: str) -> str:
             for sub in node.body:
                 if isinstance(sub, ast.Assign) and getattr(sub.targets[0], "id", None) == "_ACTIVE_SESSION_DAYS":
                     exec(compile(ast.Module([sub], []), "baseline", "exec"), namespace)  # noqa: S102
-    from src.repositories.usage import _ACTIVITY_ROLLUP
-
-    return f"WITH {namespace['_ACTIVE_SESSION_DAYS'].format(user_filter='')}, {_ACTIVITY_ROLLUP}"
+    duck_source = subprocess.run(
+        ["git", "show", f"{ref}:src/repositories/usage.py"],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    for node in ast.parse(duck_source).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in (
+            "_ACTIVITY_ROLLUP",
+            "_ACTIVE_FROM_TOKEN_GROUPS",
+        ):
+            exec(compile(ast.Module([node], []), "baseline", "exec"), namespace)  # noqa: S102
+    ctes = namespace["_ACTIVE_SESSION_DAYS"].format(
+        user_filter="", active=namespace.get("_ACTIVE_FROM_TOKEN_GROUPS", "")
+    )
+    return f"WITH {ctes}, {namespace['_ACTIVITY_ROLLUP']}"
 
 
 def _timed(fn: Callable[[], Any], runs: int = 1) -> tuple[float, Any]:

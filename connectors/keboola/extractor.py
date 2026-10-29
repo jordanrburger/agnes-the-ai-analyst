@@ -213,6 +213,8 @@ def _duckdb_type_for(pa_type) -> str | None:
         return "DATE"
     if pa.types.is_timestamp(pa_type):
         return "TIMESTAMPTZ" if pa_type.tz else "TIMESTAMP"
+    if pa.types.is_decimal(pa_type):
+        return f"DECIMAL({pa_type.precision},{pa_type.scale})"
     return None
 
 
@@ -283,19 +285,28 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
     regardless of whether *dest* happens to be a "final" path or, as here,
     the caller's own intermediate one.
     """
+    import pyarrow as pa
     import pyarrow.parquet as pq  # footer-only read, never data
 
     source_schema = pq.read_schema(str(tmp_parquet))
     target_types = {f.name: f.type for f in target_schema}
 
     casts: dict[str, str] = {}
+    unrecoverable: list[str] = []
     for field in source_schema:
         target = target_types.get(field.name)
         if target is None or field.type == target:
             continue
+        if pa.types.is_decimal(target) and pa.types.is_floating(field.type):
+            unrecoverable.append(field.name)
         duck_type = _duckdb_type_for(target)
         if duck_type is not None:
             casts[field.name] = duck_type
+    if unrecoverable:
+        logger.warning(
+            "Columns %s arrived as floating point; casting them to an exact decimal cannot restore digits already lost",
+            unrecoverable,
+        )
     if not casts:
         return  # nothing to retype — skip the rewrite entirely
 
@@ -1932,7 +1943,7 @@ def _extract_via_legacy(
         )
         pyarrow_schema = None
     try:
-        dtypes = metadata_client.get_pandas_dtypes(table_id) if pyarrow_schema else {}
+        dtypes = metadata_client.get_pandas_dtypes(table_id, pyarrow_schema=pyarrow_schema) if pyarrow_schema else {}
     except Exception:
         dtypes = {}
     try:

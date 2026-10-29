@@ -6,7 +6,7 @@ hand it to two sinks: the span (``src/observability/otel.py``) and the
 on-instance ledger (``src/observability/llm_ledger.py`` → ``llm_calls``).
 Both carry the same ids, so a row and a span describe the same call.
 
-Pricing happens HERE, once, at write time (``src.llm_pricing.cost_usd``),
+Pricing happens HERE, once, at write time (``src.llm_pricing``),
 with the rates stored beside the figure (``priced_as``) so any row can be
 re-derived — and an unknown model, priced at the most expensive
 general-purpose tier like every other surface, says so
@@ -22,7 +22,13 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.llm_pricing import BATCH_PRICE_MULTIPLIER, cost_usd, resolve_price, resolve_price_key
+from src.llm_pricing import (
+    BATCH_PRICE_MULTIPLIER,
+    call_cost_usd,
+    crosses_long_prompt,
+    long_prompt_rates,
+    resolve_price_key,
+)
 from src.observability.llm_context import LlmCallContext
 
 #: The four token kinds every producer reports, in the ledger's column names.
@@ -74,12 +80,14 @@ def usage_from_openai(usage: Any) -> dict[str, int]:
     }
 
 
-def priced_as_for(model: str | None, *, batch: bool = False) -> dict[str, Any]:
+def priced_as_for(
+    model: str | None, *, batch: bool = False, external_rates: bool = False, long_prompt: bool = False
+) -> dict[str, Any]:
     """The rates a record was priced with — stored beside the figure so any
     row can be re-derived, and so a default-priced guess is visibly one."""
-    price = resolve_price(model)
+    price = long_prompt_rates(model, long_prompt=long_prompt, external_rates=external_rates)
     return {
-        "price_key": resolve_price_key(model) or "default",
+        "price_key": resolve_price_key(model, external_rates=external_rates) or "default",
         "input_per_mtok": price.input_per_mtok,
         "output_per_mtok": price.output_per_mtok,
         "cache_read_per_mtok": round(price.cache_read_per_mtok, 6),
@@ -167,6 +175,7 @@ def build_record(
     span_id: str | None = None,
     batch: bool = False,
     created_at: datetime | None = None,
+    external_rates: bool = False,
 ) -> LlmCallRecord:
     """Build (and price) the record for one call.
 
@@ -181,7 +190,7 @@ def build_record(
     """
     tokens = {k: _int((usage or {}).get(k)) for k in TOKEN_KINDS}
     priced_model = model_response or model_requested
-    cost = round(cost_usd(model=priced_model, batch=batch, **tokens), 6)
+    cost = round(call_cost_usd(model=priced_model, batch=batch, external_rates=external_rates, **tokens), 6)
     return LlmCallRecord(
         id=str(uuid4()),
         created_at=created_at or datetime.now(UTC),
@@ -201,7 +210,18 @@ def build_record(
         model_requested=model_requested,
         model_response=model_response,
         cost_usd=cost,
-        priced_as=priced_as_for(priced_model, batch=batch),
+        priced_as=priced_as_for(
+            priced_model,
+            batch=batch,
+            external_rates=external_rates,
+            long_prompt=crosses_long_prompt(
+                priced_model,
+                input_tokens=tokens["input_tokens"],
+                cache_read_tokens=tokens["cache_read_tokens"],
+                cache_creation_tokens=tokens["cache_creation_tokens"],
+                external_rates=external_rates,
+            ),
+        ),
         latency_ms=latency_ms,
         status=status,
         error_type=error_type,

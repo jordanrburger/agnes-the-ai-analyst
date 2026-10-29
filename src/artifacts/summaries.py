@@ -269,11 +269,12 @@ def model_info() -> dict:
 
         endpoint = urlparse(str(base_url)).hostname
     kind = type(extractor).__name__
+    provider = getattr(extractor, "provider_name", None) or _PROVIDER_NAMES.get(kind, kind)
     return {
         "configured": True,
-        "provider": _PROVIDER_NAMES.get(kind, kind),
+        "provider": provider,
         "model": getattr(extractor, "_model", None),
-        "endpoint": endpoint if kind == "OpenAICompatExtractor" else None,
+        "endpoint": endpoint if provider == "openai_compat" else None,
     }
 
 

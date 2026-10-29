@@ -28,6 +28,8 @@ per-turn-tokens-design.md`` §4 + §6.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from connectors.internal.registry import (
@@ -36,7 +38,7 @@ from connectors.internal.registry import (
     ensure_internal_tables_registered,
 )
 from src.db import get_system_db
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.repositories import data_packages_repo
 
 ANALYST_ID = "analyst1"
@@ -56,7 +58,7 @@ _SESSIONS = [
 #: sessions and nothing of the viewer's.
 EXPECTED = {"input": 107, "output": 211, "cache_read": 313, "cache_creation": 57}
 EXPECTED_TOTAL = sum(EXPECTED.values())
-EXPECTED_COST = cost_usd(
+EXPECTED_COST = aggregate_cost_usd(
     model=MODEL,
     input_tokens=EXPECTED["input"],
     output_tokens=EXPECTED["output"],
@@ -330,6 +332,39 @@ def test_adoption_leaderboard_prices_the_user_like_the_drill_down(agree):
     mine = [r for r in rows if r.get("user_id") == ANALYST_ID]
     assert mine, f"analyst not in the leaderboard: {[r.get('user_id') for r in rows]}"
     assert mine[0]["cost_usd"] == pytest.approx(_adoption_user(agree)["cost_usd"], abs=USD)
+
+
+def test_the_window_opens_at_midnight_on_every_adoption_surface(agree):
+    from app.services.usage_stats import period_start
+
+    conn = get_system_db()
+    try:
+        conn.execute("DELETE FROM usage_session_summary")
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, ended_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, processor_version) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 60, 60, 1, 1, 0, 1000, 0, 0, 0, 1)",
+            [
+                f"{ANALYST_ID}/before-midnight.jsonl",
+                "s-an-late",
+                ANALYST_EMAIL,
+                ANALYST_ID,
+                MODEL,
+                (period_start(1) - timedelta(minutes=1)).replace(tzinfo=None),
+                (period_start(1) - timedelta(seconds=30)).replace(tzinfo=None),
+            ],
+        )
+    finally:
+        conn.close()
+
+    drill = _adoption_user(agree, "24h")
+    rows = [r for r in _adoption_top_users(agree, "24h") if r.get("user_id") == ANALYST_ID]
+    kpis = agree["client"].get("/api/admin/adoption/kpis?window=24h", headers=_auth(agree["admin_token"])).json()
+    assert (drill["tokens"], drill["sessions"], drill["cost_usd"]) == (0, 0, 0)
+    assert rows == []
+    assert (kpis["tokens"], kpis["sessions"], kpis["cost_usd"]) == (0, 0, 0)
 
 
 def test_the_two_cost_surfaces_price_the_same_sessions(agree):

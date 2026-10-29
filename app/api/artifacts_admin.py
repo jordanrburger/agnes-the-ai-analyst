@@ -82,37 +82,30 @@ def artifacts_store_probe(user: Any = Depends(require_admin)) -> dict:
     return result
 
 
-# The handler answers the raw repository row; ``ArtifactOut`` declares no
-# ``password_hash``, which is what keeps the stored hash out of the response.
-@router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
-def transfer_ownership(
-    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_super_admin), repo: Any = Depends(_repo)
+def transfer_ownership_locked(
+    repo: Any,
+    artifact_id: str,
+    new_owner: str,
+    *,
+    precheck: Any,
+    check: Any,
+    expected_workflow_owner: str | None = None,
 ) -> dict:
-    """Hand an artifact to another user (spec §1 API, Ownership transfer).
-
-    Serialised with sharing on the artifact's reach lock, and the row is
-    re-read under it — so a share that was authorised against the old owner
-    and a transfer can never interleave. Grants survive; the new owner's own
-    direct grant is dropped (ownership supersedes it), the live-data audience
-    is re-validated for the new owner, and ``share_generation`` moves in the
-    same transaction so no data token minted under the old owner outlives it.
-    """
+    """The locked body of an ownership transfer, shared by the admin route and
+    the workflow handover: ``precheck()`` runs first under the reach lock,
+    ``check(pub)`` once the artifact row is read under it. Returns what the
+    workflow lifecycle did in the same transaction (empty for an artifact
+    that is not a workflow). The expiry-reminder agent runs as the owner, so
+    the old owner's choice is cleared."""
     from src.artifacts.audience import audience_covers
     from src.repositories import users_repo
 
-    new_owner = body.new_owner_user_id
     with repo.reach_lock(artifact_id):
-        # `require_admin` answered before the lock: re-check Admin membership
-        # under it, so an Admin revoked while this request waited cannot
-        # still hand the artifact away (PR #2969 review, round 3).
-        from app.auth.access import is_user_admin
-
-        if not is_user_admin(human_id(user)):
-            raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
+        precheck()
         pub = repo.get(artifact_id)
         if pub is None:
             raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
-        guard_protected_account(str(pub.get("owner_user_id") or ""), user)
+        check(pub)
         if users_repo().get_by_id(new_owner) is None:
             raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
         remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
@@ -127,16 +120,40 @@ def transfer_ownership(
             )
             raise HTTPException(status_code=exc.status, detail=exc.as_dict())
         with repo.engine.begin() as conn:
-            # The expiry-reminder agent runs AS the owner — the old owner's
-            # agent must never run for the new one, so the choice is cleared.
             repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
             repo.remove_user_grant(conn, artifact_id, new_owner)
             repo.bump_share_generation(conn, artifact_id)
+            from src.workflows.lifecycle import handover_in
+
+            return handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
+
+
+@router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
+def transfer_ownership(
+    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_super_admin), repo: Any = Depends(_repo)
+) -> dict:
+    """Hand an artifact to another user (spec §1 API, Ownership transfer).
+
+    Serialised with sharing on the artifact's reach lock, and the row is
+    re-read under it — so a share that was authorised against the old owner
+    and a transfer can never interleave. Grants survive; the new owner's own
+    direct grant is dropped (ownership supersedes it), the live-data audience
+    is re-validated for the new owner, and ``share_generation`` moves in the
+    same transaction so no data token minted under the old owner outlives it.
+    """
+    new_owner = body.new_owner_user_id
+
+    def precheck() -> None:
+        from app.auth.access import is_user_admin
+
+        if not is_user_admin(human_id(user)):
+            raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
+
+    def check(pub: dict) -> None:
+        guard_protected_account(str(pub.get("owner_user_id") or ""), user)
+
+    transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
     updated = repo.get(artifact_id)
-    # `log()` has no dedicated "acting as admin" column, so the spec's
-    # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`
-    # doesn't accept would silently vanish behind `log_safe`'s blanket
-    # try/except rather than raise.
     log_safe(
         user_id=human_id(user),
         action="artifact.ownership.transfer",

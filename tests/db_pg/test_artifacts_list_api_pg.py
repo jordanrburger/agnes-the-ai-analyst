@@ -58,15 +58,61 @@ def test_views_split_mine_from_shared_with_me(state_backend, seeded_app_both):
     assert private["id"] not in {r["id"] for r in body["data"]}
 
 
+def _super_admin(super_admin_on) -> dict:
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="root1", email="root@test.com", name="Root")
+    super_admin_on(["root@test.com"])
+    return _auth(create_access_token("root1", "root@test.com"))
+
+
+def _instance_view(c, path: str, headers: dict, hidden: dict) -> None:
+    listed = c.get(path, params={"view": "instance"}, headers=headers)
+    assert listed.status_code == 200, listed.text
+    if path == "/api/artifacts":
+        assert hidden["id"] in _ids(listed)
+
+
 @pytest.mark.pg_only
-def test_instance_view_is_admin_only(state_backend, seeded_app_both):
+@pytest.mark.parametrize("path", ["/api/artifacts", "/api/artifacts/facets"])
+def test_instance_view_is_admin_only(state_backend, seeded_app_both, super_admin_on, path):
     c = seeded_app_both["client"]
     analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
     hidden = _create(c, analyst, "Analyst private")
+    instance = {"view": "instance"}
 
-    refused = c.get("/api/artifacts", params={"view": "instance"}, headers=_auth(_other_user(state_backend)))
+    refused = c.get(path, params=instance, headers=_auth(_other_user(state_backend)))
     assert refused.status_code == 403 and refused.json()["detail"]["error"] == "admin_required"
-    assert hidden["id"] in _ids(c.get("/api/artifacts", params={"view": "instance"}, headers=admin))
+    _instance_view(c, path, admin, hidden)
+
+    root = _super_admin(super_admin_on)
+    refused = c.get(path, params=instance, headers=admin)
+    assert refused.status_code == 403, refused.text
+    detail = refused.json()["detail"]
+    assert detail["error"] == "super_admin_required" and "super admin" in detail["message"]
+    assert "/api/me/super-admins" in detail["hint"]
+    assert c.get(path, params=instance, headers=analyst).json()["detail"]["error"] == "admin_required"
+    _instance_view(c, path, root, hidden)
+
+
+@pytest.mark.pg_only
+def test_admin_level_withheld_by_super_admin_mode_says_so(state_backend, seeded_app_both, super_admin_on):
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    other = _auth(_other_user(state_backend))
+    shared = _create(c, analyst, "Analyst update", instance_audience="everyone")
+    settings = f"/api/artifacts/{shared['id']}"
+    readership = {"readership_enabled": True}
+
+    assert c.patch(settings, json=readership, headers=admin).status_code == 200
+    root = _super_admin(super_admin_on)
+    refused = c.patch(settings, json=readership, headers=admin)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["error"] == "super_admin_required"
+    assert refused.json()["detail"]["required"] == "manage"
+    assert c.patch(settings, json=readership, headers=other).json()["detail"]["error"] == "insufficient_level"
+    assert c.patch(settings, json=readership, headers=root).status_code == 200
 
 
 @pytest.mark.pg_only
@@ -146,21 +192,30 @@ def test_opens_are_aggregated_for_the_owner_only(state_backend, seeded_app_both)
     assert top["id"] == pub["id"]
 
 
+@pytest.mark.pg_only
+def test_with_open_counts_on_a_reader_sees_the_opens_without_readership(state_backend, seeded_app_both, monkeypatch):
+    from app import switches
+    from src.repositories import artifact_reads_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    pub = _create(c, me, "Read me", instance_audience="everyone")
+    reads = artifact_reads_repo()
+    reads.record(artifact_id=pub["id"], version_number=1, user_id="other1", named=False)
+    reads.record(artifact_id=pub["id"], version_number=1, anonymous=True, named=False)
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "open_counts" else real(name))
+    seen_by_reader = c.get("/api/artifacts", params={"view": "shared"}, headers=other).json()["data"][0]
+    assert (seen_by_reader["opens_total"], seen_by_reader["opens_unique"]) == (2, 1)
+
+
 def test_tags_fail_clean_on_duckdb(state_backend, seeded_app_both):
     if state_backend != "duckdb":
         pytest.skip("DuckDB fail-clean contract")
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     r = c.get("/api/artifacts/tags", headers=me)
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
-
-
-@pytest.mark.pg_only
-def test_facets_instance_view_is_admin_only(state_backend, seeded_app_both):
-    c = seeded_app_both["client"]
-    admin = _auth(seeded_app_both["admin_token"])
-    refused = c.get("/api/artifacts/facets", params={"view": "instance"}, headers=_auth(_other_user(state_backend)))
-    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "admin_required"
-    assert c.get("/api/artifacts/facets", params={"view": "instance"}, headers=admin).status_code == 200
 
 
 @pytest.mark.pg_only

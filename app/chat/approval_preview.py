@@ -187,6 +187,7 @@ GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
 #: constants by a test so the two cannot drift: the native runner spawns
 #: the stdio ``agnes`` server, the kai engine registers the host as ``host``.
 AGNES_MCP_SERVER = "agnes"
+FOUNDATION_MCP_SERVER = "agnes-foundation"
 ENGINE_MCP_SERVER = "host"
 
 #: The ONLY tools that get a preview — exact names, no prefix stripping
@@ -209,7 +210,8 @@ def bare_tool_name(tool: str | None, *, engine: bool = False) -> str | None:
     if len(parts) != 3:
         return None
     server, name = parts[1], parts[2]
-    if server != (ENGINE_MCP_SERVER if engine else AGNES_MCP_SERVER) or "." in name or not name:
+    allowed = (ENGINE_MCP_SERVER,) if engine else (AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER)
+    if server not in allowed or "." in name or not name:
         return None
     return name
 
@@ -429,10 +431,7 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
 #: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
 #: version that changes only a row limit or a description changes what the
 #: live-data reader serves, and must never read as "unchanged".
-_QUERY_FIELDS = (
-    "sql",
-    "description",
-    "max_rows",
+_METRIC_FIELDS = (
     "metric",
     "dimensions",
     "filters",
@@ -441,6 +440,7 @@ _QUERY_FIELDS = (
     "reader_filters",
     "reader_time_range",
 )
+_QUERY_FIELDS = ("sql", "description", "max_rows", *_METRIC_FIELDS, "parameters")
 
 
 def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | None, list[dict]]:
@@ -477,9 +477,12 @@ def _query_change(before: dict, after: dict) -> dict | None:
             else None
         ),
     }
-    if any(before.get(k) != after.get(k) for k in _QUERY_FIELDS[3:]):
+    if any(before.get(k) != after.get(k) for k in _METRIC_FIELDS):
         diff["metric"] = True
-    return diff if diff["sql"] or diff.get("metric") or diff["description"] or diff["max_rows"] else None
+    if before.get("parameters") != after.get("parameters"):
+        diff["parameters"] = True
+    changed = diff["sql"] or diff.get("metric") or diff["description"] or diff["max_rows"] or diff.get("parameters")
+    return diff if changed else None
 
 
 def _head_queries(row: dict | None) -> list[dict] | None:
@@ -1083,9 +1086,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         if args.get("clear_writing_style") is True:
             full["writing_style"] = None
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
-        preview["require_head"] = args.get("require_head") is True
-        if preview["require_head"]:
-            full["require_head"] = True
+        preview["require_head"] = args.get("require_head") is not False
+        full["require_head"] = preview["require_head"]
         # `require_head` is checked against the service's own newest
         # live-or-in-flight number (deleted numbers do not count); the write
         # re-checks inside its transaction.

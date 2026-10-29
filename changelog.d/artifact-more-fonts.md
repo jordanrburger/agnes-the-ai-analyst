@@ -1,5 +1,0 @@
-### Added
-- **Twelve more fonts for artifact pages.** In the artifact editor, **Page** now offers Roboto, Open Sans, Lato, Montserrat, Poppins, DM Sans, Work Sans, Source Sans 3, Raleway, Playfair Display, Merriweather and Lora for headings and body text, grouped as Sans and Serif with a type-to-find menu; **Default** names the font it resolves to. Markdown front matter accepts the same families by key (`font: {heading: playfair-display}`), a design system that names one of them gets it embedded, and the bundled fonts are now described by a manifest that `scripts/artifact_fonts.py` checks and regenerates.
-
-### Fixed
-- **A design system's external font link is no longer half-honoured.** A Google Fonts stylesheet in a design system was accepted and then blocked on published pages, while the main-app preview loaded it. It is now accepted but never loaded or linked anywhere, so preview and publication match, and saving the design system returns a warning that names each family and whether Agnes bundles it (otherwise Markdown pages fall back to Inter and HTML artifacts to the next family in their font stack).

@@ -82,6 +82,11 @@ class GraphModeChoice(StrEnum):
     none = "none"
 
 
+class RuntimeChoice(StrEnum):
+    sandbox = "sandbox"
+    tools = "tools"
+
+
 class MemoryWriteModeChoice(StrEnum):
     off = "off"
     propose = "propose"
@@ -129,6 +134,10 @@ agent_app.add_typer(profile_app, name="profile", rich_help_panel=_SECTION_ACCESS
 from cli.commands.agent_instructions import instructions_app  # noqa: E402
 
 agent_app.add_typer(instructions_app, name="instructions", rich_help_panel=_SECTION_MEMORY)
+
+from cli.commands.agent_revisions import revisions_app  # noqa: E402
+
+agent_app.add_typer(revisions_app, name="revisions", rich_help_panel=_SECTION_MEMORY)
 
 from cli.commands.agent_task import task_app  # noqa: E402
 
@@ -245,17 +254,17 @@ def _segment(value: str, what: str) -> str:
     return quote(value, safe="")
 
 
-def _resolve_runtime_ref(ref: str) -> str:
+def resolve_agent_ref(ref: str) -> str:
     ref = ref.strip()
-    segment = _segment(ref, "agent reference")
+    _segment(ref, "agent reference")
     if _is_uuid(ref):
-        return segment
+        return ref
     rows = _list_accessible_agents()
     if rows is None:
-        return segment
+        return ref
     matches = [r for r in rows if ref in (r.get("id"), r.get("slug"), r.get("owner_slug"))]
     if not matches:
-        return segment
+        return ref
     owned = [r for r in matches if r.get("mine")]
     others = [r for r in matches if not r.get("mine")]
     if len(owned) == 1:
@@ -266,7 +275,7 @@ def _resolve_runtime_ref(ref: str) -> str:
                 "pass that id to use it instead.",
                 err=True,
             )
-        return segment
+        return ref
     if len(matches) > 1:
         typer.echo(f"'{ref}' matches {len(matches)} agents you can use. Pass the id of the one you mean:", err=True)
         for r in matches:
@@ -275,8 +284,12 @@ def _resolve_runtime_ref(ref: str) -> str:
         raise typer.Exit(2)
     match = matches[0]
     if not match.get("id"):
-        return segment
-    return quote(str(match["id"]), safe="")
+        return ref
+    return str(match["id"])
+
+
+def _resolve_runtime_ref(ref: str) -> str:
+    return quote(resolve_agent_ref(ref), safe="")
 
 
 def _print_agent(row: dict) -> None:
@@ -308,6 +321,12 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
     typer.echo(f"graph_mode:        {row.get('graph_mode') or 'all'}")
+    runtime = row.get("runtime") or "sandbox"
+    effective = row.get("effective_runtime") or runtime
+    typer.echo(
+        f"runtime:           {runtime}"
+        + ("" if effective == runtime else f" (runs use {effective}: the tools runtime is off on this instance)")
+    )
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
     )
@@ -471,6 +490,7 @@ _LEFT_OUT_NOUN = {
     "data_package": ("data package", "data packages"),
     "memory_domain": ("memory domain", "memory domains"),
     "collection": ("collection", "collections"),
+    "table": ("table", "tables"),
     "connection": ("connection", "connections"),
     "skill": ("skill", "skills"),
 }
@@ -714,6 +734,11 @@ def create_agent(
         "--graph-mode",
         help="Knowledge graph access: all (default) or none",
     ),
+    runtime: RuntimeChoice | None = typer.Option(
+        None,
+        "--runtime",
+        help="Where unattended runs execute: sandbox (default) or tools (Agnes tools only, no sandbox)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -736,6 +761,7 @@ def create_agent(
         "status": status,
         "template_entity_id": template,
         "graph_mode": graph_mode,
+        "runtime": runtime,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
     if prompt_file is not None:
@@ -775,6 +801,11 @@ def update_agent(
         "--graph-mode",
         help="Knowledge graph access: all (default) or none",
     ),
+    runtime: RuntimeChoice | None = typer.Option(
+        None,
+        "--runtime",
+        help="Where unattended runs execute: sandbox or tools (Agnes tools only, no sandbox)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings.
@@ -800,6 +831,7 @@ def update_agent(
         "tables_mode": tables_mode,
         "memory_mode": memory_mode,
         "graph_mode": graph_mode,
+        "runtime": runtime,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
     if description == "":
@@ -814,7 +846,7 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime.",
             err=True,
         )
         raise typer.Exit(2)

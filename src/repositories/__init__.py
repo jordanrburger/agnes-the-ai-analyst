@@ -181,6 +181,7 @@ __all__ = [
     "user_external_identities_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
+    "agent_instruction_revisions_repo",
     # Agent system-prompt git bindings (2026-09-21 design) — Postgres-only
     "agent_prompt_bindings_repo",
     # Maintained digests (K4, #799)
@@ -216,6 +217,7 @@ __all__ = [
     "metric_owners_repo",
     "certified_queries_repo",
     "certification_requests_repo",
+    "cant_answer_reports_repo",
     "metric_reference_links_repo",
     "metric_approvals_repo",
     "metric_execution_policies_repo",
@@ -259,6 +261,7 @@ __all__ = [
     "sharepoint_connection_merge_repo",
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
+    "issue_triage_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -268,6 +271,7 @@ __all__ = [
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
+    "telemetry_health_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -313,17 +317,33 @@ __all__ = [
     "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
+    "workflows_repo",
+    "workflow_activations_repo",
+    "workflow_borrowed_copies_repo",
+    "workflow_authority_repo",
+    "workflow_runs_repo",
+    "workflow_dispatch_repo",
+    "workflow_approvals_repo",
+    "workflow_human_tasks_repo",
+    "workflow_budget_repo",
+    "workflow_events_repo",
+    "workflow_engine_repo",
+    "workflow_event_webhooks_repo",
+    "workflow_triggers_repo",
+    "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
+    "otlp_inbox_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
+    "mcp_source_instructions_repo",
     "mcp_source_member_access_repo",
     "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
@@ -347,6 +367,7 @@ __all__ = [
     "session_failure_issues_repo",
     "session_topic_findings_repo",
     "voice_calls_repo",
+    "voice_outbound_calls_repo",
     "user_phone_numbers_repo",
     "push_devices_repo",
     "push_deliveries_repo",
@@ -777,6 +798,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "share_requests": {
         PG: ("src.repositories.share_requests_pg", "ShareRequestsPgRepository"),
     },
+    "agent_instruction_revisions": {
+        PG: ("src.repositories.agent_instruction_revisions_pg", "AgentInstructionRevisionsPgRepository"),
+    },
     # agent registry (v103)
     "agents": {
         DUCKDB: ("src.repositories.agents", "AgentsRepository"),
@@ -886,6 +910,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "certification_requests": {
         PG: ("src.repositories.certification_requests_pg", "CertificationRequestsPgRepository"),
     },
+    "cant_answer_reports": {
+        PG: ("src.repositories.cant_answer_reports_pg", "CantAnswerReportsPgRepository"),
+    },
     "metric_approvals": {
         PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
     },
@@ -946,6 +973,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # watcher (app/process_restart_watch.py) never starts on DuckDB.
     "process_restart_requests": {
         PG: ("src.repositories.process_restart_requests_pg", "ProcessRestartRequestsPgRepository"),
+    },
+    "telemetry_health": {
+        PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
     },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
@@ -1064,6 +1094,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "issue_reports": {
         PG: ("src.repositories.issue_reports_pg", "IssueReportsPgRepository"),
     },
+    "issue_triage": {
+        PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
+    },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
     # worker job resolves ``llm_calls_repo()`` (itself PG-only) FIRST and
@@ -1177,6 +1210,48 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
     },
+    "workflows": {
+        PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
+    },
+    "workflow_activations": {
+        PG: ("src.repositories.workflow_activations_pg", "WorkflowActivationsPgRepository"),
+    },
+    "workflow_borrowed_copies": {
+        PG: ("src.repositories.workflow_borrowed_copies_pg", "WorkflowBorrowedCopiesPgRepository"),
+    },
+    "workflow_authority": {
+        PG: ("src.repositories.workflow_authority_pg", "WorkflowAuthorityPgRepository"),
+    },
+    "workflow_runs": {
+        PG: ("src.repositories.workflow_runs_pg", "WorkflowRunsPgRepository"),
+    },
+    "workflow_dispatch": {
+        PG: ("src.repositories.workflow_dispatch_pg", "WorkflowDispatchPgRepository"),
+    },
+    "workflow_approvals": {
+        PG: ("src.repositories.workflow_approvals_pg", "WorkflowApprovalsPgRepository"),
+    },
+    "workflow_human_tasks": {
+        PG: ("src.repositories.workflow_human_tasks_pg", "WorkflowHumanTasksPgRepository"),
+    },
+    "workflow_budget": {
+        PG: ("src.repositories.workflow_budget_pg", "WorkflowBudgetPgRepository"),
+    },
+    "workflow_events": {
+        PG: ("src.repositories.workflow_events_pg", "WorkflowEventsPgRepository"),
+    },
+    "workflow_engine": {
+        PG: ("src.repositories.workflow_engine_pg", "WorkflowEnginePgRepository"),
+    },
+    "workflow_event_webhooks": {
+        PG: ("src.repositories.workflow_event_webhooks_pg", "WorkflowEventWebhooksPgRepository"),
+    },
+    "workflow_triggers": {
+        PG: ("src.repositories.workflow_triggers_pg", "WorkflowTriggersPgRepository"),
+    },
+    "workflow_watch": {
+        PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
+    },
     "artifact_events": {
         PG: ("src.repositories.artifact_events_pg", "ArtifactEventsPgRepository"),
     },
@@ -1231,6 +1306,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "client_sessions": {
         PG: ("src.repositories.client_sessions_pg", "ClientSessionsPgRepository"),
     },
+    "otlp_inbox": {
+        PG: ("src.repositories.otlp_inbox_pg", "OtlpInboxPgRepository"),
+    },
     # Human annotations on a session (0138_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
     "session_annotations": {
@@ -1251,6 +1329,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "mcp_source_status": {
         PG: ("src.repositories.mcp_source_status_pg", "MCPSourceStatusPgRepository"),
+    },
+    "mcp_source_instructions": {
+        PG: ("src.repositories.mcp_source_instructions_pg", "MCPSourceInstructionsPgRepository"),
     },
     # Per-agent execution profiles (0151_agent_execution_profiles) —
     # POSTGRES-ONLY under the A3 ratchet.
@@ -1304,6 +1385,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
+    },
+    "voice_outbound_calls": {
+        PG: ("src.repositories.voice_outbound_calls_pg", "VoiceOutboundCallsPgRepository"),
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
@@ -1428,6 +1512,10 @@ def certified_queries_repo() -> Any:
 
 def certification_requests_repo() -> Any:
     return _build("certification_requests")
+
+
+def cant_answer_reports_repo() -> Any:
+    return _build("cant_answer_reports")
 
 
 def metric_reference_links_repo() -> Any:
@@ -1661,6 +1749,10 @@ def file_corpora_repo() -> Any:
 
 def corpus_files_repo() -> Any:
     return _build("corpus_files")
+
+
+def agent_instruction_revisions_repo() -> Any:
+    return _build("agent_instruction_revisions")
 
 
 def agents_repo() -> Any:
@@ -2021,6 +2113,10 @@ def issue_reports_repo() -> Any:
     return _build("issue_reports")
 
 
+def issue_triage_repo() -> Any:
+    return _build("issue_triage")
+
+
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; the ledger sink
 # (src.observability.llm_ledger.record_call) and UsageAccumulator.flush()
@@ -2057,6 +2153,10 @@ def web_journeys_repo() -> Any:
 # Admin-triggered process restarts (spec 2026-09-29) — POSTGRES-ONLY.
 def process_restart_requests_repo() -> Any:
     return _build("process_restart_requests")
+
+
+def telemetry_health_repo() -> Any:
+    return _build("telemetry_health")
 
 
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
@@ -2269,6 +2369,62 @@ def artifact_decisions_repo() -> Any:
     return _build("artifact_decisions")
 
 
+def workflows_repo() -> Any:
+    return _build("workflows")
+
+
+def workflow_activations_repo() -> Any:
+    return _build("workflow_activations")
+
+
+def workflow_borrowed_copies_repo() -> Any:
+    return _build("workflow_borrowed_copies")
+
+
+def workflow_authority_repo() -> Any:
+    return _build("workflow_authority")
+
+
+def workflow_runs_repo() -> Any:
+    return _build("workflow_runs")
+
+
+def workflow_watch_repo() -> Any:
+    return _build("workflow_watch")
+
+
+def workflow_dispatch_repo() -> Any:
+    return _build("workflow_dispatch")
+
+
+def workflow_approvals_repo() -> Any:
+    return _build("workflow_approvals")
+
+
+def workflow_human_tasks_repo() -> Any:
+    return _build("workflow_human_tasks")
+
+
+def workflow_budget_repo() -> Any:
+    return _build("workflow_budget")
+
+
+def workflow_events_repo() -> Any:
+    return _build("workflow_events")
+
+
+def workflow_engine_repo() -> Any:
+    return _build("workflow_engine")
+
+
+def workflow_event_webhooks_repo() -> Any:
+    return _build("workflow_event_webhooks")
+
+
+def workflow_triggers_repo() -> Any:
+    return _build("workflow_triggers")
+
+
 def report_action_runs_repo() -> Any:
     return _build("report_action_runs")
 
@@ -2285,6 +2441,10 @@ def session_facets_repo() -> Any:
 
 def client_sessions_repo() -> Any:
     return _build("client_sessions")
+
+
+def otlp_inbox_repo() -> Any:
+    return _build("otlp_inbox")
 
 
 # Human annotations on a session (0138_session_annotations) — POSTGRES-ONLY.
@@ -2311,6 +2471,10 @@ def mcp_source_member_access_repo() -> Any:
 
 def mcp_source_status_repo() -> Any:
     return _build("mcp_source_status")
+
+
+def mcp_source_instructions_repo() -> Any:
+    return _build("mcp_source_instructions")
 
 
 # Per-agent execution profiles (0151_agent_execution_profiles) — POSTGRES-ONLY.
@@ -2377,6 +2541,10 @@ def session_topic_findings_repo() -> Any:
 
 def voice_calls_repo() -> Any:
     return _build("voice_calls")
+
+
+def voice_outbound_calls_repo() -> Any:
+    return _build("voice_outbound_calls")
 
 
 def user_phone_numbers_repo() -> Any:
