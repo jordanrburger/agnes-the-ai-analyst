@@ -45,7 +45,7 @@ export function WatchSection({ client, apiClient, artifact }: WatchSectionProps)
       ) : rows.length === 0 ? (
         <p className="tw:m-0 tw:text-muted-foreground">You are not watching this artifact yet.</p>
       ) : (
-        <div className="tw:flex tw:flex-col tw:divide-y tw:divide-border">
+        <div className="tw:flex tw:flex-col tw:gap-2">
           {rows.map((row) => (
             <WatchRow
               key={row.id}
