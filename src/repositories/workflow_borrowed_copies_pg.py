@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.agent_instruction_history import record_revision_on
+from src.repositories.agent_execution_profiles_pg import egress_hosts
 
 PROFILE_COLUMNS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
 
@@ -115,9 +116,12 @@ class WorkflowBorrowedCopiesPgRepository:
             sa.text(f"SELECT {', '.join(PROFILE_COLUMNS)} FROM agent_execution_profiles WHERE agent_id = :a"),
             {"a": agent_id},
         ).first()
+        profile = dict(zip(PROFILE_COLUMNS, profile_row, strict=True)) if profile_row is not None else None
+        if profile is not None:
+            profile["egress_allow"] = egress_hosts(profile["egress_allow"])
         return {
             **dict(row),
             "paused": paused is not None,
             "policy": policy,
-            "profile": dict(zip(PROFILE_COLUMNS, profile_row, strict=True)) if profile_row is not None else None,
+            "profile": profile,
         }
