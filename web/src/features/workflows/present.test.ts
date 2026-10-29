@@ -324,11 +324,22 @@ describe.each([
 })
 
 describe.each([
-  ['every 15m', 'every 15 minutes'],
-  ['every 1h', 'every hour'],
-  ['every 3h', 'every 3 hours'],
-  ['every 24h', 'every day'],
-  ['every 168h', 'every week'],
+  ['every 15m', 'every 15 minutes (counted from activation)'],
+  ['every 1h', 'every hour (counted from activation)'],
+  ['every 3h', 'every 3 hours (counted from activation)'],
+  ['every 24h', 'every day (counted from activation)'],
+  ['every 168h', 'every week (counted from activation)'],
+  ['every 1m', 'every 1m'],
+  ['every 14m', 'every 14m'],
+  ['every 1 H', 'every 1 H'],
+  ['every  3h', 'every  3h'],
+  ['every 8784h', 'every 8784 hours (counted from activation)'],
+  ['every 8785h', 'every 8785h'],
+  ['CRON 0 7 * * 1', 'CRON 0 7 * * 1'],
+  ['cron  0 7 * * 1', 'cron  0 7 * * 1'],
+  ['cron 0 7 30 * *', 'on the schedule 0 7 30 * * (UTC)'],
+  ['cron */60 * * * *', 'every hour'],
+  ['cron */1 * * * *', 'every minute'],
   ['cron 0 7 * * *', 'every day at 07:00 UTC'],
   ['cron 30 9 * * 1', 'every Monday at 09:30 UTC'],
   ['cron 0 0 * * 0', 'every Sunday at 00:00 UTC'],
@@ -360,7 +371,7 @@ describe('triggerText for schedules', () => {
       'Runs every Monday at 07:00 UTC',
     )
     expect(triggerText({ trigger: { schedule: 'every 15m' } } as never)).toBe(
-      'Runs every 15 minutes',
+      'Runs every 15 minutes (counted from activation)',
     )
   })
 

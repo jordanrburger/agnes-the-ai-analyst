@@ -88,3 +88,7 @@ def test_the_url_pairs_the_owning_run_with_its_own_workflow():
 
 def test_the_url_falls_back_to_the_approval_page():
     assert A.run_notice_url({"artifact_id": "a1"}, "ap1") == "/workflow-approvals/ap1"
+
+
+def test_a_nested_step_path_gives_the_same_leaf_name_as_the_waiting_notice(repos):
+    assert A.notice_context("a1", "decide/update_report_alert") == A.notice_context("a1", "update_report_alert")

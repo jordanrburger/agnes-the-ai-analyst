@@ -1,4 +1,4 @@
-import { humanize, isIntervalSchedule, isObj, scheduleText } from './present'
+import { humanize, isObj, scheduleText } from './present'
 import type { Definition } from './types'
 
 const STEP_VERBS: Record<string, string> = {
@@ -51,9 +51,8 @@ export function activationConsequences(
       "If the workflow's webhook is turned on in Settings, anything that calls it will start this version.",
     )
   if (typeof trigger.schedule === 'string') {
-    const schedule = trigger.schedule.trim()
-    const counted = isIntervalSchedule(schedule) ? ', counted from activation' : ''
-    lines.push(`Scheduled runs (${scheduleText(schedule)}${counted}) will use this version.`)
+    const when = scheduleText(trigger.schedule).replace(/ \((counted from activation)\)$/, ', $1')
+    lines.push(`Scheduled runs (${when}) will use this version.`)
   }
   return lines
 }

@@ -77,11 +77,11 @@ function clock(hour: number, minute: number): string {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} UTC`
 }
 
-const INTERVAL = /^every\s+(\d+)\s*(m|h)$/i
-
-export function isIntervalSchedule(schedule: string): boolean {
-  return INTERVAL.test(schedule.trim())
-}
+const INTERVAL = /^every (\d+)([mh])$/
+const CRON = /^cron ((?:\S+\s+){4}\S+)$/
+const MIN_INTERVAL_MINUTES = 15
+const MAX_INTERVAL_MINUTES = 366 * 24 * 60
+const COUNTED = ' (counted from activation)'
 
 function cronText(expression: string): string | null {
   const fields = expression.trim().split(/\s+/)
@@ -97,7 +97,9 @@ function cronText(expression: string): string | null {
   const step = /^\*\/(\d{1,2})$/.exec(minuteField)
   if (step && hourField === '*' && dayField === '*' && weekdayField === '*') {
     const every = Number(step[1])
-    return every > 0 && every <= 60 && 60 % every === 0 ? `every ${every} minutes` : null
+    if (every <= 0 || every > 60 || 60 % every !== 0) return null
+    if (every === 60) return 'every hour'
+    return every === 1 ? 'every minute' : `every ${every} minutes`
   }
   const minute = inRange(minuteField, 0, 59)
   if (minute === null) return null
@@ -123,17 +125,18 @@ export function scheduleText(schedule: string): string {
   const text = schedule.trim()
   const every = INTERVAL.exec(text)
   if (every) {
+    const minutes = Number(every[1]) * (every[2] === 'h' ? 60 : 1)
+    if (minutes < MIN_INTERVAL_MINUTES || minutes > MAX_INTERVAL_MINUTES) return text
     const count = Number(every[1])
-    if (count <= 0) return text
-    if (every[2]!.toLowerCase() === 'm')
-      return count === 1 ? 'every minute' : `every ${count} minutes`
-    if (count === 1) return 'every hour'
-    if (count === 24) return 'every day'
-    if (count === 168) return 'every week'
-    return `every ${count} hours`
+    if (every[2] === 'm') return `every ${count} minutes${COUNTED}`
+    if (count === 1) return `every hour${COUNTED}`
+    if (count === 24) return `every day${COUNTED}`
+    if (count === 168) return `every week${COUNTED}`
+    return `every ${count} hours${COUNTED}`
   }
-  if (/^cron\s/i.test(text)) {
-    const expression = text.slice(4).trim()
+  const cron = CRON.exec(text)
+  if (cron) {
+    const expression = cron[1]!
     return cronText(expression) ?? `on the schedule ${expression} (UTC)`
   }
   return text
@@ -143,8 +146,7 @@ export function triggerText(definition: Definition | null | undefined): string {
   const trigger = definition?.trigger
   if (!isObj(trigger)) return 'Starts when someone runs it'
   if (typeof trigger.schedule === 'string') {
-    const schedule = trigger.schedule.trim()
-    return `Runs ${scheduleText(schedule)}`
+    return `Runs ${scheduleText(trigger.schedule)}`
   }
   if (trigger.webhook === true) return 'Starts when its webhook is called'
   if (isObj(trigger.form)) return 'Starts when someone fills in its form'

@@ -266,7 +266,8 @@ def _now() -> datetime:
 
 
 def notice_context(artifact_id: Any, step_name: Any) -> str | None:
-    step = " ".join(str(step_name or "").replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
+    leaf = str(step_name or "").rsplit("/", 1)[-1]
+    step = " ".join(leaf.replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
     if not step or not artifact_id:
         return None
     try:
