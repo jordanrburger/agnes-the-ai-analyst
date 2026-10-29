@@ -72025,7 +72025,7 @@ export interface components {
             code: string;
             /**
              * Fix Actor
-             * @description Who has to act: owner, admin, person:<name> or none.
+             * @description Who has to act: owner, admin, operator, person:<name> or none.
              */
             fix_actor?: string | null;
             /**

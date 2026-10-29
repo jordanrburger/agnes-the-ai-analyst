@@ -109243,7 +109243,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who has to act: owner, admin, person:<name> or none.",
+            "description": "Who has to act: owner, admin, operator, person:<name> or none.",
             "title": "Fix Actor"
           },
           "fix_link": {

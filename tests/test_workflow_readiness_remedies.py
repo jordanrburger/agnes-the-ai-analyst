@@ -221,3 +221,52 @@ def test_each_kind_of_consent_names_its_own_action():
     assert "agent" in agent.text and "agnes workflow consent grant" in agent.text and "Settings tab" not in agent.text
     assert "agnes-mail" in sender.text and "Settings tab" not in sender.text
     assert "--operation email.send" in sender.text and "--operation run:<step>" in agent.text
+
+
+def _shown(code, **viewer):
+    fix = fixes.default_fix(code, "wf-1")
+    assert fix is not None
+    return Check(code, "red", "local", "m", fix=fix).public(**viewer)
+
+
+@pytest.mark.parametrize(
+    ("viewer", "link", "asks_owner"),
+    [
+        ({"owner": True, "manage": True}, "/workflows/wf-1?designer=1", False),
+        ({"manage": False}, None, True),
+        ({"admin": True, "manage": False, "settings": False}, None, True),
+    ],
+)
+@pytest.mark.parametrize("code", ["budget_cap_missing", "template_unmapped", "agent_other_owner"])
+def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(code, viewer, link, asks_owner):
+    shown = _shown(code, **viewer)
+    assert shown["fix_link"] == link
+    assert shown["fix_text"].startswith("Ask the workflow's owner") is asks_owner
+
+
+@pytest.mark.parametrize(
+    ("viewer", "link", "text_start"),
+    [
+        ({"admin": True, "settings": True}, "/admin/server-config", "Turn on"),
+        ({"admin": True, "settings": False}, None, "Ask a super admin to turn on"),
+        ({"admin": False}, None, "Ask an admin to turn on"),
+    ],
+)
+def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(viewer, link, text_start):
+    shown = _shown("email_switched_off", **viewer)
+    assert shown["fix_link"] == link and shown["fix_text"].startswith(text_start)
+
+
+@pytest.mark.parametrize(
+    ("code", "named"),
+    [
+        ("mail_not_configured", "SMTP_HOST"),
+        ("mail_insecure", "SMTP_USE_TLS=true"),
+        ("network_not_enforced", "chat.docker_egress_mode"),
+    ],
+)
+@pytest.mark.parametrize("viewer", [{"admin": True, "settings": True}, {"admin": True, "settings": False}, {}])
+def test_a_setting_only_the_operator_can_change_names_it_and_has_no_link(code, named, viewer):
+    shown = _shown(code, **viewer)
+    assert shown["fix_actor"] == "operator" and shown["fix_link"] is None
+    assert named in shown["fix_text"] and "operator" in shown["fix_text"]
