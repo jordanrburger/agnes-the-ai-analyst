@@ -3037,6 +3037,16 @@ class TestLibrarySmoke:
         assert rr.status_code == 200
         assert rr.json()["row"]["access"]["member"] is False
 
+    def test_collection_file_page_answers_on_both_backends(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        h = _analyst_headers(seeded_app_both)
+        rc = client.post("/api/collections", json={"name": "File Page Smoke"}, headers=h)
+        assert rc.status_code == 201, rc.text
+        slug = rc.json()["slug"]
+
+        assert client.get(f"/api/library/collections/{slug}/files/no-such-file", headers=h).status_code == 404
+        assert client.get(f"/api/library/collections/{slug}/files/no-such-file/graph", headers=h).status_code == 404
+
 
 # ---------------------------------------------------------------------------
 # CLI — CliRunner through in-process transport

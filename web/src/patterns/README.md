@@ -319,7 +319,9 @@ React pieces through an island.
 
 - `PageHeader`: every archetype renders it from its `header` prop; a long title wraps and the actions wrap below it when space runs out; a route
   never places one itself, except a page listed in `bespoke.json`. A list
-  title's record count goes in `count`, an explainer button in `help`. `help`
+  title's record count goes in `count`, an explainer button in `help`. A
+  record reached through more than one place shows them after `back` as
+  `crumbs` (the file page: its collection, then the Library). `help`
   opens an explanation in the page (a dialog); a link to docs elsewhere is a
   ⋯ `menu` item. `media` with `shape: 'logo'` puts a service's logo on a
   square tile (initials when it has none; a single-colour mark too dark or

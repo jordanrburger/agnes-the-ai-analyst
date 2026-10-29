@@ -8598,6 +8598,14 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   RBAC as the page; each row is the wire row plus a `page` object projected
   from an explicit allowlist. Visiting it records the "explored your library"
   onboarding step, as the page does.
+- `GET /api/library/collections/{slug}/files/{file_id}` — the render model of
+  the file page `/library/{slug}/f/{file_id}`: the file, its indexing state,
+  its own sharing, its source link and what the caller may do (`can_share`,
+  `can_delete`, `publishable`). `404` for a missing file and for one the
+  caller cannot open through its collection or its own share.
+- `GET /api/library/collections/{slug}/files/{file_id}/graph` — the page's
+  Knowledge graph card: `{card: null}` when the graph is off or never looks
+  at this file.
 - `GET /api/library/folders/{collection_id}/files` — the files of one
   collection as Library child rows (`q`, `limit`): the first ten without `q`,
   the matching files (capped at 25) with it, plus `total` and `hidden`. `404`

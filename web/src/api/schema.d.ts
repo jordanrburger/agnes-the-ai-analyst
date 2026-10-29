@@ -21044,6 +21044,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/collections/{slug}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Collection File Page
+         * @description What the file page shows to this caller: the file, its indexing state,
+         *     its own sharing, where it lives at the source and what the caller may do
+         *     with it. 404 for a missing file and for one the caller cannot open, through
+         *     its collection or through its own share.
+         */
+        get: operations["get_collection_file_page_api_library_collections__slug__files__file_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/collections/{slug}/files/{file_id}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Collection File Graph
+         * @description The file page's Knowledge graph card: what the graph learned from this
+         *     file, grouped by type, with its relationships and quotes, or why it has
+         *     nothing yet. `card` is null when the graph is off or never looks at this
+         *     file.
+         */
+        get: operations["get_collection_file_graph_api_library_collections__slug__files__file_id__graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/facets/{facet}": {
         parameters: {
             query?: never;
@@ -34415,19 +34461,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Library File Detail
-         * @description One file inside a collection — its own detail page.
-         *
-         *     A single-file artifact IS its collection, so it keeps using
-         *     ``/library/{slug}``; this route serves the files *inside* a folder, which
-         *     previously had no page of their own. Reachable by anyone who can reach the
-         *     parent collection OR who holds a grant on the file itself (per-file
-         *     sharing), so a file shared out of a folder is actually openable.
-         *
-         *     404 for missing AND for no-access, matching the collection contract, so the
-         *     URL space can't be probed.
-         */
+        /** Library File Detail */
         get: operations["library_file_detail_library__slug__f__file_id__get"];
         put?: never;
         post?: never;
@@ -44006,6 +44040,47 @@ export interface components {
             /** Source Url */
             source_url?: string | null;
         };
+        /** CollectionFilePageResponse */
+        CollectionFilePageResponse: {
+            /** Can Delete */
+            can_delete: boolean;
+            /** Can Share */
+            can_share: boolean;
+            /** Collection Id */
+            collection_id: string;
+            /** Collection Name */
+            collection_name: string;
+            /** Collection Slug */
+            collection_slug: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Download Href */
+            download_href?: string | null;
+            /** Download Label */
+            download_label: string;
+            /** File Type */
+            file_type: string;
+            /** Filename */
+            filename: string;
+            /** Graph Available */
+            graph_available: boolean;
+            /** Id */
+            id: string;
+            /** Processing Status */
+            processing_status: string;
+            /** Public Links */
+            public_links: boolean;
+            /** Publishable */
+            publishable: boolean;
+            /** Reingest Will Not Help */
+            reingest_will_not_help: boolean;
+            /** Size Label */
+            size_label?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Visibility */
+            visibility: string;
+        };
         /** CollectionListOut */
         CollectionListOut: {
             /** Items */
@@ -50423,6 +50498,114 @@ export interface components {
             path: string;
             /** Size */
             size: number;
+        };
+        /** FileGraphAttr */
+        FileGraphAttr: {
+            /** Differs Elsewhere */
+            differs_elsewhere: boolean;
+            /** Elsewhere */
+            elsewhere: components["schemas"]["FileGraphElsewhere"][];
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** FileGraphCard */
+        FileGraphCard: {
+            /** Edges */
+            edges: components["schemas"]["FileGraphEdge"][];
+            /** Groups */
+            groups: components["schemas"]["FileGraphGroup"][];
+            /** Limit Applied */
+            limit_applied: boolean;
+            /** Shown Edges */
+            shown_edges: number;
+            /** Shown Nodes */
+            shown_nodes: number;
+            status: components["schemas"]["FileGraphStatus"];
+            /** Total Edges */
+            total_edges: number;
+            /** Total Nodes */
+            total_nodes: number;
+        };
+        /** FileGraphDocument */
+        FileGraphDocument: {
+            /** Date */
+            date?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** FileGraphEdge */
+        FileGraphEdge: {
+            /** Dst */
+            dst: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Quotes */
+            quotes: components["schemas"]["FileGraphQuote"][];
+            /** Src */
+            src: string;
+        };
+        /** FileGraphElsewhere */
+        FileGraphElsewhere: {
+            /** Documents */
+            documents: components["schemas"]["FileGraphDocument"][];
+            /** Value */
+            value: string;
+        };
+        /** FileGraphGroup */
+        FileGraphGroup: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+            /** More */
+            more: components["schemas"]["FileGraphNode"][];
+            /** More Label */
+            more_label: string;
+            /** Rows */
+            rows: components["schemas"]["FileGraphNode"][];
+            /** Type */
+            type: string;
+        };
+        /** FileGraphNode */
+        FileGraphNode: {
+            /** Attrs */
+            attrs: components["schemas"]["FileGraphAttr"][];
+            /** Disagreements */
+            disagreements: components["schemas"]["FileGraphAttr"][];
+            /** Id */
+            id: string;
+            /** Quotes */
+            quotes: components["schemas"]["FileGraphQuote"][];
+            /** Revealed */
+            revealed: boolean;
+            /** Title */
+            title: string;
+        };
+        /** FileGraphQuote */
+        FileGraphQuote: {
+            /** Quote */
+            quote: string;
+        };
+        /** FileGraphResponse */
+        FileGraphResponse: {
+            card?: components["schemas"]["FileGraphCard"] | null;
+        };
+        /** FileGraphStatus */
+        FileGraphStatus: {
+            /** At */
+            at?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Message */
+            message?: string | null;
+            /** State */
+            state: string;
         };
         /** FinanceAccessList */
         FinanceAccessList: {
@@ -116458,6 +116641,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collection_file_page_api_library_collections__slug__files__file_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionFilePageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collection_file_graph_api_library_collections__slug__files__file_id__graph_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileGraphResponse"];
                 };
             };
             /** @description Not authenticated */

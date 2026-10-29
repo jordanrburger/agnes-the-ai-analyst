@@ -714,6 +714,22 @@ def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.router import _resolve_library_file
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            _resolve_library_file(params["slug"], params["file_id"], user, conn)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
 def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     from app.api.mcp_passthrough import source_detail_payload
 
@@ -1155,6 +1171,11 @@ ENTITIES: dict[str, EntityLookup] = {
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
+    "collection_file": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="file_not_found",
+        exists_params=_collection_file_readable,
+    ),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied

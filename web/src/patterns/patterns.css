@@ -546,6 +546,37 @@ tr.is-checked:hover,
   text-decoration: underline;
 }
 
+.page-header--plain .page-header__trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-muted);
+}
+
+.page-header--plain .page-header__trail .page-header__back {
+  margin-bottom: 0;
+}
+
+.page-header--plain .page-header__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-header--plain .page-header__crumb a {
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+
+.page-header--plain .page-header__crumb a:hover {
+  color: var(--ds-primary);
+  text-decoration: underline;
+}
+
 .page-header--plain .page-header__eyebrow {
   margin-bottom: 4px;
 }
