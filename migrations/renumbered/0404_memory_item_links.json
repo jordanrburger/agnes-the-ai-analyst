@@ -32,7 +32,8 @@
     "0433_issue_triage",
     "0434_agent_max_run_minutes",
     "0435_ops_memory_cost_columns",
-    "0436_usage_session_started_idx"
+    "0436_usage_session_started_idx",
+    "0437_grants_access_level"
   ],
-  "stamp": "0437_memory_item_links"
+  "stamp": "0438_memory_item_links"
 }
