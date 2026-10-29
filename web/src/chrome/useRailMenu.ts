@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 
-export type RailMenuKey = 'account' | 'help' | 'docs'
+export type RailMenuKey = 'account' | 'help' | 'docs' | 'chats'
 
 const ITEMS = '[role="menuitem"]:not([hidden]), [role="radio"][aria-checked="true"]'
+const FIRST: Partial<Record<RailMenuKey, string>> = {
+  chats: '.cloud-chat-list-link, [data-chats-flyout-all]',
+}
 
 export function useRailMenu(navRef: RefObject<HTMLElement | null>) {
   const [open, setOpen] = useState<RailMenuKey | null>(null)
-  const triggers = useRef(new Map<RailMenuKey, HTMLButtonElement | null>())
+  const triggers = useRef(new Map<RailMenuKey, HTMLElement | null>())
   const panels = useRef(new Map<RailMenuKey, HTMLDivElement | null>())
+  const roots = useRef(new Map<RailMenuKey, HTMLElement | null>())
 
   const openRef = useRef(open)
   useEffect(() => {
@@ -22,10 +26,18 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>) {
 
   useEffect(() => {
     if (!open) return
-    panels.current.get(open)?.querySelector<HTMLElement>(ITEMS)?.focus()
+    const first = Array.from(
+      panels.current.get(open)?.querySelectorAll<HTMLElement>(FIRST[open] ?? ITEMS) ?? [],
+    ).find((el) => el.getClientRects().length > 0)
+    first?.focus()
+    const frame =
+      first && document.activeElement !== first ? requestAnimationFrame(() => first.focus()) : 0
     const onPointer = (e: PointerEvent) => {
-      const root = triggers.current.get(open)?.parentElement
-      if (root && !root.contains(e.target as Node)) close(false)
+      const target = e.target as Node
+      const inside = [triggers.current.get(open)?.parentElement, roots.current.get(open)].some(
+        (root) => root?.contains(target),
+      )
+      if (!inside) close(false)
     }
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') close(true)
@@ -33,6 +45,7 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>) {
     document.addEventListener('pointerdown', onPointer)
     document.addEventListener('keydown', onKey)
     return () => {
+      cancelAnimationFrame(frame)
       document.removeEventListener('pointerdown', onPointer)
       document.removeEventListener('keydown', onKey)
     }
@@ -46,7 +59,7 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>) {
     isOpen: open === key,
     rootClass: open === key ? ' is-open' : '',
     trigger: {
-      ref: (el: HTMLButtonElement | null) => void triggers.current.set(key, el),
+      ref: (el: HTMLElement | null) => void triggers.current.set(key, el),
       'aria-expanded': open === key,
       onClick: () => setOpen((current) => (current === key ? null : key)),
     },
@@ -69,6 +82,7 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>) {
         items[next]?.focus()
       },
     },
+    root: (el: HTMLElement | null) => void roots.current.set(key, el),
     close: () => close(false),
   })
 

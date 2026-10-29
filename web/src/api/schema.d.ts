@@ -63231,6 +63231,8 @@ export interface components {
             schedule_id?: string | null;
             /** Schedule Label */
             schedule_label?: string | null;
+            /** Session Id */
+            session_id?: string | null;
             /** Status */
             status: string;
             /** Timezone */
@@ -72414,6 +72416,12 @@ export interface components {
             probe_scope: "local" | "recent" | "live";
             /** Probed Connections */
             probed_connections: number;
+            /**
+             * Readiness State
+             * @description needs_attention: a check blocks activation. active_ok: this is the active version, its authority is current, and all performed readiness checks pass with every disclosure already acknowledged at activation. ready_to_activate: nothing blocks activating this version (disclosures may still need confirming, or the activation needs renewing). Use this, not ready, to summarise.
+             * @enum {string}
+             */
+            readiness_state: "needs_attention" | "active_ok" | "ready_to_activate";
             /** Ready */
             ready: boolean;
             /**

@@ -70,6 +70,7 @@ import type { PinToHome } from "./pinHome";
 import { LegacyCompanionNote } from "./LegacyCompanionNote";
 import { StarterQuestions } from "./StarterQuestions";
 import { artifactsApi } from "./artifactsApi";
+import { scheduleProposalsApi } from "../schedule-proposals/api";
 import {
   dataAppTitle,
   httpHref,
@@ -240,6 +241,10 @@ export const ChatPage = ({
   const saves = useLibrarySaves(client, chatId);
   const touched = useRef(0);
   const artifactsClient = useMemo(() => artifactsApi(api), [api]);
+  const scheduleProposalsClient = useMemo(
+    () => scheduleProposalsApi(api),
+    [api],
+  );
   const opened = useRef<string | null>(chatId);
   const createdHere = useRef<string | null>(null);
 
@@ -334,6 +339,7 @@ export const ChatPage = ({
     viewerEmail: viewer.email,
     newestFirst: threadKnown ? newestFirst : null,
     embeddedAgent,
+    agentConversations,
     journeys,
     onCreated: (id) => {
       createdHere.current = id;
@@ -779,8 +785,38 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started });
   const showLanding = mode !== "none";
 
+  const [mainLooked, setMainLooked] = useState<string | null>(null);
+  const lookingForMain =
+    embeddedAgent !== null &&
+    agentConversations &&
+    chatId === null &&
+    mainLooked !== embeddedAgent;
+  const openCreated = useRef(onCreated);
+  useEffect(() => {
+    openCreated.current = onCreated;
+  });
+  useEffect(() => {
+    if (!lookingForMain || embeddedAgent === null) return;
+    let cancelled = false;
+    client.mainConversation(embeddedAgent).then(
+      (main) => {
+        if (cancelled) return;
+        setMainLooked(embeddedAgent);
+        openCreated.current(main.session_id);
+      },
+      () => {
+        if (!cancelled) setMainLooked(embeddedAgent);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [lookingForMain, embeddedAgent, client]);
+
   const embeddedGreeting =
-    chatId === null ? (embeddedProfile?.greeting?.trim() ?? "") : "";
+    chatId === null && !lookingForMain
+      ? (embeddedProfile?.greeting?.trim() ?? "")
+      : "";
   const greetedFor = useRef<string | null>(null);
   const localReply = session.localReply;
   useEffect(() => {
@@ -1091,7 +1127,7 @@ export const ChatPage = ({
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
-      {session.loading ? (
+      {session.loading || lookingForMain ? (
         <StateView state="loading" message="Loading conversation…" />
       ) : (
         <ChatLayout
@@ -1485,6 +1521,7 @@ export const ChatPage = ({
                 artifacts: artifactsClient,
                 origin: readerOrigin,
               }}
+              scheduleProposals={scheduleProposalsClient}
               fileChips={
                 chatId
                   ? {

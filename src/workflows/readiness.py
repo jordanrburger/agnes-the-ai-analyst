@@ -31,6 +31,7 @@ MAX_NESTED_READINESS_DEPTH = 3
 
 CheckStatus = Literal["ok", "red", "unknown"]
 CheckKind = Literal["local", "probe"]
+ReadinessState = Literal["needs_attention", "active_ok", "ready_to_activate"]
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ class ReadinessReport:
     blocking_count: int = 0
     to_confirm_count: int = 0
     probe_scope: Literal["local", "recent", "live"] = "local"
+    readiness_state: ReadinessState = "needs_attention"
     owner_user_id: str | None = field(default=None, repr=False)
     active_snapshot: dict[str, Any] | None = field(default=None, repr=False)
 
@@ -91,6 +93,7 @@ class ReadinessReport:
             "version_number": self.version_number,
             "digest": self.digest,
             "ready": self.ready,
+            "readiness_state": self.readiness_state,
             "authority_epoch": self.authority_epoch,
             "current_activation_id": self.current_activation_id,
             "changes": self.changes,
@@ -157,11 +160,33 @@ def _resolved_pair(definition: dict[str, Any], pair: dict[str, Any]) -> dict[str
     return out
 
 
+_SOURCE_WORDS = {
+    "linear_project": "Data from the Linear project",
+    "agnes_table": "Data from the table",
+    "collection": "Data from the collection",
+    "web": "Content from the web page",
+    "email_reply": "Email replies from",
+}
+
+_DESTINATION_WORDS = {
+    "linear_issue": ("in the Linear issue", "Anyone who can see that issue could read the shared data."),
+    "slack_channel": ("in the Slack channel", "Anyone who can read that channel could see the shared data."),
+    "jira_project": ("in the Jira project", "Anyone who can see that project could read the shared data."),
+    "artifact": ("in the artifact", "Anyone who can open that artifact could read the shared data."),
+    "email": ("by email to", "That recipient would receive the shared data."),
+    "phone": ("in a phone call to", "Whoever answers that call could hear the shared data."),
+}
+
+
 def _describe_pair(pair: dict[str, Any]) -> str:
     source, destination = pair["source"], pair["destination"]
-    seen = f"{source['kind']} {source.get('value') or '(unspecified)'}"
-    target = f"{destination['kind']} {destination.get('value') or '(unspecified)'}"
-    return f"{target} may see {seen}"
+    seen_value = source.get("value") or "(unspecified)"
+    target_value = destination.get("value") or "(unspecified)"
+    lead = _SOURCE_WORDS.get(source["kind"])
+    where = _DESTINATION_WORDS.get(destination["kind"])
+    if lead is None or where is None:
+        return f"{destination['kind']} {target_value} may see {source['kind']} {seen_value}"
+    return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
 
 
 def _sandbox_config() -> Any | None:
@@ -231,6 +256,7 @@ def readiness(
     report.probe_scope = _probe_scope(report, run, probe)
     report.to_confirm_count = sum(1 for c in run.checks if c.code == "disclosure_unacknowledged")
     report.blocking_count = sum(1 for c in run.checks if c.status != "ok" and c.code != "disclosure_unacknowledged")
+    report.readiness_state = _readiness_state(report)
     report.duration_ms = int((time.perf_counter() - started) * 1000)
     if _depth == 0:
         logger.info(
@@ -245,6 +271,30 @@ def readiness(
             report.duration_ms,
         )
     return report
+
+
+def _readiness_state(report: ReadinessReport) -> ReadinessState:
+    if report.blocking_count > 0 or report.digest is None or not report.checks:
+        return "needs_attention"
+    active = report.active_snapshot
+    if (
+        active is not None
+        and report.current_activation_id == active["id"]
+        and report.version_number == int(active["version_number"])
+        and report.digest == active["definition_digest"]
+        and report.authority_epoch is not None
+        and int(active["authority_epoch"]) == report.authority_epoch
+        and active.get("owner_user_id") == report.owner_user_id
+    ):
+        recorded = {
+            item["pair_id"]
+            for item in active.get("acknowledgements") or []
+            if isinstance(item, dict) and item.get("pair_id")
+        }
+        required = {pair["pair_id"] for pair in report.disclosure["acknowledgements_required"]}
+        if required <= recorded:
+            return "active_ok"
+    return "ready_to_activate"
 
 
 def _probe_scope(report: ReadinessReport, run: _Run, probe: bool) -> Literal["local", "recent", "live"]:
@@ -1402,14 +1452,14 @@ def _disclosure_checks(
     blocked = [shaped(pair) for pair in disclosure["blocked"]]
     report.disclosure = {"acknowledgements_required": required, "blocked": blocked}
     for pair in blocked:
-        run.red("disclosure_blocked", f"{pair['text']}: this pair is not supported, so it is blocked")
+        run.red("disclosure_blocked", f"this pair is not supported, so it is blocked: {pair['text']}")
     for pair in required:
         if pair["pair_id"] in acknowledged:
-            run.ok("disclosure_acknowledged", f"the owner acknowledged that {pair['text']}", subject=pair["pair_id"])
+            run.ok("disclosure_acknowledged", f"the owner acknowledged this: {pair['text']}", subject=pair["pair_id"])
         else:
             run.red(
                 "disclosure_unacknowledged",
-                f"the owner has to acknowledge that {pair['text']}",
+                f"the owner has to acknowledge this: {pair['text']}",
                 subject=pair["pair_id"],
                 fix=fixes.Fix(text="Confirm this in the activation dialog", actor="owner"),
             )
