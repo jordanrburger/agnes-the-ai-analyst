@@ -36,6 +36,8 @@ import {
 } from './sessionStatus'
 
 export const RAIL_SESSIONS_KEY = ['chat', 'sessions'] as const
+const CHATS_OVERVIEW_KEY = ['chats', 'overview'] as const
+const FRESH_MS = 2000
 
 const AVATAR_STATE: Record<Indicator, string> = {
   running: 'working',
@@ -301,15 +303,23 @@ export function RailHistory({
     [queryClient],
   )
 
+  const reloadAfterAction = () =>
+    Promise.all([reload(), queryClient.invalidateQueries({ queryKey: CHATS_OVERVIEW_KEY })])
+
   useEffect(() => {
     const host = window as unknown as Record<string, unknown>
-    host.railChatHistory = { reload }
+    host.railChatHistory = {
+      reload: () => {
+        const updated = queryClient.getQueryState(RAIL_SESSIONS_KEY)?.dataUpdatedAt ?? 0
+        return Date.now() - updated < FRESH_MS ? Promise.resolve() : reload()
+      },
+    }
     host.railChatSections = { sync: () => undefined }
     return () => {
       delete host.railChatHistory
       delete host.railChatSections
     }
-  }, [reload])
+  }, [reload, queryClient])
 
   const attentionCount = attention()
   useEffect(() => {
@@ -369,7 +379,7 @@ export function RailHistory({
       return
     }
     announce({ id: s.id, pinned: next })
-    await reload()
+    await reloadAfterAction()
   }
 
   const confirmRename = async () => {
@@ -391,7 +401,7 @@ export function RailHistory({
       setRenaming(null)
     }
     announce({ id: s.id, title })
-    await reload()
+    await reloadAfterAction()
   }
 
   const confirmArchive = async () => {
@@ -408,7 +418,7 @@ export function RailHistory({
       setArchiving(null)
     }
     announce({ id: s.id, archived: true })
-    await reload()
+    await reloadAfterAction()
   }
 
   const actionsFor = (s: SessionRow) => (): RowAction[] => [
