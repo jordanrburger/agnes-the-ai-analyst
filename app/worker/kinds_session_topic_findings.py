@@ -71,7 +71,9 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
         outcome = _apply(findings, holding, cfg=cfg, since=since, now=now, last_run=last_run)
         agent_cfg = get_agent_findings_config()
         if agent_cfg is not None:
-            outcome["agents"] = _run_agents(findings, cfg=agent_cfg, since=since, now=now, last_run=last_run)
+            outcome["agents"] = _run_agents(
+                findings, cfg=agent_cfg, since=since, now=now, last_run=_last_run(now, agents=True)
+            )
     return {"status": "ok", "baseline_conversations": baseline.conversations, **outcome}
 
 
@@ -100,13 +102,14 @@ def _qualification(
     agent_id: str,
     metrics: dict[str, Any],
     *,
+    topic_ids: list[str],
     since: datetime,
     until: datetime,
     now: datetime,
     cfg: AgentFindingThresholds,
 ) -> dict[str, Any]:
     explained_by = findings.agent_explained_by(
-        agent_id=agent_id, since=since, until=until, recent=now - timedelta(days=cfg.window_days)
+        agent_id=agent_id, topic_ids=topic_ids, since=since, until=until, recent=now - timedelta(days=cfg.window_days)
     )
     result = qualify(metrics, explained_by=explained_by, instructions=editable_instructions(agent_id), t=cfg)
     return {**result, "checked_at": now.isoformat()}
@@ -130,13 +133,24 @@ def _run_agents(
             counts["held"] += 1
             if current["status"] == "open":
                 fresh = {key: value for key, value in holding[agent_id].items() if not key.startswith("_")}
-                qualification = _qualification(findings, agent_id, fresh, since=since, until=now, now=now, cfg=cfg)
+                qualification = _qualification(
+                    findings,
+                    agent_id,
+                    fresh,
+                    topic_ids=holding[agent_id]["_topic_ids"],
+                    since=since,
+                    until=now,
+                    now=now,
+                    cfg=cfg,
+                )
                 findings.qualify(current["id"], qualification=qualification, now=now)
                 counts["qualified"] += int(qualification["qualifies"])
         elif action == "open":
             metrics = dict(holding[agent_id])
             topic_ids = metrics.pop("_topic_ids")
-            qualification = _qualification(findings, agent_id, metrics, since=since, until=now, now=now, cfg=cfg)
+            qualification = _qualification(
+                findings, agent_id, metrics, topic_ids=topic_ids, since=since, until=now, now=now, cfg=cfg
+            )
             findings.open(
                 agent_id=agent_id,
                 kind=AGENT_LOW_SUCCESS,
@@ -154,10 +168,12 @@ def _run_agents(
     return counts
 
 
-def _last_run(now: datetime) -> datetime | None:
+def _last_run(now: datetime, *, agents: bool = False) -> datetime | None:
     for job in jobs_repo().list(kind=FINDINGS_KIND, status="done", limit=20):
         result = (job.get("payload_json") or {}).get("result") or {}
         finished = job.get("finished_at")
+        if agents and "agents" not in result:
+            continue
         if result.get("status") == "ok" and finished is not None and finished < now:
             return finished
     return None

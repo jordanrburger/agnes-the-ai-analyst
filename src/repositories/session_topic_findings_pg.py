@@ -124,7 +124,7 @@ _AGENT_EVIDENCE = sa.text(
 
 _AGENT_EXPLAINED_BY = sa.text(
     f"WITH ev AS (SELECT c.source, c.thread_id, c.topic_id FROM ({_AGENT_CONV}) c "
-    "WHERE c.agent_id = :agent_id AND c.behavioural), "
+    "WHERE c.agent_id = :agent_id AND c.behavioural AND c.topic_id = ANY(:topic_ids)), "
     "ev_nodes AS (SELECT DISTINCT topic_id AS node_id FROM ev UNION SELECT n.parent_id FROM session_taxonomy_nodes n "
     "JOIN (SELECT DISTINCT topic_id FROM ev) t ON t.topic_id = n.id WHERE n.parent_id IS NOT NULL), "
     "live AS (SELECT pr.id FROM improvement_proposals pr WHERE pr.target_kind <> 'prompt' "
@@ -233,11 +233,14 @@ class SessionTopicFindingsPgRepository:
             rows = conn.execute(_AGENT_EVIDENCE, params).all()
         return [f"{row.source}/{row.thread_id}" for row in rows]
 
-    def agent_explained_by(self, *, agent_id: str, since: datetime, until: datetime, recent: datetime) -> list[str]:
+    def agent_explained_by(
+        self, *, agent_id: str, topic_ids: Sequence[str], since: datetime, until: datetime, recent: datetime
+    ) -> list[str]:
         params = {
             "since": since,
             "until": until,
             "agent_id": agent_id,
+            "topic_ids": list(topic_ids),
             "recent": recent,
             "open": list(OPEN_PROPOSAL_STATUSES),
             "behavioural": list(BEHAVIOURAL_FAILURE_TYPES),

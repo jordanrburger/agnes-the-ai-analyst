@@ -133,3 +133,17 @@ def test_which_agents_have_instructions_the_loop_can_edit(monkeypatch, agent, mo
     monkeypatch.setattr("src.personal_agent.provisioning.is_personal_agent", lambda _id: personal)
 
     assert job.editable_instructions("a1") == expected
+
+
+def test_a_dismissed_agent_finding_waits_for_a_run_that_evaluated_agents(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.worker import kinds_session_topic_findings as job
+
+    now = datetime(2026, 10, 30, tzinfo=UTC)
+    topics_only = {"payload_json": {"result": {"status": "ok"}}, "finished_at": now - timedelta(days=1)}
+    with_agents = {"payload_json": {"result": {"status": "ok", "agents": {}}}, "finished_at": now - timedelta(days=40)}
+    monkeypatch.setattr(job, "jobs_repo", lambda: SimpleNamespace(list=lambda **_kw: [topics_only, with_agents]))
+
+    assert job._last_run(now) == now - timedelta(days=1)
+    assert job._last_run(now, agents=True) == now - timedelta(days=40)

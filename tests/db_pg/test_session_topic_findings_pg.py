@@ -167,7 +167,8 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
     w.node("billing", "category", parent="theme")
     w.node("invoices", "topic", parent="billing")
     w.node("forecasts", "topic", parent="billing")
-    w.run({1: "invoices", 2: "forecasts"})
+    w.node("solo", "topic", parent="billing")
+    w.run({1: "invoices", 2: "forecasts", 3: "solo"})
     w._exec("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('helper', 'admin1', 'Helper', 'helper')")
 
     def conversation(thread, *, cluster, user, ok=True, failure=None, agent=None, session=None, days_ago=2):
@@ -198,6 +199,15 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
         "h_channel": {"channel_thread_id": "C1:1"},
         "h_session_gone": "deleted",
     }
+    conversation("h_solo", cluster=3, user="a1", ok=False, failure="misunderstanding", agent="helper")
+    w._exec(
+        "INSERT INTO improvement_proposals (id, action, status, subject, payload) "
+        "VALUES ('mem_solo', 'create', 'drafted', 's', '{}'::jsonb)"
+    )
+    w._exec(
+        "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, source, thread_id) "
+        "VALUES ('ev_solo', 'mem_solo', 'signal', 'k_solo', 'chat', 'h_solo')"
+    )
     for thread, session in hidden.items():
         conversation(
             thread, cluster=1, user="a4", ok=False, failure="misunderstanding", agent="helper", session=session
