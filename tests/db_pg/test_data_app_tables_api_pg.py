@@ -767,6 +767,21 @@ class TestDeployAppliesTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "tables_file_invalid_json"
 
+    def test_an_unexpected_failure_reports_its_error_class_and_the_deploy_still_succeeds(self, env, fake_runner):
+        tables_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": tables_json})
+        extracts = env["data_dir"] / "extracts"
+        extracts.mkdir(parents=True, exist_ok=True)
+        (extracts / f"data_app_{env['app_id']}").write_text("not a directory")
+
+        resp = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["tables"] == {
+            "status": "error",
+            "error": "internal_error",
+            "error_class": "NotADirectoryError",
+        }
+
     def test_external_repo_is_skipped(self, env, fake_runner):
         from src.repositories import data_apps_repo
 
