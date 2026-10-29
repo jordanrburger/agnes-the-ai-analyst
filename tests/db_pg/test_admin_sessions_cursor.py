@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import base64
 import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.cursor import encode_key_cursor
+from app.cursor import encode_cursor, encode_key_cursor
 
 WALK_SORTS = ["started_at", "ended_at", "tool_calls", "primary_model"]
 
@@ -172,10 +171,6 @@ def test_telemetry_query_next_offset_is_null_past_the_cap(seeded_app_both, monke
     assert next_offset(2) is None
 
 
-def _raw_cursor(text: str) -> str:
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
-
-
 SINCE = "2026-01-01T00:00:00+00:00"
 
 
@@ -204,8 +199,8 @@ def _key(
     ("sort", "cursor"),
     [
         ("started_at:desc", "not a cursor!"),
-        ("started_at:desc", _raw_cursor("o:5")),
-        ("started_at:desc", _raw_cursor("t:started_at\x1fDESC")),
+        ("started_at:desc", encode_cursor(5)),
+        ("started_at:desc", encode_key_cursor(["started_at", "DESC"])),
         ("started_at:desc", _key("username", "DESC", "a")),
         ("started_at:desc", _key("started_at", "ASC", SINCE)),
         ("started_at:desc", _key("started_at", "DESC", 5)),

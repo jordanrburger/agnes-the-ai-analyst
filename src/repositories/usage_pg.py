@@ -1215,19 +1215,20 @@ class UsagePgRepository:
         if after is None:
             fetched = self._session_rows(
                 where_sql,
-                dict(params, off=offset),
+                params,
                 col=col,
                 order=f"{col} {direction} NULLS LAST, session_file",
                 limit=limit + 1,
+                offset=offset,
             )
         else:
             value, last_file = after
             cmp = "<" if direction == "DESC" else ">"
-            keyed = dict(params, after_value=value, after_file=last_file, off=0)
+            keyed = dict(params, after_value=value, after_file=last_file)
             fetched = []
             if value is not None:
                 fetched = self._session_rows(
-                    f"{where_sql} AND {col} IS NOT NULL AND {col} {cmp}= :after_value"
+                    f"{where_sql} AND {col} {cmp}= :after_value"
                     f" AND ({col} {cmp} :after_value OR session_file > :after_file)",
                     keyed,
                     col=col,
@@ -1248,7 +1249,7 @@ class UsagePgRepository:
         return [row for row, _ in page], next_key
 
     def _session_rows(
-        self, where_sql: str, params: dict, *, col: str, order: str, limit: int
+        self, where_sql: str, params: dict, *, col: str, order: str, limit: int, offset: int = 0
     ) -> list[tuple[dict, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -1258,7 +1259,7 @@ class UsagePgRepository:
                        ORDER BY {order}
                        LIMIT :lim OFFSET :off"""
                 ),
-                dict(params, lim=limit),
+                dict(params, lim=limit, off=offset),
             ).fetchall()
         # `tool_calls_total` rides along as a DERIVED column: which columns
         # add up to "all tool calls" depends on the row's processor version

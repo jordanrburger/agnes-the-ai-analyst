@@ -1043,7 +1043,7 @@ class UsageRepository:
             fetched = []
             if value is not None:
                 fetched = self._session_rows(
-                    f"{where_sql} AND {col} IS NOT NULL AND {col} {cmp}= ? AND ({col} {cmp} ? OR session_file > ?)",
+                    f"{where_sql} AND {col} {cmp}= ? AND ({col} {cmp} ? OR session_file > ?)",
                     [*params, value, value, last_file],
                     col=col,
                     order=f"{col} {direction}, session_file",
