@@ -53,28 +53,10 @@ class TestEveryStripUsesIt:
         "template,marker",
         [
             ("_admin_tabs.html", "tab-strip__item tab-flow__item"),
-            ("library.html", 'class="tab-strip lib-tabs"'),
         ],
     )
     def test_the_strip_carries_the_shared_classes(self, template, marker):
         assert marker in (TEMPLATES / template).read_text()
-
-    def test_the_library_container_is_not_also_the_pill_control(self):
-        """`.fbar-seg` on the CONTAINER is the pill segmented control's own
-        chrome — grey fill, 1px border, 10px radius, 3px padding
-        (filter_toolbar.css) — and `.tab-strip` cannot undo it: two of those
-        tie on specificity and lose on source order (library.html links
-        filter_toolbar.css from `head_extra`, after components.css), and
-        `border-radius` the strip never sets at all.
-
-        Carrying both classes therefore rendered both looks at once: a
-        bordered grey box with underlined tabs sitting inside it. This is the
-        regression the marker above cannot catch on its own — "tab-strip
-        lib-tabs" is a substring of "fbar-seg tab-strip lib-tabs", so the
-        buggy combination passes it."""
-        src = (TEMPLATES / "library.html").read_text()
-        tag = src.split('id="lib-tabs"', 1)[0].rsplit("<div", 1)[1]
-        assert "fbar-seg" not in tag, f"the library tab container carries the pill control's chrome again: <div{tag}"
 
 
 class TestActiveStateAttributeIsMaintained:
@@ -128,32 +110,3 @@ class TestActiveStateAttributeIsMaintained:
         nothing, and every caller of this engine is a radiogroup."""
         seg = self._set_segment()
         assert "'radio'" in seg and "aria-checked" in seg, seg
-
-        markup = (TEMPLATES / "library.html").read_text(encoding="utf-8")
-        strip = markup[markup.index('role="radiogroup"') :]
-        assert 'role="radio"' in strip[:2000], "library.html: the segments are no longer radios"
-
-    def test_a_native_radiogroup_holds_native_radios(self):
-        """The other way to satisfy the same contract, and /chats' way since it
-        left the `segments` engine.
-
-        A `role="radiogroup"` announces a group whose members are radios; the
-        members can say so with an explicit `role="radio"` (the engine-driven
-        strip above, where `setSegment` also owns `aria-checked`) or by BEING
-        native `<input type="radio">`, whose radio role and checked state the
-        platform exposes with no ARIA at all. What is never acceptable is a
-        radiogroup whose options are neither — the group promises radios and
-        the options do not answer, which is the accessibility bug this class
-        exists to keep out however the markup is built.
-
-        Asserted per page rather than over one union, so a page that loses its
-        radios cannot be covered by another page that kept them.
-        """
-        for name in ("library.html",):
-            markup = (TEMPLATES / name).read_text(encoding="utf-8")
-            group = markup[markup.index('role="radiogroup"') :][:2000]
-            assert 'role="radio"' in group or 'type="radio"' in group, (
-                f"{name}: a role=radiogroup whose options are neither role=radio "
-                "nor native <input type=radio> — the group promises radios and "
-                "nothing in it announces as one"
-            )

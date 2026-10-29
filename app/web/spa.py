@@ -434,9 +434,16 @@ def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
 def _marketplace_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.instance_config import get_named_browse_destinations_enabled
 
-    mine = request.query_params.get("tab") == "my"
+    query = request.query_params
+    mine = query.get("tab") == "my"
     if get_named_browse_destinations_enabled():
-        return "/marketplace?stack=in_stack" if mine else None
+        if mine:
+            return "/marketplace?stack=in_stack"
+        view = _PLUGIN_TABS.get(query.get("section") or "")
+        if view is None:
+            return None
+        params = {"view": view, **{key: query[key] for key in _CARRIED_PARAMS if query.get(key)}}
+        return "/marketplace?" + urlencode(params)
     if get_plugins_destination_enabled():
         return "/plugins?avail=Added%2CAlways+on" if mine else "/plugins"
     return "/library?scope=mine" if mine else "/library?scope=available"

@@ -329,8 +329,6 @@ def test_facets_alias(seeded, monkeypatch):
     assert set(alias.json()) == {"values"}
 
 
-
-
 @pytest.mark.parametrize(
     ("named", "plugins", "query", "expected"),
     [
@@ -358,6 +356,7 @@ def test_plugins_keeps_the_named_destinations_layout(named, plugins, query, expe
     [
         (True, False, "", None),
         (True, False, "tab=my", "/marketplace?stack=in_stack"),
+        (True, False, "section=plugin&sel=plugin%3Ax", "/marketplace?view=plugins&sel=plugin%3Ax"),
         (False, True, "tab=my", "/plugins?avail=Added%2CAlways+on"),
         (False, False, "", "/library?scope=available"),
     ],
