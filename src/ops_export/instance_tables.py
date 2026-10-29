@@ -18,28 +18,26 @@ IMPACT_PROPOSAL_COUNTS = (
 NODE_COUNTS = ("attributed", "attributed_succeeded", "unattributed", "unattributed_succeeded")
 
 
-def _column_type(value: Any) -> str:
-    if isinstance(value, bool):
-        return "boolean"
-    if isinstance(value, int):
-        return "integer"
-    return "text"
-
-
 def _typed(payload: dict[str, Any], names: tuple[str, ...]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     row = {name: payload.get(name) for name in names}
     return _columns(row), [row]
 
 
 def _columns(row: dict[str, Any]) -> list[dict[str, str]]:
-    return [{"name": name, "type": _column_type(value)} for name, value in row.items()]
+    return [
+        {
+            "name": name,
+            "type": "boolean" if isinstance(value, bool) else "integer" if isinstance(value, int) else "text",
+        }
+        for name, value in row.items()
+    ]
 
 
 def _succeeded(conversations: int, rate: float | None) -> int:
     return round(conversations * rate) if rate is not None else 0
 
 
-def impact_rows(impact: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _impact_rows(impact: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     comparison = impact["comparison"]
     attributed = impact["conversations_attributed"]
     unattributed = comparison["unattributed_conversations"]
@@ -68,7 +66,7 @@ def impact_rows(impact: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, 
 def _impact_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.corporate_memory.impact import compute_impact
 
-    summary, nodes = impact_rows(compute_impact(IMPACT_WINDOW_DAYS, datetime.now(UTC)))
+    summary, nodes = _impact_rows(compute_impact(IMPACT_WINDOW_DAYS, datetime.now(UTC)))
     if table == "memory_impact":
         return _columns(summary), [summary]
     return (_columns(nodes[0]) if nodes else []), nodes
