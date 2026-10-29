@@ -86290,6 +86290,17 @@
                 "type": "null"
               }
             ]
+          },
+          "prune_skipped": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prune Skipped"
           }
         },
         "title": "SemanticSourceSyncReport",

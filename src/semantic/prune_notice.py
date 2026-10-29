@@ -23,13 +23,13 @@ def notify_prune_skipped(source: str, source_ref: Optional[str], *, reason: str,
             "kind": NOTICE_KIND,
             "event_key": _event_key(source, source_ref),
             "title": f"Semantic sync of {shown} kept all stored models",
-            "body": f"{reason} Nothing was removed or changed for the stored models, their data package links and grants.",
+            "body": f"{reason} Nothing was pruned: the stored models, their data package links and grants were kept.",
             "url": NOTICE_URL,
             "target_type": "semantic_source",
             "target_id": label,
         }
         for recipient in admin_recipients():
-            publish_notification(recipient["id"], payload, reopen=True)
+            publish_notification(recipient["id"], payload)
     except Exception:
         logger.warning("semantic prune notice failed for %s/%s", source, source_ref, exc_info=True)
 

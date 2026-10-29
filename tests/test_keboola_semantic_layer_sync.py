@@ -1516,7 +1516,7 @@ class TestMultiModelSync:
         assert metric_repo().get("keboola_metastore/_/model-2/orders_count") is not None
 
     def test_an_empty_metastore_does_not_wipe_the_stored_models(self, e2e_env):
-        from src.repositories import semantic_model_repo
+        from src.repositories import metric_repo, semantic_model_repo
 
         _register_keboola_table("in.c-example_source", "orders", "crm_orders")
         models = [_model_item("model-1", "core")]
@@ -1529,9 +1529,12 @@ class TestMultiModelSync:
         self._run(models, per_model)
         assert semantic_model_repo().get_by_slug("core") is not None
 
-        self._run([], {})
+        with patch("connectors.keboola.semantic_ossie.KeboolaMetastoreAdapter.extract", return_value=[]):
+            result = self._run(models, per_model)
 
         assert semantic_model_repo().get_by_slug("core") is not None
+        assert metric_repo().get("keboola_metastore/_/model-1/revenue") is not None
+        assert result["sources"][0]["prune_skipped"] == "The Metastore returned no documents."
 
     def test_partial_composition_does_not_prune_the_dropped_models_rows(self, e2e_env):
         """`_store_ossie_documents` logs-and-drops any single composed

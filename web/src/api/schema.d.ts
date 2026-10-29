@@ -64618,6 +64618,8 @@ export interface components {
              */
             models_written: number;
             projection?: components["schemas"]["SemanticSourceProjectionReport"] | null;
+            /** Prune Skipped */
+            prune_skipped?: string | null;
         };
         /** SemanticSourceUpdate */
         SemanticSourceUpdate: {

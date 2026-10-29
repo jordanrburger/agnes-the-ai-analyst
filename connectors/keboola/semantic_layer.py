@@ -692,7 +692,9 @@ def _enumerate_master_sources() -> list[dict]:
     return sources
 
 
-def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str | None) -> list[tuple[str, dict]]:
+def _store_ossie_documents(
+    documents: list[str], *, source: str, source_ref: str | None
+) -> tuple[list[tuple[str, dict]], str | None]:
     import hashlib
     from datetime import datetime
 
@@ -789,10 +791,15 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
         if documents:
             prune_orphan_model_grants(source, source_ref)
     if skipped_reason:
-        notify_prune_skipped(source, source_ref, reason=skipped_reason)
+        notify_prune_skipped(
+            source,
+            source_ref,
+            reason=skipped_reason,
+            name=f"Keboola Metastore ({source_ref})" if source_ref else "Keboola Metastore",
+        )
     else:
         resolve_prune_skipped(source, source_ref)
-    return parsed_documents
+    return parsed_documents, skipped_reason
 
 
 def _sync_one_source(
@@ -965,7 +972,9 @@ def _sync_one_source(
             "source_ref": source_ref,
         }
 
-    parsed_documents = _store_ossie_documents(ossie_documents, source="keboola_metastore", source_ref=source_ref)
+    parsed_documents, prune_skipped = _store_ossie_documents(
+        ossie_documents, source="keboola_metastore", source_ref=source_ref
+    )
 
     # `_store_ossie_documents` logs-and-drops any single composed document
     # that fails schema validation (no slug to key storage on or protect from
@@ -1072,6 +1081,7 @@ def _sync_one_source(
         "unresolved_tables_total": len(unresolved_tables),
         "source_ref": source_ref,
         "project_key": project_key,
+        "prune_skipped": prune_skipped,
     }
 
 
