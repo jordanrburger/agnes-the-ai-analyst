@@ -392,7 +392,7 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
         rows = [r for r in rows if r.get("id") in allowed_set]
     if not rows:
         return empty
-    sources = collection_sources()
+    sources = collection_sources(count_scope)
     try:
         counts = corpus_files_repo().count_by_corpus(count_scope)
     except Exception:  # noqa: BLE001 — a count is decoration here, never a reason to fail

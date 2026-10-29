@@ -2291,7 +2291,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_list() -> dict:
-        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folder path there, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
+        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folders there that hold a document you can open, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
 
         A Collection is a set of files Agnes has indexed — uploaded by a
         person, or mirrored from a connected source by a connector. Returns a
@@ -2303,7 +2303,9 @@ def register_foundation_tools(
         A mirror's ``source.paths`` can name hundreds of folders; when the
         response would exceed the tool output budget, each such list is cut
         to a prefix and ``truncated_lists`` says what was kept of how many.
-        Every collection is always listed.
+        A folder missing from ``source.paths`` may still exist: only folders
+        with a document you can open are named. Every collection is always
+        listed.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
