@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+
 import httpx
 import pytest
 
@@ -216,3 +218,11 @@ def test_non_agnes_host_failure_is_not_reported_as_an_agnes_outage(iso, monkeypa
     assert "agnes server" not in err
     assert "agnes status" not in err
     assert "last-error.log" in err
+
+
+def test_input_that_is_not_utf8_is_named_not_an_internal_error(iso, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b'{"sql": "caf\xe9"}'), encoding="utf-8"))
+    code, err = _run(monkeypatch, capsys, "query", "--stdin")
+    assert code == 1
+    assert "Error: input is not UTF-8 text (byte 0xe9); save it as UTF-8 and try again." in err
+    assert "internal CLI error" not in err

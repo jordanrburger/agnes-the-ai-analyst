@@ -117,6 +117,7 @@ import typer
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
+from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
 from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
@@ -1991,7 +1992,7 @@ def tables_declare(
     payload: dict = {}
     if schema_file:
         try:
-            data = json_lib.loads(Path(schema_file).read_text())
+            data = json_lib.loads(read_user_text(schema_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --schema-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2092,7 +2093,7 @@ def tables_append(
 
     if rows_file:
         try:
-            rows = json_lib.loads(Path(rows_file).read_text())
+            rows = json_lib.loads(read_user_text(rows_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --rows-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2108,8 +2109,12 @@ def tables_append(
                 typer.echo(f"Invalid --row JSON: {exc}", err=True)
                 raise typer.Exit(1) from exc
     elif not sys.stdin.isatty():
+        try:
+            lines = sys.stdin.readlines()
+        except UnicodeDecodeError as exc:
+            not_utf8("stdin", exc)
         rows = []
-        for line in sys.stdin:
+        for line in lines:
             line = line.strip()
             if not line:
                 continue
