@@ -207,9 +207,8 @@ def _facts_out(summary: dict, page: int, page_size: int) -> CollectionFactsSecti
             dsts = item.get("dsts") or []
             names = ", ".join(humanize_slug(d.get("display_name")) for d in dsts)
             key = humanize_key(item.get("type") or "").lower()
-            return (
-                f'{humanize_slug(item["src"].get("display_name"))} has {len(dsts)} conflicting "{key}" values: {names}'
-            )
+            subject = humanize_slug(item["src"].get("display_name"))
+            return f"{subject} has {len(dsts)} conflicting " + '"' + key + '" values: ' + names
         return f"{humanize_slug(item['a'].get('display_name'))} ↔ {humanize_slug(item['b'].get('display_name'))}"
 
     total = int(summary["total"])
