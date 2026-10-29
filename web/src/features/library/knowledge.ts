@@ -1,6 +1,11 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import type { KnowledgeMapGroup, KnowledgeMapLink, KnowledgeMapNode } from '../../patterns'
+import {
+  rankKnowledgeMatches,
+  type KnowledgeMapGroup,
+  type KnowledgeMapLink,
+  type KnowledgeMapNode,
+} from '../../patterns'
 
 interface GraphAttr {
   value?: unknown
@@ -486,4 +491,34 @@ export function claimsByDocument(claims: readonly GraphClaim[]): ClaimsByDocumen
     })
   }
   return [...groups.values()]
+}
+
+const MATCHES_SHOWN = 8
+const ALIAS_SLOTS = 3
+
+export function mergeMatches(
+  wanted: string,
+  local: readonly KnowledgeMapNode[],
+  found: readonly GraphSubject[],
+): KnowledgeMapNode[] {
+  const byId = new Map(local.map((n) => [n.id, n]))
+  const remote = found.map(
+    (s) =>
+      byId.get(s.id) ?? {
+        id: s.id,
+        label: subjectName(s),
+        group: s.type,
+        weight: s.claim_count ?? 0,
+      },
+  )
+  const pool = [...local, ...remote.filter((n) => !byId.has(n.id))]
+  const ranked = rankKnowledgeMatches(wanted, pool, Number.POSITIVE_INFINITY)
+  const named = new Set(ranked.map((n) => n.id))
+  const aliased = remote.filter((n) => !named.has(n.id))
+  const kept = aliased.slice(0, Math.min(ALIAS_SLOTS, aliased.length))
+  return [
+    ...ranked.slice(0, MATCHES_SHOWN - kept.length),
+    ...kept,
+    ...ranked.slice(MATCHES_SHOWN - kept.length),
+  ].slice(0, MATCHES_SHOWN)
 }

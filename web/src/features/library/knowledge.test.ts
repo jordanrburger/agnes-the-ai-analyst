@@ -3,6 +3,7 @@ import { rankKnowledgeMatches } from '../../patterns'
 import {
   claimsByDocument,
   factLabel,
+  mergeMatches,
   entitySummary,
   groupConnections,
   subjectFacts,
@@ -141,5 +142,21 @@ describe('knowledge panel helpers', () => {
   it('says at least when more quotes exist than were loaded', () => {
     const groups = groupConnections('p1', neighbourhood, false)
     expect(entitySummary(person, groups, 3, true)).toContain('at least 3')
+  })
+
+  it('keeps server matches found by alias, even when the map already has eight name matches', () => {
+    const local = Array.from({ length: 9 }, (_, i) => ({
+      id: `n${i}`,
+      label: `Pine project ${i}`,
+      group: 'engagement',
+    }))
+    const alias = { id: 'acme', type: 'client', attrs: { name: { value: 'Acme Corporation' } } }
+    const shown = mergeMatches(
+      'pine',
+      [...local, { id: 'acme', label: 'Acme Corporation', group: 'client' }],
+      [alias],
+    )
+    expect(shown).toHaveLength(8)
+    expect(shown.map((n) => n.id)).toContain('acme')
   })
 })

@@ -15,7 +15,6 @@ import {
   ListSearch,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
-  rankKnowledgeMatches,
   readableFileName,
   SidePanelSection,
   StateView,
@@ -32,6 +31,7 @@ import {
   documentLabel,
   entitySummary,
   excerptAround,
+  mergeMatches,
   groupConnections,
   pluralLabel,
   relationNote,
@@ -184,7 +184,6 @@ interface ExplorerArgs {
 }
 
 const SEARCH_DELAY_MS = 220
-const SEARCH_RESULTS = 8
 
 interface TrailStep {
   id: string
@@ -300,15 +299,7 @@ export function KnowledgeExplorer({
   const results = useMemo(() => {
     const wanted = query.trim()
     if (!wanted) return undefined
-    const local = overview?.nodes ?? []
-    const onMap = new Set(local.map((n) => n.id))
-    const remote = (term === wanted ? (found.data ?? []) : [])
-      .filter((s) => !onMap.has(s.id))
-      .map((s) => ({ id: s.id, label: subjectName(s), group: s.type, weight: s.claim_count ?? 0 }))
-    const ranked = rankKnowledgeMatches(wanted, [...local, ...remote], Number.POSITIVE_INFINITY)
-    const shown = new Set(ranked.map((n) => n.id))
-    const aliasOnly = remote.filter((n) => !shown.has(n.id))
-    return [...ranked, ...aliasOnly].slice(0, SEARCH_RESULTS)
+    return mergeMatches(wanted, overview?.nodes ?? [], term === wanted ? (found.data ?? []) : [])
   }, [query, term, found.data, overview])
   const resultsNote = found.isError
     ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
@@ -528,9 +519,11 @@ function EntityBody({
           <StateView
             state="empty"
             message={
-              sources.length > 0
-                ? 'Only the documents below mention it.'
-                : 'Nothing you can read connects to it yet.'
+              neighbourhood?.capped
+                ? 'More is linked to it than the panel loads. Search the map to find a specific connection.'
+                : sources.length > 0
+                  ? 'Only the documents below mention it.'
+                  : 'Nothing you can read connects to it yet.'
             }
           />
         </SidePanelSection>
