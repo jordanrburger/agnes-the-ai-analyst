@@ -1368,7 +1368,7 @@ def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tupl
     page. Unreadable is the same 404 either way.
     """
     if purpose != "ask":
-        return _require_read(request, user)
+        return _require_read(request, artifact_id=ref, user=user)
     pub = pub_access.resolve_agent_artifact(ref)
     level = pub_access.agent_read_level(user, pub, ref) if pub else None
     if pub is None or level is None or not pub_access.at_least(level, "read"):

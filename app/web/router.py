@@ -9930,7 +9930,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     # A PLAIN call, not `Depends(...)` — see the module note above. 404s
     # (never 403s) when the caller cannot see the artifact at all, the
     # same existence non-leak `require_artifact_level` always enforces.
-    user, pub, level = _require_read(request, user)
+    user, pub, level = _require_read(request, artifact_id=artifact_id, user=user)
     svc = _service()
 
     versions = svc.repo.list_versions(pub["id"])

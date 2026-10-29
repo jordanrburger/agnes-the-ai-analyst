@@ -239,15 +239,12 @@ export function useArtifactDetailPage(
         menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
       }
     },
-    sections: ({ artifact, context }) => {
+    aside: ({ artifact, context }) => {
       const can = abilities(artifact, context)
-      const head = artifact.head_version
       return [
         {
           id: 'pd-reach',
           title: 'Who sees what',
-          meta: context.reach.who.text,
-          collapsible: 'open',
           body: (
             <ReachCard
               reach={context.reach}
@@ -257,6 +254,12 @@ export function useArtifactDetailPage(
             />
           ),
         },
+      ]
+    },
+    sections: ({ artifact, context }) => {
+      const can = abilities(artifact, context)
+      const head = artifact.head_version
+      return [
         {
           id: 'pd-tags',
           title: 'My labels',

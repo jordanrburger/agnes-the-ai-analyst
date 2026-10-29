@@ -6,6 +6,8 @@ names a user-visible control, state, message or behaviour, where the Jinja head 
 element id, an include, or a function in one of its scripts under `app/web/static/`) and the API it calls (method +
 path). Tick `[x]` when the React head covers the row; tick a deliberate difference too and add "(decided: …)".
 
+The port lands staged (`spa: false`) in four slices, one PR each (Václav, 2026-10-29): 1 route, page context, header and ⋯ menu, Who sees what, My labels, Summary and tags, Version history; 2 People & access, Comments, Decisions; 3 Knowledge map and links, Links to share, Lifecycle, For readers, Cover, Ask settings; 4 Data, viewer-authors, Access requests, Access analytics, Webhooks / Watch, Transfer ownership. The paper-theme rail and ⋯ placement fold into one React layout, and times use D28 `Timestamp` rather than D59.
+
 Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact_backing_accounts`,
 `_mark_unreadable_tables`, `_artifact_unoffered_service_accounts`, `_any_remote_table_registered`,
 `_artifact_shared_with`, `_head_content_system`, `_head_design_system`, `_summary_ai_available`,
@@ -32,57 +34,57 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ## Route, server handler, redirects, 404
 
-- [ ] `GET /artifacts/{artifact_id}` served by `artifact_detail_page` (signed-in user via `get_current_user`) — all
-- [ ] Artifacts off (`artifacts_config().enabled` false) → 302 redirect to `/` — `artifact_detail_page` — all
-- [ ] Caller cannot see the artifact (no row, no level, or trashed and not owner/admin) → 404 `artifact_not_found`, never 403 (existence non-leak) — `_require_read` = `require_artifact_level("read")` — all
-- [ ] Page `level` resolved once through the same dependency the REST API uses, so page and API never disagree — `_require_read` — all
+- [x] `GET /artifacts/{artifact_id}` served by `artifact_detail_page` (signed-in user via `get_current_user`) — all
+- [x] Artifacts off (`artifacts_config().enabled` false) → 302 redirect to `/` — `artifact_detail_page` — all (React: the `artifacts` guard)
+- [x] Caller cannot see the artifact (no row, no level, or trashed and not owner/admin) → 404 `artifact_not_found`, never 403 (existence non-leak) — `_require_read` = `require_artifact_level("read")` — all (React: entity `artifact`, and the API's own 404)
+- [x] Page `level` resolved once through the same dependency the REST API uses, so page and API never disagree — `_require_read` — all (React: `GET /api/artifacts/{id}/page-context` uses `_require_read`)
 - [ ] Browser title "{title} — Artifacts — {INSTANCE_NAME}" — `block title` — all
 - [ ] `<body class="detail-page">` — `block body_attrs` — all
-- [ ] `?return=` back target: `/artifacts-filters…` rewritten to `/artifacts…`; only `/artifacts` or `/artifacts?…` without `\` or `//` accepted, else `/artifacts` — `_artifact_list_return` → `list_href` — all
-- [ ] `?edit=1` on load: strips `edit` from the URL (`history.replaceState`), then opens the editor (button), follows the Agnes link (anchor), or toasts "This page cannot be edited from here right now. It may be final, or editing may not be available to you." — `artifacts.js` `detailPage` (`editParams`) → `POST /api/artifacts/working-copies` — manage+ (toast for anyone else)
+- [x] `?return=` back target: `/artifacts-filters…` rewritten to `/artifacts…`; only `/artifacts` or `/artifacts?…` without `\` or `//` accepted, else `/artifacts` — `_artifact_list_return` → `list_href` — all (React: `listHref`)
+- [x] `?edit=1` on load: strips `edit` from the URL (`history.replaceState`), then opens the editor (button), follows the Agnes link (anchor), or toasts "This page cannot be edited from here right now. It may be final, or editing may not be available to you." — `artifacts.js` `detailPage` (`editParams`) → `POST /api/artifacts/working-copies` — manage+ (toast for anyone else)
 - [ ] `#lifecycle` hash opens the Lifecycle panel and focuses `#pd-expires` — `detail_sections.js` `openHashTarget` + `artifacts.js` (`expiresInput.focus()`) — manage+, not trashed
 - [ ] `#pd-access` hash opens People & access and focuses the group picker after 350 ms — `accessPanel` `focusAccessPicker` — all (focus only owner+)
 - [ ] `#pd-tags` hash focuses the label input after 350 ms (also on `hashchange`) — `artifacts.js` tags block — all, not trashed
 - [ ] `#access-requests` hash scrolls to the Access requests section once it has rows — inline script `syncVisibility` — owner+, not trashed
 - [ ] Any in-page `a[href^="#"]` into a collapsed section expands it first; `hashchange` does too — `detail_sections.js` capture-phase click + `openHashTarget` — all
-- [ ] Manager-only fields (chat pin id/name, reminder agent) never reach a non-manager's context — `_drop_manager_only(decorated)` — read, contribute
+- [x] Manager-only fields (chat pin id/name, reminder agent) never reach a non-manager's context — `_drop_manager_only(decorated)` — read, contribute (React: `GET /api/artifacts/{id}` already drops them)
 - [ ] Stylesheets loaded: `css/drawer.css`, `css/artifact_watch.css`, `css/artifact_context.css`, `css/artifact_decisions.css`, detail styles, `css/filter_toolbar.css` + large inline `<style>` (`.pd-*`) — `block head_extra` — all
 
 ## Header, sticky bar, meta line and ⋯ menu
 
-- [ ] Breadcrumb "Artifacts" back link to `list_href` (or `/artifacts`) — `detail.hero(crumbs=…)` — all
+- [x] Breadcrumb "Artifacts" back link to `list_href` (or `/artifacts`) — `detail.hero(crumbs=…)` — all
 - [ ] Kind tile/glyph: `page`/`page` with type label "Page" when `look-next` or `apps-merged`, else `file`/`doc` "Artifact" — `_as_page` — all (type label shown on `paper` only)
-- [ ] Title `pub.title` in `.detail-hero h1` — `detail.hero(name=…)` — all
-- [ ] Fixed description "A self-contained document at a stable link, with numbered versions and comments." — `detail.hero(description=…)` — all
-- [ ] Owner line "Owned by **{owner_label}**" (owner name, else email, else user id) — `detail.hero(owner_name=…)` — all
+- [x] Title `pub.title` in `.detail-hero h1` — `detail.hero(name=…)` — all
+- [x] Fixed description "A self-contained document at a stable link, with numbered versions and comments." — `detail.hero(description=…)` — all
+- [x] Owner line "Owned by **{owner_label}**" (owner name, else email, else user id) — `detail.hero(owner_name=…)` — all
 - [ ] Head keywords as tags under the header; link to `/artifacts?topic=<json-escaped>` only when `web-editor` (`tags_link_to_list`), else plain — `detail.hero(tags=head_keywords, tag_href=…)` — all
-- [ ] Meta item (key icon) reach label: "Public link" / "Everyone signed in" / "Only the shared groups" ("Only the shared groups" when `public-off` and visibility public) — `_meta`, `_reach_label` — all
-- [ ] Meta item (history icon) "Current version v{n}" when a head exists — `_meta` — all
-- [ ] Meta item (chat icon) "{n} open comment(s)" when `threads_open` > 0 — `_meta` from `svc.list_comments` counts — all
-- [ ] Primary "Open ↗" to `pub.url`, new tab — `#pd-open` — all, not `no-host`
-- [ ] Split "Copy link" copies `pub.url`, toast "Link copied" / "Could not copy — select and copy manually" — `#pd-copy-link` `.pd-copy`, `artifacts.js` copy handler — all, not `no-host`
-- [ ] Caret menu "More links to copy": "Copy reader link", "Copy review link", "Copy presentation link" (`url#present`), "Copy raw link"; Arrow/Home/End/Escape/Tab keyboard, closes on outside click, scroll, resize — `#pd-copy-caret`, `#pd-copy-menu`, `artifact_copy_menu.js` `init` — all, not `no-host`
-- [ ] "Ask {brand}" (brand = `instance_brand_short` or "Agnes") to `ask_page_path(share_id)`, same tab — `#pd-ask` — all when `chat-switch` AND `pub.chat_enabled` AND `user_may_start_chat`
-- [ ] "Restore from trash" primary button, confirm "Restore this Artifact?" / "It becomes reachable at its link again." → toast "Restored", reload — `#pd-restore` `[data-pd-restore]` → `POST /api/artifacts/{id}/restore` — manage+ and `trashed` (in practice owner+, since only they can open a trashed artifact)
-- [ ] "Edit" button opens a working copy then navigates to `/artifacts/edit/{copy.id}`; label "Opening…" while busy; errors via alert "Could not open the editor" / "Could not open the editor. Check your connection and try again." — `#pd-edit` (button) `openEditor` → `POST /api/artifacts/working-copies` — manage+, `web-editor`, not trashed, not final, `edit_route` = `editor`
-- [ ] "Edit with {brand}" link to `agnes_url` (ask page when chat on for the artifact, else `/chat?q=<edit prompt>`), tooltip "This page is edited with {brand}[ because {reason}]." — `#pd-edit` (anchor) `web_editor.route == 'agnes'` — manage+, `web-editor`, not trashed, not final, route `agnes`, `user_may_start_chat`
-- [ ] Disabled "Reopen as draft to edit" on a final artifact — `#pd-edit-final` — manage+, `web-editor`, `final`
-- [ ] "Share" jumps to `#pd-access` and focuses the group picker — `a[data-access-jump]` — owner+, not trashed
-- [ ] ⋯ menu "Rename…": prompt "Rename artifact" (default current title, confirm "Rename"); updates h1, sticky title and `document.title` in place, toast "Renamed"; error alert "Could not rename the artifact" — `#pd-rename` → `PATCH /api/artifacts/{id}` `{title}` — manage+, not trashed, `paper` only
-- [ ] ⋯ "Rotate link": confirm "Rotate the link?" / "The old link stops working immediately — anyone who needs the new one has to be told." / "Rotate" → toast "Link rotated", reload — `#pd-rotate-link` → `POST /api/artifacts/{id}/rotate-link` — owner+, `pub.url` set, `paper` only
-- [ ] ⋯ "Set password" (public, no password) / "Change password" (public, has password): prompt "Set a password" / "Readers must enter this to open the link." (password input, "Save") → toast "Password set", reload; error alert "Could not set the password" — `#pd-set-password` → `PUT /api/artifacts/{id}/password` `{password}` — owner+, `pub.url` set, visibility public, `paper` only
-- [ ] ⋯ "Clear password" (whenever a password is stored, even if inert): confirm "Clear the password?" / "The link becomes readable without one." → toast "Password cleared" — `#pd-clear-password` → `DELETE /api/artifacts/{id}/password` — owner+, `pub.url` set, `has_password`, `paper` only
-- [ ] ⋯ separator, then danger "Move to trash": confirm "Move to trash?" / "It stops being reachable at its link until restored." → toast "Moved to trash", reload — `#pd-trash` → `DELETE /api/artifacts/{id}` — manage+, not trashed, `paper` only
-- [ ] ⋯ danger "Purge permanently": confirm "Purge permanently?" / "Every version, blob and comment is deleted. This cannot be undone." → toast "Purged", reload — `#pd-purge` → `DELETE /api/artifacts/{id}/purge` — owner+, `trashed`, `paper` only
-- [ ] ⋯ menu is rendered only on `paper` (`{% if redesign and menu %}` in `macros/_detail.html`): on other themes Rename/Rotate/Password/Trash/Purge are not reachable from this page (decide whether React shows them on every theme) — `_menu_items`, `detail.menu` — n/a
-- [ ] Confirmed actions share one flow: `confirmModal` → request → non-OK shows `errorMessage` (detail.message/error + " (hint)", else "{fallback} (HTTP n)") in `alertModal`, fallback "That did not work"; network error "Request failed: …" — `withConfirmedAction`, `errorMessage` — manage+
+- [x] Meta item (key icon) reach label: "Public link" / "Everyone signed in" / "Only the shared groups" ("Only the shared groups" when `public-off` and visibility public) — `_meta`, `_reach_label` — all (decided: the meta items join the subtitle line)
+- [x] Meta item (history icon) "Current version v{n}" when a head exists — `_meta` — all
+- [x] Meta item (chat icon) "{n} open comment(s)" when `threads_open` > 0 — `_meta` from `svc.list_comments` counts — all
+- [x] Primary "Open ↗" to `pub.url`, new tab — `#pd-open` — all, not `no-host`
+- [x] Split "Copy link" copies `pub.url`, toast "Link copied" / "Could not copy — select and copy manually" — `#pd-copy-link` `.pd-copy`, `artifacts.js` copy handler — all, not `no-host` (decided: Copy link is the header's secondary action when no Edit is offered; otherwise it is in ⋯)
+- [x] Caret menu "More links to copy": "Copy reader link", "Copy review link", "Copy presentation link" (`url#present`), "Copy raw link"; Arrow/Home/End/Escape/Tab keyboard, closes on outside click, scroll, resize — `#pd-copy-caret`, `#pd-copy-menu`, `artifact_copy_menu.js` `init` — all, not `no-host` (decided: the four copy items live in the ⋯ menu)
+- [x] "Ask {brand}" (brand = `instance_brand_short` or "Agnes") to `ask_page_path(share_id)`, same tab — `#pd-ask` — all when `chat-switch` AND `pub.chat_enabled` AND `user_may_start_chat` (decided: in the ⋯ menu, D22 allows one secondary action)
+- [x] "Restore from trash" primary button, confirm "Restore this Artifact?" / "It becomes reachable at its link again." → toast "Restored", reload — `#pd-restore` `[data-pd-restore]` → `POST /api/artifacts/{id}/restore` — manage+ and `trashed` (in practice owner+, since only they can open a trashed artifact)
+- [x] "Edit" button opens a working copy then navigates to `/artifacts/edit/{copy.id}`; label "Opening…" while busy; errors via alert "Could not open the editor" / "Could not open the editor. Check your connection and try again." — `#pd-edit` (button) `openEditor` → `POST /api/artifacts/working-copies` — manage+, `web-editor`, not trashed, not final, `edit_route` = `editor`
+- [x] "Edit with {brand}" link to `agnes_url` (ask page when chat on for the artifact, else `/chat?q=<edit prompt>`), tooltip "This page is edited with {brand}[ because {reason}]." — `#pd-edit` (anchor) `web_editor.route == 'agnes'` — manage+, `web-editor`, not trashed, not final, route `agnes`, `user_may_start_chat`
+- [x] Disabled "Reopen as draft to edit" on a final artifact — `#pd-edit-final` — manage+, `web-editor`, `final`
+- [x] "Share" jumps to `#pd-access` and focuses the group picker — `a[data-access-jump]` — owner+, not trashed (decided: in the ⋯ menu; the People & access section lands in slice 2)
+- [x] ⋯ menu "Rename…": prompt "Rename artifact" (default current title, confirm "Rename"); updates h1, sticky title and `document.title` in place, toast "Renamed"; error alert "Could not rename the artifact" — `#pd-rename` → `PATCH /api/artifacts/{id}` `{title}` — manage+, not trashed, `paper` only (decided: on every theme, Václav 2026-10-29)
+- [x] ⋯ "Rotate link": confirm "Rotate the link?" / "The old link stops working immediately — anyone who needs the new one has to be told." / "Rotate" → toast "Link rotated", reload — `#pd-rotate-link` → `POST /api/artifacts/{id}/rotate-link` — owner+, `pub.url` set, `paper` only (decided: on every theme)
+- [x] ⋯ "Set password" (public, no password) / "Change password" (public, has password): prompt "Set a password" / "Readers must enter this to open the link." (password input, "Save") → toast "Password set", reload; error alert "Could not set the password" — `#pd-set-password` → `PUT /api/artifacts/{id}/password` `{password}` — owner+, `pub.url` set, visibility public, `paper` only (decided: on every theme)
+- [x] ⋯ "Clear password" (whenever a password is stored, even if inert): confirm "Clear the password?" / "The link becomes readable without one." → toast "Password cleared" — `#pd-clear-password` → `DELETE /api/artifacts/{id}/password` — owner+, `pub.url` set, `has_password`, `paper` only (decided: on every theme)
+- [x] ⋯ separator, then danger "Move to trash": confirm "Move to trash?" / "It stops being reachable at its link until restored." → toast "Moved to trash", reload — `#pd-trash` → `DELETE /api/artifacts/{id}` — manage+, not trashed, `paper` only (decided: on every theme)
+- [x] ⋯ danger "Purge permanently": confirm "Purge permanently?" / "Every version, blob and comment is deleted. This cannot be undone." → toast "Purged", reload — `#pd-purge` → `DELETE /api/artifacts/{id}/purge` — owner+, `trashed`, `paper` only (decided: on every theme; after a purge the page goes to /artifacts)
+- [x] ⋯ menu is rendered only on `paper` (`{% if redesign and menu %}` in `macros/_detail.html`): on other themes Rename/Rotate/Password/Trash/Purge are not reachable from this page (decide whether React shows them on every theme) — `_menu_items`, `detail.menu` — n/a (decided: one React layout for every theme, Václav 2026-10-29)
+- [x] Confirmed actions share one flow: `confirmModal` → request → non-OK shows `errorMessage` (detail.message/error + " (hint)", else "{fallback} (HTTP n)") in `alertModal`, fallback "That did not work"; network error "Request failed: …" — `withConfirmedAction`, `errorMessage` — manage+ (React: `ConfirmAction` with the error in the dialog; success refreshes the queries instead of reloading)
 - [ ] Sticky title bar appears (and becomes focusable, `inert` removed) once the hero title row scrolls out of view: title, "Open ↗", split Copy link + caret menu (split hidden ≤640px), "Ask {brand}", "Restore from trash", "Share" — `#pd-stickybar`, `stickyBar` (IntersectionObserver on `.detail-hero__title-row`) — all (each button under its header row's gate)
 
 ## Page body scaffold
 
 - [ ] Root carries `data-pub-id`, `data-pub-title`, `data-pub-level`, `data-reader-url`, `data-head-version` — `.artifact-detail-page` — all
-- [ ] Two-column layout with right rail on `paper` (`detail.cols_open`/`aside_open`), single column otherwise — `macros/_detail.html` — all
-- [ ] "Expand all" / "Collapse all" open or fold every collapsible section and store each choice — `.pd-sections-bar` `[data-sections-all]`, `detail_sections.js` `setAll` — all
+- [x] Two-column layout with right rail on `paper` (`detail.cols_open`/`aside_open`), single column otherwise — `macros/_detail.html` — all (decided: one layout, Václav 2026-10-29)
+- [x] "Expand all" / "Collapse all" open or fold every collapsible section and store each choice — `.pd-sections-bar` `[data-sections-all]`, `detail_sections.js` `setAll` — all (React: `DetailPage` `sectionsBar`)
 - [ ] Every section title row is a toggle (`aria-expanded`), choice remembered per viewer in localStorage `agnes.section.<collapse key>` (not per artifact), stored choice beats server default; mouse click blurs the button — `detail.section_open(collapse=…)`, `initSections` — all
 - [ ] Section status text slot updated live by scripts — `AgnesDetailSections.setStatus` — all
 - [ ] "Show more" pager: first 10 rows, "Showing X of N · Show 10 more · Show all (N)", detail rows (`data-pager-skip`) never counted — `detail.more_pager`, `AgnesDetailSections.paginate` — all
@@ -90,24 +92,24 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ## Who sees what (reach card)
 
-- [ ] Rendered as the first rail block on `paper` (`reach_variant='side'`), else as a collapsible main-column section (collapse key `artifact-reach`, status = who text) — `_artifact_reach.html`, `#pd-reach` — all
-- [ ] "Who can open it": headline (e.g. "Only you", "Only {owner}", "Everyone signed in to {instance}", public link wording) + detail ("You own it" / "{owner} owns it"; "; {names} can manage"; "{n} people shared directly") — `#pd-reach-who`, `reach_summary_for` → `reach.who` — all
-- [ ] "Change sharing" link to `#pd-access` (focuses picker) — `.pd-reach__link[data-access-jump]` — owner+, not trashed
-- [ ] "Live data": sentence such as "Same numbers for everyone, fetched as the technical account {name}." + " That account may serve: {groups}." — `#pd-reach-data`, `reach.data.text` — all
-- [ ] Technical account name in that sentence is a link to `/admin/users/{account_id}` (new tab) — `[data-reach-account]` — page-admin
-- [ ] "Change data" link to `#pd-data` — `.pd-reach__link` — manage+, not trashed
-- [ ] "Check" rows, one per check, toned ok/warn/danger (`role=status` unless ok): e.g. "No technical account is chosen — nobody sees the numbers until one is.", account may no longer back artifacts, account may not serve the owner, "{names} can open this artifact but the account may not serve {names} — …", "OK — nothing to check: no live data." — `[data-reach-check]`, `reach.checks` — all
-- [ ] Password badge "Password-protected — you skip it as owner/manager; others must enter it." — `#pd-reach-password-badge`, `reach.password_badge` — all (when applicable)
-- [ ] Inert password note (password stored but not a public link) — `#pd-reach-password-inert`, `reach.password_inert_note` — all (when applicable)
+- [x] Rendered as the first rail block on `paper` (`reach_variant='side'`), else as a collapsible main-column section (collapse key `artifact-reach`, status = who text) — `_artifact_reach.html`, `#pd-reach` — all (decided: one layout; a collapsible section)
+- [x] "Who can open it": headline (e.g. "Only you", "Only {owner}", "Everyone signed in to {instance}", public link wording) + detail ("You own it" / "{owner} owns it"; "; {names} can manage"; "{n} people shared directly") — `#pd-reach-who`, `reach_summary_for` → `reach.who` — all
+- [x] "Change sharing" link to `#pd-access` (focuses picker) — `.pd-reach__link[data-access-jump]` — owner+, not trashed
+- [x] "Live data": sentence such as "Same numbers for everyone, fetched as the technical account {name}." + " That account may serve: {groups}." — `#pd-reach-data`, `reach.data.text` — all
+- [x] Technical account name in that sentence is a link to `/admin/users/{account_id}` (new tab) — `[data-reach-account]` — page-admin (React: a link under the sentence)
+- [x] "Change data" link to `#pd-data` — `.pd-reach__link` — manage+, not trashed
+- [x] "Check" rows, one per check, toned ok/warn/danger (`role=status` unless ok): e.g. "No technical account is chosen — nobody sees the numbers until one is.", account may no longer back artifacts, account may not serve the owner, "{names} can open this artifact but the account may not serve {names} — …", "OK — nothing to check: no live data." — `[data-reach-check]`, `reach.checks` — all (React: warn/danger checks as one `Note` list, ok checks as text)
+- [x] Password badge "Password-protected — you skip it as owner/manager; others must enter it." — `#pd-reach-password-badge`, `reach.password_badge` — all (when applicable)
+- [x] Inert password note (password stored but not a public link) — `#pd-reach-password-inert`, `reach.password_inert_note` — all (when applicable)
 
 ## My labels (private tags)
 
-- [ ] Section "My labels" (collapse `artifact-tags`), status "{n} label(s)" or "not available" — `#pd-tags` — all
-- [ ] Unavailable states: "Labels can't be changed while it is in the trash." (trashed) / "Labels aren't available for this account." (`my_tags` is None: repo error or principal without a person) — `#pd-tags .pd-note` — all
-- [ ] Note "Only you see your labels. Tags, set in the Summary and tags section, are public." — all, not trashed
-- [ ] Label chips linking to `/artifacts?tags=<escaped>` with × "Remove label {t}" — `#pd-tags-list`, `[data-pd-tag-remove]` → `PUT /api/artifacts/{id}/tags` `{remove:[t]}` — all, not trashed
-- [ ] "Add a label" input (placeholder "Type a label and press Enter"), Enter adds a normalised (collapsed whitespace, trimmed, lower-cased) label; duplicate silently clears; invalid → "A tag is 1 to 40 characters." — `#pd-tags-input`, `changeTags` → `PUT /api/artifacts/{id}/tags` `{add:[t]}` — all, not trashed
-- [ ] Autocomplete datalist of the caller's existing labels minus ones already on — `#pd-tags-options` ← `GET /api/artifacts/tags` — all, not trashed
+- [x] Section "My labels" (collapse `artifact-tags`), status "{n} label(s)" or "not available" — `#pd-tags` — all
+- [x] Unavailable states: "Labels can't be changed while it is in the trash." (trashed) / "Labels aren't available for this account." (`my_tags` is None: repo error or principal without a person) — `#pd-tags .pd-note` — all
+- [x] Note "Only you see your labels. Tags, set in the Summary and tags section, are public." — all, not trashed
+- [x] Label chips linking to `/artifacts?tags=<escaped>` with × "Remove label {t}" — `#pd-tags-list`, `[data-pd-tag-remove]` → `PUT /api/artifacts/{id}/tags` `{remove:[t]}` — all, not trashed (React: `TagsEditor`)
+- [x] "Add a label" input (placeholder "Type a label and press Enter"), Enter adds a normalised (collapsed whitespace, trimmed, lower-cased) label; duplicate silently clears; invalid → "A tag is 1 to 40 characters." — `#pd-tags-input`, `changeTags` → `PUT /api/artifacts/{id}/tags` `{add:[t]}` — all, not trashed (React: `TagsEditor`)
+- [x] Autocomplete datalist of the caller's existing labels minus ones already on — `#pd-tags-options` ← `GET /api/artifacts/tags` — all, not trashed (React: `TagsEditor` picker fed by `GET /api/artifacts/tags`)
 - [ ] Writes serialized through one queue; response re-renders chips and status; error "Could not save your tags" in `#pd-tags-err`; screen-reader announcements "Added tag …" / "Removed tag …" in `#pd-tags-live`; focus returns to input after remove — `tagQueue`, `renderTags` — all, not trashed
 
 ## People & access
@@ -167,40 +169,40 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ## Summary and tags (head version)
 
-- [ ] Section shown only when the head has a summary or keywords, or the viewer may edit (collapse `artifact-summary`, status "v{n}" or "not written yet") — `#pd-summary` — all (conditional)
-- [ ] Summary text (pre-line) — `#pd-summary-text` — all
-- [ ] Empty: "No summary for v{n} yet." + " Add one or two sentences so the list and search can describe it." for editors — `.pd-note` — all
-- [ ] Note "Tags are public: everyone who can open this artifact sees them and can filter the list by them." — `#pd-public-tags-note` — all
-- [ ] Public tag chips, linked to `/artifacts?topic=…` only when `web-editor`; "No tags yet." when none and not editable — `#pd-public-tags` — all
-- [ ] "Generated by the assistant from the document." when `summary_source == 'llm'` — `.pd-summary__source` — all
-- [ ] "Edit summary" / "Add summary" opens the form, hides itself and the empty-state Generate — `#pd-summary-edit` — `can_edit_summary` (manage+ OR the head version's author)
-- [ ] "Generate with AI" (empty state and inside the form); disabled with tooltip "No server-side model is configured — an admin sets one in the AI config" when no model, else tooltip "Suggest a summary and tags with the server-side model — you review both before saving"; busy "Generating…"; fills summary and tags (opens tags form), keeps `suggestion_token`, toast "Suggestion ready — review it, then save"; error alert "Could not generate a summary" — `#pd-summary-generate-empty`, `#pd-summary-generate`, `generateSummary` → `POST /api/artifacts/{id}/versions/{n}/summary/suggest` — `can_edit_summary`
-- [ ] Summary form: textarea "Summary" (placeholder "One or two sentences: what this is and who it is for.", max 2000), "Save summary" (sends `summary` or null, `suggestion_token`, and `keywords` when the tags form is open) → toast "Summary saved", reload; error "Could not save the summary"; "Cancel" — `#pd-summary-form`, `#pd-summary-save` → `PATCH /api/artifacts/{id}/versions/{n}/summary` — `can_edit_summary`
-- [ ] "Edit tags" / "Add tags" opens tags form: field "Tags" (placeholder "teag-292, revenue, q3", hint "Comma-separated, at most 20 of at most 40 characters. Saved without a new version."), "Save tags" → toast "Tags saved", reload; error "Could not save the tags"; "Cancel" — `#pd-public-tags-edit`, `#pd-public-tags-form`, `#pd-public-tags-save` → `PATCH /api/artifacts/{id}/versions/{n}/summary` `{keywords}` — `can_edit_summary`
+- [x] Section shown only when the head has a summary or keywords, or the viewer may edit (collapse `artifact-summary`, status "v{n}" or "not written yet") — `#pd-summary` — all (conditional)
+- [x] Summary text (pre-line) — `#pd-summary-text` — all
+- [x] Empty: "No summary for v{n} yet." + " Add one or two sentences so the list and search can describe it." for editors — `.pd-note` — all
+- [x] Note "Tags are public: everyone who can open this artifact sees them and can filter the list by them." — `#pd-public-tags-note` — all
+- [x] Public tag chips, linked to `/artifacts?topic=…` only when `web-editor`; "No tags yet." when none and not editable — `#pd-public-tags` — all
+- [x] "Generated by the assistant from the document." when `summary_source == 'llm'` — `.pd-summary__source` — all
+- [x] "Edit summary" / "Add summary" opens the form, hides itself and the empty-state Generate — `#pd-summary-edit` — `can_edit_summary` (manage+ OR the head version's author)
+- [x] "Generate with AI" (empty state and inside the form); disabled with tooltip "No server-side model is configured — an admin sets one in the AI config" when no model, else tooltip "Suggest a summary and tags with the server-side model — you review both before saving"; busy "Generating…"; fills summary and tags (opens tags form), keeps `suggestion_token`, toast "Suggestion ready — review it, then save"; error alert "Could not generate a summary" — `#pd-summary-generate-empty`, `#pd-summary-generate`, `generateSummary` → `POST /api/artifacts/{id}/versions/{n}/summary/suggest` — `can_edit_summary`
+- [x] Summary form: textarea "Summary" (placeholder "One or two sentences: what this is and who it is for.", max 2000), "Save summary" (sends `summary` or null, `suggestion_token`, and `keywords` when the tags form is open) → toast "Summary saved", reload; error "Could not save the summary"; "Cancel" — `#pd-summary-form`, `#pd-summary-save` → `PATCH /api/artifacts/{id}/versions/{n}/summary` — `can_edit_summary`
+- [x] "Edit tags" / "Add tags" opens tags form: field "Tags" (placeholder "teag-292, revenue, q3", hint "Comma-separated, at most 20 of at most 40 characters. Saved without a new version."), "Save tags" → toast "Tags saved", reload; error "Could not save the tags"; "Cancel" — `#pd-public-tags-edit`, `#pd-public-tags-form`, `#pd-public-tags-save` → `PATCH /api/artifacts/{id}/versions/{n}/summary` `{keywords}` — `can_edit_summary`
 
 ## Version history
 
-- [ ] Section "Version history" (collapse `artifact-versions`), status "{n} · current version v{head}" — `#pd-versions` — all
-- [ ] Empty "No versions yet." — `detail.empty` — all
-- [ ] Table # / State / Note / Base / Created / actions, newest first; head row badge "current version"; State badge "live"; note truncated with full text in tooltip, "—" when none; Base "v{n}" or "—"; Created relative time — `#pd-versions-table` — all
-- [ ] Paging: head plus the nine newest others show (ten when no head), rest behind "Show more" — `data-paged-out`, `detail.more_pager('pd-versions-tbody', …)` — all
-- [ ] "Compare with current version" on each non-head row (opens Compare modal with lower/higher of row and head) — `[data-pub-action="compare"]` — all, when a head exists
-- [ ] Row ⋯ menu (details/summary; panel moved to body, fixed-positioned, one open at a time, Escape/outside click closes, follows scroll/resize) — `details.pd-rowmenu`, `rowMenus` — manage+
-- [ ] "Make current version" (non-head): confirm "Make v{n} the current version?" / "Readers see this version until you change it again." / "Make current" → toast "v{n} is now the current version", reload — `[data-pub-action="pin"]` → `PUT /api/artifacts/{id}/head` `{mode:"pinned", number}` — manage+
-- [ ] "Delete" (danger): confirm "Delete v{n}?" / "This cannot be undone." → toast "Deleted v{n}", reload — `[data-pub-action="delete-version"]` → `DELETE /api/artifacts/{id}/versions/{n}` — manage+
+- [x] Section "Version history" (collapse `artifact-versions`), status "{n} · current version v{head}" — `#pd-versions` — all
+- [x] Empty "No versions yet." — `detail.empty` — all
+- [x] Table # / State / Note / Base / Created / actions, newest first; head row badge "current version"; State badge "live"; note truncated with full text in tooltip, "—" when none; Base "v{n}" or "—"; Created relative time — `#pd-versions-table` — all (React: `IndexBody`; times via D28 `Timestamp`, Václav 2026-10-29)
+- [x] Paging: head plus the nine newest others show (ten when no head), rest behind "Show more" — `data-paged-out`, `detail.more_pager('pd-versions-tbody', …)` — all (React: "Show all (N)" instead of pages of ten)
+- [x] "Compare with current version" on each non-head row (opens Compare modal with lower/higher of row and head) — `[data-pub-action="compare"]` — all, when a head exists
+- [x] Row ⋯ menu (details/summary; panel moved to body, fixed-positioned, one open at a time, Escape/outside click closes, follows scroll/resize) — `details.pd-rowmenu`, `rowMenus` — manage+ (React: `IndexBody` row menu)
+- [x] "Make current version" (non-head): confirm "Make v{n} the current version?" / "Readers see this version until you change it again." / "Make current" → toast "v{n} is now the current version", reload — `[data-pub-action="pin"]` → `PUT /api/artifacts/{id}/head` `{mode:"pinned", number}` — manage+
+- [x] "Delete" (danger): confirm "Delete v{n}?" / "This cannot be undone." → toast "Deleted v{n}", reload — `[data-pub-action="delete-version"]` → `DELETE /api/artifacts/{id}/versions/{n}` — manage+
 
 ### Compare versions modal
 
-- [ ] Modal "Compare versions" with Older/Newer version selects (all versions), +/− stats, "Close", backdrop click closes — `#pd-compare-modal`, `comparePanel` — all, when versions and a head exist
-- [ ] Tabs "Side by side" / "Changes" (Changes default on open) — `#pd-compare-tab-side`, `#pd-compare-tab-changes`, `setTab` — all
-- [ ] Changes: "v{a} → v{b} · comparing the {Markdown source|built HTML}", unified diff with line numbers, tinted +/− rows, gaps folded "⋯ N unchanged line(s)", "No differences.", "Pick two different versions.", "Loading…", errors "Could not compare these versions[: …]"; stale responses dropped — `#pd-compare-kind`, `#pd-compare-diff`, `renderUnified`, `load` → `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=json` — all
-- [ ] "Data queries (queries.json)" block: unified SQL diff for Editors, else "Added: … · Removed: … · Changed: …" names only, "The data queries did not change.", or "The data queries changed." — `#pd-compare-queries` — all (SQL manage+, decided by API)
-- [ ] Side by side: two sandboxed iframes (`sandbox="allow-scripts"`, no-referrer) of `{reader url}/v/{n}/embed?c=<code>&vs=<other>`, loaded only while the tab shows, single-use codes minted per load — `#pd-compare-frame-from`, `#pd-compare-frame-to`, `loadFrames` → `POST /api/artifacts/{id}/embed-codes` `{versions}` — all, not `no-host`
-- [ ] Per-side heading "v{n}" and "Open ↗" to `{reader url}/v/{n}` — `#pd-compare-side-from(-title)`, `#pd-compare-side-to(-title)`, `setSideLinks` — all, not `no-host`
-- [ ] Gate when the frame has no reader-host session (`agnes-artifact-embed-gate` postMessage from our frame): "Open the artifact once to sign in on the reader host, then reopen this comparison." or for password "This artifact is password-protected. Open it once to unlock it on the reader host, then reopen this comparison." + "Open the artifact ↗" — `#pd-compare-gate`, `showGate` — all, not `no-host`
-- [ ] "Scroll both versions together" checkbox (default on) relays `agnes-embed-scroll` ratios between frames — `#pd-compare-scroll-sync` — all, not `no-host`
-- [ ] Note "A read-only preview: live data and the reader menu load only when a version is opened on its own." — `.pd-compare__sidenote` — all, not `no-host`
-- [ ] No host: "No artifacts host is configured, so the versions cannot be rendered here." — `detail.empty` — all, `no-host`
+- [x] Modal "Compare versions" with Older/Newer version selects (all versions), +/− stats, "Close", backdrop click closes — `#pd-compare-modal`, `comparePanel` — all, when versions and a head exist (React: `DialogShell`)
+- [x] Tabs "Side by side" / "Changes" (Changes default on open) — `#pd-compare-tab-side`, `#pd-compare-tab-changes`, `setTab` — all
+- [x] Changes: "v{a} → v{b} · comparing the {Markdown source|built HTML}", unified diff with line numbers, tinted +/− rows, gaps folded "⋯ N unchanged line(s)", "No differences.", "Pick two different versions.", "Loading…", errors "Could not compare these versions[: …]"; stale responses dropped — `#pd-compare-kind`, `#pd-compare-diff`, `renderUnified`, `load` → `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=json` — all
+- [x] "Data queries (queries.json)" block: unified SQL diff for Editors, else "Added: … · Removed: … · Changed: …" names only, "The data queries did not change.", or "The data queries changed." — `#pd-compare-queries` — all (SQL manage+, decided by API)
+- [x] Side by side: two sandboxed iframes (`sandbox="allow-scripts"`, no-referrer) of `{reader url}/v/{n}/embed?c=<code>&vs=<other>`, loaded only while the tab shows, single-use codes minted per load — `#pd-compare-frame-from`, `#pd-compare-frame-to`, `loadFrames` → `POST /api/artifacts/{id}/embed-codes` `{versions}` — all, not `no-host`
+- [x] Per-side heading "v{n}" and "Open ↗" to `{reader url}/v/{n}` — `#pd-compare-side-from(-title)`, `#pd-compare-side-to(-title)`, `setSideLinks` — all, not `no-host`
+- [x] Gate when the frame has no reader-host session (`agnes-artifact-embed-gate` postMessage from our frame): "Open the artifact once to sign in on the reader host, then reopen this comparison." or for password "This artifact is password-protected. Open it once to unlock it on the reader host, then reopen this comparison." + "Open the artifact ↗" — `#pd-compare-gate`, `showGate` — all, not `no-host`
+- [x] "Scroll both versions together" checkbox (default on) relays `agnes-embed-scroll` ratios between frames — `#pd-compare-scroll-sync` — all, not `no-host`
+- [x] Note "A read-only preview: live data and the reader menu load only when a version is opened on its own." — `.pd-compare__sidenote` — all, not `no-host`
+- [x] No host: "No artifacts host is configured, so the versions cannot be rendered here." — `detail.empty` — all, `no-host`
 
 ## Decisions
 

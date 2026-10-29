@@ -9,17 +9,9 @@ export type VersionsResponse = components['schemas']['ArtifactVersionsResponse']
 export type DiffJson = components['schemas']['ArtifactDiffJson']
 export type TagCount = components['schemas']['ArtifactTagCount']
 
-const fill = (pathname: string, values: Record<string, string>) =>
-  Object.entries(values).reduce(
-    (out, [key, value]) => out.replace(`{${key}}`, encodeURIComponent(value)),
-    pathname,
-  )
-const path = (id: string) => ({
-  pathSerializer: (pathname: string) => fill(pathname, { artifact_id: id }),
-})
+const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
-  params: { path: { number } },
-  pathSerializer: (pathname: string) => fill(pathname, { artifact_id: id, number: String(number) }),
+  params: { path: { artifact_id: id, number } },
 })
 
 export const KEYS = {
@@ -88,9 +80,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
   diff: (id: string, from: number, to: number): Promise<DiffJson> =>
     unwrap(
       api.GET('/api/artifacts/{artifact_id}/diff/{spec}', {
-        pathSerializer: (pathname: string) =>
-          fill(pathname, { artifact_id: id, spec: `${from}..${to}` }),
-        params: { path: { spec: `${from}..${to}` }, query: { fmt: 'json' } },
+        params: { path: { artifact_id: id, spec: `${from}..${to}` }, query: { fmt: 'json' } },
       }),
     ),
   embedCodes: (id: string, versions: number[]) =>
