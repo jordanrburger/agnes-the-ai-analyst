@@ -60,9 +60,11 @@ describe('studio builder model', () => {
 
   it('collects streamed tokens into one reply when the turn is done', () => {
     let reply = ''
+    const partials: string[] = []
     const turn = {
       text: '',
       last: '',
+      stream: (text: string) => partials.push(text),
       resolve: (r: { reply: string }) => (reply = r.reply),
       reject: () => undefined,
     }
@@ -70,6 +72,7 @@ describe('studio builder model', () => {
     expect(applyFrame(turn, JSON.stringify({ type: 'token', text: 'there' }))).toBe(false)
     expect(applyFrame(turn, JSON.stringify({ type: 'done' }))).toBe(true)
     expect(reply).toBe('Hello there')
+    expect(partials).toEqual(['Hello ', 'Hello there'])
   })
 })
 

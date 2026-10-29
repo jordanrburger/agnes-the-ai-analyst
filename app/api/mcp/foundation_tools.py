@@ -934,6 +934,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "ask_contact",
     "remember_standing_instruction",
     "agent_schedule_propose",
+    "agent_schedule_list",
     "apify_search_actors",
     "apify_fetch_actor_details",
     "apify_call_actor",
@@ -1672,6 +1673,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
         "agent_schedule_propose",
+        "agent_schedule_list",
     }
 )
 
@@ -2065,7 +2067,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         autonomous_on = False
     if not autonomous_on:
-        hidden.update(("task_continue", "agent_task_list", "ask_contact"))
+        hidden.update(("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list"))
     try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
@@ -4216,22 +4218,38 @@ def register_foundation_tools(
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
     @tool(read_only=False, idempotent=False)
-    async def agent_schedule_propose(name: str, cadence: str, prompt: str, timezone: str = "") -> dict:
-        """Propose a recurring run of this agent for the person you are working for. Use it only when that person asked, in this conversation, for something to run repeatedly ("warn me every working day at 9:00"). It records a proposal and nothing else: no schedule exists until the person presses Create schedule. When the result has `confirm_in_chat` true, the web chat shows the person a card under your reply with the exact terms and a Create schedule button: tell them to review it and press Create schedule on that card, state the terms briefly, and do not paste the link. Otherwise give them the returned `confirm_url` link in your reply and state the exact terms you proposed. Either way say the schedule exists only after they press Create; never say it is created or running. Runs without a prompt.
+    async def agent_schedule_propose(
+        name: str = "",
+        cadence: str = "",
+        prompt: str = "",
+        timezone: str = "",
+        action: str = "create",
+        schedule_id: str = "",
+    ) -> dict:
+        """Propose a change to this agent's recurring runs for the person you are working for: `action` is `create` (a new schedule), `update` (change the name, cadence, time zone or prompt of one), `pause`, `resume` or `delete`. Use it only when that person asked, in this conversation, for it ("warn me every working day at 9:00", "move the morning report to 8:16", "pause the weekly digest"). It records a proposal and nothing else: nothing changes until the person presses the button on the card. Runs without a prompt.
 
-        Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to use the person's own time zone, else the instance default; pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
+        Before any change to an existing schedule call `agent_schedule_list` first and take the `schedule_id` from it: you cannot see the person's schedules otherwise, and you must not guess. If the person's words could mean more than one schedule, ask ONE short clarifying question in the chat and only then propose; if they match exactly one, propose it without asking. Never create a schedule whose name already exists: `agent_schedule_list` shows the existing ones, and a create with an existing name is refused with `schedule_name_exists` and that schedule's id and terms, so propose an `update` of it with `schedule_id` instead. Mutations always carry an explicit `schedule_id`.
+
+        When the result has `confirm_in_chat` true, the web chat shows the person ONE card under your reply with exactly what will change (before and after, the next runs) and an action button (Create schedule, Apply change, Pause, Resume, Delete schedule) plus Decline: tell them to review it and press the button on that card, state the change briefly, and do not paste the link. Otherwise give them the returned `confirm_url` link and state the exact terms you proposed. Either way say the change happens only after they press the button; never say it is done. A newer proposal for the same schedule replaces the older pending one, so do not propose twice for one request. On their next message call `agent_schedule_list` to see what was applied. A deleted schedule stops future runs; runs already queued or running continue and the run history stays.
+
+        Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to keep the schedule's own time zone (update) or use the person's own (create); pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
 
         Args:
-            name: Short name of the schedule, up to 64 characters.
-            cadence: When it runs, in the grammar above.
-            prompt: The instruction sent to the agent on every run.
-            timezone: IANA time zone of the cadence; empty for the person's own.
+            name: Short name of the schedule, up to 64 characters (create: required; update: only to rename).
+            cadence: When it runs, in the grammar above (create: required; update: only to change it).
+            prompt: The instruction sent to the agent on every run (create: required; update: only to change it).
+            timezone: IANA time zone of the cadence; empty to keep or default.
+            action: `create`, `update`, `pause`, `resume` or `delete`.
+            schedule_id: The schedule's id from `agent_schedule_list`; required for every action but `create`.
 
-        Returns `{"status": "proposed", "proposal_id", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "next_runs"}`. When refused (`{"status": "denied", "reason", "message"}`) tell the person the message: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
+        Returns `{"status": "proposed", "proposal_id", "action", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "next_runs", "changed_fields"}`. When refused (`{"status": "denied", "reason", "message"}`, plus `existing` for `schedule_name_exists`) tell the person the message, or fix the call: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
         """
-        payload: dict[str, Any] = {"name": name, "schedule": cadence, "prompt": prompt}
-        if timezone.strip():
-            payload["timezone"] = timezone.strip()
+        payload: dict[str, Any] = {"action": (action or "create").strip().lower()}
+        for key, value in (("name", name), ("schedule", cadence), ("prompt", prompt), ("timezone", timezone)):
+            if value.strip():
+                payload[key] = value if key == "prompt" else value.strip()
+        if schedule_id.strip():
+            payload["schedule_id"] = schedule_id.strip()
         status, data = await _wallet_call("POST", "/api/v1/agent-schedule-proposals", json_body=payload)
         if status in (200, 201):
             from app.agent_autonomy import autonomous_agent_enabled
@@ -4239,13 +4257,43 @@ def register_foundation_tools(
             return {
                 "status": "proposed",
                 "proposal_id": data.get("id"),
+                "action": data.get("action"),
                 "confirm_in_chat": autonomous_agent_enabled(),
                 "confirm_url": data.get("confirm_url"),
                 "expires_at": data.get("expires_at"),
                 "timezone": data.get("timezone"),
                 "schedule_label": data.get("schedule_label"),
                 "next_runs": data.get("next_runs"),
+                "changed_fields": data.get("changed_fields"),
             }
+        detail = data.get("detail") if isinstance(data, dict) else None
+        if isinstance(detail, dict):
+            denied: dict[str, Any] = {
+                "status": "denied",
+                "reason": detail.get("code") or f"http_{status}",
+                "message": detail.get("message") or "",
+            }
+            if detail.get("existing"):
+                denied["existing"] = detail["existing"]
+            return denied
+        return {"status": "denied", "reason": data.get("error") or f"http_{status}", "message": ""}
+
+    @tool(read_only=True)
+    async def agent_schedule_list() -> dict:
+        """List THIS agent's own schedules and its recent schedule proposals, as the person you are working for sees them. Call it before proposing any change to an existing schedule, to get the real `schedule_id`, and on the person's next message after a proposal to see whether it was applied, declined or replaced. Works only inside the person's own live web chat with this agent.
+
+        Returns `{"agent_id", "owner_timezone", "schedules": [{"id", "name", "schedule", "schedule_label", "timezone", "prompt", "enabled", "next_run_at", "next_run_local", "last_run_at", "last_status"}], "proposals": [{"id", "action", "status", "target_schedule_id", "name", "changed_fields", "stale"}]}`; `enabled` false means paused (no next run). `status` is `pending`, `applied`, `declined`, `expired` or `superseded`. When refused (`{"status": "denied", "reason", "message"}`) tell the person the message. Mirrors ``GET /api/v1/agent-schedule-proposals/schedules``.
+        """
+        status, data = await _wallet_call("GET", "/api/v1/agent-schedule-proposals/schedules")
+        if status == 200:
+            data["proposals"] = [
+                {
+                    key: item.get(key)
+                    for key in ("id", "action", "status", "target_schedule_id", "name", "changed_fields", "stale")
+                }
+                for item in data.get("proposals", [])
+            ]
+            return data
         detail = data.get("detail") if isinstance(data, dict) else None
         if isinstance(detail, dict):
             return {
@@ -14415,9 +14463,7 @@ def register_foundation_tools(
         return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
 
     @tool(read_only=True, title="Show A Workflow")
-    async def workflow_show(
-        artifact_id: str, version: int | None = None, versions_before: int | None = None
-    ) -> dict:
+    async def workflow_show(artifact_id: str, version: int | None = None, versions_before: int | None = None) -> dict:
         """Read a workflow: its versions, whether it is paused, and one version's definition as YAML.
 
         Args:
@@ -14431,7 +14477,9 @@ def register_foundation_tools(
         ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        query = {k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None}
+        query = {
+            k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None
+        }
         suffix = f"?{urlencode(query)}" if query else ""
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}{suffix}")
 

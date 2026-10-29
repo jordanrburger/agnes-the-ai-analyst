@@ -231,7 +231,7 @@ def test_file_page_offers_delete_to_its_owner(seeded_app, tmp_path):
     file_id = _add_file(corpus_id, "d.csv", "csv", str(doc))
     _add_file(corpus_id, "e.csv", "csv", str(doc))  # keep it a multi-file collection
 
-    r = seeded_app["client"].get(f"/library/file-page-delete/f/{file_id}", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get(f"/_legacy/library/file-page-delete/f/{file_id}", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     assert "data-delete-file>" in r.text
 
@@ -246,7 +246,7 @@ def test_file_page_offers_delete_under_the_legacy_chrome_too(seeded_app, tmp_pat
     _add_file(corpus_id, "g.csv", "csv", str(doc))
 
     monkeypatch.setenv("AGNES_INSTANCE_THEME", "blue")
-    r = seeded_app["client"].get(f"/library/legacy-file-delete/f/{file_id}", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get(f"/_legacy/library/legacy-file-delete/f/{file_id}", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     assert "data-delete-file>" in r.text
 
