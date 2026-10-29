@@ -35,7 +35,7 @@ from __future__ import annotations
 import contextvars
 from collections.abc import Callable
 from contextvars import ContextVar
-from typing import Optional
+from typing import Optional, TypeVar
 
 ELEVATION_COOKIE = "agnes_elevation"
 
@@ -52,10 +52,13 @@ _elevation_paused: ContextVar[bool] = ContextVar("agnes_elevation_paused", defau
 _elevation_caller: ContextVar[Optional[str]] = ContextVar("agnes_elevation_caller", default=None)
 
 
-def run_unnarrowed[T](fn: Callable[[], T]) -> T:
+_T = TypeVar("_T")
+
+
+def run_unnarrowed(fn: Callable[[], _T]) -> _T:
     from app.auth import admin_gate, view_as
 
-    def isolated() -> T:
+    def isolated() -> _T:
         admin_gate._closed_subject.set(None)
         view_as._active.set(None)
         _elevation_paused.set(False)

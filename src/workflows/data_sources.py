@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypeVar
 
 from src.workflows.actions.errors import ActionRefused
 
@@ -128,7 +128,10 @@ def owner_user(user_id: str) -> dict[str, Any]:
     return dict(user)
 
 
-def _as_run_owner[T](fn: Callable[[], T]) -> T:
+_T = TypeVar("_T")
+
+
+def _as_run_owner(fn: Callable[[], _T]) -> _T:
     from app.auth.elevation import run_unnarrowed
 
     return run_unnarrowed(fn)
