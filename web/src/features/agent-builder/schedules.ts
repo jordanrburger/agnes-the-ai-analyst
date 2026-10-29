@@ -264,7 +264,7 @@ export function changedFields(draft: ScheduleDraft, original: AgentSchedule): Up
 export interface TemplateSchedule {
   name: string
   cadence: string
-  timezone: string
+  zoned: { cadence: string; timezone: string } | null
   words: string
   prompt: string
 }
@@ -272,18 +272,31 @@ export interface TemplateSchedule {
 export function templateSchedule(
   suggestion: SuggestedSchedule | null | undefined,
   agentName: string | null | undefined,
+  zone: string,
   now: Date,
 ): TemplateSchedule | null {
   if (!suggestion?.cadence) return null
   const parsed = parseCadence(suggestion.cadence, true, now)
-  const cadence = parsed.kind === 'custom' ? null : composeCadence(parsed, false, now)
+  const custom = parsed.kind === 'custom'
+  const utc = custom ? null : composeCadence(parsed, false, now)
+  const wall = custom ? null : composeCadence(parsed, true, now)
   return {
     name: (agentName || 'Scheduled run').slice(0, NAME_MAX),
-    cadence: cadence ?? suggestion.cadence,
-    timezone: '',
-    words: cadence ? `${cadenceWords(parsed)} (your time)` : suggestion.text || suggestion.cadence,
+    cadence: utc ?? suggestion.cadence,
+    zoned: wall && zone ? { cadence: wall, timezone: zone } : null,
+    words: utc ? `${cadenceWords(parsed)} (your time)` : suggestion.text || suggestion.cadence,
     prompt: suggestion.prompt || TEMPLATE_SCHEDULE_PROMPT,
   }
+}
+
+export function templateScheduleBodies(
+  suggestion: TemplateSchedule,
+): [CreateBody, ...CreateBody[]] {
+  const base = { name: suggestion.name, prompt: suggestion.prompt, enabled: true }
+  const utc = { ...base, schedule: suggestion.cadence }
+  return suggestion.zoned
+    ? [{ ...base, schedule: suggestion.zoned.cadence, timezone: suggestion.zoned.timezone }, utc]
+    : [utc]
 }
 
 export function runNowFailure(

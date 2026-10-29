@@ -13,6 +13,7 @@ import {
   skillPromptFor,
   skillSplit,
   templateSchedule,
+  templateScheduleBodies,
   type AgentSchedule,
   type SkillEntry,
 } from './schedules'
@@ -152,6 +153,7 @@ describe('templateSchedule', () => {
     const made = templateSchedule(
       { cadence: 'daily 08:00', prompt: '', text: 'Every morning' },
       'Revenue',
+      'Europe/Prague',
       NOW,
     )
     expect(made).toMatchObject({
@@ -159,9 +161,19 @@ describe('templateSchedule', () => {
       prompt: 'Run your usual check and report what you find.',
     })
     expect(made?.words).toMatch(/\(your time\)$/)
+    expect(made?.zoned).toEqual({ cadence: 'daily 08:00', timezone: 'Europe/Prague' })
+    expect(made && templateScheduleBodies(made).map((body) => body.timezone)).toEqual([
+      'Europe/Prague',
+      undefined,
+    ])
     expect(
-      templateSchedule({ cadence: 'every 30m', prompt: 'p', text: 'Every half hour' }, null, NOW),
+      templateSchedule(
+        { cadence: 'every 30m', prompt: 'p', text: 'Every half hour' },
+        null,
+        '',
+        NOW,
+      ),
     ).toMatchObject({ name: 'Scheduled run', cadence: 'every 30m', words: 'Every half hour' })
-    expect(templateSchedule(null, 'x', NOW)).toBeNull()
+    expect(templateSchedule(null, 'x', '', NOW)).toBeNull()
   })
 })
