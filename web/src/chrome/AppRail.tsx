@@ -325,6 +325,15 @@ export function AppRail({ nav }: { nav: Nav }) {
   const agentsHint = nav.agent_attention
     ? `${nav.agent_attention} ${plural(nav.agent_attention, 'schedule needs', 'schedules need')} you`
     : ''
+  const workflowsRow = can.can_workflows ? (
+    <Row
+      id="nav-workflows"
+      href="/workflows"
+      on={is('workflows')}
+      icon={<Glyphs.workflows />}
+      label="Workflows"
+    />
+  ) : null
   const agentsRow = (
     <Row
       id="nav-agents"
@@ -610,15 +619,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Apps"
                 />
               ) : null}
-              {can.can_workflows ? (
-                <Row
-                  id="nav-workflows"
-                  href="/workflows"
-                  on={is('workflows')}
-                  icon={<Glyphs.workflows />}
-                  label="Workflows"
-                />
-              ) : null}
+              {sectioned ? workflowsRow : null}
               {sectioned ? <div className="rail-gap" aria-hidden="true" /> : null}
               {can.can_company_decisions ? (
                 <Row
@@ -645,6 +646,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   ) : null}
                 </Row>
               ) : null}
+              {sectioned ? null : workflowsRow}
               {!tucked && !lookNext && can.can_agent_profiles && !named && !sectioned
                 ? agentsRow
                 : null}

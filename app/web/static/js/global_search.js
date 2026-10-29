@@ -706,7 +706,7 @@
         try {
           sessionStorage.setItem("agnes.home.tool", JSON.stringify({ tool: item.dataset.chatTool, draft: draft, at: Date.now() }));
         } catch (error) {
-          window.location.assign("/chat");
+          window.location.assign(draft ? "/chat?q=" + encodeURIComponent(draft) : "/chat");
           return;
         }
         window.location.assign("/chat");
@@ -773,6 +773,7 @@
     if (input.value) input.setSelectionRange(input.value.length, input.value.length);
     syncBeam();
     render();
+    if (input.value.trim()) scheduleServer();
     Promise.all([loadChats(), loadAgents(), loadLibrarySections()]).then(() => {
       if (dialog.open) render();
     });

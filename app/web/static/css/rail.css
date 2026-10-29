@@ -773,7 +773,7 @@ html[data-ui-layout="rail"] .agnes-search-panel {
     flex-direction: column;
     min-height: 0;
     border: 1px solid var(--ds-border-float);
-    border-radius: 14px;
+    border-radius: var(--ds-radius-card);
     background: var(--ds-surface-float);
     box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
     overflow: hidden;
@@ -822,7 +822,7 @@ html[data-ui-layout="rail"] .agnes-search-composer-icon {
 }
 html[data-ui-layout="rail"] .agnes-search-composer-icon:hover,
 html[data-ui-layout="rail"] .agnes-search-composer-icon[aria-expanded="true"] {
-    background: var(--ds-surface-sunken);
+    background: var(--ds-state-hover);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .agnes-search-send {
@@ -859,7 +859,7 @@ html[data-ui-layout="rail"] .agnes-search-add-menu {
     min-width: 300px;
     padding: 6px;
     border: 1px solid var(--ds-border-float);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     background: var(--ds-surface-float);
     box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
 }

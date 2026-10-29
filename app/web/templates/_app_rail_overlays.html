@@ -89,7 +89,11 @@
 {{ _sq('How do I give a group access to data?', 'admin') }}
 {% endif %}
 {% endif %}
-{% set _search_unified = can_chat and home_dashboard_enabled() and not _admin_mode and not (request.url.path == '/admin' or request.url.path.startswith('/admin/')) %}
+{% set _search_path = request.url.path %}
+{% set _search_builder = (_search_path.endswith('/new') and (_search_path.startswith('/admin/mcp-sources') or _search_path.startswith('/admin/data-packages'))) or _search_path.startswith('/admin/linked-apps') %}
+{% set _search_from_admin = request.query_params.get('from') == 'admin' %}
+{% set _search_admin_page = ((_search_path == '/admin' or _search_path.startswith('/admin/')) and (_search_from_admin or not _search_builder)) or (_search_path == '/inbox' and _search_from_admin and session.user.is_admin) %}
+{% set _search_unified = can_chat and home_dashboard_enabled() and not _admin_mode and not _search_admin_page %}
 <dialog class="agnes-search" id="agnes-search" aria-label="{{ 'Ask or search' if _search_unified else 'Search' }}"
         data-can-chat="{{ '1' if can_chat else '0' }}"
         data-unified="{{ '1' if _search_unified else '0' }}"
