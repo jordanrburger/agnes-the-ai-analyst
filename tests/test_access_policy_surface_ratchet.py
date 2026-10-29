@@ -311,6 +311,10 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/cant_answer.py::_readable_tables": (
+        "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
+        "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"
+    ),
     "app/api/query.py::_allowed_tables_for_gates": (
         "computes the registry-id set the SQL gates compare references against: get_accessible_tables as is, or "
         "the explicit list of registered ids when a full-surface admin's paused elevation withdrew the admin "
@@ -360,6 +364,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
         "and names only and reads or returns no row, column or value"
     ),
+    "src/table_retirement.py::retired_refusal": (
+        "builds the refusal for a retired table and checks whether the caller may read its successor, so the "
+        "message names the successor only to a caller who can read it; it returns table ids and the admin's "
+        "note and reads or returns no row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
@@ -400,7 +409,6 @@ EXEMPT: frozenset[str] = frozenset(
         # declarations/counters (owner/Admin/the app's own service token).
         "src/data_apps/tables_store.py::<module>",
         "src/data_apps/tables_store.py::_escape",
-        "src/data_apps/tables_store.py::bootstrap_table",
         "src/data_apps/tables_store.py::compact_parts",
         "src/data_apps/tables_store.py::recount",
         # Row COUNT of one part the app itself published earlier (idempotent
@@ -408,7 +416,7 @@ EXEMPT: frozenset[str] = frozenset(
         "src/data_apps/tables_store.py::part_row_count",
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
-        "src/data_apps/tables_store.py::_recreate_inner_view",
+        "src/data_apps/tables_store.py::_create_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
         # PUT /registry/{id} -- the get_analytics_db_readonly() call is

@@ -232,8 +232,27 @@ is written (one `usage_turns` row is one call for a Claude Code session; a chat
 turn or a Codex turn can be several calls and is never marked), so the tier
 lands on those calls only and the rest of the row prices at the
 normal rate (see *Pricing invariant*). A row on the summary basis prices at the
-normal rate. Prompts, sessions and hours on the Adoption dashboard, and
-the digest, still count by session start. A session file that has turns but
+normal rate. Each row also counts the prompts its turns answer:
+`usage_turns.prompts` is the number of typed prompts (the rule of the
+summary's `user_messages`) since the session's previous turn, set when an
+uploaded transcript or a telemetry projection writes the turn, so a prompt
+counts on the day of the turn that answers it, seconds later in practice. A
+prompt no turn has answered yet (the last one of a session, or one interrupted
+before any reply) is not counted until a turn answers it; a live projection
+carries it across its checkpoint. Chat turns and turns written before
+`0428_usage_turn_prompts` carry no count (`NULL`), a rollup row with such a
+turn has a `NULL` count, and a session with one counts its summary's
+`user_messages` on its start day when it started in the period, as before.
+The Activity strip, its daily chart and the leaderboard, and the Adoption
+KPIs, user table, drill-down and both 30-day trends take prompts from this
+read; sessions without a `user_id` keep their start-day prompts there.
+Sessions, hours and tokens in the Adoption trends, sessions and hours
+elsewhere on Adoption, the digest and the `/home` status frame still count by
+session start. `USAGE_PROCESSOR_VERSION` 16
+re-reads every uploaded session once after the upgrade and fills the counts
+in; a telemetry session gets them on its next projection, or every one at once
+with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`.
+A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations
 `0393_usage_turn_days`, `0409_usage_turn_days_model` and
@@ -732,7 +751,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -1786,11 +1805,11 @@ catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
 
 | Family | Tables | What they hold |
 |---|---|---|
-| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, tokens, USD cost and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
+| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
 | People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
 | Recent lists | `llm_errors_recent`, `llm_calls_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures and sessions, one row each, with opaque trace, span, session, correlation and job ids; no account, prompt or response |
 | Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
-| Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only; a person's own memory and agent notebooks are excluded, and no note text is carried |
+| Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_checks_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only, with the sample size and cost of each proposal's latest check and, per day, how many check evaluations ended with both arms at 0 %; a person's own memory and agent notebooks are excluded, and no note text is carried |
 
 Not available to a Maintainer: the memory embeddings status, the memory check
 budget and queue state, and per-topic impact attribution.
@@ -1843,7 +1862,7 @@ stale row, and the snapshot and list tables are upserted (the `_active` list is 
 watermark, so one failing table neither stops the others nor widens their
 windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the
-token is the vault row `ops_export/token`. Status: `agnes admin ops-export
+token is the vault row `ops_export/token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. Status: `agnes admin ops-export
 status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`

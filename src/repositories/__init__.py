@@ -217,6 +217,7 @@ __all__ = [
     "metric_owners_repo",
     "certified_queries_repo",
     "certification_requests_repo",
+    "cant_answer_reports_repo",
     "metric_reference_links_repo",
     "metric_approvals_repo",
     "metric_execution_policies_repo",
@@ -232,6 +233,7 @@ __all__ = [
     "semantic_annotations_repo",
     "memory_items_repo",
     "memory_notes_repo",
+    "memory_item_links_repo",
     "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
@@ -260,6 +262,7 @@ __all__ = [
     "sharepoint_connection_merge_repo",
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
+    "issue_triage_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -317,6 +320,7 @@ __all__ = [
     "artifact_decisions_repo",
     "workflows_repo",
     "workflow_activations_repo",
+    "workflow_borrowed_copies_repo",
     "workflow_authority_repo",
     "workflow_runs_repo",
     "workflow_dispatch_repo",
@@ -364,6 +368,7 @@ __all__ = [
     "session_failure_issues_repo",
     "session_topic_findings_repo",
     "voice_calls_repo",
+    "voice_outbound_calls_repo",
     "user_phone_numbers_repo",
     "push_devices_repo",
     "push_deliveries_repo",
@@ -906,6 +911,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "certification_requests": {
         PG: ("src.repositories.certification_requests_pg", "CertificationRequestsPgRepository"),
     },
+    "cant_answer_reports": {
+        PG: ("src.repositories.cant_answer_reports_pg", "CantAnswerReportsPgRepository"),
+    },
     "metric_approvals": {
         PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
     },
@@ -990,6 +998,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_notes": {
         PG: ("src.repositories.memory_notes_pg", "MemoryNotesPgRepository"),
+    },
+    "memory_item_links": {
+        PG: ("src.repositories.memory_item_links_pg", "MemoryItemLinksPgRepository"),
     },
     "user_memory_settings": {
         PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
@@ -1086,6 +1097,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # RequiresPostgresBackend, translated to a typed 501 by app/main.py.
     "issue_reports": {
         PG: ("src.repositories.issue_reports_pg", "IssueReportsPgRepository"),
+    },
+    "issue_triage": {
+        PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
     },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
@@ -1205,6 +1219,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_activations": {
         PG: ("src.repositories.workflow_activations_pg", "WorkflowActivationsPgRepository"),
+    },
+    "workflow_borrowed_copies": {
+        PG: ("src.repositories.workflow_borrowed_copies_pg", "WorkflowBorrowedCopiesPgRepository"),
     },
     "workflow_authority": {
         PG: ("src.repositories.workflow_authority_pg", "WorkflowAuthorityPgRepository"),
@@ -1373,6 +1390,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
     },
+    "voice_outbound_calls": {
+        PG: ("src.repositories.voice_outbound_calls_pg", "VoiceOutboundCallsPgRepository"),
+    },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
     },
@@ -1496,6 +1516,10 @@ def certified_queries_repo() -> Any:
 
 def certification_requests_repo() -> Any:
     return _build("certification_requests")
+
+
+def cant_answer_reports_repo() -> Any:
+    return _build("cant_answer_reports")
 
 
 def metric_reference_links_repo() -> Any:
@@ -1984,6 +2008,10 @@ def memory_notes_repo() -> Any:
     return _build("memory_notes")
 
 
+def memory_item_links_repo() -> Any:
+    return _build("memory_item_links")
+
+
 def user_memory_settings_repo() -> Any:
     return _build("user_memory_settings")
 
@@ -2091,6 +2119,10 @@ def sharepoint_connection_merge_repo() -> Any:
 def issue_reports_repo() -> Any:
     """Issue reports + comments (PG-only, step 1 of issue reporting)."""
     return _build("issue_reports")
+
+
+def issue_triage_repo() -> Any:
+    return _build("issue_triage")
 
 
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
@@ -2353,6 +2385,10 @@ def workflow_activations_repo() -> Any:
     return _build("workflow_activations")
 
 
+def workflow_borrowed_copies_repo() -> Any:
+    return _build("workflow_borrowed_copies")
+
+
 def workflow_authority_repo() -> Any:
     return _build("workflow_authority")
 
@@ -2513,6 +2549,10 @@ def session_topic_findings_repo() -> Any:
 
 def voice_calls_repo() -> Any:
     return _build("voice_calls")
+
+
+def voice_outbound_calls_repo() -> Any:
+    return _build("voice_outbound_calls")
 
 
 def user_phone_numbers_repo() -> Any:

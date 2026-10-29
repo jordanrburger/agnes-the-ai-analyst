@@ -97,6 +97,42 @@ A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
 to remove it, delete the file from its collection and the table goes with it.
 
+### Retire a table that another one replaces
+
+When a table is replaced by a new one, retire the old table instead of
+unregistering it. Unregistering removes the table, so people who still ask
+for it are told it does not exist, with no hint of where the data went. A
+retired table stays registered, and every read of it (a query, describe,
+sample, snapshot, download, its catalog page, an agent's tools) answers:
+
+> Table 'user' was retired; use 'user_v2' instead. Admin note: moved to the new CRM feed.
+
+The successor is named only to people who can read it. Everyone else is told
+the table was retired and can no longer be read, plus your note, so the
+refusal never names a successor they cannot see. The refusal comes before
+the "not in your stack" check and is the same for everyone who asks for the
+table, including people who never had access to it: it tells them the table
+exists and was retired, and shows them your note, so keep the note free of
+anything sensitive.
+Admins keep reading a retired table, so you can compare it with its
+successor before you unregister it.
+
+The catalog hides a retired table from everyone but admins, who see it
+labelled retired; its successor shows which table it replaces.
+
+To retire a table, open it on [Tables](/admin/tables), turn on **Retired**
+in the Retirement section, name the table that replaces it and add a short
+note. Turn **Retired** off to restore the table as it was. Retiring needs the
+**Retired tables** setting (Settings, Data sources) and a Postgres-backed
+instance.
+
+From the CLI (technical):
+
+```bash
+agnes admin update-table user --retire --replaced-by user_v2 --retired-note "moved to the new CRM feed"
+agnes admin update-table user --unretire
+```
+
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not
@@ -161,7 +197,13 @@ compute anything, so this step pays off quickly.
   to register where your semantic model comes from: a git repository, a
   pasted document, or a data-source connection's own native models. Each
   source syncs on its own schedule. A model imported from a source is
-  read-only in {{ brand }}; change it at the source.
+  read-only in {{ brand }}; change it at the source. When a sync meets a
+  document that fails validation, it prunes nothing: the stored models and
+  their data package links and grants stay as they were, the sync result
+  and `agnes admin semantic source sync` say "nothing pruned" with the
+  reason, and every admin gets a Needs you item in the Inbox that resolves
+  itself after the next sync without problems. A model you removed at the
+  source stays until then.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed.
@@ -401,6 +443,12 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+Changes to sign-in or server settings, and changes to a non-empty raw HTML, SVG
+or script value, need an explicit danger confirmation. API clients must send
+the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
+Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
+HTTP 422 without saving.
+
 **Browser tab icon** and **Square logo mark** take an uploaded file, like
 **Logo**: a PNG, ICO or SVG file up to 50 KB for the tab icon, a PNG or SVG file
 up to 100 KB for the mark. The instance keeps the file in its settings, so
@@ -605,8 +653,9 @@ person's right to read a SharePoint document is based on. It has two values.
     narrower group restricts it further, on top of SharePoint.
 
   A collection in which a person can read no document is not listed for
-  them at all, and every file count they see counts only documents they can
-  read. Documents of a library with no completed walk, or whose permission
+  them at all, every file count they see counts only documents they can
+  read, and the SharePoint folders a collection's source names are only
+  those that hold a document they can read. Documents of a library with no completed walk, or whose permission
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its
@@ -675,7 +724,8 @@ each person's SharePoint permissions in every case:
 - admin views of conversations (session transcripts, session analysis, the
   conversation export) show document passages from tool results;
 - a person who can read one document of a collection sees the collection's
-  name, description and the list of SharePoint folders it covers;
+  name and description in full; for a collection created from a SharePoint
+  scope they carry that scope's folder path;
 - an admin who paused admin mode still reads everything, unless **Paused admin
   mode also applies to reads** is on in Instance settings, in which case they
   read documents as their groups allow while the pause lasts;
@@ -723,11 +773,13 @@ within about 5 minutes:
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
   seconds is picked up by the 5-minute check. A connection that has no
-  subscriptions yet gets none from the switch: create its webhook secret
-  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
-  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
-  before or right after the switch, or its permission changes
-  arrive only through the 5-minute check;
+  subscriptions yet gets its webhook secret and its subscriptions from the same
+  5-minute check, as long as the SharePoint receiver is on and the instance has
+  a public HTTPS URL; without them a warning is logged and the next check
+  tries again, and permission changes arrive only through the 5-minute check
+  meanwhile. A connection whose secret an admin deleted
+  (`agnes admin sharepoint webhook-secret delete <connection-id>`) is left
+  alone until a new secret is rotated in;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
@@ -1049,6 +1101,9 @@ or unassigned.
   `--source telemetry`, narrow the page to one origin. A merged session
   ("Uploaded + telemetry") appears under the telemetry filter, not the
   upload one.
+- `agnes admin sessions list` ends with the next page's `--cursor`. Pass it
+  with the same options to read on through the whole window, however many
+  sessions it holds; `--offset` stops at 50,000.
 - Deleting a telemetry session, through retention or by deleting the
   account, removes it from these overviews together with its tags, note
   and review state. When retention removes the telemetry of a merged
@@ -1169,8 +1224,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   other people's conversations.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
-  Tokens and cost are the ones each person sees on their own Activity page;
-  sessions, hours and prompts count sessions that started in the window.
+  Tokens, cost and prompts are the ones each person sees on their own
+  Activity page, counted on the day they happened (on an instance that keeps
+  its state in DuckDB, on the day the session started); sessions and hours
+  count sessions that started in the window. The trend charts count prompts
+  the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1247,7 +1305,18 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `system:session-analysis`, links each conversation on
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
-  support team, these go to that team too.
+  support team, these go to that team too. If you turn on **issue_triage**
+  in [Instance settings](/admin/server-config), you can decide which
+  reports reach that support team: `agnes admin issue rubric set` saves a
+  rubric of responders (one of your groups, or the support team) and the
+  coordinators group that takes every report nobody else does. While the
+  rubric is on, a new report waits until it is assigned, and only a report
+  assigned to the support team is sent there. Agnes reads each new report
+  against the responders' descriptions with your instance's AI key, and a
+  report it is unsure of, or cannot read, goes to the coordinators. The
+  model and how sure it must be are **issue_triage** settings in Instance
+  settings. Reports filed before you switched the
+  rubric on are sent as before.
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and
@@ -1267,7 +1336,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
 
 ### Hide weak search results
 
-By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when it shares enough of the query's content words (`knowledge.retrieval.min_lexical`, default 0.3) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
 
 ### Memory search without embeddings
 

@@ -11,11 +11,11 @@ from typing import Any, Protocol
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.chat.headless import run_one_shot
 from app.chat.provider import SandboxCapacityError
-from src.repositories.memory_checks_pg import SANDBOX_FULL
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, SANDBOX_FULL
 
 logger = logging.getLogger(__name__)
 
-EXECUTOR_ERRORS = ("chat_limit", "concurrency_cap", "turn_failed", "timeout", SANDBOX_FULL)
+EXECUTOR_ERRORS = ("chat_limit", CONCURRENCY_CAP, "turn_failed", "timeout", SANDBOX_FULL)
 CHAT_LIMIT = "chat_limit"
 TURN_FAILED = "turn_failed"
 _CODE = re.compile(r"[a-z0-9_.-]{1,64}")
@@ -58,7 +58,7 @@ def _error_code(exc: BaseException) -> str:
     from app.chat.manager import ConcurrencyCapHit
 
     if isinstance(exc, ConcurrencyCapHit):
-        return "concurrency_cap"
+        return CONCURRENCY_CAP
     if isinstance(exc, SandboxCapacityError):
         logger.info("memory check: no sandbox was free for the chat turn: %s", exc)
         return SANDBOX_FULL
@@ -98,7 +98,7 @@ class ChatTurnExecutor:
         except Exception:
             logger.exception("memory check: closing session %s failed", chat_id)
         try:
-            self._manager.archive_abandoned_session(chat_id)
+            await asyncio.to_thread(self._manager.archive_abandoned_session, chat_id)
         except Exception:
             logger.exception("memory check: archiving session %s failed", chat_id)
 
@@ -125,7 +125,7 @@ class ChatTurnExecutor:
                 error = _error_code(exc)
             if created:
                 try:
-                    messages = [_as_dict(m) for m in self._manager._repo.list_messages(created[0])]
+                    messages = [_as_dict(m) for m in await asyncio.to_thread(self._manager._repo.list_messages, created[0])]
                 except Exception:
                     logger.exception("memory check: reading session %s failed", created[0])
                     error = error or TURN_FAILED
@@ -137,13 +137,14 @@ class ChatTurnExecutor:
             error = _result_error_code(result.get("error"))
         if error is None and timed_out:
             error = "timeout"
+        cost_usd = await asyncio.to_thread(_session_cost, created[0]) if created else 0.0
         return TurnOutcome(
             session_id=created[0] if created else None,
             answer=str(result.get("answer") or ""),
             messages=messages,
             timed_out=timed_out,
             error=error,
-            cost_usd=_session_cost(created[0]) if created else 0.0,
+            cost_usd=cost_usd,
         )
 
     def run(self, *, question: str, on_session_created: Callable[[str], None], timeout_s: int) -> TurnOutcome:

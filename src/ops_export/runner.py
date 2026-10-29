@@ -113,15 +113,24 @@ def _export_table(
     kind = rows.table_kind(description.primary_key)
     today = now.date()
     since: date | None = None
+    read_since: date | None = None
+    read_column = "day"
+    window_start = today - timedelta(days=_window_days(previous, now, cfg, days_override) - 1)
     if kind == rows.DAILY:
-        since = today - timedelta(days=_window_days(previous, now, cfg, days_override) - 1)
+        since = window_start
+        read_since = window_start
     if table in rows.INSTANCE_TABLES:
         from src.ops_export.instance_tables import read_instance_table
 
         view_columns, view_rows = read_instance_table(table)
     else:
         view_columns = catalog[f"ops_{table}"]
-        view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=since)
+        if rows.is_windowed_recent_table(table):
+            recent_column = rows.time_column(view_columns)
+            if recent_column is not None:
+                read_since = window_start
+                read_column = recent_column
+        view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=read_since, since_column=read_column)
     replace = rows.is_replace_table(table)
     if since is not None or replace:
         filters = [("instance", "eq", cfg["instance_slug"])]

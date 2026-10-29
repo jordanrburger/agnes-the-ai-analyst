@@ -89,27 +89,46 @@ def source_rights(user_id: str, source_id: str, label: str | None = None) -> Rig
     return RightsResult(True, "ok", "", source["id"])
 
 
-def mutating_tool_gap(conn: Any, source_id: str, user_id: str, contract: Any) -> str | None:
+@dataclass(frozen=True)
+class MutatingGap:
+    reason: str
+    message: str
+    tool_name: str | None = None
+    tool_id: str | None = None
+
+
+def mutating_tool_gap_detail(conn: Any, source_id: str, user_id: str, contract: Any) -> MutatingGap | None:
     import sqlalchemy as sa
 
     if contract.effect != "write" or contract.credential_source == "owner_service":
         return None
     if not contract.mcp_tool:
-        return f"{contract.name} names no passthrough tool, so its mutating grant cannot be checked"
-    tools = list(
+        return MutatingGap(
+            "no_tool_declared",
+            f"{contract.name} names no passthrough tool, so its mutating grant cannot be checked",
+        )
+    name = contract.mcp_tool
+    rows = list(
         conn.execute(
             sa.text(
-                "SELECT tool_id FROM tool_registry WHERE source_id = :s AND original_name = :n "
-                "AND enabled AND mode = 'passthrough' ORDER BY tool_id"
+                "SELECT tool_id, enabled, mode FROM tool_registry WHERE source_id = :s AND original_name = :n "
+                "ORDER BY tool_id"
             ),
-            {"s": source_id, "n": contract.mcp_tool},
-        ).scalars()
+            {"s": source_id, "n": name},
+        ).mappings()
     )
-    if not tools:
-        return f"tool {contract.mcp_tool} is not an enabled passthrough tool on that connection"
-    if len(tools) > 1:
-        return f"tool {contract.mcp_tool} is registered more than once on that connection"
-    tool_id = tools[0]
+    usable = [r for r in rows if r["enabled"] and r["mode"] == "passthrough"]
+    if not usable:
+        if not rows:
+            reason = "not_registered"
+        elif any(r["enabled"] for r in rows):
+            reason = "not_passthrough"
+        else:
+            reason = "disabled"
+        return MutatingGap(reason, f"tool {name} is not an enabled passthrough tool on that connection", name)
+    if len(usable) > 1:
+        return MutatingGap("duplicate", f"tool {name} is registered more than once on that connection", name)
+    tool_id = usable[0]["tool_id"]
     granted = conn.execute(
         sa.text(
             "SELECT 1 FROM tool_grants g JOIN user_group_members m ON m.group_id = g.group_id "
@@ -118,8 +137,18 @@ def mutating_tool_gap(conn: Any, source_id: str, user_id: str, contract: Any) ->
         {"t": tool_id, "u": user_id},
     ).first()
     if granted is None:
-        return f"tool {contract.mcp_tool} changes things outside and needs a mutating grant for this person"
+        return MutatingGap(
+            "no_mutating_grant",
+            f"tool {name} changes things outside and needs a mutating grant for this person",
+            name,
+            tool_id,
+        )
     return None
+
+
+def mutating_tool_gap(conn: Any, source_id: str, user_id: str, contract: Any) -> str | None:
+    gap = mutating_tool_gap_detail(conn, source_id, user_id, contract)
+    return gap.message if gap else None
 
 
 def artifact_rights(user_id: str, artifact_id: str, required: str = "manage") -> RightsResult:

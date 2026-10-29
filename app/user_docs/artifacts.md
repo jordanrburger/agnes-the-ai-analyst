@@ -17,7 +17,8 @@ Artifacts are served from their own address, separate from the rest of
 {{ brand }}. Each one has:
 
 - **Versions.** Every publish is a new numbered version; older versions stay
-  available.
+  available. If someone published a newer version since you started your
+  edit, your publish is refused instead of overwriting their change.
 - **Sharing.** Groups and individual people get a role; the link can be
   limited to them, open to everyone signed in, or public.
 - **Comments.** Readers can comment on a passage or on the whole document.
@@ -1286,6 +1287,22 @@ menu next to the message box has **Artifact**: pick a document you can
 read (or paste its link) and it goes with your next message, as a chip. See
 [Chats, files and sharing](/documentation/chats#attaching-files).
 
+### Everything about an artifact in one read
+
+Where your admin has turned it on, an assistant can read the whole picture of
+one artifact in a single step instead of collecting it piece by piece: its
+details, the outline of the current version, the decisions in force, open
+and recent comments, linked artifacts, the latest versions and the names of
+its live data queries. It sees only what you may see: comments that are
+hidden from you stay hidden, and query SQL is shown only to Editors. When
+there is more than fits, it is told what was left out and how to read it.
+From a terminal:
+
+```bash
+agnes artifact knowledge <id>                 # add --json for the full bundle
+agnes artifact knowledge <id> --max-chars 60000
+```
+
 ## Suggested questions
 
 When readers open an artifact in a chat, an Editor can give them a head
@@ -1332,6 +1349,7 @@ agnes artifact create --html report.html --title "Q3 review"
 agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
+agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish from an older version on purpose
 agnes artifact list --status draft
 agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers
 agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
@@ -1351,6 +1369,7 @@ agnes artifact settings <id> --chat-question "What changed since last quarter?" 
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5
 agnes artifact settings <id> --no-chat-questions        # clear them
 agnes artifact links <id>          # the reader link and friends
+agnes artifact knowledge <id>      # everything about one artifact in one read, where turned on
 agnes artifact connections <id>    # related, references, referenced by
 agnes artifact link add <id> <other-id>
 ```

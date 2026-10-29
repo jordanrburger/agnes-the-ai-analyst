@@ -44,6 +44,7 @@ const KINDS: Record<string, KindStyle> = {
   folder_reindex: { label: 'Folder reindex', glyph: 'library', tone: 'library' },
   sharepoint_crawl_overdue: { label: 'SharePoint crawl', glyph: 'library', tone: 'library' },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
+  data_request_resolved: { label: 'Your data request', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
@@ -68,6 +69,7 @@ const ADMIN_QUEUES: Record<string, KindStyle> = {
   semantic_findings: { label: 'Semantic finding', glyph: 'metric', tone: 'neutral' },
   semantic_reports: { label: 'Wrong-answer report', glyph: 'flag', tone: 'neutral' },
   certification_requests: { label: 'Certification request', glyph: 'metric', tone: 'neutral' },
+  data_requests: { label: 'Data request', glyph: 'flag', tone: 'neutral' },
   source_gaps: { label: 'Source gaps', glyph: 'memory', tone: 'memory' },
   open_questions: { label: 'Open questions', glyph: 'memory', tone: 'memory' },
   memory_review: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
@@ -95,6 +97,7 @@ export const QUEUE_GROUP_LABELS: Record<string, string> = {
   semantic_findings: 'Semantic findings',
   semantic_reports: 'Wrong-answer reports',
   certification_requests: 'Certification requests',
+  data_requests: 'Data requests',
   source_gaps: 'Source gaps',
   open_questions: 'Open questions',
   memory_review: 'Memory review',
@@ -111,6 +114,7 @@ const QUEUE_NOUNS: Record<string, [string, string]> = {
   semantic_findings: ['semantic finding', 'semantic findings'],
   semantic_reports: ['wrong-answer report', 'wrong-answer reports'],
   certification_requests: ['certification request', 'certification requests'],
+  data_requests: ['data request', 'data requests'],
 }
 
 export function olderLabel(queue: string, count: number | null): string {
@@ -187,6 +191,7 @@ export function kindStyle(kind: string, targetType?: string | null): KindStyle {
 const QUEUE_AREAS: [string, string][] = [
   ['/admin/store/lint', 'Store lint'],
   ['/admin/improvement/source-gaps', 'Source gaps'],
+  ['/admin/improvement/data-requests', 'Data requests'],
   ['/admin/improvement/questions', 'Open knowledge questions'],
   ['/admin/improvement', 'Improvement'],
   ['/admin/semantic-layer', 'Semantic layer'],

@@ -41,6 +41,15 @@ class ArtifactUpdate:
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
         return {"version": 0}
 
+    def committed_output(self, ctx: StepContext, plan: EffectPlan, invocation_id: str) -> Mapping[str, Any] | None:
+        from src.repositories import workflow_events_repo
+
+        recorded = workflow_events_repo().artifact_write(ctx.artifact_id, invocation_id)
+        if recorded is None:
+            return None
+        artifact_id = plan.payload["input"]["artifact"]
+        return {"version": recorded, "ref": f"{artifact_id}:{recorded}"}
+
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         from src.artifacts.service import service
         from src.repositories import artifacts_repo, workflow_events_repo
@@ -53,6 +62,8 @@ class ArtifactUpdate:
             ):
                 raise ActionBlocked("the action changed between planning and sending", code="plan_changed")
             subject = reauthorize(plan, ctx, self.authorize(plan, ctx))
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]

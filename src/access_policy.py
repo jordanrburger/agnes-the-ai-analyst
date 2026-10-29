@@ -802,12 +802,16 @@ def catalog_relation_sql(relation: PoliciedRelation) -> str:
     return policied_from_sql(relation, table_name=relation.name, source_sql=quote_ident(relation.view_name))
 
 
+_TABLE_NAME_ARGS = frozenset({"this", "db", "catalog", "alias"})
+
+
 def rewrite_sql(
     sql: str,
     principal,
     *,
     resolve=policied_relation,
     dialect: str = "duckdb",
+    fallback_dialect: str | None = None,
 ) -> tuple[str, dict, list[str]]:
     """Substitute every policied table reference in ``sql`` with its resolved
     relation (§5.2) -- the AST-rewrite half of the resolver's two consumers
@@ -850,8 +854,6 @@ def rewrite_sql(
 
     ``dialect`` is the flavor the CALLER's statement is parsed and re-rendered
     in; it does not touch the policy body, which is spliced as literal text.
-    ``"duckdb"`` (the default) keeps every pre-existing caller -- the local
-    SQL surfaces and the BigQuery remote path -- byte-identical. The
     Databricks remote path passes ``"databricks"`` because it must: a
     Databricks statement round-tripped through the DuckDB dialect comes out
     *wrong* rather than merely different (``RLIKE`` is rewritten to
@@ -863,6 +865,14 @@ def rewrite_sql(
     try:
         statement = sqlglot.parse_one(sql, read=dialect)
     except Exception:
+        statement = None
+    if statement is None and fallback_dialect is not None:
+        dialect = fallback_dialect
+        try:
+            statement = sqlglot.parse_one(sql, read=dialect)
+        except (sqlglot.errors.SqlglotError, RecursionError, ValueError):
+            statement = None
+    if statement is None:
         # Rule 3: unparseable SQL is rejected outright when it touches a
         # policied table (the fail-closed property a TEMP VIEW would have
         # given for free, §5.1) and left alone otherwise, so a query
@@ -872,7 +882,9 @@ def rewrite_sql(
             raise PolicyError(table_id)
         return sql, {}, []
 
-    table_nodes = list(statement.find_all(exp.Table))
+    table_nodes = [
+        table for table in statement.find_all(exp.Table) if dialect != "bigquery" or not (table.db or table.catalog)
+    ]
 
     # Rule 4: a caller-chosen CTE or subquery/derived-table alias spelled
     # identically to a policied table's name -- checked on BOTH node shapes
@@ -943,7 +955,8 @@ def rewrite_sql(
 
         sentinel = f"__agnes_policy_{uuid.uuid4().hex}__"
         sentinel_relation_sql[sentinel] = catalog_relation_sql(relation)
-        table.replace(exp.Subquery(this=exp.Var(this=sentinel), alias=alias_node))
+        modifiers = {key: value for key, value in table.args.items() if value and key not in _TABLE_NAME_ARGS}
+        table.replace(exp.Table(this=exp.to_identifier(sentinel), alias=alias_node, **modifiers))
 
         merged_params.update(relation.params)
         if relation.table_id not in seen_ids:
@@ -952,7 +965,7 @@ def rewrite_sql(
 
     rewritten_sql = statement.sql(dialect=dialect)
     for sentinel, relation_sql in sentinel_relation_sql.items():
-        rewritten_sql = rewritten_sql.replace(sentinel, relation_sql)
+        rewritten_sql = rewritten_sql.replace(sentinel, f"({relation_sql})")
 
     return rewritten_sql, merged_params, policied_table_ids
 

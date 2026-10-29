@@ -213,6 +213,253 @@ def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
     assert result.normalized["do"][0]["read"]["retry"] == {"max_attempts": 3, "backoff_seconds": 0}
 
 
+@pytest.fixture(autouse=True)
+def _data_reads_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, *a, **k: True if name == "workflow_data_reads" else real(name, *a, **k),
+    )
+
+
+def _comment_workflow(body: str, issue: str = "$bindings.result_issue") -> dict:
+    return {
+        "workflow": "count-report",
+        "goal": "Report the row count on the issue",
+        "trigger": {"manual": True},
+        "bindings": {"result_issue": {"linear_issue": "TEAG-1"}},
+        "do": [
+            {"count": {"call": "agnes.query", "input": {"sql": "SELECT count(*) FROM orders"}}},
+            {"post": {"call": "linear.create_comment", "input": {"body": body, "issue": issue}, "approval": "none"}},
+        ],
+    }
+
+
+def test_a_whole_value_reference_to_an_object_is_refused_for_a_text_field():
+    result = validate_definition(_comment_workflow("$count.output"))
+    refused = [i for i in result.errors if i.code == "input_reference_type"]
+    assert len(refused) == 1
+    assert refused[0].path.endswith("input.body")
+    assert "$count.output.rows.0.0" in refused[0].message
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Count: $count.output.rows.0.0",
+        "$count.output.sources.0",
+        "$count.output.rows.0.0",
+        "$count.output.nothing_declared",
+    ],
+)
+def test_a_text_reference_or_an_untyped_path_is_accepted(body):
+    assert "input_reference_type" not in _codes(_comment_workflow(body))
+
+
+def test_a_whole_value_reference_to_a_number_or_list_is_refused_for_text():
+    assert "input_reference_type" in _codes(_comment_workflow("$count.output.row_count"))
+    assert "input_reference_type" in _codes(_comment_workflow("$count.output.columns"))
+
+
+def _refused(raw: dict, ctx: ValidationContext | None = None) -> bool:
+    return "input_reference_type" in _codes(raw, ctx)
+
+
+def test_an_optional_input_is_refused_only_when_the_reference_cannot_be_absent():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["docs"] = {"collection": "col_abc"}
+    search = {"call": "agnes.search_collection", "input": {"collection": "$bindings.docs", "query": "terms"}}
+    raw["do"].insert(1, {"kb": search})
+    search["input"]["top_k"] = "$count.output"
+    assert _refused(raw)
+    search["input"]["top_k"] = "$count.output.rows.0"
+    assert not _refused(raw)
+    search["input"]["top_k"] = 3
+    raw["do"][2]["post"]["input"]["body"] = "$count.output.rows.0"
+    assert _refused(raw)
+
+
+def test_a_loop_variable_carries_the_item_type_of_the_list():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["reviewer"] = {"agent": "analyst"}
+    raw["do"] = [
+        {
+            "scan": {
+                "agent": "$bindings.reviewer",
+                "task": "list",
+                "output_schema": {"comments": [{"id": "string", "text": "string"}]},
+            }
+        },
+        {
+            "each": {
+                "for": {
+                    "in": "$scan.output.comments",
+                    "as": "comment",
+                    "max_iterations": 5,
+                    "do": [
+                        {
+                            "post": {
+                                "call": "linear.create_comment",
+                                "input": {"body": "$comment", "issue": "$bindings.result_issue"},
+                                "approval": "none",
+                            }
+                        }
+                    ],
+                }
+            }
+        },
+    ]
+    assert _refused(raw)
+    raw["do"][1]["each"]["for"]["do"][0]["post"]["input"]["body"] = "$comment.text"
+    assert not _refused(raw)
+
+
+def test_a_union_type_is_refused_only_when_every_alternative_is_incompatible(monkeypatch):
+    import dataclasses
+
+    real = contracts.get_contract
+
+    def patched(name):
+        found = real(name)
+        if name == "agnes.query" and found is not None:
+            return dataclasses.replace(found, output_schema=contracts._PHONE_RESULT)
+        return found
+
+    monkeypatch.setattr(contracts, "get_contract", patched)
+    assert _refused(_comment_workflow("$count.output.duration_s"))
+    assert not _refused(_comment_workflow("$count.output.reason"))
+    assert not _refused(_comment_workflow("$count.output.summary"))
+
+
+def test_a_form_field_type_is_checked_through_run_input():
+    raw = _comment_workflow("$run.input.count")
+    raw["trigger"] = {"form": {"fields": {"count": "integer", "note": "string"}}}
+    assert _refused(raw)
+    raw["do"][1]["post"]["input"]["body"] = "$run.input.note"
+    assert not _refused(raw)
+
+
+def test_a_nested_workflow_without_an_output_schema_is_an_object():
+    raw = _comment_workflow("$child.output")
+    raw["do"].insert(1, {"child": {"workflow": "art_child", "digest": "sha256:" + "a" * 64}})
+    ctx = ValidationContext(
+        resolve_workflow=_resolver({"art_child": _child("u1")}), owner_user_id="u1", artifact_id="root"
+    )
+    assert _refused(raw, ctx)
+
+
+def test_a_producer_that_may_not_run_is_possibly_absent_for_an_optional_input():
+    def build(wrap):
+        raw = _comment_workflow("ok")
+        raw["bindings"]["docs"] = {"collection": "col_abc"}
+        query = raw["do"].pop(0)
+        search = {
+            "kb": {
+                "call": "agnes.search_collection",
+                "input": {"collection": "$bindings.docs", "query": "terms", "top_k": "$count.output"},
+            }
+        }
+        raw["do"] = [wrap(query), search, *raw["do"]]
+        return raw
+
+    assert _refused(build(lambda q: q))
+    looped = build(lambda q: {"each": {"for": {"while": "true", "max_iterations": 2, "do": [q]}}})
+    assert not _refused(looped)
+    branched = build(lambda q: {"route": {"switch": [{"when": "true", "do": [q]}, {"default": "end"}]}})
+    assert not _refused(branched)
+
+    def inside(wrap):
+        raw = build(lambda q: q)
+        query, search = raw["do"][0], raw["do"][1]
+        raw["do"] = [wrap([query, search]), raw["do"][2]]
+        return raw
+
+    assert _refused(inside(lambda steps: {"each": {"for": {"while": "true", "max_iterations": 2, "do": steps}}}))
+    assert _refused(inside(lambda steps: {"route": {"switch": [{"when": "true", "do": steps}, {"default": "end"}]}}))
+
+
+def test_nested_loops_reusing_a_variable_resolve_the_inner_source_with_the_outer_schema():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["reviewer"] = {"agent": "analyst"}
+    post = {
+        "post": {
+            "call": "linear.create_comment",
+            "input": {"body": "$item", "issue": "$bindings.result_issue"},
+            "approval": "none",
+        }
+    }
+    raw["do"] = [
+        {
+            "scan": {
+                "agent": "$bindings.reviewer",
+                "task": "list",
+                "output_schema": {"groups": [{"comments": [{"id": "string"}]}]},
+            }
+        },
+        {
+            "outer": {
+                "for": {
+                    "in": "$scan.output.groups",
+                    "max_iterations": 3,
+                    "do": [{"inner": {"for": {"in": "$item.comments", "max_iterations": 3, "do": [post]}}}],
+                }
+            }
+        },
+    ]
+    assert _refused(raw)
+    post["post"]["input"]["body"] = "$item.id"
+    assert not _refused(raw)
+
+
+def test_the_whole_run_input_is_the_form_object():
+    raw = _comment_workflow("$run.input")
+    raw["trigger"] = {"form": {"fields": {"note": "string"}}}
+    assert _refused(raw)
+
+
+def test_control_step_outputs_are_objects():
+    looped = _comment_workflow("$each.output")
+    looped["do"].insert(
+        1, {"each": {"for": {"while": "true", "max_iterations": 2, "do": [{"again": looped["do"][0]["count"]}]}}}
+    )
+    looped["do"][1]["each"]["for"]["do"][0] = {"again": looped["do"][0]["count"]}
+    assert _refused(looped)
+    looped["do"][2]["post"]["input"]["body"] = "$each.output.iterations"
+    assert _refused(looped)
+    forked = _comment_workflow("$parallel.output")
+    forked["do"].insert(
+        1,
+        {
+            "parallel": {
+                "fork": {
+                    "left": {"call": "agnes.query", "input": {"sql": "SELECT 1"}},
+                    "right": {"call": "agnes.query", "input": {"sql": "SELECT 2"}},
+                }
+            }
+        },
+    )
+    assert _refused(forked)
+
+
+def test_a_boolean_form_field_is_refused_for_an_integer_input():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["docs"] = {"collection": "col_abc"}
+    raw["trigger"] = {"form": {"fields": {"flag": "bool"}}}
+    raw["do"].insert(
+        1,
+        {
+            "kb": {
+                "call": "agnes.search_collection",
+                "input": {"collection": "$bindings.docs", "query": "terms", "top_k": "$run.input.flag"},
+            }
+        },
+    )
+    assert _refused(raw)
+
+
 def _yaml_codes(text: str) -> list[str]:
     return [i.code for i in validate_definition(parse_definition_text(text)).errors]
 
@@ -231,6 +478,81 @@ def test_a_cron_schedule_respects_the_fifteen_minute_floor(schedule, valid):
     raw = _base()
     raw["trigger"] = {"schedule": schedule}
     assert validate_definition(raw).valid is valid
+
+
+@pytest.mark.parametrize(
+    ("schedule", "valid"),
+    [
+        ("every 15m", True),
+        ("every 8784h", True),
+        ("every 8785h", False),
+        ("every 527041m", False),
+        ("every 999999999999999999999h", False),
+    ],
+)
+def test_an_interval_schedule_has_a_ceiling_of_one_year(schedule, valid):
+    raw = _base()
+    raw["trigger"] = {"schedule": schedule}
+    assert validate_definition(raw).valid is valid
+
+
+def test_one_unusable_schedule_does_not_stop_the_others_from_starting(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src import repositories
+    from src.workflows.engine import jobs
+
+    activated = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def candidate(activation_id: str, schedule: str) -> dict:
+        return {"activation_id": activation_id, "schedule": schedule, "activated_at": activated, "budget_usd": None}
+
+    started: list[str] = []
+
+    class Engine:
+        def schedule_candidates(self):
+            return [candidate("bad", "every 999999999999999999999h"), candidate("good", "every 15m")]
+
+    class Runs:
+        def create_root_run(self, *, activation_id, **kwargs):
+            started.append(activation_id)
+            return {"id": f"run-{activation_id}"}, True
+
+    monkeypatch.setattr(repositories, "workflow_engine_repo", lambda: Engine())
+    monkeypatch.setattr(repositories, "workflow_runs_repo", lambda: Runs())
+    monkeypatch.setattr(jobs, "kick_run", lambda run_id: None)
+    assert jobs.start_due_schedules(activated + timedelta(hours=1)) == 1
+    assert started == ["good"]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        lambda n: n.update(checks=[{"validate": "false"}]),
+        lambda n: n.update(approval=[]),
+    ],
+)
+def test_a_call_step_refuses_checks_it_would_not_enforce_and_an_empty_approval(patch):
+    raw = _base()
+    patch(_notify(raw))
+    assert not validate_definition(raw).valid
+
+
+def test_a_loop_runs_over_a_list_or_while_a_condition_holds_never_both():
+    raw = _base()
+    raw["do"].append(
+        {
+            "again": {
+                "for": {
+                    "in": "$assess.output.quotes",
+                    "while": "false",
+                    "max_iterations": 2,
+                    "do": [{"inner": {"by": "$assess.output.x"}}],
+                }
+            }
+        }
+    )
+    assert not validate_definition(raw).valid
 
 
 def test_a_nested_workflow_cannot_sit_inside_a_loop():
@@ -279,7 +601,7 @@ def test_an_action_input_must_have_the_type_its_contract_declares():
     raw = _base()
     _notify(raw)["input"]["text"] = {"channel": "C456"}
     assert "input_field_type" in _codes(raw)
-    _notify(raw)["input"]["text"] = "$assess.output"
+    _notify(raw)["input"]["text"] = "Found: $assess.output"
     assert validate_definition(raw).valid
 
 
@@ -383,6 +705,26 @@ def test_the_published_schema_admits_the_bare_manual_trigger():
     raw["trigger"] = "manual"
     assert list(validator.iter_errors(raw)) == []
     raw["trigger"] = "weekly"
+    assert list(validator.iter_errors(raw)) != []
+
+
+def test_the_published_schema_refuses_what_the_validator_refuses():
+    from jsonschema import Draft202012Validator
+
+    from src.workflows.dsl import workflow_json_schema
+
+    validator = Draft202012Validator(workflow_json_schema())
+    assert list(validator.iter_errors(_base())) == []
+    raw = _base()
+    _notify(raw)["checks"] = [{"validate": "false"}]
+    assert list(validator.iter_errors(raw)) != []
+    raw = _base()
+    _notify(raw)["approval"] = []
+    assert list(validator.iter_errors(raw)) != []
+    raw = _base()
+    raw["do"].append(
+        {"again": {"for": {"in": "$a.output.x", "while": "true", "max_iterations": 2, "do": [{"i": {"by": "$a"}}]}}}
+    )
     assert list(validator.iter_errors(raw)) != []
 
 
@@ -579,3 +921,113 @@ def test_a_raised_agent_budget_above_the_run_budget_is_red():
     run = readiness._Run("art", None)
     readiness._step_budget_checks(run, raw, agents)
     assert {c.subject for c in run.checks} == {"read", "assess"}
+
+
+def _phone_definition(*, approval="person($bindings.approver)", to="$bindings.branch_head", **over) -> dict:
+    step_input = {
+        "to": to,
+        "agent": "$bindings.caller",
+        "questions": ["When do you open?"],
+        "brief": "Ask about opening hours.",
+        "language": "en",
+    }
+    step_input.update(over)
+    return {
+        "workflow": "branch-call",
+        "version": 1,
+        "owner": "owner@example.com",
+        "goal": "Ask the branch head one question",
+        "trigger": {"schedule": "every 3h"},
+        "bindings": {
+            "approver": {"person": "ann@example.com"},
+            "branch_head": {"phone": "+420000000002"},
+            "caller": {"agent": "scout"},
+        },
+        "do": [{"call": {"action": "phone.call", "input": step_input, "approval": approval}}],
+    }
+
+
+@pytest.fixture
+def phone_on(monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"workflow_phone_calls", "voice_calls"})
+
+
+def test_phone_call_is_unknown_while_either_switch_is_off(monkeypatch):
+    assert "unknown_action" in _codes(_phone_definition())
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_phone_calls")
+    assert "unknown_action" in _codes(_phone_definition())
+
+
+def test_phone_call_validates_with_a_person_approving(phone_on):
+    assert _codes(_phone_definition()) == []
+    assert _codes(_phone_definition(approval=["agent", "person($bindings.approver)"])) == []
+
+
+@pytest.mark.parametrize("approval", ["none", "agent", "agent($bindings.approver)"])
+def test_phone_call_without_a_person_approval_is_refused(phone_on, approval):
+    assert "approval_person_required" in _codes(_phone_definition(approval=approval))
+
+
+def test_phone_call_refuses_an_unconditional_escape_to_an_agent(phone_on, monkeypatch):
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: name in {"workflow_phone_calls", "voice_calls", "workflow_rework_loops"},
+    )
+    assert "invalid_approval" in _codes(_phone_definition(approval="agent($bindings.approver) or person"))
+
+
+@pytest.mark.parametrize(
+    ("over", "code"),
+    [
+        ({"to": "+420000000002"}, "destination_not_bound"),
+        ({"to": "$bindings.approver"}, "destination_not_bound"),
+        ({"to": "$step.output.number"}, "destination_from_data"),
+        ({"questions": []}, "phone_questions"),
+        ({"questions": ["q"] * 6}, "phone_questions"),
+        ({"language": "de"}, "phone_language"),
+        ({"agent": "scout"}, "phone_agent_binding"),
+        ({"agent": "$bindings.branch_head"}, "phone_agent_binding"),
+    ],
+)
+def test_phone_call_refuses(phone_on, over, code):
+    assert code in _codes(_phone_definition(**over))
+
+
+def test_a_phone_binding_must_be_an_e164_number(phone_on):
+    raw = _phone_definition()
+    raw["bindings"]["branch_head"] = {"phone": "0600 111 222"}
+    assert "invalid_binding" in _codes(raw)
+
+
+def test_data_read_from_linear_may_reach_a_phone_only_with_the_switches_on(phone_on):
+    from src.workflows.validator import supported_disclosure_pairs
+
+    assert ("linear_project", "phone") in supported_disclosure_pairs()
+
+
+def test_phone_call_is_refused_inside_a_rework_block(phone_on, monkeypatch):
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    raw = _phone_definition()
+    raw["do"] = [{"round": {"rework": {"max_repeats": 2, "do": [raw["do"][0]]}}}]
+    assert "phone_in_rework" in _codes(raw)
+
+
+def test_the_jira_event_trigger_validates_without_the_jira_actions_switch_and_refuses_a_bad_site_or_project(
+    monkeypatch,
+):
+    monkeypatch.setattr("src.workflows.validator.jira_actions_enabled", lambda: False)
+    event = {"jira": "issue_created", "site": "acme.atlassian.net", "project": "SUP"}
+    good = {**_base(), "trigger": {"event": event}}
+    assert _codes(good) == []
+    assert validate_definition(good).normalized["trigger"] == {"event": event}
+    for bad in (
+        {**event, "site": "acme.example.com"},
+        {**event, "site": "acme.atlassian.net\n"},
+        {**event, "project": "SUP\n"},
+        {**event, "site": "$bindings.site"},
+        {**event, "project": "sup"},
+        {**event, "project": "SUP/Bug"},
+        {**event, "jira": "issue_updated"},
+        {"jira": "issue_created", "site": "acme.atlassian.net"},
+    ):
+        assert _codes({**_base(), "trigger": {"event": bad}}) != [], bad

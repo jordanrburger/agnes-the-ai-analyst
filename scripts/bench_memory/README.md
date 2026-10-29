@@ -112,12 +112,26 @@ For each conversation (one LoCoMo item):
      nothing.
    - Every turn is checked against the personal pass's own `typed_text` before it is sent; a turn whose owner line
      would be dropped stops the run.
-3. **Let capture run.** After the last conversation has been quiet for the export's settle window (5 minutes), the
-   harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its facets and a complete
-   capture row. That job is the session-facets and signals pass, the personal routing and the M9b check that applies a
-   note under Auto. Drains are serialised across the pool.
+3. **Let capture run.** `--b2-capture` picks how, and both modes run the same capture code: the session-facets and
+   signals pass, the personal routing and the M9b check that applies a note under Auto. Captures are serialised across
+   the pool.
+   - **`inprocess` (the default).** As soon as a session is relayed, its chat is backdated to the LoCoMo session's date:
+     every message keeps its spacing and the first lands on that date. The harness then reads each conversation back as
+     the job does (`_chat_records`, `record_from_conversation`) and calls the job's own functions in this process:
+     `extract_facets`, the facet row's upsert, and `capture_memory_signals`. It passes "arrived at" as now, the moment
+     the harness hands the conversation over. Capture still reads only conversations that arrived in the last 14 days,
+     so a 2023 conversation is read only this way; the personal pass resolves "ten years ago" or "last Friday" against
+     the session's 2023 date, as it would for a conversation held then. The capture's calls run in this process, so they
+     count as harness cost, not instance cost; `capture.json` keeps the ledger's figure for the item as
+     `harness_cost_usd`, for reference only.
+   - **`jobs`.** Conversations keep today's date. After the last one has been quiet for the export's settle window (5
+     minutes), the harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its facets
+     and a complete capture row. This keeps the job runner in a measured path; relative dates then resolve against the
+     day of the run, so temporal questions about LoCoMo's 2023 events stay near 0 in this mode. A resumed run whose mode
+     differs from the one an item was captured with re-ingests that item.
 4. **Backdate and read.**
-   - Each new note is backdated to the date of the conversation that wrote it, found through its source session.
+   - Each new note is backdated to the date of the conversation that wrote it, found through its source session. In
+     `inprocess` mode the conversation already carries that date; the note's own saved date still needs this step.
    - Notes captured from any other conversation, such as an abandoned earlier attempt, are erased.
    - The notebook is then read exactly as B1's is.
 
@@ -336,6 +350,10 @@ What one run does, every write through the instance's HTTP API:
 4. **Walks the timeline in epochs.** An epoch ends where a question falls before the next conversation, so each
    question is asked after every conversation dated before it and before any dated after it. Per epoch:
    - uploads each conversation as its author with `POST /api/upload/sessions`;
+   - for a lesson whose conversation reference names `states: organization_note`, has that author also state the
+     lesson word for word as a Memory Note suggested for everyone (`POST /api/me/memory/notes`, scope
+     `organization`), a confirmed signal; the gift-card correction goes this way, because a Decision Owner resolves a
+     contradiction only through what they typed and confirmed, and session-analysis signals never are;
    - drains `POST /api/admin/session-analysis/run?corpus=analyst` exactly as the spec's §5.2 loop gives it;
    - checks every uploaded thread at both stages: its facets row through the admin API, and its
      `memory_signal_captures` status, read in-process because no API exposes it. A missing row or an incomplete
@@ -349,7 +367,9 @@ What one run does, every write through the instance's HTTP API:
      `memory_item_usage` rows (read in-process).
 5. **Judges** every in-audience answer (`--judge-model`) against the lesson's statement; a `must_not_contain` hit
    fails an answer whatever the judge says.
-6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`.
+6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`. A statement made through a
+   confirmed channel gets its own table: whether its signal is confirmed and its author's, the proposal it became,
+   whether that proposal kept the statement word for word, and whether its Decision Owner resolved the contradiction.
 
 Before step 3, the A0 and A1 baselines are asked by a twin of each asker (`<name>+baseline@`, the same groups) while
 corporate memory and session analysis are off, so nothing they say reaches the M3 askers.

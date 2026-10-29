@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { SidePanel } from '../../patterns'
+import { useAsideWidth } from '../../patterns/AsideWidth'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
@@ -27,6 +28,7 @@ export function AgentPanel({
   onSelectRun,
   detailRunId = null,
   onDetailRun,
+  onClearRun,
   onDuplicate,
   duplicating = false,
 }: {
@@ -46,12 +48,14 @@ export function AgentPanel({
   onSelectRun: (run: Pick<AgentRun, 'id'>) => void
   detailRunId?: string | null
   onDetailRun: (id: string | null) => void
+  onClearRun?: () => void
   onDuplicate?: () => void
   duplicating?: boolean
 }) {
   const recipient = isRecipient(agent)
   const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
   const [picked, setTab] = useState<PanelTab | null>(recipient ? null : 'runs')
+  const asideWidth = useAsideWidth()
   const tab: PanelTab =
     picked ??
     (agent.slug && ownRuns.isPending
@@ -86,7 +90,10 @@ export function AgentPanel({
       }}
       tabs={{
         value: tab,
-        onChange: (next) => setTab(next as PanelTab),
+        onChange: (next) => {
+          asideWidth?.collapse()
+          setTab(next as PanelTab)
+        },
         items: [
           { value: 'runs', label: 'Runs' },
           { value: 'files', label: 'Files' },
@@ -109,6 +116,7 @@ export function AgentPanel({
             onSelect={onSelectRun}
             detailId={detailRunId}
             onDetail={onDetailRun}
+            onClearSelected={onClearRun}
             onDuplicate={onDuplicate}
             duplicating={duplicating}
           />

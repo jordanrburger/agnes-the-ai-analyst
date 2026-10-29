@@ -59,7 +59,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
-from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -179,7 +179,7 @@ PENDING_EXTRACTION_GRACE = timedelta(minutes=30)
 #: the page it sits on is re-read forever and nothing past it is ever
 #: fetched. Advancing past a permanent failure loses that ONE conversation
 #: until it next changes; holding loses every conversation after it.
-_TRANSIENT_LLM_ERRORS = (LLMRateLimitError, LLMTimeoutError)
+_TRANSIENT_LLM_ERRORS = TRANSIENT_LLM_ERRORS
 
 
 def _is_transient(exc: BaseException) -> bool:

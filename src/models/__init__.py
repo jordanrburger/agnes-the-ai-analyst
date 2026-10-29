@@ -18,6 +18,7 @@ from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
@@ -132,6 +133,7 @@ from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
+from src.models.issue_triage import IssueResponderMove, IssueTriage, IssueTriageRubric
 from src.models.jobs import Job
 from src.models.knowledge import (
     MemoryDomain,
@@ -277,6 +279,7 @@ from src.models.voice import (
     VoiceDtmfFailure,
 )
 from src.models.vault import SystemSecret
+from src.models.voice_outbound import VoiceOutboundCall
 from src.models.wallet import (
     Merchant,
     SpendingMandate,
@@ -362,6 +365,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentQuestion",
+    "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
     "AgentJobBinding",
@@ -486,6 +490,9 @@ __all__ = [
     "HomeLayout",
     "HomePin",
     "IssueReport",
+    "IssueResponderMove",
+    "IssueTriage",
+    "IssueTriageRubric",
     "Job",
     "KnowledgeDigest",
     "LlmCall",
@@ -641,4 +648,5 @@ __all__ = [
     "AgentVoiceExtension",
     "UserPhonePin",
     "VoiceDtmfFailure",
+    "VoiceOutboundCall",
 ]

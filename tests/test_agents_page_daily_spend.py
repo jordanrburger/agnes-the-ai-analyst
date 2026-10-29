@@ -190,7 +190,7 @@ def test_a_read_that_straddles_midnight_is_dated_to_the_earlier_day(seeded_app, 
     from datetime import UTC, datetime
 
     from app.chat import manager
-    from app.web import router
+    from app.services import agent_builder_page
 
     class _Clock(datetime):
         current = datetime(2026, 9, 29, 23, 59, 59, tzinfo=UTC)
@@ -203,7 +203,7 @@ def test_a_read_that_straddles_midnight_is_dated_to_the_earlier_day(seeded_app, 
         _Clock.current = datetime(2026, 9, 30, 0, 0, 1, tzinfo=UTC)
         return 7.5
 
-    monkeypatch.setattr(router, "datetime", _Clock)
+    monkeypatch.setattr(agent_builder_page, "datetime", _Clock)
     monkeypatch.setattr(manager, "daily_spend_usd", _read_across_midnight)
     client = seeded_app["client"]
     _chat_state(client, 7.5)

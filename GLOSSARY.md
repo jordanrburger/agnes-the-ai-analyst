@@ -161,6 +161,10 @@ _Avoid_: Merged model, overlay
 A named set of Documents a caller can be granted access to; the unit the Knowledge Graph's evidence is scoped by.
 _Avoid_: Corpus, file corpus
 
+**Collection Access Level**:
+What a Grant on a Collection lets its Group do: **Reader** finds, opens, searches and downloads its Documents and may ask for a Folder Reindex; **Editor** may also upload, replace, move, delete and re-ingest them. A Grant starts as Reader. The Collection's owner and admins always hold both, and a Grant to everyone can only be Reader.
+_Avoid_: Permission level, role, tier (an Audience Tier decides which version of a Claim a reader sees, not what they may change)
+
 **Document**:
 One file in a Collection, either uploaded by a person or brought in by Document Intake; a Collection fed by a Scope accepts no uploads.
 _Avoid_: File, corpus file, item, source document
@@ -297,6 +301,10 @@ _Avoid_: Writing skill, template skill
 A Store Item's automated review that has not started because no LLM provider was ready when it was submitted or released; it waits for an admin to retry it or override it. A review that has started and not finished is **In flight**, and an admin cannot start a second one.
 _Avoid_: Stuck review, paused review
 
+**Review gate**:
+One of the three reasons a Store Item's automated review can block it, named to the submitter: the **security check** (the review found a risk, confirmed by a second review on a stronger model), **too large to review in full** (the review could not read the whole submission, so an admin reviews it; nothing to fix) and the **content-quality check** (a description is too vague; a rewrite that follows the reviewer's earlier suggestion passes). Shown only while the `store_review_gates` rollout switch is on.
+_Avoid_: Held for an admin, size block, guardrail failure
+
 **Marketplace Token**:
 The git credential an admin stores for a private curated-marketplace repository. The vault holds the value and the registry only the name of the variable that carries it; Agnes records who set it, when, and when it expires, warns from seven days before that date (**expiring**, then **expired**), and reports a sync the host refuses as a rejected credential. Agnes never rotates it.
 _Avoid_: PAT (one host's name for one kind of it), secret, API key
@@ -411,6 +419,10 @@ _Avoid_: Submission (a Store Item is submitted for review), survey result, vote
 What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Artifact Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
 _Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
 
+**Knowledge bundle**:
+Everything one caller may see about one Artifact, in one read for an agent: its details, the outline of the current version, the Artifact Decisions in force, open and recent comments, its Knowledge map links, the latest versions and its live data queries, cut to a size budget that names what it left out. Read with `agnes artifact knowledge` or the `artifact_knowledge` tool. It is assembled on each read and stored nowhere.
+_Avoid_: Context (the Knowledge map graph route), briefing, digest, summary (an Artifact version's own summary)
+
 **People filter**:
 The control on an Artifact's review page that narrows the comments to those the chosen people wrote or replied to; a mention alone does not count. It combines with the status filter and works only over the comments the viewer may already see.
 _Avoid_: Author filter (a person who only replied also matches), user filter
@@ -490,7 +502,7 @@ A person or a group an App's owner lets change the App too: deploy it, edit its 
 _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
 
 **App table**:
-A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
+A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
 _Avoid_: Data app table, app database, form table
 
 **App usage**:
@@ -514,7 +526,7 @@ The organization's shared knowledge about how to read its data — rules, caveat
 _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose, and so is the general version of an active Memory Note its owner suggests for everyone; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
 **Approved Upstream**:
@@ -562,8 +574,16 @@ How many improvement proposals wait for a decision on Review: the open memory pr
 _Avoid_: Queue size, backlog (alone), pending count
 
 **Source Gap**:
-Something a conversation showed to be wrong or missing in the data or in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
-_Avoid_: Data gap, documentation bug, knowledge gap
+Something a conversation showed to be wrong in the data Agnes has, or wrong or missing in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
+_Avoid_: Data gap, documentation bug, knowledge gap, Data Request (the data is not in Agnes)
+
+**Can't-Answer Report**:
+What an agent files when it cannot answer because something is missing: the question, what is missing and where it looked, never an answer. Each one goes to the queue for what is missing, such as a Data Request, and only its reporter and the admins see it.
+_Avoid_: IDK tool, gap report
+
+**Data Request**:
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined, and the people who reported it are told when it is added or declined.
+_Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
 Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
@@ -586,11 +606,11 @@ An agent's Memory Notes: those for everyone who runs it and those for each perso
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
 
 **Memory Note**:
-A Memory Item in a person's or an agent's scope, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active. In search results a note is labelled *your note* (the person's own) or *agent note* (the agent's), beside the organisation's items, labelled *organisation*.
+A Memory Item in a person's or an agent's scope, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active. In search results a note is labelled *your note* (the person's own) or *agent note* (the agent's), beside the organisation's items, labelled *organisation*. Where the instance turned it on, an active note's owner can suggest it for everyone without giving it up: only a general version of it, without names, which the owner approved, reaches the organisation's reviewers as a Memory Signal, and the note stays as it is, privately linked to the outcome.
 _Avoid_: Memory (for one item), fact, preference, Decision (a Company Decision is the organization's, never one agent's note)
 
 **User Memory**:
-A person's own Memory Notes, as their Private Conversations with their default agent and with the agents they own use them: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and still suggest a fact for everyone, and can start a single conversation without it. Only the person reads their notes; an admin sees how many there are and can erase them.
+A person's own Memory Notes, as their Private Conversations with their default agent and with the agents they own use them: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and still suggest a fact for everyone, and can start a single conversation without it. Only the person reads their notes; an admin sees how many there are, can erase them, and can screen the notes saved automatically for sensitive topics, which shows counts by category and by owner, never a note's text, and can take the flagged ones out of use for their owner to restore.
 _Avoid_: Personalization, profile, chat history, long-term memory
 
 **Conversation without memory**:
@@ -1063,6 +1083,10 @@ _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
 One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
 _Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
 
+**Retired table**:
+A registered table an admin has marked as replaced, optionally naming its successor and adding a short note. Every read of it answers that it was retired, naming the successor only to someone who can read that table, instead of saying it is not in the reader's stack. It stays registered until an admin unregisters it; admins reading with full access keep reading it.
+_Avoid_: Deprecated table, archived table, tombstone
+
 **Instance settings**:
 The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.
 _Avoid_: Server config, server configuration (for the page; the file an operator edits by hand is the instance configuration file), settings page
@@ -1084,7 +1108,7 @@ A permanent Feature switch that an admin sets per instance as a choice of how th
 _Avoid_: Setting flag, option flag
 
 **Feature**:
-A change that a person, an admin or an agent can newly see or use, or that changes how an existing capability behaves for them: a page, an API endpoint, a command, a tool, an agent behaviour, an integration, or a background job with a visible effect. A Feature is New while its Rollout switch is off by default, Done once it has run switched on across every instance of the managed fleet for 14 days with no regression attributed to it (its Rollout switch then turns on by default), and Removed from the switch when, within 30 days, the Rollout switch is deleted or turned into a Kill switch. Not Features: a bug fix that restores intended behaviour, a security fix, a copy change, a refactor, internal tooling, tests, documentation, and a performance change that behaves the same. When in doubt, it is a Feature.
+A change that a person, an admin or an agent can newly see or use, or that changes how an existing capability behaves for them: a page, an API endpoint, a command, a tool, an agent behaviour, an integration, or a background job with a visible effect. A Feature is New while its Rollout switch is off by default, Done once its owner judges it finished and ready for every instance (its Rollout switch then turns on by default), and Removed from the switch when, within 30 days, the Rollout switch is deleted or turned into a Kill switch. Not Features: a bug fix that restores intended behaviour, a security fix, a copy change, a refactor, internal tooling, tests, documentation, and a performance change that behaves the same. When in doubt, it is a Feature.
 _Avoid_: Enhancement, improvement (for a change that is a Feature)
 
 ## Metrics
@@ -1331,9 +1355,15 @@ _Avoid_: Revision, draft, release
 The owner's confirmation that one Workflow Version may run with their rights. It pins the version and everything it depends on, and it stops being valid when the authority behind it changes, so it is made again after a consent changes or the workflow is handed over.
 _Avoid_: Publish, deploy, enable
 
+**Activation Note**:
+The reason the owner gives when activating a Workflow Version, including when returning to an earlier one. It is kept with that Workflow Activation and is visible to everyone who can open the Workflow.
+
 **Workflow Run**:
 One execution of an activated Workflow Version, started by hand, by a schedule or as a Nested Workflow. _(not built yet)_
 _Avoid_: Job, execution, instance
+
+**Workflow Replay**:
+A Test run of the active Workflow Version over an earlier run's input and event time. It copies what the earlier run received, simulates every write, does not touch the live record of events already seen, and links back to the run it replayed. Distinct from running a Workflow again from a step, which reuses saved step results.
 
 **Workflow Step**:
 One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.
@@ -1351,6 +1381,14 @@ _Avoid_: Callback, notification, hook
 A signed web address that starts a live run of a Workflow when another system calls it, after the owner arms it. The call's body becomes the run's input and is read as content, never as instructions; it can be repeated safely, and a call is limited per hour and by how many runs it may keep open.
 _Avoid_: Inbound hook, callback URL
 
+**Workflow Form**:
+A form a Workflow declares as its trigger: a flat list of typed fields that the owner and the people named to submit it fill in to start a live run. Who may submit is fixed at activation, the answers become the run's input and are read as content, never as instructions, and a submitter sees a receipt of the run, not the run. Distinct from a Webhook Trigger, which another system calls.
+_Avoid_: Intake form, request form, survey
+
+**Event Start**:
+A Workflow that starts by itself when something happens in another system; today a new Jira issue in one project of one Jira Cloud site, delivered through the Webhook Trigger the owner arms. The run's input is a short summary of the issue, read as content, never as instructions, and each issue starts one run at most.
+_Avoid_: Jira trigger, listener, poller
+
 **Rework Block**:
 A part of a Workflow that starts again from its first step when an approval inside it is rejected, with the rejection reason handed to its steps, up to a declared number of repeats. Writes it already sent are not sent again. Distinct from a loop, which repeats by its own rule rather than by a rejection.
 _Avoid_: Retry, redo, feedback loop
@@ -1363,12 +1401,23 @@ _Avoid_: Connector, integration, tool schema
 A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
 _Avoid_: Data tool, data access step
 
+**Web Domain**:
+A host a Workflow may read public pages from, fixed as a `web_domain` binding (`example.com`; each host is listed on its own, there are no wildcards) and pinned when the Workflow is activated. A step names which of them it may use.
+_Avoid_: Allowlist, whitelist, site
+
+**Web Page Read**:
+A call step (`web.fetch`) that reads up to five public pages from a Workflow's Web Domains, without sign-in or cookies, and hands their text and same-site links to an agent step as its input. Page text is untrusted, so every outside write in a Workflow that reads pages needs a person's approval. Distinct from a Workflow Data Read, which reads Agnes's own data, and from web search, which Agnes does not offer.
+_Avoid_: Web search, scraping, crawler
+**Workflow Phone Call**:
+A call step in which an agent rings the number of a phone binding, after a person approved that exact call, asks one to five fixed questions and returns the outcome, a short summary and quotes from the written transcript. It opens by saying it is an AI assistant calling on behalf of the Workflow's owner, never rings a number twice for one step, and finishes the step only when its result is published. Distinct from a Voice Call, which a person places to an agent.
+_Avoid_: Outbound call (alone), robocall, dial step
+
 **Validation Check**:
 The deterministic check of a Workflow definition before it is saved: its structure, references, destinations, approvals, loops, nesting and step profiles. Every problem comes back with a code and a place. Distinct from a rule inside a step that checks that step's output.
 _Avoid_: Lint, preflight
 
 **Readiness Check**:
-The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate.
+The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate. Its `readiness_state` summarises the result as needs attention (a check blocks activation), ready to activate (nothing blocks it) or active and all performed checks pass (the checked version is the active one, its authority is current and every disclosure was acknowledged at activation).
 _Avoid_: Health check, preflight
 
 **Test Run**:
@@ -1530,3 +1579,19 @@ _Avoid_: Reopened ticket (the closed ticket stays closed), new report (the repor
 **Ignored Change**:
 A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
 _Avoid_: Stale change (a stale change is merely older than what the report holds), skipped change, rejected change (a rejected change failed validation)
+
+## Issue Triage
+
+Who answers each issue report, decided when it is filed.
+
+**Issue Responder**:
+Who answers a given kind of issue report: one of the instance's groups, or the support tracker. Each report has one responder at a time once triage has run.
+_Avoid_: Assignee (that is a person, a responder is a group or the tracker), owner, queue
+
+**Rubric**:
+The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
+_Avoid_: Routing rules, triage config
+
+**Default Responder**:
+The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
+_Avoid_: Fallback queue, catch-all

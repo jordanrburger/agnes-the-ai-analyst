@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
 import {
   canResume,
   consentRequestsFor,
@@ -6,6 +7,7 @@ import {
   fieldOriginFacts,
   originText,
   summarizeSteps,
+  triggerText,
   workflowState,
 } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
@@ -107,6 +109,32 @@ describe('step explanations', () => {
       do: [{ look: { call: 'agnes.search_collection', input: { collection: '$bindings.x' } } }],
     } as never)[0]!
     expect(unbound.details[0]!.collection).toBeUndefined()
+  })
+
+  it('shows the domains and pages of a web read', () => {
+    const read = summarizeSteps({
+      bindings: { site: { web_domain: 'example.com' } },
+      do: [
+        {
+          pages: {
+            call: 'web.fetch',
+            input: {
+              domains: ['$bindings.site'],
+              urls: ['https://example.com/a', 'https://example.com/b'],
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(read.text).toContain('2 public web pages')
+    expect(read.details).toEqual([
+      { label: 'Domains', text: 'example.com' },
+      {
+        label: 'Pages',
+        text: 'https://example.com/a\nhttps://example.com/b',
+        lines: ['https://example.com/a', 'https://example.com/b'],
+      },
+    ])
   })
 
   it('describes a nested answer shape the way the shorthand compiler reads it', () => {
@@ -281,5 +309,89 @@ describe('originText', () => {
         { field: 'description', sent: false, truncated: false, sources: [{ kind: 'fixed' }] },
       ]),
     ).toEqual([{ label: 'Description', value: 'Not sent: it was left empty' }])
+  })
+})
+
+describe.each([
+  [{ form: { fields: [] } }, 'Starts when someone fills in its form'],
+  [{ webhook: true }, 'Starts when its webhook is called'],
+  [{ manual: true }, 'Starts when someone runs it'],
+])('triggerText %j', (trigger, expected) => {
+  it('names how the workflow starts', () => {
+    expect(triggerText({ trigger } as never)).toBe(expected)
+  })
+})
+
+describe.each([
+  [{ name: 'post_to_linear', change: 'added' }, 'New step: Post to Linear'],
+  [{ name: 'notify-slack', change: 'removed' }, 'Removed step: Notify Slack'],
+  [{ name: 'file_jira_ticket', change: 'changed' }, 'Changed step: File Jira ticket'],
+  [{ name: 'x', change: 'moved' }, 'X: moved'],
+  [{ name: 'send_gmail', change: 'added' }, 'New step: Send Gmail'],
+])('stepChangeText %j', (item, expected) => {
+  it('says what happened to the step in plain words', () => {
+    expect(stepChangeText(item)).toBe(expected)
+  })
+})
+
+describe('otherChangesText', () => {
+  it('names the settings as the page does', () => {
+    expect(otherChangesText(['trigger', 'max_budget'])).toBe(
+      'Other settings changed: Start, Max budget',
+    )
+  })
+})
+
+const SCHEDULED = { trigger: { schedule: 'every 3h' } }
+const HOOKED = { trigger: { webhook: true } }
+const MANUAL = { trigger: { manual: true } }
+
+describe.each([
+  [
+    'nothing active, schedule',
+    null,
+    SCHEDULED,
+    null,
+    [/Future scheduled runs/],
+    [/Runs of version/],
+  ],
+  [
+    'nothing active, webhook',
+    null,
+    HOOKED,
+    null,
+    [/webhook is turned on in Settings/],
+    [/Runs of version/],
+  ],
+  ['nothing active, form', null, { trigger: { form: {} } }, null, [], [/./]],
+  [
+    'active webhook to scheduled',
+    2,
+    SCHEDULED,
+    HOOKED,
+    [/Runs of version 2/, /webhook will no longer start/, /Future scheduled runs/],
+    [/schedule of version/],
+  ],
+  [
+    'active schedule to manual',
+    2,
+    MANUAL,
+    SCHEDULED,
+    [/Runs of version 2/, /schedule of version 2 will no longer/],
+    [/webhook/, /Future scheduled runs/],
+  ],
+  [
+    'active schedule kept',
+    2,
+    SCHEDULED,
+    SCHEDULED,
+    [/Runs of version 2/, /Future scheduled runs/],
+    [/no longer start/],
+  ],
+])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
+  it('lists only what applies', () => {
+    const lines = activationConsequences(active, target, was)
+    for (const pattern of present) expect(lines.some((line) => pattern.test(line))).toBe(true)
+    for (const pattern of absent) expect(lines.some((line) => pattern.test(line))).toBe(false)
   })
 })

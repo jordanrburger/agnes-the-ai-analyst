@@ -104,6 +104,11 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
         "/api/voice/twilio/incoming, verified in the handler body"
     ),
+    "/api/voice/twilio/outbound/opening": (
+        "Twilio Gather callback of a workflow phone call - same X-Twilio-Signature HMAC (over the action URL "
+        "including its query) and AccountSid check as /api/voice/twilio/incoming, plus the call correlation, "
+        "numbers and direction, verified in the handler body"
+    ),
     "/api/voice/twilio/extension": (
         "Twilio Gather callback on the switchboard — same X-Twilio-Signature HMAC (over the action URL "
         "including its query) and AccountSid check as /api/voice/twilio/incoming, verified in the handler body"

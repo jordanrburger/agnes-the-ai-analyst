@@ -29,7 +29,7 @@ do:
           do:
             - notify:
                 action: slack.post_message
-                input: {channel: $bindings.channel, text: $assess.output}
+                input: {channel: $bindings.channel, text: "Problem found: $assess.output.quotes"}
                 approval: none
                 dedupe_by: $assess.output.comment_ids
         - default: end

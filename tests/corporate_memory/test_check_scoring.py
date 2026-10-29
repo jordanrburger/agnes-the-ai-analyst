@@ -44,6 +44,12 @@ def test_a_regression_in_a_neighbouring_items_check_blocks_verification():
     assert score_evaluation(results, margin=0.5).reason == "regression"
 
 
+def test_a_revised_target_check_that_never_passes_blocks_verification_despite_the_mean_lift():
+    results = _pair("c1", 0, 3) + _pair("c2", 0, 3) + _pair("c_revised", 0, 0)
+    assert score_evaluation(results, margin=0.5).status == "verified"
+    assert score_evaluation(results, margin=0.5, revised={"c_revised"}).reason == "regression"
+
+
 def test_one_proposal_check_getting_worse_is_a_regression_even_if_the_mean_lifts():
     results = _pair("c1", 0, 3) + _pair("c2", 2, 1)
     assert score_evaluation(results, margin=0.1).reason == "regression"

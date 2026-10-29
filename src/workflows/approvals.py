@@ -402,6 +402,9 @@ class WorkflowApprovalGate:
                 return ApprovalState("denied", detail={"reason": exc.reason})
             state = row["state"]
             if state in ("approved", "consumed") and row.get("approver_agent_id"):
+                stopped = _runnable_problem(row["approver_agent_id"])
+                if stopped:
+                    return ApprovalState("denied", detail={"reason": stopped})
                 problem = _loan_problem(ctx, row["approver_agent_id"])
                 if problem:
                     _loan_notice(ctx, problem)
@@ -454,6 +457,8 @@ class WorkflowApprovalGate:
                 assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
                     raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
+                if assignee == ctx.initiator_user_id and assignee != ctx.owner_user_id:
+                    raise _Refused("the person who started this run cannot approve its actions")
             else:
                 owner_routed = True
         else:
@@ -482,29 +487,10 @@ class WorkflowApprovalGate:
 
     @staticmethod
     def _approver_drift(ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan, repo: Any) -> str | None:
-        from src.repositories import agents_repo
-        from src.workflows.rights import agent_digest
-
-        if not rework_rules.rework_enabled():
-            return None
-        pinned = ctx.execution_snapshot.get("approvers") or {}
-        for spec in plan.approvals:
-            pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
-            if not isinstance(pin, Mapping):
-                continue
-            agent = agents_repo().get_by_id(str(pin.get("agent_id")), include_managed=True)
-            selected = (_loan_pins(ctx).get(spec.approver_binding) or {}).get("agent_id") or _agent_id(
-                ctx, spec.approver_binding
-            )
-            if (
-                agent is None
-                or agent.get("deleted_at") is not None
-                or selected != pin.get("agent_id")
-                or agent_digest(dict(agent)) != pin.get("digest")
-            ):
-                repo.cancel_agent_rows(invocation["id"])
-                return "the approver agent changed since the workflow was activated; reactivate the workflow"
-        return None
+        problem = pin_problem(ctx, plan)
+        if problem:
+            repo.cancel_agent_rows(invocation["id"])
+        return problem
 
     def _open_escalated(
         self,
@@ -531,6 +517,9 @@ class WorkflowApprovalGate:
         agent = agents_repo().get_by_id(row["approver_agent_id"], include_managed=True)
         if agent is None:
             raise _Refused("the approver agent no longer exists")
+        stopped = _runnable_problem(agent["id"])
+        if stopped:
+            raise _Refused(stopped)
         problem = _loan_problem(ctx, agent["id"])
         if problem:
             raise _Refused(problem, notify=True)
@@ -650,7 +639,10 @@ class WorkflowApprovalGate:
         self, ctx: StepContext, repo: Any, row: dict[str, Any], verdict: Verdict, run_id: str, spec: ApprovalSpec
     ) -> dict:
         if verdict.allow:
-            problem = _loan_problem(ctx, row["approver_agent_id"])
+            stopped = _runnable_problem(row["approver_agent_id"])
+            if stopped:
+                verdict = Verdict(False, stopped, verdict.usage, unavailable=True)
+            problem = _loan_problem(ctx, row["approver_agent_id"]) if verdict.allow else None
             if problem:
                 _loan_notice(ctx, problem)
                 verdict = Verdict(False, problem, verdict.usage)
@@ -736,6 +728,61 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
     if agent_id is None:
         raise _Refused(f"the approver agent {binding!r} is not one of the owner's agents")
     return agent_id
+
+
+def pin_problem(ctx: StepContext, plan: EffectPlan) -> str | None:
+    from src.repositories import agents_repo
+    from src.workflows.rights import agent_digest
+
+    if not rework_rules.rework_enabled():
+        return None
+    pinned = ctx.execution_snapshot.get("approvers") or {}
+    for spec in plan.approvals:
+        pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
+        if not isinstance(pin, Mapping):
+            continue
+        agent = agents_repo().get_by_id(str(pin.get("agent_id")), include_managed=True)
+        selected = (_loan_pins(ctx).get(spec.approver_binding) or {}).get("agent_id") or _agent_id(
+            ctx, spec.approver_binding
+        )
+        if (
+            agent is None
+            or agent.get("deleted_at") is not None
+            or selected != pin.get("agent_id")
+            or agent_digest(dict(agent)) != pin.get("digest")
+        ):
+            return "the approver agent changed since the workflow was activated; reactivate the workflow"
+    return None
+
+
+def approver_problem(ctx: StepContext, invocation_id: str, plan: EffectPlan | None = None) -> str | None:
+    from src.repositories import workflow_approvals_repo
+
+    if plan is not None:
+        drift = pin_problem(ctx, plan)
+        if drift:
+            return drift
+
+    for row in workflow_approvals_repo().for_invocation(invocation_id):
+        agent_id = row.get("approver_agent_id")
+        if row.get("policy") == "agent" and row.get("state") in ("approved", "consumed") and agent_id:
+            problem = _runnable_problem(agent_id) or _loan_problem(ctx, agent_id)
+            if problem:
+                return problem
+    return None
+
+
+def _runnable_problem(agent_id: str) -> str | None:
+    from src.repositories import agent_pauses_repo, agents_repo
+
+    agent = agents_repo().get_by_id(agent_id, include_managed=True)
+    if agent is None or agent.get("deleted_at") is not None:
+        return "the approver agent no longer exists"
+    if str(agent.get("status") or "draft") != "ready":
+        return "the approver agent is not ready"
+    if agent_pauses_repo().is_paused(agent_id):
+        return "the approver agent is paused"
+    return None
 
 
 def _loan_problem(ctx: StepContext, agent_id: str) -> str | None:

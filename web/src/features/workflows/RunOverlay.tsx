@@ -8,6 +8,7 @@ import {
   CodeBlock,
   dateTime,
   FactList,
+  Note,
   ResourceChip,
   SidePanel,
   SidePanelSection,
@@ -21,12 +22,12 @@ import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden, isRefused } from './errors'
-import { RUN_KEY } from './keys'
+import { NEWEST_RUN_KEY, RUN_KEY } from './keys'
 import { fieldOriginFacts, ORIGINS_LABEL, summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
-import { useRuns } from './useRuns'
+import { RUNS_POLL_MS, useRuns } from './useRuns'
 
 const FlowDiagram = lazy(() =>
   import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -34,7 +35,8 @@ const FlowDiagram = lazy(() =>
 
 const POLL_MS = 4000
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
-const PICKER_RUNS = 6
+const PICKER_RUNS = 5
+const NO_RUN = '__no_run__'
 
 export function overlayStatuses(
   model: DiagramModel,
@@ -152,15 +154,23 @@ function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
 export function RunOverlayDiagram({
   api,
   show,
+  version,
   plain,
   plainSelected,
   onPlainOpen,
+  onShowVersion,
+  chosen,
+  onChoose,
 }: {
   api: ApiClient
   show: WorkflowShow
+  version: number
   plain: DiagramModel
   plainSelected: string | null
   onPlainOpen: (id: string) => void
+  onShowVersion: (version: number) => void
+  chosen: string | null
+  onChoose: (run: string | null) => void
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
@@ -171,17 +181,25 @@ export function RunOverlayDiagram({
     unknown
   >
   const fromUrl = typeof search.run === 'string' && search.run !== '' ? search.run : null
-  const [chosen, setChosen] = useState<string | null>(null)
   const [forbidden, setForbidden] = useState<ReadonlySet<string>>(() => new Set())
   const [opened, setOpened] = useState<string | null>(null)
   const runs = useRuns(client, id, show.can_manage === true)
   const loaded = runs.data?.rows
   const rows = useMemo(() => (runs.isError ? [] : (loaded ?? [])), [runs.isError, loaded])
+  const newestOfVersion = useQuery({
+    queryKey: NEWEST_RUN_KEY(id, version),
+    queryFn: () => client.newestRunOfVersion(id, version),
+    enabled: show.can_manage === true,
+    retry: false,
+    refetchInterval: RUNS_POLL_MS,
+  })
+  const defaultRun = newestOfVersion.isError ? null : (newestOfVersion.data ?? null)
   const runId =
-    chosen ??
-    (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null) ??
-    rows.find((row) => !forbidden.has(row.id))?.id ??
-    null
+    chosen === NO_RUN
+      ? null
+      : (chosen ??
+        (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null) ??
+        (defaultRun && !forbidden.has(defaultRun.id) ? defaultRun.id : null))
   const detail = useQuery({
     queryKey: runId ? RUN_KEY(id, runId) : ['workflows', id, 'run', 'none'],
     queryFn: () => client.run(runId as string),
@@ -198,7 +216,7 @@ export function RunOverlayDiagram({
     const newest = rows.slice(0, PICKER_RUNS)
     if (!runId || !shown || shown.id !== runId || newest.some((run) => run.id === runId))
       return newest
-    return [...newest, shown]
+    return [...newest.slice(0, PICKER_RUNS - 1), shown]
   }, [rows, runId, shown])
   useEffect(() => {
     if (chosen === null && runId !== null && detail.isError && isForbidden(detail.error))
@@ -241,16 +259,30 @@ export function RunOverlayDiagram({
           <Label htmlFor={selectId}>Run shown</Label>
           <Select
             id={selectId}
-            items={pickerRows.map((run) => ({
-              value: run.id,
-              label: `${modeLabel(run)} · ${dateTime(run.started_at ?? run.created_at, now)} · ${runMark(run).label}`,
-            }))}
-            value={runId ?? ''}
+            items={[
+              { value: NO_RUN, label: 'No run' },
+              ...pickerRows.map((run) => ({
+                value: run.id,
+                label: `${modeLabel(run)} · ${dateTime(run.started_at ?? run.created_at, now)} · ${runMark(run).label}`,
+              })),
+            ]}
+            value={runId ?? NO_RUN}
             onValueChange={(value) => {
-              setChosen(value)
+              onChoose(value)
               setOpened(null)
             }}
           />
+          {pinned?.definition_version != null && pinned.definition_version !== version && (
+            <Note
+              tone="warn"
+              action={{
+                label: `Show version ${pinned.definition_version}`,
+                onClick: () => onShowVersion(pinned.definition_version as number),
+              }}
+            >
+              {`This run used version ${pinned.definition_version}, so the diagram is drawn from it. The goal and steps above and below are for version ${version}.`}
+            </Note>
+          )}
           {pinned?.definition_version != null && (
             <FactList
               layout="properties"
@@ -258,7 +290,10 @@ export function RunOverlayDiagram({
               facts={[
                 {
                   label: 'Drawn from',
-                  value: `Version ${pinned.definition_version}, the version this run used`,
+                  value:
+                    pinned.definition_version === version
+                      ? `Version ${pinned.definition_version}, the version this run used`
+                      : `Version ${pinned.definition_version}, the version this run used, not the selected version ${version}`,
                 },
               ]}
             />

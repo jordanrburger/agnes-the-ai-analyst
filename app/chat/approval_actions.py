@@ -1406,8 +1406,55 @@ def _decision_request_file(ctx: _Ctx) -> None:
     )
 
 
+def _workflow_update(ctx: _Ctx) -> None:
+    from app.chat import workflow_update_preview as wup
+
+    _resolve(ctx)
+    base = _int(ctx.get("base_version"))
+    definition = ctx.get("definition")
+    yaml_text = ctx.get("yaml")
+    explanation = _str(ctx.get("note"))
+    ctx.strong("save a new version")
+    ctx.text(" of ")
+    ctx.target()
+    if base is not None:
+        ctx.text(f", based on version {base}")
+    title = ctx.artifact_title if ctx.readable else None
+    ctx.headline = (
+        f"Save a new version of {title}" + (f", based on version {base}" if base is not None else "")
+        if title
+        else "Save a new version of a workflow"
+    )
+    try:
+        outcome = wup.build(
+            artifact=ctx.artifact,
+            level=ctx.level,
+            actor=_actor(ctx) if ctx.artifact else {},
+            base_version=base,
+            definition=definition,
+            yaml_text=yaml_text,
+        )
+    except Exception:
+        logger.debug("workflow update approval preview failed", exc_info=True)
+        outcome = wup.UpdatePreview(warnings=[wup.UNREADABLE_SUMMARY])
+    for text in outcome.notes:
+        ctx.note(text)
+    for text in outcome.warnings:
+        ctx.warn(text)
+    for text in outcome.refusals:
+        ctx.refuse(text)
+    if ctx.artifact is None:
+        ctx.refuse("it names a workflow you cannot open")
+    ctx.fact("Agent's explanation", explanation)
+    for label, value in outcome.listed():
+        ctx.fact(label, _bounded(value))
+    if outcome.omitted:
+        ctx.fact("More changes", _bounded(f"and {outcome.omitted} more not listed here: {outcome.omitted_summary}"))
+
+
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "decision_request_file": ("Draft a decision request", _decision_request_file),
+    "workflow_update": ("Save a new workflow version", _workflow_update),
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
     "artifact_password": ("Set a link password", _password),

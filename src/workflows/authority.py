@@ -433,6 +433,25 @@ def _check_approver_pins(conn: Any, inv: dict[str, Any], head: Any) -> None:
             raise AuthorityRevoked("the approver agent is not the one pinned at activation, or it changed")
 
 
+def _check_approvers_runnable(conn: Any, inv: dict[str, Any]) -> None:
+    from sqlalchemy import text
+
+    from src.workflows.errors import AuthorityRevoked
+
+    rows = conn.execute(
+        text(
+            "SELECT DISTINCT approver_agent_id FROM workflow_approvals WHERE invocation_id = :id "
+            "AND policy = 'agent' AND state IN ('approved', 'consumed') AND approver_agent_id IS NOT NULL"
+        ),
+        {"id": inv["id"]},
+    ).scalars()
+    for agent_id in rows:
+        agent = conn.execute(text("SELECT status, deleted_at FROM agents WHERE id = :id"), {"id": agent_id}).first()
+        paused = conn.execute(text("SELECT 1 FROM agent_pauses WHERE agent_id = :id"), {"id": agent_id}).first()
+        if agent is None or agent[1] is not None or str(agent[0] or "draft") != "ready" or paused is not None:
+            raise AuthorityRevoked("the approver agent is paused, not ready or gone")
+
+
 def claim_check(conn: Any, inv: Any) -> None:
     from sqlalchemy import text
 
@@ -459,6 +478,7 @@ def claim_check(conn: Any, inv: Any) -> None:
     if head is None or head["owner_user_id"] is None:
         raise AuthorityRevoked("the run's workflow is gone or has no owner")
     pins = head["pins"] or {}
+    _check_approvers_runnable(conn, inv)
     _check_approver_pins(conn, inv, head)
     if (pins.get("contracts") or {}).get(contract.name) != contract.fingerprint():
         raise AuthorityRevoked(f"{contract.name} is not part of the activation as it is now")

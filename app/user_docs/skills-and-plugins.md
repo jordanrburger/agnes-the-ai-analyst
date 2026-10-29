@@ -82,6 +82,18 @@ opening its row shows them and marks the ones that can change data in that
 system. A tool marked **Writes not allowed** is one your agents cannot call
 until an admin allows writes for one of your groups.
 
+If you are an admin, you can call every connection's tools yourself, in your
+own chats too, but the agents you create cannot: an agent gets only the tools,
+and the permission to change data, granted to its owner's groups, in web chat,
+Slack, scheduled runs and the agent API alike. When an instance has **Show which
+connection tools agents get** turned on, a tool granted to none of your groups
+is marked **Not granted to your groups** (or **Writes not allowed** when only
+the permission to change data is missing), and the connection's row says how
+many of its tools agents you create get. Grant the tool to one of your groups
+in MCP sources to let them use it. With the same setting on, the agent is told
+about the missing tool when a conversation starts, so it says so instead of
+looking for it.
+
 You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.
 
@@ -124,8 +136,19 @@ Publishing widely goes through review: usually an automated check that takes
 under a minute, and on some instances an admin's approval. Your skill is added
 for you as soon as it is approved; if you take it out later, a new version does
 not add it back. If the review
-does not pass, you are told why — fix the draft and save again. Worked
-examples of good submissions are at [Submission examples](/store/examples).
+does not pass, you are told why — fix the draft and save again. Where your
+admin has turned on the newer review, you are told which check stopped it:
+
+- **Security check**: the review found a risk, and a second, stronger review
+  agreed. Fix the findings and save again, or ask an admin to override.
+- **Content-quality check**: a description is too vague. Rewrite it (the
+  suggested rewrite is accepted next time) and save again.
+- **Too large to review in full**: the review could not read the whole
+  submission, so an admin reviews it. The size itself needs no fix; you get a
+  notification when the admin decides, and smaller submissions avoid the wait.
+
+Worked examples of good submissions are at
+[Submission examples](/store/examples).
 
 Changed your mind while an upload is still waiting for review? Open its page
 in Plugins and choose **Delete** from the page's menu. That withdraws the

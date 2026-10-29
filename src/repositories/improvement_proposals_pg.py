@@ -17,17 +17,29 @@ from sqlalchemy.engine import Connection, Engine
 from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
+from src.models.memory_signals import MemorySignal
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
+from src.repositories.session_taxonomy_pg import not_private_sql
 from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 TARGET_KIND_MEMORY = "memory"
 TARGET_KIND_SOURCE_GAP = "source_gap"
+TARGET_KIND_DATA_REQUEST = "data_request"
 SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
 EVIDENCE_KIND_REVIEWER = "reviewer"
-EVIDENCE_KINDS = ("signal", "legacy_item", EVIDENCE_KIND_REVIEWER, EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
+EVIDENCE_KIND_PROMOTION = "promotion"
+PROMOTION_WITHDRAWN = "promotion_withdrawn"
+EVIDENCE_KINDS = (
+    "signal",
+    "legacy_item",
+    EVIDENCE_KIND_REVIEWER,
+    EVIDENCE_KIND_WITHDRAWAL,
+    EVIDENCE_KIND_RECHECK,
+    EVIDENCE_KIND_PROMOTION,
+)
 NOT_SUPPORT_KINDS = (EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
 STATUS_DRAFTED = "drafted"
 STATUS_EVALUATING = "evaluating"
@@ -167,6 +179,27 @@ def normalise_statement(text: Any) -> str:
     return " ".join(str(text or "").split()).lower()
 
 
+def _promotion_live(conn: Connection, item: dict[str, Any]) -> bool:
+    signals = MemorySignal.__table__
+    row = conn.execute(
+        sa.select(signals.c.withdrawn_at)
+        .where(signals.c.source == item.get("source"), signals.c.thread_id == item.get("thread_id"))
+        .with_for_update()
+    ).first()
+    return row is not None and row.withdrawn_at is None
+
+
+def _lock_live_promotions(conn: Connection, evidence: Sequence[dict]) -> None:
+    promoted = {
+        (str(item.get("source") or ""), str(item.get("thread_id") or "")): item
+        for item in evidence
+        if item.get("evidence_kind") == EVIDENCE_KIND_PROMOTION and item.get("withdrawn_at") is None
+    }
+    for key in sorted(promoted):
+        if not _promotion_live(conn, promoted[key]):
+            raise ValueError(PROMOTION_WITHDRAWN)
+
+
 def statement_fingerprint(text: Any) -> str:
     return hashlib.sha256(normalise_statement(text).encode()).hexdigest()[:16]
 
@@ -272,6 +305,7 @@ class ImprovementProposalsPgRepository:
         payload = {**payload, "scope": str(payload.get("scope") or ALL)}
         proposal_id = _proposal_id()
         with self._conn(conn) as c:
+            _lock_live_promotions(c, evidence)
             c.execute(
                 sa.insert(self._proposals).values(
                     id=proposal_id,
@@ -291,6 +325,7 @@ class ImprovementProposalsPgRepository:
 
     def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
         with self._conn(conn) as c:
+            _lock_live_promotions(c, evidence)
             proposal = self.lock(proposal_id, conn=c)
             if proposal is None or proposal["status"] not in OPEN_STATUSES:
                 raise ValueError("proposal_not_open")
@@ -494,6 +529,24 @@ class ImprovementProposalsPgRepository:
             )
         return conn.execute(stmt.limit(1)).first() is not None
 
+    def open_conflicts_on(self, target_id: str, statement_norm: str, *, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_id == target_id,
+                proposals.c.action == "resolve_conflict",
+                proposals.c.status.in_(OPEN_STATUSES),
+                _normalised(proposals.c.payload["statement"].astext) == statement_norm,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
+
     def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         evidence = self._evidence
@@ -541,7 +594,12 @@ class ImprovementProposalsPgRepository:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
     def open_proposal_with_statement(
-        self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY, reader: MemoryReader
+        self,
+        statement_norm: str,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        target_id: str | None = None,
+        reader: MemoryReader,
     ) -> str | None:
         reader.require_organisation()
         evidence, proposals = self._evidence, self._proposals
@@ -558,6 +616,8 @@ class ImprovementProposalsPgRepository:
             .order_by(proposals.c.created_at, proposals.c.id)
             .limit(1)
         )
+        if target_id is not None:
+            stmt = stmt.where(proposals.c.target_id == target_id)
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 
@@ -608,6 +668,7 @@ class ImprovementProposalsPgRepository:
 
     def record_reteaching(self, proposal_id: str, evidence: dict[str, Any], *, reopen_at: int) -> int | None:
         with self._engine.begin() as conn:
+            _lock_live_promotions(conn, [evidence])
             proposal = self.lock(proposal_id, conn=conn)
             if proposal is None or proposal["status"] != STATUS_REJECTED or proposal["decided_at"] is None:
                 return None
@@ -636,7 +697,9 @@ class ImprovementProposalsPgRepository:
         return sa.select(self._proposals.c.id).where(reader.proposal_clause(self._proposals))
 
     def _get(self, conn: Connection, proposal_id: str, reader: MemoryReader | None = None) -> dict | None:
-        stmt = sa.select(self._proposals).where(self._proposals.c.id == proposal_id)
+        stmt = sa.select(self._proposals).where(
+            self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST
+        )
         if reader is not None:
             stmt = stmt.where(reader.proposal_clause(self._proposals))
         row = conn.execute(stmt).first()
@@ -755,6 +818,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.withdrawn_at.is_(None),
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
                 paths.c.placement == "placed",
+                sa.text(not_private_sql(evidence.name)),
             )
             .group_by(evidence.c.proposal_id, paths.c.topic_id, paths.c.topic_name)
             .subquery()
@@ -1062,7 +1126,9 @@ class ImprovementProposalsPgRepository:
 
     def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
-            sa.select(self._proposals).where(self._proposals.c.id == proposal_id).with_for_update()
+            sa.select(self._proposals)
+            .where(self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST)
+            .with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
 

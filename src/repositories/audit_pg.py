@@ -690,7 +690,8 @@ class AuditPgRepository:
                               COUNT(*) FILTER (WHERE result = 'success') AS calls,
                               COUNT(*) FILTER (WHERE COALESCE(result, '') <> 'success') AS failed,
                               COALESCE(SUM(CAST(params ->> 'bytes_scanned' AS BIGINT)), 0) AS bytes_scanned,
-                              COALESCE(SUM(CAST(params ->> 'bytes_billed' AS BIGINT)), 0) AS bytes_billed
+                              COALESCE(SUM(CAST(params ->> 'bytes_billed' AS BIGINT)), 0) AS bytes_billed,
+                              COALESCE(SUM(CAST(params ->> 'duration_ms' AS BIGINT)), 0) AS duration_ms
                          FROM audit_log
                         WHERE action IN ('query.remote', 'query.local', 'query.internal')
                           AND params ->> 'data_app_slug' = :slug
@@ -707,6 +708,7 @@ class AuditPgRepository:
                 "failed": int(r[3]),
                 "bytes_scanned": int(r[4]),
                 "bytes_billed": int(r[5]),
+                "duration_ms": int(r[6]),
             }
             for r in rows
         ]

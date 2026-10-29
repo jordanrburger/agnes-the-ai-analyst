@@ -147,6 +147,7 @@ class FakeIngestor:
     #: read of the persisted `corpus_files` row.
     _location_of: Dict[str, tuple] = {}
     _source_url_of: dict[str, str | None] = {}
+    _modified_of: dict[str, datetime | None] = {}
     _written_at: Dict[str, datetime] = {}
 
     @classmethod
@@ -155,6 +156,7 @@ class FakeIngestor:
         cls._collection_of.clear()
         cls._location_of.clear()
         cls._source_url_of.clear()
+        cls._modified_of.clear()
         cls._written_at.clear()
 
     def __init__(self) -> None:
@@ -175,6 +177,7 @@ class FakeIngestor:
         source_sha256: str,
         image_count: int = 0,
         source_url: str | None = None,
+        modified_at: datetime | None = None,
     ):
         self.ingested.append(
             {
@@ -186,12 +189,14 @@ class FakeIngestor:
                 "source_sha256": source_sha256,
                 "image_count": image_count,
                 "source_url": source_url,
+                "modified_at": modified_at,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
         FakeIngestor._collection_of[stable_id] = collection_id
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
         FakeIngestor._source_url_of[stable_id] = source_url
+        FakeIngestor._modified_of[stable_id] = modified_at
         FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
 
@@ -220,7 +225,14 @@ class FakeIngestor:
         return FakeIngestor._collection_of.get(stable_id) == collection_id
 
     def rename(
-        self, *, collection_id: str, stable_id: str, path: str, filename: str, source_url: str | None = None
+        self,
+        *,
+        collection_id: str,
+        stable_id: str,
+        path: str,
+        filename: str,
+        source_url: str | None = None,
+        modified_at: datetime | None = None,
     ) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
@@ -228,6 +240,7 @@ class FakeIngestor:
         current = FakeIngestor._location_of.get(stable_id)
         if current is None or current[0] != collection_id:
             return False
+        FakeIngestor._modified_of[stable_id] = modified_at
         if FakeIngestor._source_url_of.get(stable_id) != source_url:
             FakeIngestor._source_url_of[stable_id] = source_url
             self.synced.append({"stable_id": stable_id, "source_url": source_url})
@@ -787,6 +800,26 @@ class TestResume:
         third = _run(connection, monkeypatch)
         assert third["unchanged"] == 1
         assert FakeIngestor.instances[-1].synced == []
+
+    def test_the_source_modified_time_is_recorded_on_ingest_and_on_an_unchanged_walk(self, crawl_env, monkeypatch):
+        modified = {"value": "2026-05-04T09:30:00Z"}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            return httpx.Response(
+                200,
+                json={"value": [_file_item(modified=modified["value"])], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+            )
+
+        connection = _connection([_drive_scope()])
+        _install_graph(monkeypatch, handler)
+        assert _run(connection, monkeypatch)["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["modified_at"] == datetime(2026, 5, 4, 9, 30, tzinfo=timezone.utc)
+
+        modified["value"] = "2026-06-01T00:00:00Z"
+        assert _run(connection, monkeypatch)["unchanged"] == 1
+        assert FakeIngestor._modified_of["graph:item1"] == datetime(2026, 6, 1, tzinfo=timezone.utc)
 
     def test_a_changed_ctag_re_ingests_the_same_stable_id(self, crawl_env, monkeypatch):
         ctag = {"value": "ctag-1"}

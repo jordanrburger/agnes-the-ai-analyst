@@ -54,3 +54,24 @@ def test_run_show_prints_a_reduced_run_without_crashing():
         result = runner.invoke(app, ["workflow", "run-show", "r1"])
     assert result.exit_code == 0, result.output
     assert "slack.post_message" in result.output and "agnes workflow reconcile r1 i1" in result.output
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ([], {}),
+        (["--expected-active", "none"], {"expected_active_activation_id": None}),
+        (["--expected-active", "wfa_1"], {"expected_active_activation_id": "wfa_1"}),
+    ],
+)
+def test_activate_sends_the_baseline_only_when_asked(flags, expected):
+    done = {"version_number": 2, "definition_digest": "d", "authority_epoch": 1}
+    with (
+        patch("cli.commands.artifact.api_get", return_value=_resp(404)),
+        patch("cli.commands.workflow_authority.api_post", return_value=_resp(200, done)) as posted,
+    ):
+        result = runner.invoke(app, ["workflow", "activate", "wfa_123", "--note", "why", *flags])
+    assert result.exit_code == 0, result.output
+    sent = posted.call_args.kwargs["json"]
+    assert sent["note"] == "why"
+    assert {k: v for k, v in sent.items() if k == "expected_active_activation_id"} == expected

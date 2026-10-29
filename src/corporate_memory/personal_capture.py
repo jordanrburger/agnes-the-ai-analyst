@@ -4,6 +4,7 @@ from src.corporate_memory.scope import MemoryReader
 
 import hashlib
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
 from app.services.memory_capture_notify import notify_memory_capture
@@ -29,6 +30,8 @@ TYPED_ORIGINS = frozenset({"session", "slack_dm"})
 KEPT_STATUSES = ("active", "pending", "archived")
 
 COVERED_PURPOSE = "personal_capture_covered"
+
+_DIGITS = re.compile(r"\d+")
 
 COVERED_QUESTION = "What has the person already saved to their notes in this conversation?"
 
@@ -81,6 +84,14 @@ def personal_owner(record: ConversationRecord, *, arrived_at: datetime | None) -
     return record.user_id if _setting_allows(record.user_id) else None
 
 
+def same_numbers(left: str, right: str) -> bool:
+    return sorted(_DIGITS.findall(left)) == sorted(_DIGITS.findall(right))
+
+
+def near_duplicate(left: str, right: str) -> bool:
+    return lexical_score(left, right) >= NEAR_DUPLICATE_SCORE and same_numbers(left, right)
+
+
 def _duplicate(statement: str, owner_user_id: str) -> bool:
     notes = memory_notes_repo().list(reader=MemoryReader.notebook_of_user(owner_user_id))
     wanted = normalise_statement(statement)
@@ -88,7 +99,7 @@ def _duplicate(statement: str, owner_user_id: str) -> bool:
         if note.get("status") not in KEPT_STATUSES:
             continue
         content = str(note.get("content") or "")
-        if normalise_statement(content) == wanted or lexical_score(statement, content) >= NEAR_DUPLICATE_SCORE:
+        if normalise_statement(content) == wanted or near_duplicate(statement, content):
             return True
     return False
 

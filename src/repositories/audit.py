@@ -682,7 +682,8 @@ class AuditRepository:
                       COUNT(*) FILTER (WHERE result = 'success') AS calls,
                       COUNT(*) FILTER (WHERE COALESCE(result, '') != 'success') AS failed,
                       COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_scanned') AS BIGINT)), 0) AS bytes_scanned,
-                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_billed') AS BIGINT)), 0) AS bytes_billed
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_billed') AS BIGINT)), 0) AS bytes_billed,
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.duration_ms') AS BIGINT)), 0) AS duration_ms
                  FROM audit_log
                 WHERE action IN ('query.remote', 'query.local', 'query.internal')
                   AND json_extract_string(params, '$.data_app_slug') = ?
@@ -698,6 +699,7 @@ class AuditRepository:
                 "failed": int(r[3]),
                 "bytes_scanned": int(r[4]),
                 "bytes_billed": int(r[5]),
+                "duration_ms": int(r[6]),
             }
             for r in rows
         ]

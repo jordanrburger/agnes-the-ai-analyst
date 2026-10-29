@@ -2719,10 +2719,11 @@ the agent then reads the comment (`artifact_comment_get`), edits the current
 source (`artifact_read(representation="source")`, `base_version` = head),
 publishes (`artifact_update`) and marks the comment addressed
 (`artifact_comment_status`) — each write through the chat's usual approval
-card. No new write path. The publish carries `require_head=True`: another
+card. No new write path. The publish carries `require_head=True` (the
+default on every surface): another
 Editor may publish while the agent edits or waits for the approval card,
-and `submit_version` otherwise accepts any existing `base_version`, so the
-fold would publish stale content over their change — with the opt-in the
+and without it `submit_version` accepts any existing `base_version`, so the
+fold would publish stale content over their change — with it the
 server refuses a base that is no longer the latest version (`409
 base_not_head`, `head_version` naming the new head; checked inside the
 write transaction after the version-number allocation that serializes
@@ -2973,6 +2974,17 @@ link**; the created thread and reply carry `url`. A link grants no access.
   the head when `head_mode=latest`. Anyone else is refused (`403
   insufficient_level`) with a hint to post a document comment instead.
   There are no proposed versions.
+- A publish whose `base_version` is no longer the latest version is refused
+  with `409 base_not_head` (`head_version` names the latest), so an edit
+  never silently overwrites a version published meanwhile. "Latest" is the
+  newest live or in-flight version, not the pinned head: under a pinned head
+  an edit is made against the newest version. The check is on by default on
+  every surface (REST `require_head`, default `true`; MCP
+  `artifact_update(require_head=True)`; CLI `agnes artifact update
+  --require-head/--no-require-head`, on by default), and the clients always
+  send it. Publishing on purpose from an older version takes the explicit
+  override (`require_head: false`, `require_head=False`,
+  `--no-require-head`).
 - An Editor can delete a version unless it is the head, a pinned version,
   the only version, quoted by an open passage comment, or the artifact is
   `final`.
@@ -3025,7 +3037,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   with no port. `*.localhost` resolves to the browser's own machine
   (RFC 6761) and can hold no public certificate, so a deployed instance whose
   readers use their own browsers never has a reason to name one.
-- The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
+- The retention cap (`max_live_versions`, 9999 by default) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
   (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never
@@ -4074,6 +4086,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
+| Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
@@ -4100,7 +4113,8 @@ The tool docstrings carry the same operating rules as the
 `artifact-publisher` skill below: read `artifact_get` (or
 `artifact_versions`) before writing, always send `markdown_source`
 alongside HTML content, always send `base_version` when publishing a
-version, always send a one-to-two sentence `summary` and a few `keywords`
+version (a base that is no longer the latest is refused with `409
+base_not_head` unless the call passes `require_head=False`), always send a one-to-two sentence `summary` and a few `keywords`
 when publishing, post ONE document comment per review round, and stop once
 an artifact is `final`.
 
@@ -4426,19 +4440,15 @@ the `preview` in one place for both providers (`app/chat/approval_preview.py`),
 and the pending registry a reconnect replays carries it too; the AG-UI
 stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
 chat` client gets the plain reason and the truncated `command` only. The
-seam understands both tool namings (`mcp__agnes__<tool>` for the native
-runner, `mcp__host__<tool>` for the kai engine), but today only the kai
-engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
-tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
-does not register `artifact_comment`, `artifact_comment_reply` or
-`artifact_update`, so an agent on the native runner reaches artifacts
-through the `agnes artifact` CLI in Bash and gets the plain Bash card. The
-native runner's `agnes-foundation` HTTP server
-([ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) does carry them as
-`mcp__agnes-foundation__<tool>`, a name this seam does not recognise yet:
-those calls are gated like any mutating tool and get the plain card.
-Registering the tools on the stdio server would light the card there
-without a change here. Exactly three tools are previewed — `artifact_comment`,
+seam understands three tool namings: `mcp__agnes__<tool>` (the native runner's stdio
+server), `mcp__agnes-foundation__<tool>` (the native runner's `agnes-foundation`
+HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) and
+`mcp__host__<tool>` (the kai engine). The stdio `agnes mcp` server
+(`cli/mcp/server.py`) does not register `artifact_comment`,
+`artifact_comment_reply` or `artifact_update`, so on the native runner they
+arrive through `agnes-foundation` and get the previewed card there; an agent
+that reaches artifacts through the `agnes artifact` CLI in Bash gets the plain
+Bash card. Exactly three tools are previewed — `artifact_comment`,
 `artifact_comment_reply`, `artifact_update`; a share, unshare, password,
 rotate-link, trash, purge or version-delete call keeps the engine's reason and
 its visible arguments, because the recipients, level and confirm flags are
@@ -5191,6 +5201,55 @@ transcript (`web/src/features/chat/ArtifactDock.tsx` and `useArtifactDock.ts`). 
   can repeat author text, and an image URL sends data out without a click.
   Same-origin and `data:` images still render.
 
+### Knowledge bundle
+
+Behind the rollout switch `artifact_knowledge_spaces` (off by default; the
+switch also gates the later "artifacts as knowledge spaces" features). One
+read gives an agent the whole picture of one artifact instead of seven calls:
+`GET /api/artifacts/{id}/knowledge`, MCP `artifact_knowledge`,
+`agnes artifact knowledge <id> [--max-chars N] [--json]`. Assembled in
+`app/artifacts/knowledge.py` from the same service and repository calls the
+single-purpose routes use, so every visibility rule holds unchanged: Reader
+level is enough, comments hidden from the caller by `comments_visible` stay
+hidden (`scope: own`), unreadable linked artifacts are left out, and SQL of
+live data queries is shown to Editors only. No LLM, no new table. Like
+comments and decisions, the bundle needs a grant: a public link alone, which
+opens `artifact_read`, does not open it.
+
+- `artifact` — id, title, status, visibility, `head_mode`, `head_version`,
+  `latest_version` (the newest live version), head summary and keywords,
+  design system, document type and writing style refs, `data_mode`,
+  `updated_at`, reader link.
+- `outline` — the headings of the head version's agent text (the text
+  `artifact_read` returns), each with `level`, `text` and the character
+  `offset` it starts at, so the agent continues with
+  `artifact_read(offset=…)`. ATX headings (up to three spaces of indent) and
+  underlined (Setext) headings count; front matter and fenced code are
+  skipped. When the text cannot be read, `omitted` says so.
+- `decisions` — current (not superseded) decisions, newest first, the
+  statement cut at 500 characters, plus `superseded_count`.
+- `comments` — every open thread and the 20 most recent addressed or
+  dismissed ones, newest first: status, author, version, quote or title, body
+  cut at 500 characters, reply count, link.
+- `links` — `related`, `references`, `referenced_by`, as `artifact_links`.
+- `versions` — the latest 15 live versions with note, author and times.
+- `live_data` — `null` without live data; else the mode and each query's
+  name, description and freshness (`error: audience_exceeded` when the
+  backing account no longer covers the audience).
+- `omitted` — what was cut: `{section, count, reason, mcp, cli}`, the reason
+  being `budget`, `cap`, `truncated` or `superseded`, with the exact call
+  that reads it.
+- `as_of` — `head_version` and `generated_at`.
+
+`max_chars` (5,000-200,000, default 30,000) bounds the JSON. Sections are
+filled in a fixed order (outline, decisions, open comments, links, versions,
+recent comments, live data) after the always-present artifact block; once one
+item does not fit, it and everything after it go to `omitted`. MCP and the
+CLI fence comment text as untrusted (per-call nonce, as `artifact_comments`)
+and add `untrusted` and a `notice`; the budget is measured before fencing.
+Reading the bundle is audited as `artifact.read`. Off: the route answers
+`404 artifact_knowledge_spaces_disabled` and `tools/list` hides the tool.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace
@@ -5254,8 +5313,10 @@ agnes artifact create --html report.html --title "Q3 review"
 agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region, for the board." --keywords revenue,q3
+agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish on purpose from an older version
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
+agnes artifact knowledge <id> [--max-chars N] [--json]   # everything about one artifact in one read (switch artifact_knowledge_spaces)
 agnes artifact connections <id>            # related, references, referenced by
 agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
@@ -5846,7 +5907,7 @@ the table below except the form response cap, are set in
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
-| versions per artifact | 50 |
+| versions per artifact (`max_live_versions`) | 9999 |
 | concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
 | diff size per side | 2 MiB |

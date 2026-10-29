@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
+from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import Scope, output_problems, resolve
@@ -57,6 +58,8 @@ class RunInfo:
     binding_values: dict[str, str]
     input_value: Any = None
     start_step: str | None = None
+    replay_tree: bool = False
+    replay_context: dict[str, Any] | None = None
     step_bodies: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -126,6 +129,35 @@ def _bodies(items: list[dict[str, Any]], out: dict[str, dict[str, Any]]) -> None
             block = body.get("rework")
             if isinstance(block, dict) and isinstance(block.get("do"), list):
                 _bodies(block["do"], out)
+
+
+def _legacy_problem(bodies: dict[str, dict[str, Any]], visited: set[tuple[str, str]] | None = None) -> str | None:
+    from src.repositories import workflows_repo
+
+    seen = visited if visited is not None else set()
+    for name, body in bodies.items():
+        pinned = (body.get("workflow"), body.get("digest"))
+        if isinstance(pinned[0], str) and isinstance(pinned[1], str) and pinned not in seen:
+            seen.add((pinned[0], pinned[1]))
+            version = workflows_repo().get_version_by_digest(pinned[0], pinned[1])
+            if version is not None:
+                child_bodies: dict[str, dict[str, Any]] = {}
+                _bodies((version["definition"] or {}).get("do") or [], child_bodies)
+                found = _legacy_problem(child_bodies, seen)
+                if found is not None:
+                    return f"nested workflow {name}: {found}"
+        if (body.get("call") or body.get("action")) and body.get("checks"):
+            return (
+                f"step {name}: a call step does not run checks, so this definition cannot be trusted; "
+                "remove the checks from this step in the workflow designer"
+            )
+        loop = body.get("for")
+        if isinstance(loop, dict) and "in" in loop and "while" in loop:
+            return (
+                f"step {name}: this loop declares both 'in' and 'while' and only one can apply; "
+                "keep one of them in the workflow designer"
+            )
+    return None
 
 
 class Coordinator:
@@ -292,6 +324,11 @@ class Coordinator:
         ):
             return S.failed("the activation was replaced or its authority changed")
         definition = row["definition"]
+        bodies: dict[str, dict[str, Any]] = {}
+        _bodies(definition.get("do") or [], bodies)
+        legacy = _legacy_problem(bodies)
+        if legacy is not None:
+            return S.failed(legacy)
         bindings: dict[str, dict[str, str]] = {}
         values: dict[str, str] = {}
         for name, spec in (definition.get("bindings") or {}).items():
@@ -301,8 +338,6 @@ class Coordinator:
                 if kind == "agent" and isinstance(spec.get("owner"), str):
                     bindings[name]["owner"] = spec["owner"]
                 values[name] = spec[kind]
-        bodies: dict[str, dict[str, Any]] = {}
-        _bodies(definition.get("do") or [], bodies)
         info = RunInfo(
             run=run,
             definition=definition,
@@ -313,6 +348,9 @@ class Coordinator:
             start_step=parse_start_step(run["trigger_key"]) if run["seeded_from_run_id"] else None,
             step_bodies=bodies,
         )
+        root = run if run["parent_run_id"] is None else self.engine.get_run(run["root_run_id"])
+        info.replay_context = root.get("replay_context") if root else None
+        info.replay_tree = info.replay_context is not None
         if run["parent_run_id"] is not None:
             marker = self.engine.ensure_step(run["root_run_id"], run["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
             info.input_value = marker["output"]
@@ -382,7 +420,7 @@ class Coordinator:
         return None
 
     def access_problem(self, run: dict[str, Any]) -> str | None:
-        if run["seeded_from_run_id"] is None:
+        if run["seeded_from_run_id"] is None and run["trigger_kind"] != "replay":
             return None
         from app.artifacts.access import at_least, effective_level
         from src.repositories import artifacts_repo
@@ -479,9 +517,33 @@ class Coordinator:
                 else None,
             )
 
+    def async_action_executor(self, body: dict[str, Any]) -> Any:
+        name = body.get("call") or body.get("action")
+        if not isinstance(name, str) or contract_registry.in_flight_contract(name) is None:
+            return None
+        return self.registry.action_executor(name)
+
+    def cancel_async_action(self, info: RunInfo, name: str, body: dict[str, Any], sr: dict[str, Any]) -> bool:
+        executor = self.async_action_executor(body)
+        if executor is None:
+            return True
+        cancel = getattr(executor, "cancel", None)
+        if cancel is None:
+            return False
+        context = Walk(self, info).context(name, body, "call", Ctx(sr["branch"], sr["iteration"]), sr, {})
+        try:
+            return bool(cancel(context))
+        except LeaseLost:
+            raise
+        except Exception:
+            logger.warning("workflow step %s: the action could not be cancelled", sr["step_path"], exc_info=True)
+            return False
+
     def cancel_step(
         self, info: RunInfo, name: str, body: dict[str, Any], kind: str, sr: dict[str, Any], scope: Scope
     ) -> bool:
+        if kind == "call":
+            return self.cancel_async_action(info, name, body, sr)
         executor = self.registry.step_executor(kind) if kind in ("agent", "human") else None
         if executor is None:
             return kind not in ("agent", "human")
@@ -560,7 +622,13 @@ class Coordinator:
             info = self.load_for_cancel(step)
             body = info.step_bodies.get(step["step_path"]) if info else None
             kind = _kind_of(body or {})
-            if body is None or kind not in ("agent", "human"):
+            if body is None:
+                return True
+            if kind == "other":
+                if info is None:
+                    return False
+                return self.cancel_async_action(info, step["step_path"], body, step)
+            if kind not in ("agent", "human"):
                 return True
             executor = self.registry.step_executor(kind)
             if info is None or executor is None:
@@ -579,6 +647,15 @@ class Coordinator:
             info = self.load_for_cancel(step)
             body = info.step_bodies.get(step["step_path"]) if info else None
             kind = _kind_of(body or {})
+            if info is not None and body is not None and kind == "other":
+                action = self.async_action_executor(body)
+                confirm_action = getattr(action, "confirm_stopped", None)
+                if confirm_action is None:
+                    return True
+                context = Walk(self, info).context(
+                    step["step_path"], body, "call", Ctx(step["branch"], step["iteration"]), step, {}
+                )
+                return bool(confirm_action(context))
             if info is None or body is None or kind not in ("agent", "human"):
                 return True
             executor = self.registry.step_executor(kind)
@@ -675,6 +752,11 @@ class Coordinator:
                 problems = output_problems(body["output_schema"], outputs)
                 if problems:
                     return walk.fail_step(sr, "invalid output: " + "; ".join(problems[:3]))
+            probe = scope.child()
+            probe.steps[name] = {"output": outputs, "state": "succeeded"}
+            failed_checks = Walk.check_problems(body, probe)
+            if failed_checks:
+                return walk.fail_step(sr, "; ".join(failed_checks[:3]))
             walk.finish(sr, "succeeded", {"child_run_id": child["id"]}, outputs)
             walk.record_step(scope, name, "succeeded", outputs)
             return S.DONE

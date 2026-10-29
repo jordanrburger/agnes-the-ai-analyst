@@ -671,12 +671,14 @@ from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
+from app.api.admin_issue_triage import router as admin_issue_triage_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
+from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
@@ -706,6 +708,7 @@ from app.api.agent_triggers import public_router as agent_triggers_public_router
 from app.api.agent_triggers import router as agent_triggers_router
 from app.api.agent_voice import router as agent_voice_router
 from app.api.agent_webhooks import router as agent_webhooks_router
+from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
@@ -716,6 +719,7 @@ from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
 from app.api.workflow_triggers import router as workflow_triggers_router
+from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
@@ -745,6 +749,7 @@ from app.api.broker import router as broker_router
 from app.api.cache_warmup import router as cache_warmup_router
 from app.api.catalog import router as catalog_router
 from app.api.certification_requests import router as certification_requests_router
+from app.api.cant_answer import router as cant_answer_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
@@ -878,6 +883,7 @@ from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
 from app.api.home import router as home_api_router
+from app.api.page_data import router as page_data_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
@@ -1732,6 +1738,10 @@ async def lifespan(app):
         logger.info("anyio thread pool capacity set to %d", size)
     except Exception as e:
         logger.warning("failed to bump anyio thread pool capacity: %s", e)
+
+    from src.db_pg import reserve_connections_for_running_loop
+
+    reserve_connections_for_running_loop()
 
     from app.api.cache_warmup import maybe_schedule_startup_warmup
     from app.roles import Role, role_enabled
@@ -3814,6 +3824,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(certified_queries_router)
     app.include_router(certification_requests_router)
+    app.include_router(cant_answer_router)
     app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
@@ -3830,10 +3841,12 @@ def create_app() -> FastAPI:
     app.include_router(login_options_router)
     app.include_router(setup_install_router)
     app.include_router(home_api_router)
+    app.include_router(page_data_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
     app.include_router(agent_instruction_revisions_router)
@@ -3888,6 +3901,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_issue_triage_router)
     app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
@@ -4046,6 +4060,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
+    app.include_router(workflow_forms_router)
     app.include_router(workflow_event_webhooks_router)
     app.include_router(workflow_triggers_router)
     app.include_router(workflow_triggers_public_router)
@@ -4081,6 +4096,7 @@ def create_app() -> FastAPI:
     app.include_router(activity_router)
     app.include_router(observability_router)
     app.include_router(admin_user_memory_router)
+    app.include_router(admin_memory_notes_router)
     app.include_router(admin_user_sessions_router)
     app.include_router(admin_sessions_router)
     app.include_router(otlp_router)
