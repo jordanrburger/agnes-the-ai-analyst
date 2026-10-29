@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import codecs
+import io
 import sys
 from pathlib import Path
 from typing import NoReturn
@@ -19,14 +20,10 @@ def not_utf8(name: str, exc: UnicodeDecodeError) -> NoReturn:
     raise typer.Exit(1) from None
 
 
-def _encoding_of(path: Path) -> str:
-    with path.open("rb") as fh:
-        return "utf-16" if fh.read(2) in _UTF16_BOMS else "utf-8-sig"
-
-
 def decode_user_text(path: str | Path) -> str:
-    path = Path(path)
-    return path.read_text(encoding=_encoding_of(path))
+    raw = Path(path).read_bytes()
+    encoding = "utf-16" if raw[:2] in _UTF16_BOMS else "utf-8-sig"
+    return io.TextIOWrapper(io.BytesIO(raw), encoding=encoding).read()
 
 
 def read_user_text(path: str | Path) -> str:

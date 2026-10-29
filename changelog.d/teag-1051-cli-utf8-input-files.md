@@ -5,8 +5,8 @@
   `agnes admin semantic source add --kind upload`, `agnes semantic-model validate` / `apply` and
   `agnes agent trigger create --prompt-file` read their file in the Windows codepage (cp1252, cp1250, ...),
   so UTF-8 text with Polish, Czech or other non-English letters failed with `UnicodeDecodeError` or arrived
-  garbled. They now read UTF-8. They and every other command that reads a file you name (SQL, JSON,
-  Markdown, HTML, prompt and instruction files) accept a UTF-8 byte-order mark (Notepad, PowerShell 5
+  garbled. They now read UTF-8. They and the other commands that read a SQL, JSON, Markdown, HTML,
+  prompt or instruction file you name accept a UTF-8 byte-order mark (Notepad, PowerShell 5
   `-Encoding UTF8`) and the UTF-16 that PowerShell 5's `Out-File` and `>` write, and refuse any other
   file with one line naming it. Input piped on stdin is UTF-8 on Windows as well, and the files
   `agnes admin config export --out`, `agnes semantic-model export --output` and

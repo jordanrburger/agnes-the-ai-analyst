@@ -1696,7 +1696,8 @@ def metadata_apply(
         typer.echo(f"Proposal file not found: {proposal_path}", err=True)
         raise typer.Exit(1)
 
-    proposal = json.loads(read_user_text(proposal_path))
+    with open(proposal_path, "r", encoding="utf-8") as f:
+        proposal = json.load(f)
 
     tables = proposal.get("tables", {})
     total = sum(len(t.get("columns", {})) for t in tables.values())
