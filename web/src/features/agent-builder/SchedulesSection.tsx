@@ -134,6 +134,7 @@ export function SchedulesSection({
       id={sectionLink.id}
       number={number}
       title="Schedules"
+      note="when it runs on its own"
       summary={summary}
       defaultOpen={defaultOpen || sectionLink.defaultOpen}
     >
