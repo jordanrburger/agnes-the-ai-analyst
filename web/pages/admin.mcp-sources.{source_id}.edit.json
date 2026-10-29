@@ -14,6 +14,6 @@
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "seed": "mcp-source"
+    "seed": "mcp-source-edit"
   }
 }
