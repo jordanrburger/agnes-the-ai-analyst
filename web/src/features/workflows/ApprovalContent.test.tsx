@@ -178,7 +178,9 @@ describe('huge content', () => {
     show({ markdown: text })
     expect(region('Markdown').textContent!.length).toBeLessThan(5000)
     expect(screen.getAllByText(/Partial preview/).length).toBeGreaterThan(0)
-    fireEvent.click(screen.getAllByRole('button', { name: /Expand to read all 200,000 characters/ })[0]!)
+    fireEvent.click(
+      screen.getAllByRole('button', { name: /Expand to read all 200,000 characters/ })[0]!,
+    )
     expect(region('Markdown').textContent).toBe(text)
   })
 
