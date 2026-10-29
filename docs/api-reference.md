@@ -3901,7 +3901,8 @@ except for the wallet) returns the Remaining Exposure of that scope with its
 
 `GET /merchants` lists Merchants with spend, `purchase_count`,
 `settled_count`, the agent that first used them and who last changed their
-status. `GET /notices` (`limit` 1..500 default 50, optional `kind`, keyset
+status; `GET /merchants/{merchant_id}` is one of them, `404 merchant_not_found`
+otherwise. `GET /notices` (`limit` 1..500 default 50, optional `kind`, keyset
 cursor `before` plus `before_id`) returns `{notices}`, each with `severity`,
 `incident_key` and the related record, newest first.
 
@@ -8896,6 +8897,29 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/pins/order
 - /api/me/home/pins/{pin_id}
 - /api/me/home/tile-candidates
+
+### `/api/page-data` — values one web page reads
+
+What a single page of the web app needs to draw itself and that used to ride in
+that page's bootstrap (D55 in `.claude/rules/frontend-decisions.md`). Every
+route answers `200` for any signed-in caller, `401` otherwise, and is exempt
+from audit as UI support.
+
+`GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, topic_findings?, curator_tools?, curated_domain_ids?, five_tabs?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
+`GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
+`GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
+`GET /api/page-data/home` — `{artifacts, agents}`: which Home blocks have a feature behind them.
+
+REST + web UI only: these describe how one page is drawn, so there is no CLI or MCP surface.
+
+- /api/page-data/settings
+- /api/page-data/memory-review
+- /api/page-data/artifacts
+- /api/page-data/chat
+- /api/page-data/personal-agent
+- /api/page-data/home
 
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 
