@@ -24,20 +24,22 @@ export function DiffLines({ lines }: { lines: DiffLine[] }) {
             <>
               <span
                 role="cell"
-                className="tw:w-8 tw:shrink-0 tw:text-right tw:text-muted-foreground"
+                className="tw:shrink-0 tw:text-right tw:text-muted-foreground"
+                style={{ width: '2rem' }}
               >
                 {line.oldNumber ?? ''}
               </span>
               <span
                 role="cell"
-                className="tw:w-8 tw:shrink-0 tw:text-right tw:text-muted-foreground"
+                className="tw:shrink-0 tw:text-right tw:text-muted-foreground"
+                style={{ width: '2rem' }}
               >
                 {line.newNumber ?? ''}
               </span>
               <span role="cell" aria-hidden="true">
                 {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}
               </span>
-              <span role="cell" className="tw:whitespace-pre">
+              <span role="cell" style={{ whiteSpace: 'pre' }}>
                 {line.text}
               </span>
             </>

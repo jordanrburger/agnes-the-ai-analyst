@@ -1,8 +1,5 @@
-"""What the React Artifact detail page needs beyond the artifact row itself."""
-
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -62,21 +59,22 @@ def _ask_url(request: Request, user: Any, pub: dict) -> str | None:
     return None
 
 
-def _can_edit_summary(svc: Any, pub: dict, user: Any, level: str) -> bool:
+def _can_edit_summary(svc: Any, pub: dict, actor: dict) -> bool:
     head = pub.get("head_version")
     if not head:
         return False
-    if at_least(level, "manage"):
-        return True
-    row = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == head), None) or {}
-    author = row.get("author_user_id")
-    return bool(author) and author == human_id(user)
+    try:
+        svc.require_summary_editor(actor=actor, artifact_id=pub["id"], number=head)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
 
 
-async def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
+def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
+    from app.api.artifacts import _actor
     from app.artifacts.edit_entry import edit_entry
     from app.artifacts.reach_summary import reach_summary_for
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from app.instance_config import artifacts_config
     from app.switches import switch_value
     from app.web.router import _artifact_shared_with, _summary_ai_available
@@ -92,16 +90,17 @@ async def page_context(request: Request, user: Any, pub: dict, level: str, svc: 
         data_settings=_data_settings(svc, pub, level),
         people=_people(svc, pub["id"]),
     )
-    comments = svc.list_comments(actor={"id": human_id(user), "level": level}, artifact_id=pub["id"])
-    entry = await asyncio.to_thread(edit_entry, request.app, user, pub, level)
+    actor = _actor(user, level=level)
+    comments = svc.list_comments(actor=actor, artifact_id=pub["id"])
+    entry = edit_entry(request.app, user, pub, level)
     return {
         "level": level,
         "is_owner": pub.get("owner_user_id") == human_id(user),
-        "is_page_admin": is_user_admin(human_id(user)),
+        "is_page_admin": admin_reach(user, rolling_out=True),
         "owner_label": owner_label,
         "threads_open": int(comments["counts"].get("open") or 0),
         "my_tags": _my_tags(user, pub),
-        "can_edit_summary": _can_edit_summary(svc, pub, user, level),
+        "can_edit_summary": _can_edit_summary(svc, pub, actor),
         "summary_ai_available": _summary_ai_available(),
         "tags_link_to_list": bool(switch_value("artifact_web_editor")),
         "public_links": artifacts_config().get("external_access") != "deny",

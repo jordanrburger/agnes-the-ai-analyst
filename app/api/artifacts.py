@@ -852,13 +852,13 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 
 
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
-async def get_artifact_page_context(
+def get_artifact_page_context(
     request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 ) -> dict:
     from app.artifacts.page_context import page_context
 
     user, pub, level = ctx
-    return await page_context(request, user, pub, level, svc)
+    return page_context(request, user, pub, level, svc)
 
 
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})

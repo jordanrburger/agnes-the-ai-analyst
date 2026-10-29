@@ -189,7 +189,8 @@ export function CompareDialog({
                     src={side.src}
                     sandbox="allow-scripts"
                     referrerPolicy="no-referrer"
-                    className="tw:h-[60vh] tw:w-full tw:rounded-md tw:border"
+                    className="tw:w-full tw:rounded-md tw:border"
+                    style={{ height: '60vh' }}
                   />
                 </div>
               ))}

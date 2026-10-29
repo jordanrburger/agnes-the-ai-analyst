@@ -174,7 +174,6 @@ export function useArtifactDetailPage(
           onSelect: () => void copy(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
-        ...(can.share ? [{ label: 'Share', href: '#pd-access' }] : []),
         ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
         ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
         ...(can.setPassword
@@ -245,14 +244,7 @@ export function useArtifactDetailPage(
         {
           id: 'pd-reach',
           title: 'Who sees what',
-          body: (
-            <ReachCard
-              reach={context.reach}
-              canChangeSharing={can.share}
-              canChangeData={can.manage && !can.trashed}
-              isPageAdmin={context.is_page_admin}
-            />
-          ),
+          body: <ReachCard reach={context.reach} isPageAdmin={context.is_page_admin} />,
         },
       ]
     },

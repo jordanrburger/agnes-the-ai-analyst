@@ -40063,7 +40063,7 @@ export interface components {
             checks: components["schemas"]["ArtifactReachCheck"][];
             data: components["schemas"]["ArtifactReachData"];
             /** Ok */
-            ok: boolean;
+            ok?: boolean | null;
             /** Password Badge */
             password_badge?: string | null;
             /** Password Inert Note */

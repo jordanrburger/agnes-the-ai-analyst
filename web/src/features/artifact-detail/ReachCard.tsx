@@ -1,15 +1,13 @@
 import { Link } from '@keboola/design'
-import { AppLink, Note } from '../../patterns'
+import { Note } from '../../patterns'
 import type { PageContext } from './api'
 
 export interface ReachCardProps {
   reach: PageContext['reach']
-  canChangeSharing: boolean
-  canChangeData: boolean
   isPageAdmin: boolean
 }
 
-export function ReachCard({ reach, canChangeSharing, canChangeData, isPageAdmin }: ReachCardProps) {
+export function ReachCard({ reach, isPageAdmin }: ReachCardProps) {
   const problems = reach.checks.filter((check) => check.tone !== 'ok')
   const fine = reach.checks.filter((check) => check.tone === 'ok')
   return (
@@ -20,7 +18,6 @@ export function ReachCard({ reach, canChangeSharing, canChangeData, isPageAdmin 
         </p>
         <p className="tw:m-0 tw:font-semibold">{reach.who.text}</p>
         {reach.who.detail && <p className="tw:m-0 tw:text-muted-foreground">{reach.who.detail}</p>}
-        {canChangeSharing && <AppLink href="#pd-access">Change sharing</AppLink>}
       </div>
       <div>
         <p className="tw:m-0 tw:text-xs tw:font-semibold tw:text-muted-foreground">Live data</p>
@@ -30,7 +27,6 @@ export function ReachCard({ reach, canChangeSharing, canChangeData, isPageAdmin 
             {reach.data.account_name ?? reach.data.account_id}
           </Link>
         )}
-        {canChangeData && <AppLink href="#pd-data">Change data</AppLink>}
       </div>
       {problems.length > 0 && (
         <Note

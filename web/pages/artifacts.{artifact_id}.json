@@ -14,7 +14,8 @@
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "seed": "artifact"
+    "seed": "artifact",
+    "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Unblocked together with /artifacts."
   },
   "staged": {
     "heads": {

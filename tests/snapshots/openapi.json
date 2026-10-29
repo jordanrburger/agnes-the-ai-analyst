@@ -15279,8 +15279,15 @@
             "$ref": "#/components/schemas/ArtifactReachData"
           },
           "ok": {
-            "title": "Ok",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
           },
           "password_badge": {
             "anyOf": [
@@ -15311,8 +15318,7 @@
         "required": [
           "who",
           "data",
-          "checks",
-          "ok"
+          "checks"
         ],
         "title": "ArtifactReach",
         "type": "object"

@@ -1222,7 +1222,7 @@ class ArtifactReach(_Out):
     who: ArtifactReachWho
     data: ArtifactReachData
     checks: list[ArtifactReachCheck]
-    ok: bool
+    ok: bool | None = None
     password_badge: str | None = None
     password_inert_note: str | None = None
 
