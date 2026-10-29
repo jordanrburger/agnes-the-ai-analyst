@@ -357,9 +357,17 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (the island body, reused as the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
 - [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)
 - [x] Switching agents in the embedded pane: the Agents page posts `agnes:open-agent-conversation` / `agnes:open-session` to the frame — `chat.js` message handler (React: `ConversationPane` reloads the frame on the picked agent or topic, so no message can be lost while the frame loads)
+- [x] Embedded pane handshake: the frame posts `agnes:agent-panel-ready` on load; the Agents page answers with `agnes:agent-context` (agent row, schedules, topics) and `agnes:agent-panel-state` {open} — island `agent-conversation` (React: `useAgentPage`)
+- [x] Header actions reach the Agents page: `agnes:agent-panel` {open}, `agnes:run-details` {runId, inChat}, `agnes:agent-share`, `agnes:agent-look`, `agnes:agent-save-template`, `agnes:agent-duplicate`, `agnes:agent-delete` {agentId} — island `agent-conversation` (React: `useAgentPage`, `agentPageMenu`, `openRunDetails`)
+- [x] `agnes:agent-header-shown` {agentId} once the header shows the agent, so the Agents page lifts its "Opening the conversation" cover — `AgentConversation` (React: `useHeaderShownReport`; without it the cover waits out its 6 s timeout)
+- [x] `agnes:history-painted` {chatId} after the first transcript paint, which releases the Agents page and history rail paint gates — `loadAndRenderHistory` (React: `useHistoryPaintedReport`, also after an embedded new chat's landing paints)
+- [x] `agnes:agent-conversation-session` {agentId, sessionId, pinned} whenever the shown conversation or its pinned state changes (history pick, new chat, back to current, topic) — `AgentConversation` (React: `useSessionReport`, `shownSession`)
+- [ ] `agnes:agent-panel-focus` from the Agents page focuses the panel toggle after the panel closes — `AgentConversation`
+- [ ] Rail refresh reaches the Agents page from the frame (`agnes:agent-conversations-updated` on the parent document, `railAgents.reload()` in the parent) — `chat.js`
+- [ ] `agnes:prefetch` and `agnes:agent-list-shown` from the Agents page — `chat.js`, `AgentConversation`
 - [x] Run cards: Running, Run finished, "Stop run" with "Stop this run?", "Run again", "Ask about this", "Run details", "Show the runs" / "Hide the runs", "Files from this run" — `_createRunCards`, island `run-cards` (the `agent-conversation` RunCard, polled 20 s or 5 s while one works)
 - [x] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
-- [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation)
+- [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation, then shows the run once its runs load: `useTopicFirstShowRun`)
 - [x] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
 - [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time)
 

@@ -2235,6 +2235,20 @@ describe('AgentsPage conversation messages', () => {
     expect(history.location.search).toContain('view=templates')
   })
 
+  it('keeps the conversation the frame reports before the agents load', async () => {
+    const { history } = mount({}, '/agents?open=a1&session=s-9', true)
+    const frame = (await screen.findByTitle('Conversation')) as HTMLIFrameElement
+    fromFrame(frame, {
+      type: 'agnes:agent-conversation-session',
+      agentId: 'a1',
+      sessionId: 's-9',
+      pinned: false,
+    })
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: 's-9' })
+    await screen.findByTitle('Conversation with Close checker')
+    await waitFor(() => expect(history.location.search).not.toContain('session='))
+  })
+
   it('ignores a save-template request for another agent', async () => {
     mount({}, '/agents?open=a1', true)
     const frame = (await screen.findByTitle('Conversation with Close checker')) as HTMLIFrameElement
