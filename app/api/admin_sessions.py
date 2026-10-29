@@ -671,7 +671,7 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
 
 @router.get("/list", response_model=SessionListResponse)
 def list_sessions(
-    since_minutes: int = Query(default=10080, ge=1, le=MAX_WINDOW_MINUTES),  # default 7d
+    since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
     username: str | None = None,
     model: str | None = None,
     only_errors: bool = False,
