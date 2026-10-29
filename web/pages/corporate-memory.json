@@ -1,7 +1,7 @@
 {
   "path": "/corporate-memory",
   "status": {
-    "state": "jinja"
+    "state": "server"
   },
   "gate": {
     "maxDiffRatio": 0.001,
