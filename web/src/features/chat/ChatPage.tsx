@@ -722,14 +722,6 @@ export const ChatPage = ({
       cancelled = true
     }
   }, [lookingForMain, embeddedAgent, client])
-  const wasLookingForMain = useRef(false)
-  useEffect(() => {
-    const finished = wasLookingForMain.current && !lookingForMain
-    wasLookingForMain.current = lookingForMain
-    if (!finished) return
-    const active = document.activeElement
-    if (active === null || active === document.body) textareaRef.current?.focus()
-  }, [lookingForMain])
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
@@ -961,7 +953,7 @@ export const ChatPage = ({
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
       busy={busy}
-      readOnly={readOnly || lookingForMain}
+      readOnly={readOnly}
       paused={paused}
       waitingOn={waitingOn(session.state)}
       history={history}
@@ -979,15 +971,13 @@ export const ChatPage = ({
       canArtifacts={canArtifacts.data === true}
       dragActive={drop.isDragActive}
       idlePlaceholder={
-        lookingForMain
-          ? 'Opening your conversation…'
-          : topicClosed
-            ? 'This topic is done'
-            : mode === 'designer'
-              ? 'Describe the change you want…'
-              : showLanding
-                ? landing.view.placeholder
-                : null
+        topicClosed
+          ? 'This topic is done'
+          : mode === 'designer'
+            ? 'Describe the change you want…'
+            : showLanding
+              ? landing.view.placeholder
+              : null
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
@@ -1011,7 +1001,7 @@ export const ChatPage = ({
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
-      {session.loading ? (
+      {session.loading || lookingForMain ? (
         <StateView state="loading" message="Loading conversation…" />
       ) : (
         <ChatLayout
