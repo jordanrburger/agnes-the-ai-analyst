@@ -339,7 +339,7 @@ def admin_transfer_agent(
     Refuses the seeded default agent, platform agents, an unknown or
     deactivated person, and the current owner.
     """
-    from app.api.agents_builder_shared import _unique_slug
+    from app.api.agents_builder_shared import _DEFAULT_AGENT_SLUG, _looks_like_agent_id, _unique_slug
 
     row = _load_live_agent(agent_id)
     if row.get("is_default"):
@@ -367,7 +367,13 @@ def admin_transfer_agent(
     import duckdb
     from sqlalchemy import exc as sa_exc
 
-    slug = _unique_slug(str(row.get("slug") or "agent"), new_owner_id)
+    slug = str(row.get("slug") or "agent")
+    if (
+        slug == _DEFAULT_AGENT_SLUG
+        or _looks_like_agent_id(slug)
+        or agents_repo().get_by_slug(new_owner_id, slug, include_deleted=True) is not None
+    ):
+        slug = _unique_slug(slug, new_owner_id)
     try:
         moved = agents_repo().transfer_owner(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
