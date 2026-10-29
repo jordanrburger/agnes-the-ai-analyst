@@ -21,7 +21,7 @@ export function usePreviewSession(builder: SkillBuilder, active: boolean) {
   const current = useRef<string | null>(null)
   const live = type === 'skill' || type === 'agent'
   const body = draft.body.trim()
-  const key = `${type}|${restarts}|${draft.name}|${body}`
+  const key = `${type}|${restarts}|${draft.name}|${draft.body}`
 
   const archive = useCallback(() => {
     const id = current.current
@@ -31,6 +31,12 @@ export function usePreviewSession(builder: SkillBuilder, active: boolean) {
   const readyKey = state.kind === 'ready' ? state.key : null
   const name = draft.name
   const text = draft.body
+
+  useEffect(() => {
+    if (active) return
+    archive()
+    setState({ kind: 'idle' })
+  }, [active, archive])
 
   useEffect(() => {
     if (!active || !live) return

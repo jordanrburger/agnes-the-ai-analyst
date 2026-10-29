@@ -225,7 +225,12 @@ export function skillBuilderApi(api: ApiClient) {
       return previewSessionSchema.parse(session).id
     },
     archivePreview: (id: string) =>
-      unwrap(api.DELETE('/api/chat/sessions/{chat_id}', { params: { path: { chat_id: id } } })),
+      unwrap(
+        api.DELETE('/api/chat/sessions/{chat_id}', {
+          params: { path: { chat_id: id } },
+          keepalive: true,
+        }),
+      ),
     status: async (id: string): Promise<EntityStatus> => {
       const raw: unknown = await unwrap(
         api.GET('/api/store/entities/{entity_id}/status', {
