@@ -442,7 +442,7 @@ def _marketplace_named_redirect(request: Request, _user: dict[str, Any] | None) 
         view = _PLUGIN_TABS.get(query.get("section") or "")
         if view is None:
             return None
-        params = {"view": view, **{key: query[key] for key in _CARRIED_PARAMS if query.get(key)}}
+        params = {"view": view, **{key: value for key, value in query.items() if key not in ("section", "view")}}
         return "/marketplace?" + urlencode(params)
     if get_plugins_destination_enabled():
         return "/plugins?avail=Added%2CAlways+on" if mine else "/plugins"
