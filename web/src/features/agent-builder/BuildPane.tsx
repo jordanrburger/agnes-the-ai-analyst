@@ -23,6 +23,9 @@ import { TurnCard } from './TurnCard'
 import { useBuildConversation, type BuildConversation } from './useBuildConversation'
 import type { AgentPatch } from './conversation'
 
+const MEASURE_WIDTH = 'tw:mx-auto tw:w-full tw:max-w-[780px]'
+const MEASURE = `${MEASURE_WIDTH} tw:flex tw:flex-col tw:gap-3`
+
 export interface BuildPaneProps {
   api: ApiClient
   agent: BuilderAgent
@@ -110,43 +113,45 @@ function Transcript({ conv, agent }: { conv: BuildConversation; agent: BuilderAg
       tabIndex={0}
       aria-label="Conversation"
     >
-      <About />
-      {conv.opening.kind === 'new' ? (
-        <Assistant text={openingMessage(conv.opening)} />
-      ) : (
-        <MessageBubble variant="assistant">{openingMessage(conv.opening)}</MessageBubble>
-      )}
-      {conv.rows.map((row, index) =>
-        row.role === 'user' ? (
-          <Owner key={index} text={row.text} />
+      <div className={MEASURE}>
+        <About />
+        {conv.opening.kind === 'new' ? (
+          <Assistant text={openingMessage(conv.opening)} />
         ) : (
-          <Assistant key={index} text={row.text} note={row.note} />
-        ),
-      )}
-      {!conv.noModel && cards && streamed && <Assistant text={streamed} />}
-      {!conv.noModel && cards && <Cards conv={conv} />}
-      {!conv.noModel &&
-        conv.busy &&
-        !cards &&
-        (streamed ? (
-          <Assistant text={streamed} />
-        ) : (
-          <ThinkingIndicator label={engine.phase ? phaseLabel(engine.phase) : 'Thinking…'} />
-        ))}
-      {!conv.noModel && conv.err && <ChatNotice tone="error">{conv.err}</ChatNotice>}
-      {kept && <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{kept}</p>}
-      <div aria-live="polite" className="tw:flex tw:flex-col tw:gap-2">
-        {conv.card.note && !conv.busy && (
-          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{conv.card.note}</p>
+          <MessageBubble variant="assistant">{openingMessage(conv.opening)}</MessageBubble>
         )}
-        {!conv.busy && (
-          <TurnCard
-            card={conv.card}
-            current={patchFields(agent)}
-            nameOf={conv.nameOf}
-            onAct={conv.act}
-          />
+        {conv.rows.map((row, index) =>
+          row.role === 'user' ? (
+            <Owner key={index} text={row.text} />
+          ) : (
+            <Assistant key={index} text={row.text} note={row.note} />
+          ),
         )}
+        {!conv.noModel && cards && streamed && <Assistant text={streamed} />}
+        {!conv.noModel && cards && <Cards conv={conv} />}
+        {!conv.noModel &&
+          conv.busy &&
+          !cards &&
+          (streamed ? (
+            <Assistant text={streamed} />
+          ) : (
+            <ThinkingIndicator label={engine.phase ? phaseLabel(engine.phase) : 'Thinking…'} />
+          ))}
+        {!conv.noModel && conv.err && <ChatNotice tone="error">{conv.err}</ChatNotice>}
+        {kept && <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{kept}</p>}
+        <div aria-live="polite" className="tw:flex tw:flex-col tw:gap-2">
+          {conv.card.note && !conv.busy && (
+            <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{conv.card.note}</p>
+          )}
+          {!conv.busy && (
+            <TurnCard
+              card={conv.card}
+              current={patchFields(agent)}
+              nameOf={conv.nameOf}
+              onAct={conv.act}
+            />
+          )}
+        </div>
       </div>
     </div>
   )
@@ -284,7 +289,7 @@ export function BuildPane(props: BuildPaneProps) {
         </Note>
       )}
       <Transcript conv={conv} agent={props.agent} />
-      <div className="builder-shell__composer">
+      <div className={`builder-shell__composer ${MEASURE_WIDTH}`}>
         {isNew && !conv.noModel && (
           <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
             {conv.prefilled && conv.draft === conv.prefilled

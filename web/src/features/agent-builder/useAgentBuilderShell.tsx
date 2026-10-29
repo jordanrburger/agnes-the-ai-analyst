@@ -49,6 +49,7 @@ import { VoiceSection } from './VoiceSection'
 import { moreKey, useMoreWork } from './useMoreWork'
 import { useBuilderVoice } from './useBuilderVoice'
 import { focusField } from './useBuilderSchedules'
+import { isCoreSection, linkedSection, SectionLinkContext } from './sectionLink'
 import { channelsHidden } from './channels'
 import { historyHidden } from './instructionHistory'
 import { useBuilderPreview } from './useBuilderPreview'
@@ -131,6 +132,34 @@ export function useAgentBuilderShell(
     search.focus === 'instructions' ||
     search.section === 'identity' ||
     (search.focus === 'prompt' && !search.schedule && !search.newSchedule)
+  const scrolledFor = useRef<string | null>(null)
+  const scrollSection = search.schedule || search.newSchedule ? null : linkedSection(search.section)
+  useEffect(() => {
+    if (!readyId || !scrollSection || scrolledFor.current === readyId) return
+    scrolledFor.current = readyId
+    let moved = false
+    const mark = () => {
+      moved = true
+    }
+    const events = ['wheel', 'touchmove', 'keydown'] as const
+    for (const event of events) window.addEventListener(event, mark, { once: true, passive: true })
+    const bring = (smooth: boolean) => {
+      if (moved) return
+      document.getElementById(sectionId(scrollSection))?.scrollIntoView({
+        block: 'start',
+        behavior:
+          smooth && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+            ? 'smooth'
+            : 'auto',
+      })
+    }
+    requestAnimationFrame(() => bring(true))
+    const timers = [600, 1500].map((ms) => window.setTimeout(() => bring(false), ms))
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer)
+      for (const event of events) window.removeEventListener(event, mark)
+    }
+  }, [readyId, scrollSection])
   const focusedFor = useRef<string | null>(null)
   useEffect(() => {
     if (!readyId || recipient || !wantsInstructions || focusedFor.current === readyId) return
@@ -199,11 +228,16 @@ export function useAgentBuilderShell(
   const [committing, setCommitting] = useState(false)
   const [scrollTo, setScrollTo] = useState<string | null>(null)
   const agentId = ready?.agent.id ?? ''
-  const openSections = openState.id === agentId ? openState.open : { approvals: !!search.tool }
+  const linked = linkedSection(search.section)
+  const initialOpen: Record<string, boolean> = {
+    approvals: !!search.tool,
+    ...(linked ? { [linked]: true } : {}),
+  }
+  const openSections = openState.id === agentId ? openState.open : initialOpen
   const setOpenSections = (change: (was: Record<string, boolean>) => Record<string, boolean>) =>
     setOpenState((was) => ({
       id: agentId,
-      open: change(was.id === agentId ? was.open : { approvals: !!search.tool }),
+      open: change(was.id === agentId ? was.open : initialOpen),
     }))
   const moreOpen =
     moreChoice?.id === agentId
@@ -211,7 +245,8 @@ export function useAgentBuilderShell(
       : (isAdmin && !builder.isNew) ||
         (!!ready && plannedSurfaces(ready.agent.surfaces) > 0) ||
         autonomy.customized ||
-        !!search.tool
+        !!search.tool ||
+        (!!linked && !isCoreSection(linked))
   const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
   useEffect(() => {
     if (!scrollTo) return
@@ -280,6 +315,7 @@ export function useAgentBuilderShell(
   if (builder.load.kind !== 'ready') {
     const shell: BuilderShellProps = {
       header: { title: 'Agent', back: BACK },
+      tabParam: 'tab',
       configLabel: 'Configuration',
       config: null,
       chatLabel: 'Build',
@@ -405,6 +441,7 @@ export function useAgentBuilderShell(
         agentRole={agent.role}
         editHref={`/agents/build?open=${encodeURIComponent(agent.id)}&section=identity`}
         busy={saveTemplate.isPending}
+        savesFirst={builder.dirty}
         problem={saveTemplate.error ? saveTemplateProblem(saveTemplate.error) : null}
         onCancel={() => {
           setTemplating(false)
@@ -458,126 +495,128 @@ export function useAgentBuilderShell(
     configLabel: 'Configuration',
     configHint: 'what this agent is, editable by hand',
     config: (
-      <ConfigPane
-        agent={agent}
-        isNew={isNew}
-        readOnly={!editable}
-        banner={voiceBar}
-        moreOpen={moreOpen}
-        onMoreOpenChange={setMoreOpen}
-        onEdit={builder.edit}
-        sections={
-          <>
-            {standingShown && (
-              <StandingSection api={api} agentId={agent.id} owner={owner} number={2} />
-            )}
-            {ingredients.sections}
-            <SchedulesSection
-              number={firstIngredient + 2}
-              agentId={agent.id}
-              slug={agent.slug}
-              isNew={isNew}
-              draft={agent.status === 'draft'}
-              plugins={agent.plugins}
-              defaultOpen={
-                search.section === 'schedules' || !!search.schedule || !!search.newSchedule
-              }
-              template={scheduleTemplate.template}
-              api={api}
-              enabled={!isNew && row?.ownership.kind !== 'shared'}
-              link={{
-                schedule: search.schedule,
-                newSchedule: search.newSchedule,
-                focus: search.focus,
-              }}
-            />
-          </>
-        }
-        moreSections={
-          <>
-            {ingredients.moreSections}
-            {target && (
-              <AutonomySections
-                key={target.id}
-                autonomy={autonomy}
-                first={firstIngredient + 4}
-                open={{
-                  isOpen: (key) => !!openSections[key],
-                  setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
-                }}
-                inboundEnabled={context.switches.inbound_triggers}
-                toolsRuntime={context.switches.tools_runtime}
-                afterExecution={
-                  ownerSpending && context.wallet
-                    ? (number) => (
-                        <SpendingSection
-                          chrome={chrome('spending', number)}
-                          client={more.client}
-                          agent={spendingAgent}
-                          wallet={context.wallet ?? { available: false }}
-                        />
-                      )
-                    : undefined
-                }
-              />
-            )}
-            {recipientSpending && context.wallet && (
-              <SpendingSection
-                key={agent.id}
-                chrome={chrome('spending', firstMore)}
-                client={more.client}
-                agent={spendingAgent}
-                wallet={context.wallet}
-              />
-            )}
-            {instructionsShown && (
-              <InstructionsArtifactSection
-                key={`instructions-${agent.id}`}
-                chrome={chrome('instructions', voiceStart)}
-                client={more.client}
-                agentId={agent.id}
-              />
-            )}
-            {voiceShown && (
-              <VoiceSection
-                chrome={chrome('voice', voiceStart + (instructionsShown ? 1 : 0))}
-                work={more}
-                ready={context.voice.ready}
-                agentName={agent.name}
-                slug={agent.slug ?? ''}
-              />
-            )}
-            {mineOwner && (
-              <ActionPolicySection
-                chrome={chrome('actionpolicy', policyNumber)}
-                work={more}
-                reportActions={context.switches.report_actions}
-              />
-            )}
-            {owner && !isNew && (
-              <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
-            )}
-            {owner && !isNew && context.switches.instruction_history && (
-              <InstructionHistorySection
-                api={api}
+      <SectionLinkContext.Provider value={linked}>
+        <ConfigPane
+          agent={agent}
+          isNew={isNew}
+          readOnly={!editable}
+          banner={voiceBar}
+          moreOpen={moreOpen}
+          onMoreOpenChange={setMoreOpen}
+          onEdit={builder.edit}
+          sections={
+            <>
+              {standingShown && (
+                <StandingSection api={api} agentId={agent.id} owner={owner} number={2} />
+              )}
+              {ingredients.sections}
+              <SchedulesSection
+                number={firstIngredient + 2}
                 agentId={agent.id}
                 slug={agent.slug}
-                instructions={agent.instructions}
-                dirty={builder.dirty}
-                number={afterAutonomy + (channelsGone ? 0 : 1)}
-                onRestored={builder.adoptInstructions}
+                isNew={isNew}
+                draft={agent.status === 'draft'}
+                plugins={agent.plugins}
+                defaultOpen={
+                  search.section === 'schedules' || !!search.schedule || !!search.newSchedule
+                }
+                template={scheduleTemplate.template}
+                api={api}
+                enabled={!isNew && row?.ownership.kind !== 'shared'}
+                link={{
+                  schedule: search.schedule,
+                  newSchedule: search.newSchedule,
+                  focus: search.focus,
+                }}
               />
-            )}
-            <BoundariesSection
-              number={boundariesNumber}
-              facts={autonomy.facts.data}
-              limits={context.daily_limit}
-            />
-          </>
-        }
-      >
-        {dialogs}
-      </ConfigPane>
+            </>
+          }
+          moreSections={
+            <>
+              {ingredients.moreSections}
+              {target && (
+                <AutonomySections
+                  key={target.id}
+                  autonomy={autonomy}
+                  first={firstIngredient + 4}
+                  open={{
+                    isOpen: (key) => !!openSections[key],
+                    setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+                  }}
+                  inboundEnabled={context.switches.inbound_triggers}
+                  toolsRuntime={context.switches.tools_runtime}
+                  afterExecution={
+                    ownerSpending && context.wallet
+                      ? (number) => (
+                          <SpendingSection
+                            chrome={chrome('spending', number)}
+                            client={more.client}
+                            agent={spendingAgent}
+                            wallet={context.wallet ?? { available: false }}
+                          />
+                        )
+                      : undefined
+                  }
+                />
+              )}
+              {recipientSpending && context.wallet && (
+                <SpendingSection
+                  key={agent.id}
+                  chrome={chrome('spending', firstMore)}
+                  client={more.client}
+                  agent={spendingAgent}
+                  wallet={context.wallet}
+                />
+              )}
+              {instructionsShown && (
+                <InstructionsArtifactSection
+                  key={`instructions-${agent.id}`}
+                  chrome={chrome('instructions', voiceStart)}
+                  client={more.client}
+                  agentId={agent.id}
+                />
+              )}
+              {voiceShown && (
+                <VoiceSection
+                  chrome={chrome('voice', voiceStart + (instructionsShown ? 1 : 0))}
+                  work={more}
+                  ready={context.voice.ready}
+                  agentName={agent.name}
+                  slug={agent.slug ?? ''}
+                />
+              )}
+              {mineOwner && (
+                <ActionPolicySection
+                  chrome={chrome('actionpolicy', policyNumber)}
+                  work={more}
+                  reportActions={context.switches.report_actions}
+                />
+              )}
+              {owner && !isNew && (
+                <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
+              )}
+              {owner && !isNew && context.switches.instruction_history && (
+                <InstructionHistorySection
+                  api={api}
+                  agentId={agent.id}
+                  slug={agent.slug}
+                  instructions={agent.instructions}
+                  dirty={builder.dirty}
+                  number={afterAutonomy + (channelsGone ? 0 : 1)}
+                  onRestored={builder.adoptInstructions}
+                />
+              )}
+              <BoundariesSection
+                number={boundariesNumber}
+                facts={autonomy.facts.data}
+                limits={context.daily_limit}
+              />
+            </>
+          }
+        >
+          {dialogs}
+        </ConfigPane>
+      </SectionLinkContext.Provider>
     ),
     dirty,
     leave: leaveCopy(isNew, agent.name.trim()),

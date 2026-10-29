@@ -3,6 +3,7 @@ import { useId } from 'react'
 import { Note } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { NAME_MAX, ROLE_MAX, TONE_LABEL, TONES, type BuilderAgent, type WorkingCopy } from './model'
+import { useSectionLink } from './sectionLink'
 
 export interface IdentitySectionProps {
   number: number
@@ -12,6 +13,7 @@ export interface IdentitySectionProps {
 }
 
 export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySectionProps) {
+  const link = useSectionLink('identity')
   const ids = {
     role: useId(),
     instructions: useId(),
@@ -22,6 +24,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
   const bound = agent.prompt_binding
   return (
     <BuilderSection
+      {...link}
       number={number}
       title="Identity"
       summary={`${agent.name.trim() || 'Unnamed'} · ${agent.tone}`}
