@@ -706,6 +706,14 @@ def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> 
     return artifact is not None and effective_level(user, artifact) is not None
 
 
+def _artifact_exists(artifact_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
 def _working_copy_exists(working_copy_id: str, user: dict[str, Any]) -> bool:
     from app.artifacts.access import human_id
     from src.repositories import artifact_working_copies_repo
@@ -1129,6 +1137,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
     "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
+    "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
     "artifact_action": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
     ),

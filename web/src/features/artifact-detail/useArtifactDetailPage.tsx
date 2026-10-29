@@ -1,0 +1,372 @@
+import { Button } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { AppLink, ConfirmAction, type DetailPageProps, type OverflowMenuItem } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { abilities, confirmCopy, type ConfirmKind } from './actions'
+import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
+import { CompareDialog } from './CompareDialog'
+import { LabelsSection } from './LabelsSection'
+import { listHref, metaLine, plural, shareLinks } from './model'
+import { ReachCard } from './ReachCard'
+import { SummarySection } from './SummarySection'
+import { TextPromptDialog } from './TextPromptDialog'
+import { VersionsSection } from './VersionsSection'
+
+export interface ArtifactPage {
+  artifact: ArtifactDetail
+  context: PageContext
+}
+
+export interface ArtifactDetailSearch {
+  return?: string
+  edit?: boolean
+}
+
+type Prompt = 'rename' | 'password' | null
+
+const copy = (text: string) =>
+  navigator.clipboard.writeText(text).then(
+    () => toast.success('Link copied'),
+    () => toast('Could not copy — select and copy manually', 'error'),
+  )
+
+export function useArtifactDetailPage(
+  api: ApiClient,
+  artifactId: string,
+  search: ArtifactDetailSearch,
+  brand: string,
+): DetailPageProps<ArtifactPage> {
+  const client = useMemo(() => artifactDetailApi(api), [api])
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const page = useQuery({
+    queryKey: KEYS.detail(artifactId),
+    queryFn: async (): Promise<ArtifactPage> => {
+      const [artifact, context] = await Promise.all([
+        client.detail(artifactId),
+        client.context(artifactId),
+      ])
+      return { artifact, context }
+    },
+  })
+  const versions = useQuery({
+    queryKey: KEYS.versions(artifactId),
+    queryFn: () => client.versions(artifactId),
+  })
+  const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
+  const [prompt, setPrompt] = useState<Prompt>(null)
+  const [compare, setCompare] = useState<[number, number] | null>(null)
+  const [problem, setProblem] = useState<string | undefined>()
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.versions(artifactId) })
+  }
+
+  const run = useMutation({
+    mutationFn: async (kind: ConfirmKind) => {
+      if (typeof kind === 'object')
+        return kind.kind === 'make-current'
+          ? client.makeCurrent(artifactId, kind.number)
+          : client.deleteVersion(artifactId, kind.number)
+      const actions = {
+        restore: () => client.restore(artifactId),
+        rotate: () => client.rotateLink(artifactId),
+        'clear-password': () => client.clearPassword(artifactId),
+        trash: () => client.trash(artifactId),
+        purge: () => client.purge(artifactId),
+      }
+      return actions[kind]()
+    },
+    onSuccess: (_result, kind) => {
+      toast.success(confirmCopy(kind).done)
+      setConfirm(null)
+      if (kind === 'purge') void navigate({ to: '/artifacts' })
+      else refresh()
+    },
+    onError: (error) => setProblem(error.message || 'That did not work'),
+  })
+
+  const rename = useMutation({
+    mutationFn: (title: string) => client.rename(artifactId, title),
+    onSuccess: () => {
+      toast.success('Renamed')
+      setPrompt(null)
+      refresh()
+    },
+    onError: (error) => setProblem(`Could not rename the artifact: ${error.message}`),
+  })
+
+  const password = useMutation({
+    mutationFn: (value: string) => client.setPassword(artifactId, value),
+    onSuccess: () => {
+      toast.success('Password set')
+      setPrompt(null)
+      refresh()
+    },
+    onError: (error) => setProblem(`Could not set the password: ${error.message}`),
+  })
+
+  const editor = useMutation({
+    mutationFn: () => client.openEditor(artifactId),
+    onSuccess: (copy) => {
+      window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    },
+    onError: (error) => toast(`Could not open the editor: ${error.message}`, 'error'),
+  })
+
+  const context = page.data?.context
+  useEffect(() => {
+    if (!search.edit || !context) return
+    void navigate({ to: '.', search: (prev) => ({ ...prev, edit: undefined }), replace: true })
+    const entry = context.edit
+    if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
+      window.location.assign(entry.agnes_url)
+    else if (entry?.state === 'edit') editor.mutate()
+    else
+      toast(
+        'This page cannot be edited from here right now. It may be final, or editing may not be available to you.',
+        'warning',
+      )
+  }, [search.edit, context, navigate, editor])
+
+  const openConfirm = (kind: ConfirmKind) => {
+    setProblem(undefined)
+    setConfirm(kind)
+  }
+
+  return {
+    query: page,
+    loading: 'Loading artifact',
+    notFound: 'This artifact does not exist, or you cannot open it.',
+    sectionsBar: true,
+    header: ({ artifact, context }) => {
+      const can = abilities(artifact, context)
+      const entry = context.edit
+      const links = shareLinks(artifact)
+      const editAction =
+        entry?.state === 'edit' && can.manage && !can.trashed ? (
+          entry.route === 'agnes' && entry.agnes_url ? (
+            <Button asChild variant="secondary">
+              <AppLink
+                href={entry.agnes_url}
+                title={`This page is edited with ${brand}${entry.reason ? ` because ${entry.reason}` : ''}.`}
+              >
+                Edit with {brand}
+              </AppLink>
+            </Button>
+          ) : (
+            <Button variant="secondary" disabled={editor.isPending} onClick={() => editor.mutate()}>
+              {editor.isPending ? 'Opening…' : 'Edit'}
+            </Button>
+          )
+        ) : entry?.state === 'final' && can.manage ? (
+          <Button variant="secondary" disabled>
+            Reopen as draft to edit
+          </Button>
+        ) : undefined
+      const menu: OverflowMenuItem[] = [
+        ...links.map((link) => ({
+          label: `Copy ${link.label} link`,
+          onSelect: () => void copy(link.url),
+        })),
+        ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
+        ...(can.share ? [{ label: 'Share', href: '#pd-access' }] : []),
+        ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
+        ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
+        ...(can.setPassword
+          ? [
+              {
+                label: artifact.has_password ? 'Change password' : 'Set password',
+                onSelect: () => setPrompt('password'),
+              },
+            ]
+          : []),
+        ...(can.clearPassword
+          ? [{ label: 'Clear password', onSelect: () => openConfirm('clear-password') }]
+          : []),
+        ...(can.trash
+          ? [
+              {
+                label: 'Move to trash',
+                danger: true,
+                separator: true,
+                onSelect: () => openConfirm('trash'),
+              },
+            ]
+          : []),
+        ...(can.purge
+          ? [
+              {
+                label: 'Purge permanently',
+                danger: true,
+                separator: true,
+                onSelect: () => openConfirm('purge'),
+              },
+            ]
+          : []),
+      ]
+      return {
+        title: artifact.title ?? 'Untitled',
+        kind: 'page',
+        back: { href: listHref(search.return), label: 'Artifacts' },
+        subtitle: (
+          <>
+            A self-contained document at a stable link, with numbered versions and comments. Owned
+            by <strong>{context.owner_label}</strong> · {metaLine(artifact, context).join(' · ')}
+          </>
+        ),
+        primaryAction: can.restore ? (
+          <Button onClick={() => openConfirm('restore')}>Restore from trash</Button>
+        ) : artifact.url ? (
+          <Button asChild>
+            <AppLink href={artifact.url} target="_blank" rel="noopener">
+              Open ↗
+            </AppLink>
+          </Button>
+        ) : undefined,
+        secondaryAction:
+          editAction ??
+          (artifact.url ? (
+            <Button variant="secondary" onClick={() => void copy(artifact.url ?? '')}>
+              Copy link
+            </Button>
+          ) : undefined),
+        menu,
+        menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
+      }
+    },
+    sections: ({ artifact, context }) => {
+      const can = abilities(artifact, context)
+      const head = artifact.head_version
+      return [
+        {
+          id: 'pd-reach',
+          title: 'Who sees what',
+          meta: context.reach.who.text,
+          collapsible: 'open',
+          body: (
+            <ReachCard
+              reach={context.reach}
+              canChangeSharing={can.share}
+              canChangeData={can.manage && !can.trashed}
+              isPageAdmin={context.is_page_admin}
+            />
+          ),
+        },
+        {
+          id: 'pd-tags',
+          title: 'My labels',
+          meta: context.my_tags ? plural(context.my_tags.length, 'label') : 'not available',
+          collapsible: 'open',
+          body: (
+            <LabelsSection
+              client={client}
+              artifactId={artifactId}
+              labels={context.my_tags}
+              trashed={can.trashed}
+              onSaved={refresh}
+            />
+          ),
+        },
+        ...(artifact.head_summary ||
+        (artifact.head_keywords ?? []).length > 0 ||
+        context.can_edit_summary
+          ? [
+              {
+                id: 'pd-summary',
+                title: 'Summary and tags',
+                meta: artifact.head_summary ? `v${head}` : 'not written yet',
+                collapsible: 'open' as const,
+                body: (
+                  <SummarySection
+                    client={client}
+                    artifact={artifact}
+                    context={context}
+                    onSaved={refresh}
+                    onNavigate={(href) => void navigate({ href })}
+                  />
+                ),
+              },
+            ]
+          : []),
+        {
+          id: 'pd-versions',
+          title: 'Version history',
+          meta: versions.data
+            ? `${versions.data.data.length}${head ? ` · current version v${head}` : ''}`
+            : undefined,
+          collapsible: 'open',
+          body: (
+            <VersionsSection
+              versions={versions.data?.data}
+              loading={versions.isPending}
+              failed={versions.isError ? versions.error.message : null}
+              head={head}
+              canManage={can.manage}
+              onCompare={(number) =>
+                head && setCompare([Math.min(number, head), Math.max(number, head)])
+              }
+              onMakeCurrent={(number) => openConfirm({ kind: 'make-current', number })}
+              onDelete={(number) => openConfirm({ kind: 'delete-version', number })}
+            />
+          ),
+        },
+      ]
+    },
+    children: page.data ? (
+      <>
+        {confirm && (
+          <ConfirmAction
+            open
+            {...confirmCopy(confirm)}
+            busy={run.isPending}
+            error={problem}
+            onCancel={() => setConfirm(null)}
+            onConfirm={() => run.mutate(confirm)}
+          />
+        )}
+        {prompt === 'rename' && (
+          <TextPromptDialog
+            open
+            title="Rename artifact"
+            label="Title"
+            initial={page.data.artifact.title ?? ''}
+            confirmLabel="Rename"
+            busy={rename.isPending}
+            error={problem}
+            onCancel={() => setPrompt(null)}
+            onConfirm={(title) => rename.mutate(title)}
+          />
+        )}
+        {prompt === 'password' && (
+          <TextPromptDialog
+            open
+            secret
+            title="Set a password"
+            body="Readers must enter this to open the link."
+            label="Password"
+            confirmLabel="Save"
+            busy={password.isPending}
+            error={problem}
+            onCancel={() => setPrompt(null)}
+            onConfirm={(value) => password.mutate(value)}
+          />
+        )}
+        {compare && versions.data && (
+          <CompareDialog
+            client={client}
+            artifactId={artifactId}
+            readerUrl={page.data.artifact.url}
+            versions={versions.data.data}
+            initial={compare}
+            onClose={() => setCompare(null)}
+          />
+        )}
+      </>
+    ) : null,
+  }
+}

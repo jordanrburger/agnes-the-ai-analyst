@@ -221,7 +221,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 ## Comments
 
 - [ ] Section "Comments" (collapse `artifact-comments`), status "{n} open" / "none open", updated from API counts — `#pd-comments-section` — all
-- [ ] Editor intro "Readers comment on passages on the review page, or send a document comment (often from their assistant). Fold them into a new version, then mark each addressed in that version." + fold sentence "*Incorporate into a new version* opens a chat about this artifact with that request ready to send — the version and the status change are yours to approve there." (when `fold_url`) + "Comments are private to their authors: only Editors see every comment." (when not visible to everyone) — `#pd-comments .pd-note` — manage+
+- [ ] Editor intro "Readers comment on passages on the review page, or send a document comment (often from their assistant). Fold them into a new version, then mark each addressed in that version." + fold sentence "_Incorporate into a new version_ opens a chat about this artifact with that request ready to send — the version and the status change are yours to approve there." (when `fold_url`) + "Comments are private to their authors: only Editors see every comment." (when not visible to everyone) — `#pd-comments .pd-note` — manage+
 - [ ] Non-editor intro: scope box "Only Editors see every comment here; you see your own." (scope own) or "Comments from everyone who works on this artifact."; invite "Comment on a passage on the review page, or write a document comment below — your notes or a complete suggested text, in Markdown." when `may_comment`; else "This artifact is in the trash, so it takes no new comments." / "Your access lets you read this artifact but not comment on it."; always "Only Editors publish new versions." — `[data-pd-comment-scope-own]`, `[data-pd-comment-scope-all]`, `[data-pd-comment-invite]`, `[data-pd-comment-closed]` (re-applied from API) — read, contribute
 - [ ] "Show" filter Open (default) / Addressed / Dismissed / All, reloads list — `#pd-comments-status` — all
 - [ ] Counts "{open} open · {addressed} addressed · {dismissed} dismissed" — `#pd-comments-counts` — all
@@ -398,39 +398,39 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ## Per level summary
 
-| Section | read | contribute | manage | owner | page admin |
-|---|---|---|---|---|---|
-| Header: Open, Copy link + menu, Ask (if on), sticky bar | yes | yes | yes | yes | yes |
-| Header: Edit / Edit with Agnes / Reopen as draft (web-editor) | – | – | yes | yes | yes |
-| Header: Share | – | – | – | yes | yes |
-| Header: Restore from trash | – | – | (cannot open trashed) | yes (trashed) | yes (trashed) |
-| ⋯ Rename, Move to trash (paper) | – | – | yes | yes | yes |
-| ⋯ Rotate link, Set/Change/Clear password (paper) | – | – | – | yes | yes |
-| ⋯ Purge permanently (paper, trashed) | – | – | – | yes | yes |
-| Who sees what | read-only | read-only | + Change data | + Change sharing | + account link |
-| My labels | yes | yes | yes | yes | yes |
-| People & access: groups, link reach, comment rules | read-only | read-only | rules editable | all editable | all editable |
-| People & access: People with access | – | – | – | yes | yes |
-| Summary and tags | read (edit if head author) | read (edit if head author) | edit | edit | edit |
-| Version history: list, Compare | yes | yes | yes | yes | yes |
-| Version history: Make current, Delete | – | – | yes | yes | yes |
-| Decisions | read (if any) | read (if any) | write if `may_manage` | write | write |
-| Comments: list, filter | own or all (`comments_visible`) | own or all | all | all | all |
-| Comments: post document comment | if `comments_open` | yes | yes | yes | yes |
-| Comments: Withdraw own | yes | yes | – (moderates instead) | – | – |
-| Comments: Incorporate, Mark addressed, Dismiss, Reopen | – | – | yes | yes | yes |
-| Knowledge map / links list | yes | yes | + add/remove related | + add/remove related | + add/remove related |
-| Links to share | yes | yes | yes | yes | yes |
-| Lifecycle | – | – | yes (agent field disabled) | yes | yes |
-| For readers | – | – | yes | yes | yes |
-| Ask {brand} settings (chat-switch) | – | – | yes | yes | yes |
-| Data + security check | – | – | yes | yes | + Open account, admin note, Approve/Revoke |
-| Access requests | – | – | – | yes | yes |
-| Access analytics | – | – | yes | yes | yes |
-| Webhooks | – | – | yes | yes | yes on own artifacts |
-| Watch this artifact | yes | yes | – | – | yes on others' artifacts |
-| Transfer ownership | – | – | – | – | yes |
-| Rail facts / Owner / Sharing (paper) | yes | yes | yes | yes | yes |
+| Section                                                       | read                            | contribute                 | manage                     | owner                | page admin                                 |
+| ------------------------------------------------------------- | ------------------------------- | -------------------------- | -------------------------- | -------------------- | ------------------------------------------ |
+| Header: Open, Copy link + menu, Ask (if on), sticky bar       | yes                             | yes                        | yes                        | yes                  | yes                                        |
+| Header: Edit / Edit with Agnes / Reopen as draft (web-editor) | –                               | –                          | yes                        | yes                  | yes                                        |
+| Header: Share                                                 | –                               | –                          | –                          | yes                  | yes                                        |
+| Header: Restore from trash                                    | –                               | –                          | (cannot open trashed)      | yes (trashed)        | yes (trashed)                              |
+| ⋯ Rename, Move to trash (paper)                               | –                               | –                          | yes                        | yes                  | yes                                        |
+| ⋯ Rotate link, Set/Change/Clear password (paper)              | –                               | –                          | –                          | yes                  | yes                                        |
+| ⋯ Purge permanently (paper, trashed)                          | –                               | –                          | –                          | yes                  | yes                                        |
+| Who sees what                                                 | read-only                       | read-only                  | + Change data              | + Change sharing     | + account link                             |
+| My labels                                                     | yes                             | yes                        | yes                        | yes                  | yes                                        |
+| People & access: groups, link reach, comment rules            | read-only                       | read-only                  | rules editable             | all editable         | all editable                               |
+| People & access: People with access                           | –                               | –                          | –                          | yes                  | yes                                        |
+| Summary and tags                                              | read (edit if head author)      | read (edit if head author) | edit                       | edit                 | edit                                       |
+| Version history: list, Compare                                | yes                             | yes                        | yes                        | yes                  | yes                                        |
+| Version history: Make current, Delete                         | –                               | –                          | yes                        | yes                  | yes                                        |
+| Decisions                                                     | read (if any)                   | read (if any)              | write if `may_manage`      | write                | write                                      |
+| Comments: list, filter                                        | own or all (`comments_visible`) | own or all                 | all                        | all                  | all                                        |
+| Comments: post document comment                               | if `comments_open`              | yes                        | yes                        | yes                  | yes                                        |
+| Comments: Withdraw own                                        | yes                             | yes                        | – (moderates instead)      | –                    | –                                          |
+| Comments: Incorporate, Mark addressed, Dismiss, Reopen        | –                               | –                          | yes                        | yes                  | yes                                        |
+| Knowledge map / links list                                    | yes                             | yes                        | + add/remove related       | + add/remove related | + add/remove related                       |
+| Links to share                                                | yes                             | yes                        | yes                        | yes                  | yes                                        |
+| Lifecycle                                                     | –                               | –                          | yes (agent field disabled) | yes                  | yes                                        |
+| For readers                                                   | –                               | –                          | yes                        | yes                  | yes                                        |
+| Ask {brand} settings (chat-switch)                            | –                               | –                          | yes                        | yes                  | yes                                        |
+| Data + security check                                         | –                               | –                          | yes                        | yes                  | + Open account, admin note, Approve/Revoke |
+| Access requests                                               | –                               | –                          | –                          | yes                  | yes                                        |
+| Access analytics                                              | –                               | –                          | yes                        | yes                  | yes                                        |
+| Webhooks                                                      | –                               | –                          | yes                        | yes                  | yes on own artifacts                       |
+| Watch this artifact                                           | yes                             | yes                        | –                          | –                    | yes on others' artifacts                   |
+| Transfer ownership                                            | –                               | –                          | –                          | –                    | yes                                        |
+| Rail facts / Owner / Sharing (paper)                          | yes                             | yes                        | yes                        | yes                  | yes                                        |
 
 On a trashed artifact (owner and page admin only): no Share, Rename, Move to trash, Rotate/Password stay (owner+), labels,
 access editing, summary edit stays, decisions read-only, comment box, related-link editing, Lifecycle, For readers,
@@ -441,65 +441,65 @@ form; Access analytics and Transfer stay.
 
 All paths are under the main origin. `response_model` checked in `app/api/*.py`.
 
-| Method | Path | Used by | response_model |
-|---|---|---|---|
-| PATCH | `/api/artifacts/{id}` | rename, rules, reach audience, lifecycle, for readers, chat, readership | `ArtifactOut` |
-| DELETE | `/api/artifacts/{id}` | Move to trash | none (204) |
-| POST | `/api/artifacts/{id}/restore` | Restore | `ArtifactOut` |
-| DELETE | `/api/artifacts/{id}/purge` | Purge | none (204) |
-| POST | `/api/artifacts/{id}/rotate-link` | Rotate link | `ArtifactOut` |
-| PUT | `/api/artifacts/{id}/password` | set/change password | `ArtifactOut` |
-| DELETE | `/api/artifacts/{id}/password` | clear password | none (204) |
-| PUT | `/api/artifacts/{id}/visibility` | public ↔ instance | `ArtifactOut` |
-| PUT | `/api/artifacts/{id}/head` | Make current version | `ArtifactOut` |
-| DELETE | `/api/artifacts/{id}/versions/{number}` | Delete version | none (204) |
-| PATCH | `/api/artifacts/{id}/versions/{number}/summary` | summary / public tags | `ArtifactVersion` |
-| POST | `/api/artifacts/{id}/versions/{number}/summary/suggest` | Generate with AI | `ArtifactSummarySuggestion` |
-| GET | `/api/artifacts/{id}/diff/{a}..{b}?fmt=json` | Compare → Changes | `ArtifactDiffJson` |
-| POST | `/api/artifacts/{id}/embed-codes` | Compare → Side by side | `ArtifactEmbedCodesResponse` |
-| GET | `/api/artifacts/tags` | label autocomplete | `ArtifactTagsResponse` |
-| PUT | `/api/artifacts/{id}/tags` | add/remove label | `ArtifactTagsUpdateResponse` |
-| POST | `/api/artifacts/working-copies` | Edit | `WorkingCopyCreated` |
-| GET | `/api/artifacts/people?q=&limit=10` | person picker | `ArtifactPeopleSearchResponse` |
-| GET | `/api/sharing/groups` | group picker | `list[ShareTargetResponse]` |
-| PUT | `/api/sharing/artifact/{id}` | groups + people save | `ShareStateResponse` |
-| GET | `/api/artifacts/{id}/comments?status=` | Comments, decision sources | `ArtifactCommentsResponse` |
-| POST | `/api/artifacts/{id}/comments` | Post | `ArtifactCommentThread` |
-| PATCH | `/api/artifacts/{id}/comments/{thread_id}` | addressed/dismiss/reopen/withdraw | `ArtifactCommentThread` |
-| GET | `/api/artifacts/{id}/decisions/{decision_id}` | Edit decision | `DecisionOut` |
-| POST | `/api/artifacts/{id}/decisions` | Record a decision | `DecisionOut` (201) |
-| PATCH | `/api/artifacts/{id}/decisions/{decision_id}` | Save edit | `DecisionOut` |
-| DELETE | `/api/artifacts/{id}/decisions/{decision_id}` | Delete decision | none (204) |
-| POST | `/api/artifacts/{id}/versions/{number}/decision-suggestions` | Suggest | `DecisionSuggestions` |
-| GET | `/artifacts/{id}` (HTML) | decisions refresh by re-fetching the page | n/a (HTML) — React uses `GET /api/artifacts/{id}/decisions` (`DecisionsResponse`) |
-| GET | `/api/artifacts/{id}/context` | Knowledge map | `ArtifactContextResponse` |
-| GET | `/api/artifacts/{id}/links` | Links list | `ArtifactLinksResponse` |
-| POST | `/api/artifacts/{id}/related` | add related | `ArtifactRelatedCreated` |
-| DELETE | `/api/artifacts/{id}/related/{target_id}` | remove related | none (204) |
-| GET | `/api/artifacts?include_trashed=false&limit=25&q=` | related search | `ArtifactListResponse` |
-| GET | `/api/artifacts/{id}/data` | Data status + queries | `ArtifactDataResponse` |
-| POST | `/api/artifacts/{id}/data/refresh` | Refresh now | `ArtifactRefreshQueued` |
-| PUT | `/api/artifacts/{id}/data-settings` | Save data settings | `ArtifactDataSettings` |
-| GET | `/api/artifacts/{id}/code-review` | Security check | `ArtifactCodeReview` |
-| POST | `/api/artifacts/{id}/code-review/rerun` | Re-run check | `ArtifactCodeReview` |
-| POST | `/api/admin/artifacts/{id}/code-review` | Approve anyway / Revoke | `ArtifactCodeReview` |
-| POST | `/api/admin/artifacts/{id}/transfer-ownership` | Transfer | `ArtifactOut` |
-| GET | `/api/artifacts/{id}/reads` | Access analytics | `ArtifactReadsResponse` |
-| GET | `/api/artifacts/access-requests?artifact_id=` | Access requests | `AccessRequestList` |
-| POST | `/api/artifacts/access-requests/{request_id}/decision` | Approve / Decline | `AccessRequestDecided` |
-| GET | `/api/artifacts/{id}/webhooks` | Webhooks table | `ArtifactWebhooksResponse` |
-| POST | `/api/artifacts/{id}/webhooks` | Add webhook | `ArtifactWebhook` |
-| DELETE | `/api/artifacts/{id}/webhooks/{webhook_id}` | Remove webhook | none (204) |
-| POST | `/api/artifacts/{id}/webhooks/{webhook_id}/test` | Send test | `DeliveryTestResult` |
-| POST | `/api/artifacts/{id}/webhooks/test-url` | Send test before save | `DeliveryTestResult` |
-| GET | `/api/artifacts/{id}/watches` | agent rows / my watches | `ArtifactWatchesResponse` |
-| POST | `/api/artifacts/{id}/watches` | agent target / Watch | `ArtifactWatch` |
-| DELETE | `/api/artifacts/{id}/watches/{watch_id}` | Remove / Stop watching | none (204) |
-| GET | `/api/me/artifact-watch-channels` | channel picker, surface status | `WatchChannelsResponse` |
-| POST | `/api/me/artifact-watch-channels` | new channel | `WatchChannel` |
-| POST | `/api/me/artifact-watch-channels/{channel_id}/test` | Send test (agent row) | `DeliveryTestResult` |
-| GET | `/api/v1/agents` and `/api/v1/agents?runnable=true` | agent names, agent picker | **none** (untyped `list_agents`, `app/api/agents_admin.py`) |
-| POST | `/api/v1/agents` | Create a watcher agent | **none** (untyped `create_agent`, status 201) |
+| Method | Path                                                         | Used by                                                                 | response_model                                                                    |
+| ------ | ------------------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| PATCH  | `/api/artifacts/{id}`                                        | rename, rules, reach audience, lifecycle, for readers, chat, readership | `ArtifactOut`                                                                     |
+| DELETE | `/api/artifacts/{id}`                                        | Move to trash                                                           | none (204)                                                                        |
+| POST   | `/api/artifacts/{id}/restore`                                | Restore                                                                 | `ArtifactOut`                                                                     |
+| DELETE | `/api/artifacts/{id}/purge`                                  | Purge                                                                   | none (204)                                                                        |
+| POST   | `/api/artifacts/{id}/rotate-link`                            | Rotate link                                                             | `ArtifactOut`                                                                     |
+| PUT    | `/api/artifacts/{id}/password`                               | set/change password                                                     | `ArtifactOut`                                                                     |
+| DELETE | `/api/artifacts/{id}/password`                               | clear password                                                          | none (204)                                                                        |
+| PUT    | `/api/artifacts/{id}/visibility`                             | public ↔ instance                                                       | `ArtifactOut`                                                                     |
+| PUT    | `/api/artifacts/{id}/head`                                   | Make current version                                                    | `ArtifactOut`                                                                     |
+| DELETE | `/api/artifacts/{id}/versions/{number}`                      | Delete version                                                          | none (204)                                                                        |
+| PATCH  | `/api/artifacts/{id}/versions/{number}/summary`              | summary / public tags                                                   | `ArtifactVersion`                                                                 |
+| POST   | `/api/artifacts/{id}/versions/{number}/summary/suggest`      | Generate with AI                                                        | `ArtifactSummarySuggestion`                                                       |
+| GET    | `/api/artifacts/{id}/diff/{a}..{b}?fmt=json`                 | Compare → Changes                                                       | `ArtifactDiffJson`                                                                |
+| POST   | `/api/artifacts/{id}/embed-codes`                            | Compare → Side by side                                                  | `ArtifactEmbedCodesResponse`                                                      |
+| GET    | `/api/artifacts/tags`                                        | label autocomplete                                                      | `ArtifactTagsResponse`                                                            |
+| PUT    | `/api/artifacts/{id}/tags`                                   | add/remove label                                                        | `ArtifactTagsUpdateResponse`                                                      |
+| POST   | `/api/artifacts/working-copies`                              | Edit                                                                    | `WorkingCopyCreated`                                                              |
+| GET    | `/api/artifacts/people?q=&limit=10`                          | person picker                                                           | `ArtifactPeopleSearchResponse`                                                    |
+| GET    | `/api/sharing/groups`                                        | group picker                                                            | `list[ShareTargetResponse]`                                                       |
+| PUT    | `/api/sharing/artifact/{id}`                                 | groups + people save                                                    | `ShareStateResponse`                                                              |
+| GET    | `/api/artifacts/{id}/comments?status=`                       | Comments, decision sources                                              | `ArtifactCommentsResponse`                                                        |
+| POST   | `/api/artifacts/{id}/comments`                               | Post                                                                    | `ArtifactCommentThread`                                                           |
+| PATCH  | `/api/artifacts/{id}/comments/{thread_id}`                   | addressed/dismiss/reopen/withdraw                                       | `ArtifactCommentThread`                                                           |
+| GET    | `/api/artifacts/{id}/decisions/{decision_id}`                | Edit decision                                                           | `DecisionOut`                                                                     |
+| POST   | `/api/artifacts/{id}/decisions`                              | Record a decision                                                       | `DecisionOut` (201)                                                               |
+| PATCH  | `/api/artifacts/{id}/decisions/{decision_id}`                | Save edit                                                               | `DecisionOut`                                                                     |
+| DELETE | `/api/artifacts/{id}/decisions/{decision_id}`                | Delete decision                                                         | none (204)                                                                        |
+| POST   | `/api/artifacts/{id}/versions/{number}/decision-suggestions` | Suggest                                                                 | `DecisionSuggestions`                                                             |
+| GET    | `/artifacts/{id}` (HTML)                                     | decisions refresh by re-fetching the page                               | n/a (HTML) — React uses `GET /api/artifacts/{id}/decisions` (`DecisionsResponse`) |
+| GET    | `/api/artifacts/{id}/context`                                | Knowledge map                                                           | `ArtifactContextResponse`                                                         |
+| GET    | `/api/artifacts/{id}/links`                                  | Links list                                                              | `ArtifactLinksResponse`                                                           |
+| POST   | `/api/artifacts/{id}/related`                                | add related                                                             | `ArtifactRelatedCreated`                                                          |
+| DELETE | `/api/artifacts/{id}/related/{target_id}`                    | remove related                                                          | none (204)                                                                        |
+| GET    | `/api/artifacts?include_trashed=false&limit=25&q=`           | related search                                                          | `ArtifactListResponse`                                                            |
+| GET    | `/api/artifacts/{id}/data`                                   | Data status + queries                                                   | `ArtifactDataResponse`                                                            |
+| POST   | `/api/artifacts/{id}/data/refresh`                           | Refresh now                                                             | `ArtifactRefreshQueued`                                                           |
+| PUT    | `/api/artifacts/{id}/data-settings`                          | Save data settings                                                      | `ArtifactDataSettings`                                                            |
+| GET    | `/api/artifacts/{id}/code-review`                            | Security check                                                          | `ArtifactCodeReview`                                                              |
+| POST   | `/api/artifacts/{id}/code-review/rerun`                      | Re-run check                                                            | `ArtifactCodeReview`                                                              |
+| POST   | `/api/admin/artifacts/{id}/code-review`                      | Approve anyway / Revoke                                                 | `ArtifactCodeReview`                                                              |
+| POST   | `/api/admin/artifacts/{id}/transfer-ownership`               | Transfer                                                                | `ArtifactOut`                                                                     |
+| GET    | `/api/artifacts/{id}/reads`                                  | Access analytics                                                        | `ArtifactReadsResponse`                                                           |
+| GET    | `/api/artifacts/access-requests?artifact_id=`                | Access requests                                                         | `AccessRequestList`                                                               |
+| POST   | `/api/artifacts/access-requests/{request_id}/decision`       | Approve / Decline                                                       | `AccessRequestDecided`                                                            |
+| GET    | `/api/artifacts/{id}/webhooks`                               | Webhooks table                                                          | `ArtifactWebhooksResponse`                                                        |
+| POST   | `/api/artifacts/{id}/webhooks`                               | Add webhook                                                             | `ArtifactWebhook`                                                                 |
+| DELETE | `/api/artifacts/{id}/webhooks/{webhook_id}`                  | Remove webhook                                                          | none (204)                                                                        |
+| POST   | `/api/artifacts/{id}/webhooks/{webhook_id}/test`             | Send test                                                               | `DeliveryTestResult`                                                              |
+| POST   | `/api/artifacts/{id}/webhooks/test-url`                      | Send test before save                                                   | `DeliveryTestResult`                                                              |
+| GET    | `/api/artifacts/{id}/watches`                                | agent rows / my watches                                                 | `ArtifactWatchesResponse`                                                         |
+| POST   | `/api/artifacts/{id}/watches`                                | agent target / Watch                                                    | `ArtifactWatch`                                                                   |
+| DELETE | `/api/artifacts/{id}/watches/{watch_id}`                     | Remove / Stop watching                                                  | none (204)                                                                        |
+| GET    | `/api/me/artifact-watch-channels`                            | channel picker, surface status                                          | `WatchChannelsResponse`                                                           |
+| POST   | `/api/me/artifact-watch-channels`                            | new channel                                                             | `WatchChannel`                                                                    |
+| POST   | `/api/me/artifact-watch-channels/{channel_id}/test`          | Send test (agent row)                                                   | `DeliveryTestResult`                                                              |
+| GET    | `/api/v1/agents` and `/api/v1/agents?runnable=true`          | agent names, agent picker                                               | **none** (untyped `list_agents`, `app/api/agents_admin.py`)                       |
+| POST   | `/api/v1/agents`                                             | Create a watcher agent                                                  | **none** (untyped `create_agent`, status 201)                                     |
 
 Only the two `/api/v1/agents` routes lack a `response_model`; every other endpoint the page calls is typed.
 

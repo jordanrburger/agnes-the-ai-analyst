@@ -9912,6 +9912,7 @@ def _artifact_list_return(value: str | None) -> str:
     return "/artifacts"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/artifacts/{{artifact_id}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
