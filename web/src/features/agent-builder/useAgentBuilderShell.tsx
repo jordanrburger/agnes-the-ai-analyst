@@ -48,6 +48,7 @@ import { SpendingSection } from './SpendingSection'
 import { VoiceSection } from './VoiceSection'
 import { moreKey, useMoreWork } from './useMoreWork'
 import { useBuilderVoice } from './useBuilderVoice'
+import { focusField } from './useBuilderSchedules'
 import { channelsHidden } from './channels'
 import { historyHidden } from './instructionHistory'
 import { useBuilderPreview } from './useBuilderPreview'
@@ -125,6 +126,23 @@ export function useAgentBuilderShell(
   const client = agentBuilderApi(api)
   const ready = builder.load.kind === 'ready' ? builder.load : null
   const recipient = !!ready && !builder.editable && !builder.isNew
+  const readyId = ready?.agent.id ?? null
+  const wantsInstructions =
+    search.focus === 'instructions' ||
+    search.section === 'identity' ||
+    (search.focus === 'prompt' && !search.schedule && !search.newSchedule)
+  const focusedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!readyId || recipient || !wantsInstructions || focusedFor.current === readyId) return
+    focusedFor.current = readyId
+    const field = () =>
+      document.querySelector<HTMLTextAreaElement>('textarea[data-ag-field="instructions"]')
+    focusField(field)
+    requestAnimationFrame(() => {
+      const box = field()
+      box?.setSelectionRange(box.value.length, box.value.length)
+    })
+  }, [readyId, recipient, wantsInstructions])
   const preview = useBuilderPreview(api, builder, recipient)
   const about = useAboutPage(
     api,
