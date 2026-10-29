@@ -595,9 +595,12 @@ sum of the two.
   moves the first review and the second opinion follows it up. If the first
   model is not on the ladder, the second opinion uses its configured
   second-opinion model as before. The audit records the model that ran.
-- **Gateways.** With `ai.provider: openai_compat`, a tier name in a route
-  resolves only through `ai.tiers`, never through `MODEL_TIERS`, because those
-  are Claude ids a gateway cannot serve.
+- **Gateways.** With `ai.provider: openai_compat`, the resolver still falls
+  back to `MODEL_TIERS` for a tier that `ai.tiers` leaves unset, and those are
+  Claude ids a gateway cannot serve. Two checks catch it: a save that names
+  such a tier is refused with `ai_route_tier_unset_on_gateway`, and the routes
+  view warns `tier_unset_on_gateway` for a stored route or cascade that does.
+  Set the tier in `ai.tiers`, or name the gateway's model in the route.
 
 ### What is refused on save
 

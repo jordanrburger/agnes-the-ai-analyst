@@ -575,39 +575,6 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
-### Route AI calls by task
-
-By default every server-side AI call uses the model its own feature names, or
-the instance's **AI → model**. Turn on **Model routing** (the
-`llm_model_routing` switch in [Instance settings](/admin/server-config)) to choose a model per kind of
-call instead, for example a small, cheap model for conversation analysis and a
-stronger one for the builders. Nothing changes until you set one of these under
-**AI**, and with the switch off they are ignored:
-
-- **tiers** names the models behind the three tiers `light`, `standard` and
-  `heavy` (also written `haiku`, `sonnet` and `opus`). A tier you leave empty
-  keeps its built-in Claude model.
-- **routes** points a kind of call at a tier or at a model id. The key is the
-  workload, such as `session_analysis`, or the workload and its purpose, such
-  as `session_analysis/session_facets`; the more specific key wins. A route
-  beats the model setting of the feature itself.
-- **cascades** names a stronger tier or model for the same keys. When the first
-  model's answer comes back malformed, cut off or refused, the call runs once
-  more on the stronger one. A cascade needs a route under the same key.
-
-{{ brand }} refuses a save that names an unknown workload, a tier that does not
-exist, a cascade without a route, or a non-Claude model for a workload that
-only works with Claude, and the refusal names the field. Chat and agents running
-in a sandbox are not routed; an agent's own model setting always wins.
-
-#### Check the routes (technical)
-
-`agnes admin telemetry llm-routes` (optionally `--window 1d|7d|30d|all`, and
-`--json`) lists each kind of call with the model it now routes to, why, the
-models actually used in the window, the calls, cost and failed answers, and any
-warning, such as a route that no call has used (a typo) or a model whose
-context window is smaller than the largest input it was sent.
-
 If you host data apps, the files those apps let people upload (pictures,
 PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
 section here. The apps never hold a storage credential: they ask {{ brand }},
@@ -660,6 +627,40 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+### Route AI calls by task
+
+By default every server-side AI call uses the model its own feature names, or
+the instance's **AI → model**. Turn on **Route AI calls by task** (the
+`llm_model_routing` switch in [Instance settings](/admin/server-config)) to
+choose a model per kind of call instead, for example a small, cheap model for
+conversation analysis and a stronger one for the builders. Nothing changes
+until you set one of these under **AI**, and with the switch off they are
+ignored:
+
+- **Model tiers** names the models behind the three tiers `light`, `standard` and
+  `heavy` (also written `haiku`, `sonnet` and `opus`). A tier you leave empty
+  keeps its built-in Claude model.
+- **Model routes** points a kind of call at a tier or at a model id. The key is the
+  workload, such as `session_analysis`, or the workload and its purpose, such
+  as `session_analysis/session_facets`; the more specific key wins. A route
+  beats the model setting of the feature itself.
+- **Model cascades** names a stronger tier or model for the same keys. When the first
+  model's answer comes back malformed, cut off or refused, the call runs once
+  more on the stronger one. A cascade needs a route under the same key.
+
+{{ brand }} refuses a save that names an unknown workload, a tier that does not
+exist, a cascade without a route, or a non-Claude model for a workload that
+only works with Claude, and the refusal names the field. Chat and agents running
+in a sandbox are not routed; an agent's own model setting always wins.
+
+#### Check the routes (technical)
+
+`agnes admin telemetry llm-routes` (optionally `--window 1d|7d|30d|all`, and
+`--json`) lists each kind of call with the model it now routes to, why, the
+models actually used in the window, the calls, cost and failed answers, and any
+warning, such as a route that no call has used (a typo) or a model whose
+context window is smaller than the largest input it was sent.
 
 ## SharePoint read model
 
