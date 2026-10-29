@@ -2029,6 +2029,8 @@ READ_POSTURE: dict[str, str] = {
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/collections/{slug}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/facts": "exempt:ui_support",
     "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
     "GET /api/library/facets/{facet}": "exempt:ui_support",
     # -- app.api.marketplace --
@@ -2450,6 +2452,7 @@ READ_POSTURE: dict[str, str] = {
     # posture as the index it extends.
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
+    "GET /_legacy/library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
     # The file page's graph card (TEAG-237), split out like the collection
     # Facts section below and gated on the same file access as the page.
