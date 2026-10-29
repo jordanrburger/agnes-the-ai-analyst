@@ -9788,6 +9788,42 @@
         "title": "ArtifactCapabilities",
         "type": "object"
       },
+      "ArtifactChatAgentOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ArtifactChatAgentOption",
+        "type": "object"
+      },
+      "ArtifactChatQuestionsLimits": {
+        "properties": {
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max",
+          "max_chars"
+        ],
+        "title": "ArtifactChatQuestionsLimits",
+        "type": "object"
+      },
       "ArtifactChatState": {
         "properties": {
           "bound": {
@@ -15117,8 +15153,42 @@
             ],
             "title": "Ask Url"
           },
+          "author_slides": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: slides the head version marks itself; 0 when it marks none.",
+            "title": "Author Slides"
+          },
           "can_edit_summary": {
             "title": "Can Edit Summary",
+            "type": "boolean"
+          },
+          "chat_agent_options": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactChatAgentOption"
+            },
+            "title": "Chat Agent Options",
+            "type": "array"
+          },
+          "chat_questions_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactChatQuestionsLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "chat_switch": {
+            "default": false,
+            "title": "Chat Switch",
             "type": "boolean"
           },
           "edit": {
@@ -15187,6 +15257,25 @@
           },
           "reach": {
             "$ref": "#/components/schemas/ArtifactReach"
+          },
+          "reader_menu_items": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReaderMenuItem"
+            },
+            "title": "Reader Menu Items",
+            "type": "array"
+          },
+          "remind_agent_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: the reminder agent's slug.",
+            "title": "Remind Agent Ref"
           },
           "summary_ai_available": {
             "title": "Summary Ai Available",
@@ -15795,6 +15884,50 @@
           "kind"
         ],
         "title": "ArtifactReader",
+        "type": "object"
+      },
+      "ArtifactReaderMenuItem": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_label": {
+            "title": "Group Label",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "group_label",
+          "label",
+          "checked"
+        ],
+        "title": "ArtifactReaderMenuItem",
         "type": "object"
       },
       "ArtifactReadsResponse": {

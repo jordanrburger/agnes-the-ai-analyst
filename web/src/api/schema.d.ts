@@ -38772,6 +38772,20 @@ export interface components {
              */
             share: boolean;
         };
+        /** ArtifactChatAgentOption */
+        ArtifactChatAgentOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** ArtifactChatQuestionsLimits */
+        ArtifactChatQuestionsLimits: {
+            /** Max */
+            max: number;
+            /** Max Chars */
+            max_chars: number;
+        };
         /** ArtifactChatState */
         ArtifactChatState: {
             /** Bound */
@@ -40106,8 +40120,21 @@ export interface components {
         ArtifactPageContext: {
             /** Ask Url */
             ask_url?: string | null;
+            /**
+             * Author Slides
+             * @description Editors only: slides the head version marks itself; 0 when it marks none.
+             */
+            author_slides?: number | null;
             /** Can Edit Summary */
             can_edit_summary: boolean;
+            /** Chat Agent Options */
+            chat_agent_options?: components["schemas"]["ArtifactChatAgentOption"][];
+            chat_questions_limits?: components["schemas"]["ArtifactChatQuestionsLimits"] | null;
+            /**
+             * Chat Switch
+             * @default false
+             */
+            chat_switch: boolean;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /**
              * Fold Url
@@ -40133,6 +40160,13 @@ export interface components {
             /** Public Links */
             public_links: boolean;
             reach: components["schemas"]["ArtifactReach"];
+            /** Reader Menu Items */
+            reader_menu_items?: components["schemas"]["ArtifactReaderMenuItem"][];
+            /**
+             * Remind Agent Ref
+             * @description Editors only: the reminder agent's slug.
+             */
+            remind_agent_ref?: string | null;
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -40293,6 +40327,21 @@ export interface components {
             user_id?: string | null;
             /** Version Number */
             version_number?: number | null;
+        };
+        /** ArtifactReaderMenuItem */
+        ArtifactReaderMenuItem: {
+            /** Checked */
+            checked: boolean;
+            /** Group */
+            group: string;
+            /** Group Label */
+            group_label: string;
+            /** Hint */
+            hint?: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
         };
         /** ArtifactReadsResponse */
         ArtifactReadsResponse: {

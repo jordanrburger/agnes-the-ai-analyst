@@ -1,0 +1,227 @@
+import { useQueryClient } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import type { DetailSection } from '../../patterns'
+import { useFormSections, type FormField, type FormValues } from '../../patterns/FormPage'
+import { toast } from '../../patterns/toast'
+import { KEYS, type ArtifactDetail, type ArtifactDetailApi, type PageContext } from './api'
+import {
+  MENU_FIELD,
+  PRESENTATION_OPTIONS,
+  chatBody,
+  chatValues,
+  lifecycleBody,
+  lifecycleValues,
+  readersBody,
+  readersStatus,
+  readersValues,
+} from './settings'
+
+export interface SettingsSections {
+  sections: (artifact: ArtifactDetail, context: PageContext, brand: string) => DetailSection[]
+  guard: ReactNode
+}
+
+const slidesIntro = (slides: number | null | undefined, presentation: string | null | undefined) =>
+  slides
+    ? `Slides by the author. This document marks ${slides} slide${slides === 1 ? '' : 's'} of its own; presentation mode plays them exactly as written.${presentation === 'start' ? '' : ' Choose “Open as a presentation” so readers start in it.'}`
+    : slides === 0
+      ? 'Not built as slides. Presentation mode cuts this document into slides at its headings.'
+      : null
+
+export function useSettingsSections(
+  client: ArtifactDetailApi,
+  artifactId: string,
+): SettingsSections {
+  const forms = useFormSections()
+  const queryClient = useQueryClient()
+  const saved = (message: string) => {
+    toast.success(message)
+    void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
+  }
+  const save = async (
+    body: Parameters<ArtifactDetailApi['updateSettings']>[1],
+    message: string,
+  ) => {
+    if (Object.keys(body).length === 0) {
+      toast('Nothing to save', 'info')
+      return
+    }
+    await client.updateSettings(artifactId, body)
+    saved(message)
+  }
+
+  return {
+    guard: forms.guard,
+    sections: (artifact, context, brand) => {
+      const key = String(artifact.updated_at ?? '')
+      const enforced = Boolean(artifact.expiry_reminder_enforced)
+      const owner = context.level === 'owner' || context.level === 'admin'
+      const lifecycleInitial = lifecycleValues(artifact, context.remind_agent_ref ?? '')
+      const lifecycleFields: FormField[] = [
+        {
+          kind: 'select',
+          name: 'status',
+          label: 'Status',
+          options: [
+            { value: 'draft', label: 'Draft' },
+            { value: 'final', label: 'Final' },
+          ],
+        },
+        {
+          kind: 'text',
+          type: 'date',
+          name: 'expires_at',
+          label: 'Valid until',
+          visibleWhen: (values) => values.status === 'final',
+        },
+        enforced
+          ? {
+              kind: 'readonly',
+              name: 'expiry_reminder_days',
+              label: 'Remind before expiry (days)',
+              value: String(artifact.effective_expiry_reminder_days ?? ''),
+              help: 'An admin enforces one reminder lead time for every artifact.',
+            }
+          : {
+              kind: 'number',
+              name: 'expiry_reminder_days',
+              label: 'Remind before expiry (days)',
+              min: 0,
+              max: 365,
+              help: `0 turns reminders off; leave blank for the instance default (${artifact.effective_expiry_reminder_days ?? '—'} days).`,
+            },
+        owner
+          ? {
+              kind: 'text',
+              name: 'expiry_reminder_agent_id',
+              label: 'Send to agent',
+              placeholder: 'Agent slug (optional)',
+            }
+          : {
+              kind: 'readonly',
+              name: 'expiry_reminder_agent_id',
+              label: 'Send to agent',
+              value: context.remind_agent_ref || '—',
+              help: 'Only the owner can choose the agent — it runs as the owner.',
+            },
+        { kind: 'toggle', name: 'expiry_remind_editors', label: 'Also remind editors' },
+      ]
+      const items = context.reader_menu_items ?? []
+      const readersInitial = readersValues(artifact, items)
+      const readerFields: FormField[] = [
+        {
+          kind: 'select',
+          name: 'presentation',
+          label: 'Presentation',
+          options: PRESENTATION_OPTIONS,
+          help: 'Whether readers can turn this document into a slide presentation.',
+        },
+        {
+          kind: 'toggle',
+          name: 'reader_menu',
+          label: 'Show document menu',
+          help: 'A small menu on the document: copy link, comment, versions, present and more.',
+        },
+        ...items.map((item): FormField => ({
+          kind: 'toggle',
+          name: `${MENU_FIELD}${item.key}`,
+          label: `${item.group_label} · ${item.label}`,
+          help: item.hint ?? undefined,
+          visibleWhen: (values: FormValues) => values.reader_menu === true,
+        })),
+      ]
+      const hidden = items.filter((item) => !item.checked).length
+      const chatInitial = chatValues(artifact)
+      const limits = context.chat_questions_limits
+      const sections: DetailSection[] = [
+        {
+          id: 'lifecycle',
+          title: 'Lifecycle',
+          meta: artifact.status === 'final' ? 'Final' : 'Draft',
+          collapsible: 'closed',
+          body: forms.body(
+            {
+              id: 'lifecycle',
+              title: 'Lifecycle',
+              intro:
+                'Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge. Expiry marks the content as out of date; it does not remove access or stop live data.',
+              fields: lifecycleFields,
+              values: lifecycleInitial,
+              onSubmit: (values) =>
+                save(lifecycleBody(values, lifecycleInitial, enforced, owner), 'Saved'),
+            },
+            key,
+          ),
+        },
+        {
+          id: 'pd-readers',
+          title: 'For readers',
+          meta: readersStatus(artifact, context.author_slides, hidden),
+          collapsible: 'closed',
+          body: forms.body(
+            {
+              id: 'readers',
+              title: 'For readers',
+              intro: [
+                'What a reader sees when they open this document — whether it plays as a slide presentation, whether the document menu shows, and which of its shortcuts you choose to show.',
+                slidesIntro(context.author_slides, artifact.presentation),
+                'Hiding a shortcut does not restrict access through its URL.',
+              ]
+                .filter(Boolean)
+                .join(' '),
+              fields: readerFields,
+              values: readersInitial,
+              onSubmit: (values) => save(readersBody(values, items), 'Saved'),
+            },
+            key,
+          ),
+        },
+      ]
+      if (context.chat_switch)
+        sections.push({
+          id: 'pd-chat',
+          title: `Ask ${brand}`,
+          meta: artifact.chat_enabled ? 'On' : 'Off',
+          collapsible: 'closed',
+          body: forms.body(
+            {
+              id: 'chat',
+              title: `Ask ${brand}`,
+              intro: `A companion chat beside the document, grounded in what the reader sees. Turning it on adds “Ask ${brand}” to the reader menu and to this page.`,
+              fields: [
+                {
+                  kind: 'toggle',
+                  name: 'chat_enabled',
+                  label: `Ask ${brand} on this document`,
+                  help: 'Readers can ask questions about the document, side by side with it.',
+                },
+                {
+                  kind: 'select',
+                  name: 'chat_agent_id',
+                  label: 'Agent',
+                  options: (context.chat_agent_options ?? []).map((o) => ({
+                    value: o.value,
+                    label: o.label,
+                  })),
+                  help: 'Optional. A pinned agent lends only its instructions — each reader chats with their own access, never the agent owner’s. Only agents you own are listed.',
+                },
+                {
+                  kind: 'multiline',
+                  name: 'chat_suggested_questions',
+                  label: 'Suggested questions',
+                  placeholder: 'What changed since last quarter?',
+                  help: limits
+                    ? `One question per line, up to ${limits.max} — short, concrete questions a reader would ask, at most ${limits.max_chars} characters each. Readers get them as chips that fill the question in for them to send.`
+                    : undefined,
+                },
+              ],
+              values: chatInitial,
+              onSubmit: (values) => save(chatBody(values, chatInitial), 'Saved'),
+            },
+            key,
+          ),
+        })
+      return sections
+    },
+  }
+}

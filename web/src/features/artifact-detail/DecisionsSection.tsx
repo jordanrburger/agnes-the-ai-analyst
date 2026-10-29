@@ -1,6 +1,6 @@
 import { Badge, Button, Label, Select, Tooltip } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   CollapsibleList,
   ConfirmAction,
@@ -45,6 +45,7 @@ export interface DecisionsSectionProps {
   aiAvailable: boolean
   head: number | null | undefined
   liveVersions: number[]
+  focus?: { id: string; at: number } | null
   onChanged: () => void
 }
 
@@ -56,6 +57,7 @@ export function DecisionsSection({
   aiAvailable,
   head,
   liveVersions,
+  focus,
   onChanged,
 }: DecisionsSectionProps) {
   const suggestId = useId()
@@ -126,6 +128,13 @@ export function DecisionsSection({
         ?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
     )
   }
+
+  const handled = useRef<number | null>(null)
+  useEffect(() => {
+    if (!focus || handled.current === focus.at) return
+    handled.current = focus.at
+    jump(focus.id)
+  })
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">

@@ -10,9 +10,12 @@ import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from '
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
 import { DecisionsSection } from './DecisionsSection'
+import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import { listHref, metaLine, plural, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
+import { ShareLinks } from './ShareLinks'
+import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { VersionsSection } from './VersionsSection'
@@ -34,6 +37,8 @@ const copy = (text: string) =>
     () => toast.success('Link copied'),
     () => toast('Could not copy — select and copy manually', 'error'),
   )
+
+const DECISIONS_ANCHOR = 'pd-decisions'
 
 export function useArtifactDetailPage(
   api: ApiClient,
@@ -62,15 +67,25 @@ export function useArtifactDetailPage(
     queryKey: KEYS.decisions(artifactId),
     queryFn: () => client.decisions(artifactId),
   })
+  const settings = useSettingsSections(client, artifactId)
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
+  const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
+
+  const showDecision = (id: string) => {
+    if (window.location.hash === `#${DECISIONS_ANCHOR}`)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    else window.location.hash = DECISIONS_ANCHOR
+    window.setTimeout(() => setDecisionFocus({ id, at: Date.now() }))
+  }
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.versions(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.decisions(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.graph(artifactId) })
   }
 
   const run = useMutation({
@@ -340,6 +355,7 @@ export function useArtifactDetailPage(
                     aiAvailable={context.summary_ai_available}
                     head={head}
                     liveVersions={liveVersions}
+                    focus={decisionFocus}
                     onChanged={refresh}
                   />
                 ),
@@ -365,10 +381,37 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        {
+          id: 'pd-connections-section',
+          title: 'Knowledge map',
+          meta: 'related artifacts, references and decisions',
+          collapsible: 'open',
+          body: (
+            <KnowledgeSection
+              client={client}
+              artifactId={artifactId}
+              canEdit={can.manage && !can.trashed}
+              onShowDecision={showDecision}
+            />
+          ),
+        },
+        ...(artifact.url
+          ? [
+              {
+                id: 'pd-links',
+                title: 'Links to share',
+                meta: 'where this artifact can be opened: reader, review, presentation, raw',
+                collapsible: 'closed' as const,
+                body: <ShareLinks links={shareLinks(artifact)} />,
+              },
+            ]
+          : []),
+        ...(can.manage && !can.trashed ? settings.sections(artifact, context, brand) : []),
       ]
     },
     children: page.data ? (
       <>
+        {settings.guard}
         {confirm && (
           <ConfirmAction
             open
