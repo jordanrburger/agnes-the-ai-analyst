@@ -1392,6 +1392,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/marketplace/flea/{entity_id}/viewer": (
+        "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
+        "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "
+        "`marketplace_detail`, and the actions behind the menu keep their own commands"
+    ),
     "/api/workflows/{artifact_id}/webhook-trigger": (
         "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
         "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "
@@ -1476,6 +1481,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/super-admins/{user_id}": (
         "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
         "never by an agent tool"
+    ),
+    "/api/admin/memory/notes/screen": (
+        "screening every person's automatically saved notes and archiving them is an admin sweep that is never an "
+        "agent tool; it is reached by `agnes admin memory notes screen`"
     ),
     "/api/admin/users/{user_id}/memory/summary": (
         "an admin read of one person's memory counts is never an agent tool; it is reached by "

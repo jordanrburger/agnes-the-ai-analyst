@@ -55,6 +55,16 @@ def _headers(seeded: dict, role: str) -> dict:
 def _concrete_path(route) -> str:
     if route.entity == "session_transcript":
         return _mk_session_transcript(route.path)
+    if route.entity == "store_entity_inner":
+        return route.path.replace("{entity_id}", _mk_store_entity()).replace("{skill_name}", "probe").replace(
+            "{agent_name}", "probe"
+        )
+    if route.entity == "curated_plugin":
+        return (
+            route.path.replace("{marketplace_id}/{plugin_name}", _mk_curated_plugin())
+            .replace("{skill_name}", "probe")
+            .replace("{agent_name}", "probe")
+        )
     match = _PARAM_RE.search(route.path)
     if match is None:
         return route.path
@@ -69,6 +79,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
     if route.entity == "store_submission":
         return route.path.replace(match.group(0), _mk_store_submission())
+    if route.entity == "store_entity":
+        return route.path.replace(match.group(0), _mk_store_entity())
     if route.entity == "user":
         return route.path.replace(match.group(0), "analyst1")
     if route.entity == "recipe_by_slug":
@@ -89,6 +101,37 @@ def _mk_store_submission() -> str:
         version="v1",
         status="pending_inline",
     )
+
+
+def _mk_store_entity() -> str:
+    from src.repositories import store_entities_repo
+
+    entity_id = uuid.uuid4().hex
+    store_entities_repo().create(
+        id=entity_id,
+        owner_user_id="analyst1",
+        owner_username="analyst",
+        type="plugin",
+        name=f"parity-{entity_id[:8]}",
+        description="probe",
+        category=None,
+        version="v1",
+        visibility_status="approved",
+    )
+    return entity_id
+
+
+def _mk_curated_plugin() -> str:
+    from src.repositories import marketplace_plugins_repo, marketplace_registry_repo
+
+    marketplace_id = f"parity-{uuid.uuid4().hex[:8]}"
+    marketplace_registry_repo().register(
+        id=marketplace_id, name=marketplace_id, url=f"https://example.test/{marketplace_id}.git"
+    )
+    marketplace_plugins_repo().replace_for_marketplace(
+        marketplace_id, [{"name": "probe", "version": "1.0", "description": "probe"}]
+    )
+    return f"{marketplace_id}/probe"
 
 
 def _mk_session_transcript(path: str) -> str:

@@ -13,6 +13,7 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { agentBuilderApi } from './api'
 import { ChannelsSection } from './ChannelsSection'
 import { ConfigPane } from './ConfigPane'
+import { plannedSurfaces } from './ingredients'
 import { InstructionHistorySection } from './InstructionHistorySection'
 import {
   displayName,
@@ -25,6 +26,7 @@ import {
 import { SchedulesSection } from './SchedulesSection'
 import { StandingSection } from './StandingSection'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
+import { useIngredientSections } from './useIngredientSections'
 import { useScheduleTemplate } from './useScheduleTemplate'
 
 const BACK = { href: '/agents', label: 'All agents' }
@@ -86,6 +88,18 @@ export function useAgentBuilderShell(
   const [templating, setTemplating] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const client = agentBuilderApi(api)
+  const ready = builder.load.kind === 'ready' ? builder.load : null
+  const standingShown = !!ready?.context.switches.standing_instructions && !builder.isNew
+  const firstIngredient = standingShown ? 3 : 2
+  const ingredients = useIngredientSections(api, {
+    agent: ready?.agent ?? null,
+    row: ready?.row ?? null,
+    context: ready?.context ?? null,
+    isNew: builder.isNew,
+    readOnly: !builder.editable,
+    firstNumber: firstIngredient,
+    onEdit: builder.edit,
+  })
   const saveTemplate = useMutation({
     mutationFn: async (draft: { name: string; description: string }) => {
       if (builder.load.kind !== 'ready') throw new Error('not loaded')
@@ -255,55 +269,53 @@ export function useAgentBuilderShell(
         agent={agent}
         isNew={isNew}
         readOnly={!editable}
-        moreOpenByDefault={isAdmin && !isNew}
+        moreOpenByDefault={(isAdmin && !isNew) || plannedSurfaces(agent.surfaces) > 0}
         onEdit={builder.edit}
-        standing={
-          context.switches.standing_instructions && !isNew
-            ? (number) => (
-                <StandingSection api={api} agentId={agent.id} owner={owner} number={number} />
-              )
-            : undefined
+        sections={
+          <>
+            {standingShown && (
+              <StandingSection api={api} agentId={agent.id} owner={owner} number={2} />
+            )}
+            {ingredients.sections}
+            <SchedulesSection
+              number={firstIngredient + 2}
+              agentId={agent.id}
+              slug={agent.slug}
+              isNew={isNew}
+              draft={agent.status === 'draft'}
+              plugins={agent.plugins}
+              defaultOpen={
+                search.section === 'schedules' || !!search.schedule || !!search.newSchedule
+              }
+              template={scheduleTemplate.template}
+              api={api}
+              enabled={!isNew && row?.ownership.kind !== 'shared'}
+              link={{
+                schedule: search.schedule,
+                newSchedule: search.newSchedule,
+                focus: search.focus,
+              }}
+            />
+          </>
         }
-        schedules={(number) => (
-          <SchedulesSection
-            number={number}
-            agentId={agent.id}
-            slug={agent.slug}
-            isNew={isNew}
-            draft={agent.status === 'draft'}
-            plugins={agent.plugins}
-            defaultOpen={
-              search.section === 'schedules' || !!search.schedule || !!search.newSchedule
-            }
-            template={scheduleTemplate.template}
-            api={api}
-            enabled={!isNew && row?.ownership.kind !== 'shared'}
-            link={{
-              schedule: search.schedule,
-              newSchedule: search.newSchedule,
-              focus: search.focus,
-            }}
-          />
-        )}
         moreSections={
-          owner
-            ? (first) => (
-                <>
-                  <ChannelsSection api={api} agentId={agent.id} number={first} />
-                  {context.switches.instruction_history && (
-                    <InstructionHistorySection
-                      api={api}
-                      agentId={agent.id}
-                      slug={agent.slug}
-                      instructions={agent.instructions}
-                      dirty={builder.dirty}
-                      number={first + 1}
-                      onRestored={builder.adoptInstructions}
-                    />
-                  )}
-                </>
-              )
-            : undefined
+          <>
+            {ingredients.moreSections}
+            {owner && !isNew && (
+              <ChannelsSection api={api} agentId={agent.id} number={firstIngredient + 4} />
+            )}
+            {owner && !isNew && context.switches.instruction_history && (
+              <InstructionHistorySection
+                api={api}
+                agentId={agent.id}
+                slug={agent.slug}
+                instructions={agent.instructions}
+                dirty={builder.dirty}
+                number={firstIngredient + 5}
+                onRestored={builder.adoptInstructions}
+              />
+            )}
+          </>
         }
       >
         {dialogs}
