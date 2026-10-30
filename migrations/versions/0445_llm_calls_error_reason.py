@@ -1,4 +1,4 @@
-"""llm_calls.error_reason: a closed-vocabulary reason for each failed call, exported on ops_llm_errors_recent
+"""llm_calls.error_reason
 
 Revision ID: 0445_llm_calls_error_reason
 Revises: 0444_issue_triage_version

@@ -24,9 +24,12 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("invalid_tool_sequence", r"tool_use.{0,80}tool_result|tool_result.{0,80}tool_use"),
         (
             "prompt_too_long",
-            r"prompt is too long|exceed(?:s|ed)? (?:the )?context (?:window|limit)|input length and `max_tokens` exceed",
+            (
+                r"prompt is too long|exceed(?:s|ed)? (?:the )?context (?:window|limit)|input length and `max_tokens` exceed"
+                r"|maximum context length"
+            ),
         ),
-        ("max_tokens_too_large", r"max_tokens:? .{0,40}maximum allowed"),
+        ("max_tokens_too_large", r"max_tokens:? .{0,40}(?:maximum allowed|must be)"),
         ("invalid_image", r"\bimage\b.{0,60}(?:exceeds|too large|media type|could not be processed)"),
         (
             "unsupported_parameter",

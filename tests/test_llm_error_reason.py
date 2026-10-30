@@ -22,6 +22,8 @@ from src.observability.llm_error_reason import REASONS, classify_error_reason, d
             None,
             "max_tokens_too_large",
         ),
+        ("This model's maximum context length is 8192 tokens", 400, None, "prompt_too_long"),
+        ("max_tokens must be at most 8192", 400, None, "max_tokens_too_large"),
         ("`temperature` is deprecated for this model", 400, None, "unsupported_parameter"),
         ("thinking.budget_tokens: Extra inputs are not permitted", 400, None, "unsupported_parameter"),
         ("messages: text content blocks must be non-empty", 400, None, "invalid_content"),
