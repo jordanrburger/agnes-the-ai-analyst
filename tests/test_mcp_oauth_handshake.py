@@ -1336,6 +1336,25 @@ def test_revoking_an_access_token_ends_the_refresh_token_of_its_grant(seeded_app
     assert r.json()["error"] == "invalid_grant"
 
 
+def test_revoking_a_rotated_out_refresh_token_still_ends_the_grant(seeded_app):
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="none")
+    first = _authorize_and_mint(client, seeded_app["admin_token"], reg)
+    r = _refresh(client, reg, first["refresh_token"])
+    assert r.status_code == 200, r.text
+    second = r.json()
+
+    r = client.post(
+        f"{MCP_MOUNT}/revoke",
+        data={"token": first["refresh_token"], "token_type_hint": "refresh_token", "client_id": reg["client_id"]},
+    )
+    assert r.status_code == 200, r.text
+
+    r = client.get("/api/me/profile", headers={"Authorization": f"Bearer {second['access_token']}"})
+    assert r.status_code == 401, r.text
+    assert _refresh(client, reg, second["refresh_token"]).status_code == 400
+
+
 def test_confidential_client_revocation_requires_secret(seeded_app):
     """The lenient revocation request model must NOT weaken confidential
     clients: with a stored secret, revocation without (or with a wrong)

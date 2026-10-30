@@ -328,7 +328,29 @@ def _access_token_for_revocation(token: str) -> AccessToken | None:
     row = oauth_clients_repo().get_access_token(token)
     if row is None:
         return _access_token_from_pat(token)
-    return _live_access_token(token, row)
+    return AccessToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+        resource=row.get("resource"),
+    )
+
+
+def _refresh_token_for_revocation(client_id: str, token: str) -> RefreshToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_refresh_token(token)
+    if row is None or row["client_id"] != client_id:
+        return None
+    return RefreshToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+    )
 
 
 def issued_access_token(token: str) -> AccessToken | None:
@@ -674,7 +696,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             extra_claims={"scope": "mcp-oauth"},
         )
         new_refresh = secrets.token_urlsafe(48)
-        rotated = oauth_clients_repo().rotate_refresh_token(
+        rotated = await run_in_threadpool(
+            oauth_clients_repo().rotate_refresh_token,
             old_token=refresh_token.token,
             client_id=client.client_id,
             subject=subject,
@@ -719,6 +742,11 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
     async def load_access_token_for_revocation(self, token: str) -> AccessToken | None:
         return await run_in_threadpool(_access_token_for_revocation, token)
 
+    async def load_refresh_token_for_revocation(
+        self, client: OAuthClientInformationFull, token: str
+    ) -> RefreshToken | None:
+        return await run_in_threadpool(_refresh_token_for_revocation, client.client_id, token)
+
     # ------------------------------------------------------------------
     # Revocation
     # ------------------------------------------------------------------
@@ -731,11 +759,11 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
 
         repo = oauth_clients_repo()
         if token.subject:
-            repo.revoke_client_grant(token.client_id, token.subject)
+            await run_in_threadpool(repo.revoke_client_grant, token.client_id, token.subject)
         elif isinstance(token, AccessToken):
-            repo.revoke_access_token(token.token)
+            await run_in_threadpool(repo.revoke_access_token, token.token)
         else:
-            repo.revoke_refresh_token(token.token)
+            await run_in_threadpool(repo.revoke_refresh_token, token.token)
 
 
 # ---------------------------------------------------------------------------
