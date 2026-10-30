@@ -1500,6 +1500,48 @@ _EXEMPT: dict[str, str] = {
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
         "`agnes admin user memory summary`"
     ),
+    "/api/v1/me/chief-of-staff": (
+        "the person's own read of their Chief of Staff, reached by `agnes cos show`; an agent already knows the "
+        "agent it runs as, so there is no MCP tool, and `agent_ask` without a slug reaches the same agent"
+    ),
+    "/api/v1/me/chief-of-staff/about": (
+        "the person writes the About section their Chief of Staff reads, reached by `agnes cos about`; the route "
+        "refuses a chat or agent sandbox, so an MCP tool would let the agent rewrite what it is told about its owner"
+    ),
+    "/api/v1/me/chief-of-staff/memories": (
+        "the person reads and adds approved notes in their Chief of Staff's notebook, reached by `agnes cos "
+        "memories` and `agnes cos remember`; the route refuses a chat or agent sandbox, and an agent proposes notes "
+        "through the existing memory tools instead"
+    ),
+    "/api/v1/me/chief-of-staff/rules": (
+        "the person lists and adds standing rules for their Chief of Staff, reached by `agnes cos rules` and "
+        "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
+        "confirmation step"
+    ),
+    "/api/v1/own-settings": (
+        "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
+        "(`my_settings_get`, `my_settings_update`); a CLI or a person token is refused "
+        "(`own_settings_require_agent_session`)"
+    ),
+    "/api/v1/own-settings/undo": (
+        "only the agent's own session in its owner's live chat may call it, so it is MCP-only (`my_settings_undo`)"
+    ),
+    "/api/v1/own-schedules": (
+        "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
+        "(`my_schedules_list`); the person manages schedules with `agnes agent schedule`"
+    ),
+    "/api/v1/own-schedules/{name}": (
+        "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
+        "(`my_schedule_set`, `my_schedule_delete`); the person manages schedules with `agnes agent schedule`"
+    ),
+    "/api/v1/own-schedules/{name}/runs": (
+        "only the agent's own session in its owner's live chat may start its own unattended work, so it is "
+        "MCP-only (`my_task_start`)"
+    ),
+    "/api/v1/agent-tasks/wait": (
+        "only a running unattended agent session that holds a task may pause it, so it is MCP-only (`task_wait`), "
+        "like the other task tools the run itself calls"
+    ),
     "/api/me/personal-agent/rules/{rule_id}": (
         "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
         "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
