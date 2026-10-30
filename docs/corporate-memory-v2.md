@@ -331,11 +331,13 @@ it is shared with (`everyone` for an everyone-scoped grant), and, for the
 signal, the non-system groups of the person who taught it. It is told to
 choose by who will ask the questions the knowledge answers, and to name one
 domain: the team's domain when the knowledge is one team's own procedure,
-approval rule, code or internal measure, even when it mentions data the whole
-organisation uses; the one shared with everyone only when people across most
-teams will ask what it answers (what a headline figure such as revenue means
-or how it is counted); and a second only
-when two specific teams will ask and nobody else should receive it. Domain
+approval rule, code or internal measure, or how the records it keeps are
+loaded, refreshed, counted or read (its logs, snapshots, stock or shift
+counts), even when it mentions data the whole organisation uses; the one
+shared with everyone only when people across most teams will ask what it
+answers (what a headline figure such as revenue means or how it is counted);
+and a second only when two specific teams will ask and nobody else should
+receive it. Domain
 descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
