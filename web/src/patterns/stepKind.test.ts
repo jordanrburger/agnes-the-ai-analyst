@@ -42,4 +42,10 @@ describe('stepKind', () => {
     expect(stepKind('mcp__other__query')).toBe('connection')
     expect(stepKind('mcp__agnes-wallet__paid_fetch')).toBe('wallet')
   })
+
+  it('reads Kai host tools and native delegation as built in', () => {
+    expect(stepKind('mcp__host__query')).toBe('data')
+    expect(stepKind('mcp__host__remember')).toBe('memory')
+    expect(stepKind('mcp__agnes-delegation__delegate_to_agent')).toBe('agents')
+  })
 })
