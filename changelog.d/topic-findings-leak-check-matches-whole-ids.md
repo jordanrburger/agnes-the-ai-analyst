@@ -1,4 +1,4 @@
 ### Internal
-- The topic-findings agent-tool test looks for leaked conversation and user
-  ids as whole words, so a random finding id that happens to contain `fc0`
-  no longer fails it.
+- The topic-findings agent-tool test no longer fails when a random finding
+  id happens to contain `fc0`: it refuses a leaked id or key only where hex
+  characters do not surround it.
