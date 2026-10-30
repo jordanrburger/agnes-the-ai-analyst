@@ -145,12 +145,16 @@ def close_items(issue_id: str, resolution: str) -> None:
     resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
 
 
-def close_all_if_off() -> None:
-    if active_rubric() is not None:
-        return
-    from app.notifications import resolve_target_notifications
+def reconcile_items() -> None:
+    from app.notifications import reopen_notification, resolve_target_notifications
 
-    resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
+    if active_rubric() is None:
+        resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
+        return
+    from src.repositories import issue_triage_repo
+
+    for issue_id, version in issue_triage_repo().list_open_group_assignments():
+        reopen_notification(event_key(issue_id, version), SWITCHED_OFF)
 
 
 def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:

@@ -635,7 +635,8 @@ gives the group's members, except admins, who have the admin queue, a Needs
 you item in the Inbox (a report withheld from outside services included, which
 goes to the coordinators when it is filed); it closes when the report is
 resolved (here or by support) or moves on; with responder queues off, the
-`issue-triage-sweep` job closes the ones still open. The rubric names the
+`issue-triage-sweep` job closes the ones still open, and reopens them once the
+queues are back for reports still open with the same responder. The rubric names the
 grant, not the past: changing which group a responder id names moves that
 responder's reports, with its queue, to the new group.
 

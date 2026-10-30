@@ -249,6 +249,10 @@ def test_with_either_switch_off_only_admins_work_other_peoples_reports(env, off)
     env["flags"][off] = False
     sweep({})
     assert _open_items("member1") == []
+    env["flags"][off] = True
+    sweep({})
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
+    env["flags"][off] = False
 
     assert _get(env, ASSIGNED, env["member"]).status_code == 404
     assert _get(env, f"/api/issues/{row['id']}", env["member"]).status_code == 404

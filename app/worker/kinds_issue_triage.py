@@ -110,9 +110,9 @@ STALE_SECONDS = 600
 def sweep(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         requeued = issue_triage_repo().requeue_stale_waiting(older_than_seconds=STALE_SECONDS)
-        from app.services.issue_responders import close_all_if_off
+        from app.services.issue_responders import reconcile_items
 
-        close_all_if_off()
+        reconcile_items()
         return {"requeued": requeued}
     except RequiresPostgresBackend:
         return {"skipped": "requires_postgres_backend"}
