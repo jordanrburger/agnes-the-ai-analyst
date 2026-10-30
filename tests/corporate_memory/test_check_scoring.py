@@ -158,3 +158,10 @@ def test_a_futile_verdict_matches_the_full_scoring_when_every_arm_is_complete_an
         reason,
         *rates,
     )
+
+
+def test_a_futile_verdict_of_a_revised_check_with_no_lift_is_a_regression_like_the_full_scoring():
+    results = _pair("c1", 0, 0)
+    assert futile_verdict(results, margin=0.5).reason == "no_lift"
+    assert futile_verdict(results, margin=0.5, revised={"c1"}).reason == "regression"
+    assert score_evaluation(results, margin=0.5, revised={"c1"}).reason == "regression"

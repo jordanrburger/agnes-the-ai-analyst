@@ -602,7 +602,7 @@ def _close(
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
     revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
     verdict = (
-        futile_verdict(results, margin=float(evaluation["margin"]))
+        futile_verdict(results, margin=float(evaluation["margin"]), revised=revised)
         if futile
         else score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
     )

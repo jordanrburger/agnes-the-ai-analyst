@@ -173,10 +173,10 @@ def _complete_arm_rate(results: Sequence[ArmResult], arm: str) -> float | None:
     return sum(_rate(r) for r in arm_results) / len(arm_results)
 
 
-def futile_verdict(results: Sequence[ArmResult], *, margin: float) -> Verdict:
+def futile_verdict(results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = ()) -> Verdict:
     proposal = [r for r in results if r.role == ROLE_PROPOSAL]
     if proposal and all(_complete(r) for r in proposal):
-        scored = score_evaluation(proposal, margin=margin)
+        scored = score_evaluation(proposal, margin=margin, revised=revised)
         if scored.status == STATUS_UNVERIFIED:
             return scored
     return _unverified(
