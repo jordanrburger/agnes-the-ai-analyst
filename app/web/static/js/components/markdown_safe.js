@@ -71,10 +71,15 @@
 
   const _NAVIGATION_TAGS = new Set(["a", "area"]);
   const _NON_FRAGMENT_CSS_URL_RE = /url\s*\(\s*['"]?\s*(?!#)/i;
+  const _CSS_LOADING_FN_RE = /(?:^|[^a-z0-9_-])(?:-webkit-)?(?:image-set|image|cross-fade|src)\s*\(/i;
   const _TEXT_ATTRS = new Set(["alt", "title"]);
 
   function _referencesElsewhere(value) {
-    return _NON_FRAGMENT_CSS_URL_RE.test(value) || (value.includes("\\") && value.includes("("));
+    return (
+      _NON_FRAGMENT_CSS_URL_RE.test(value) ||
+      _CSS_LOADING_FN_RE.test(value) ||
+      (value.includes("\\") && value.includes("("))
+    );
   }
 
   function _isOffOrigin(value) {
@@ -113,7 +118,7 @@
           el.removeAttribute(attr.name);
         } else if (name === "srcset") {
           el.removeAttribute(attr.name);
-        } else if (name === "style" && /url\s*\(|expression|javascript:|\\/i.test(value)) {
+        } else if (name === "style" && (/url\s*\(|expression|javascript:|\\/i.test(value) || _CSS_LOADING_FN_RE.test(value))) {
           el.removeAttribute(attr.name);
         } else if (!_TEXT_ATTRS.has(name) && _referencesElsewhere(value)) {
           el.removeAttribute(attr.name);

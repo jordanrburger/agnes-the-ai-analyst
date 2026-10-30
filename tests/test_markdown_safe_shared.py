@@ -237,7 +237,7 @@ def test_an_image_from_another_host_is_not_loaded():
 console.log(JSON.stringify({
   md: AgnesMarkdown.render('![p](https://evil.example.com/px.png?leak=1)'),
   relative: AgnesMarkdown.render('![q](//evil.example.com/px.png)'),
-  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/><rect fill="url(https://evil.example.com/p.svg#g)" filter="url( https://evil.example.com/f.svg#f)"/><rect fill="\\75rl(https://evil.example.com/e.svg#e)"/><path clip-path="url(#c1)"/></svg><span style="background:\\75rl(https://evil.example.com/s.png)">s</span>'),
+  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/><rect fill="url(https://evil.example.com/p.svg#g)" filter="url( https://evil.example.com/f.svg#f)"/><rect fill="\\75rl(https://evil.example.com/e.svg#e)"/><path clip-path="url(#c1)"/></svg><span style="background:\\75rl(https://evil.example.com/s.png)">s</span><span style="background-image:image-set(&quot;https://evil.example.com/i1.png&quot; 1x)">i</span><span style="background-image:-webkit-image-set(&quot;https://evil.example.com/i2.png&quot; 1x)">j</span><span style="color: rgb(1, 2, 3)">k</span>'),
   own: AgnesMarkdown.render('![c](/api/files/c.png) ![d](https://agnes.test/d.png) [l](https://example.com/x)'),
 }));
 """
@@ -246,6 +246,7 @@ console.log(JSON.stringify({
     assert "evil.example.com" not in out["relative"], out["relative"]
     assert "evil.example.com" not in out["raw"], out["raw"]
     assert 'clip-path="url(#c1)"' in out["raw"], "a chart's same-document reference must stay"
+    assert 'style="color: rgb(1, 2, 3)"' in out["raw"], "a style that loads nothing must stay"
     assert 'src="/api/files/c.png"' in out["own"] and 'src="https://agnes.test/d.png"' in out["own"]
     assert 'href="https://example.com/x"' in out["own"], "a link to another host stays a link"
 
