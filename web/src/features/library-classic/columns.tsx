@@ -232,10 +232,12 @@ function facts(
     covered.has('sharing') || !setBySelf(entry) || !accessLabel(entry) ? (
       ''
     ) : (
-      <AccessCell
-        {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
-        size="inline"
-      />
+      <span data-share-info>
+        <AccessCell
+          {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
+          size="inline"
+        />
+      </span>
     ),
   ].filter((fact, i, all) => fact && all.indexOf(fact) === i)
 }
@@ -387,7 +389,11 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
     width: '190px',
     text: (entry) => accessLabel(entry),
     cell: (entry, ctx) =>
-      ownsIt(entry) && accessLabel(entry) ? <AccessCell {...accessProps(entry, ctx)} /> : null,
+      ownsIt(entry) && accessLabel(entry) ? (
+        <span data-share>
+          <AccessCell {...accessProps(entry, ctx)} />
+        </span>
+      ) : null,
   },
   access: { width: '130px', text: (entry) => entry.page.requirement_label },
   added: { width: '130px', text: (entry) => addedText(entry.page.added_iso) },

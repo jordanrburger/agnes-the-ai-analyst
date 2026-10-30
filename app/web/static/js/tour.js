@@ -144,6 +144,7 @@ export const TOURS = {
       interactive: true,
       page: NAMED ? '/marketplace' : '/library',
       selector: '[data-add-to-stack]',
+      awaitAnchor: true,
       // Every Library group ships collapsed, so the Add controls are all in the
       // DOM with a zero-size box; this opens the one group that has one.
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
@@ -182,7 +183,8 @@ export const TOURS = {
       key: 'add',
       interactive: true,
       page: '/library',
-      selector: '#lib-new-btn',
+      selector: '#lib-new-btn, [data-tour="lib-new"]',
+      awaitAnchor: true,
       title: 'Bring your own knowledge in',
       desc: NAMED
         ? 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. Skills, plugins and agent templates are built from Marketplace, under + Build.'
@@ -207,6 +209,7 @@ export const TOURS = {
       interactive: true,
       page: '/library',
       selector: '[data-share], [data-card-share], [data-share-info]',
+      awaitAnchor: true,
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
       title: 'Share what turns out to be useful',
       desc: 'Every item shows who can see it. Click the sharing badge to open something up to a group — or your whole workspace — so colleagues, and their agents, can use it too.',
