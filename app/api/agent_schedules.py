@@ -856,10 +856,11 @@ def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting
 def set_own_schedule(
     name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
-    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
     from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
 
     agent, owner_id = _own_agent(principal)
+    require_live_chat(principal[0])
     zone_name, zone = _own_zone(owner_id, payload.timezone)
     now = datetime.now(UTC)
     name = _validate_name(name)
@@ -908,8 +909,9 @@ def set_own_schedule(
 
 @own_router.delete("/{name}", status_code=204)
 def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
     agent, owner_id = _own_agent(principal)
+    require_live_chat(principal[0])
     repo = agent_schedules_repo()
     row = repo.get_by_name(agent["id"], (name or "").strip())
     if row is None:
@@ -952,6 +954,20 @@ def _refuse_inside_unattended_run(session_id: str) -> None:
             409,
             "own_run_inside_unattended_run",
             "This run already works unattended; hold the work with task_continue instead of starting another run",
+        )
+
+
+def require_live_chat(session_id: str) -> None:
+    from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+
+    runs = agent_runs_repo()
+    run_id = runs.open_run_id_for_session(session_id)
+    run = runs.get(run_id) if run_id else None
+    if run is not None and run.get("trigger_kind") in UNATTENDED_TRIGGER_KINDS:
+        raise _err(
+            409,
+            "own_setup_requires_live_chat",
+            "An agent changes its own setup only in its owner's live chat, never from an unattended run",
         )
 
 

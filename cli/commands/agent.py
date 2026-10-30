@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -1777,8 +1778,12 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
     raise typer.Exit(1)
 
 
+_LONE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
 @agent_app.command("ask", rich_help_panel=_SECTION_RUNS)
 def ask(
+    ctx: typer.Context,
     slug: str = typer.Argument(
         ...,
         help="Agent slug, or the id of an agent shared with you; give only the prompt to ask your Chief of Staff",
@@ -1824,6 +1829,13 @@ def ask(
     start = time.monotonic()
     total_timeout = _DEFAULT_ASK_TIMEOUT_S if timeout is None else max(1, timeout)
     server_timeout = min(total_timeout, _MAX_ASK_TIMEOUT_S)
+    if prompt is None and ctx.parent is not None and ctx.parent.info_name == "agent" and _LONE_SLUG.fullmatch(slug):
+        typer.echo(
+            f'Error: give a prompt: agnes agent ask {shlex.quote(slug)} "<prompt>". '
+            'To ask your Chief of Staff, use agnes ask "<question>".',
+            err=True,
+        )
+        raise typer.Exit(2)
     if prompt is None:
         from cli.lib.chief_of_staff import chief_of_staff_slug
 

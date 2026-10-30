@@ -16,6 +16,7 @@ from app.api.agent_schedules import (
     _validate_name,
     _validate_prompt,
     _validate_schedule,
+    require_live_chat,
 )
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
@@ -283,8 +284,9 @@ def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_s
 
 @router.patch("", response_model=OwnSettingsOut)
 def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
+    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
     agent, owner_id = _own_agent(principal)
+    require_live_chat(principal[0])
     now = datetime.now(UTC)
     fields: dict[str, Any] = {}
     instructions = _text_field(payload.instructions, name="instructions", limit=INSTRUCTIONS_MAX, required=True)
@@ -322,8 +324,9 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
 
 @router.post("/undo", response_model=OwnSettingsOut)
 def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`)."""
+    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
     agent, owner_id = _own_agent(principal)
+    require_live_chat(principal[0])
     repo = agent_settings_versions_repo()
     previous = repo.get_latest(agent["id"])
     if previous is None:

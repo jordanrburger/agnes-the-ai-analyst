@@ -724,3 +724,11 @@ class TestAskWithoutSlug:
         assert result.exit_code == 1
         assert "agnes agent ask <slug>" in result.output
         posted.assert_not_called()
+
+    def test_a_lone_slug_is_not_sent_as_a_prompt(self):
+        with patch("cli.lib.chief_of_staff.api_get") as got, patch("cli.commands.agent.api_post") as posted:
+            result = runner.invoke(app, ["agent", "ask", "research"])
+        assert result.exit_code == 2
+        assert 'agnes agent ask research "<prompt>"' in result.output
+        got.assert_not_called()
+        posted.assert_not_called()
