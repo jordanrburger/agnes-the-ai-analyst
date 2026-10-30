@@ -8095,14 +8095,18 @@ export interface paths {
         };
         /**
          * List Findings
-         * @description Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.
+         * @description Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.
          *
          *     A daily job evaluates every active Topic and Category over a trailing
-         *     window and records at most one open finding per node and kind. A finding
-         *     resolves itself once its condition has stayed clear for a full window; it
-         *     never changes anything by itself. `evidence` names sample conversations
-         *     by key, so this read is audited. Answers `404` while the
-         *     `session_analysis_topic_findings` switch is off.
+         *     window and records at most one open finding per node and kind. While the
+         *     `agent_instruction_proposals` switch is on it also evaluates every named
+         *     agent against the rest of the instance on the same Topics, records at
+         *     most one open agent finding per agent, and keeps its `qualification` for
+         *     an Instruction Proposal current; while that switch is off agent findings
+         *     are left out. A finding resolves itself once its condition has stayed
+         *     clear for a full window; it never changes anything by itself. `evidence`
+         *     names sample conversations by key, so this read is audited. Answers
+         *     `404` while the `session_analysis_topic_findings` switch is off.
          */
         get: operations["list_findings_api_admin_session_analysis_taxonomy_findings_get"];
         put?: never;
@@ -8126,8 +8130,10 @@ export interface paths {
          * Dismiss Finding
          * @description Dismiss an open or acted-on finding.
          *
-         *     It stops flagging its node. The same node and kind are flagged again only
-         *     after the condition has stayed clear for a full window and then returns.
+         *     It stops flagging its node or agent. The same node or agent and kind are
+         *     flagged again only after the condition has stayed clear for a full window
+         *     and then returns. An agent finding answers `404` while the
+         *     `agent_instruction_proposals` switch is off.
          */
         post: operations["dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post"];
         delete?: never;
@@ -37206,6 +37212,59 @@ export interface components {
             slots: components["schemas"]["BuilderSlotOut"][];
             /** Suggestions */
             suggestions: string[];
+        };
+        /** AgentFindingQualification */
+        AgentFindingQualification: {
+            /**
+             * Checked At
+             * Format: date-time
+             * @description When the daily job last checked the rules.
+             */
+            checked_at: string;
+            /**
+             * Instructions
+             * @description Where the agent's instructions live; `git` is applied by the repository's maintainers.
+             */
+            instructions: ("inline" | "artifact" | "git") | null;
+            /**
+             * Not Editable Reason
+             * @description Why the instructions cannot be edited: `default_agent`, `personal_agent_built_in`, `agent_missing` or `unknown_source`.
+             */
+            not_editable_reason: string | null;
+            /**
+             * Qualifies
+             * @description Every rule holds, so the finding may go to the instruction drafter.
+             */
+            qualifies: boolean;
+            rules: components["schemas"]["AgentFindingRules"];
+            /**
+             * Waiting On
+             * @description The proposals the finding waits for before it can qualify.
+             */
+            waiting_on: string[];
+        };
+        /** AgentFindingRules */
+        AgentFindingRules: {
+            /**
+             * Across Topics
+             * @description The agent's behavioural failures span at least two Conversation Topics.
+             */
+            across_topics: boolean;
+            /**
+             * Editable
+             * @description The agent's instructions are inline, an Instruction Artifact or a git file, and not a Personal agent's built-in rules.
+             */
+            editable: boolean;
+            /**
+             * Many People
+             * @description The failures come from at least three people, and no one person holds more than a third of them.
+             */
+            many_people: boolean;
+            /**
+             * Not Explained
+             * @description No open knowledge or skill proposal, and none decided within the window, rests on the same conversations or their Topics.
+             */
+            not_explained: boolean;
         };
         /** AgentIndexCounts */
         AgentIndexCounts: {
@@ -70762,6 +70821,13 @@ export interface components {
         /** TopicFinding */
         TopicFinding: {
             /**
+             * Agent Id
+             * @description The agent an agent finding is about; null on a Topic Finding.
+             */
+            agent_id: string | null;
+            /** Agent Name */
+            agent_name: string | null;
+            /**
              * Detected At
              * Format: date-time
              */
@@ -70779,7 +70845,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "low_success" | "recurring_missing_knowledge" | "repeated_teaching";
+            kind: "low_success" | "recurring_missing_knowledge" | "repeated_teaching" | "agent_low_success";
             /** Level */
             level: string;
             /**
@@ -70789,8 +70855,11 @@ export interface components {
             metrics: {
                 [key: string]: number | null;
             };
-            /** Node Id */
-            node_id: string;
+            /**
+             * Node Id
+             * @description The Conversation Topic or Category; null on an agent finding.
+             */
+            node_id: string | null;
             /** Node Name */
             node_name: string | null;
             /** Node Status */
@@ -70799,6 +70868,8 @@ export interface components {
             parent_id: string | null;
             /** Proposal Id */
             proposal_id: string | null;
+            /** @description On an agent finding, whether it qualifies for an Instruction Proposal, rechecked by each daily run while it is open. Null on a Topic Finding. */
+            qualification: components["schemas"]["AgentFindingQualification"] | null;
             /**
              * Status
              * @enum {string}
@@ -92815,11 +92886,13 @@ export interface operations {
                 /** @description Only findings in these statuses. */
                 status?: ("open" | "acted" | "dismissed" | "resolved")[] | null;
                 /** @description Only findings of these kinds. */
-                kind?: ("low_success" | "recurring_missing_knowledge" | "repeated_teaching")[] | null;
+                kind?: ("low_success" | "recurring_missing_knowledge" | "repeated_teaching" | "agent_low_success")[] | null;
                 /** @description Only findings on Topics, or on Categories. */
-                level?: ("topic" | "category") | null;
+                level?: ("topic" | "category" | "agent") | null;
                 /** @description Only findings on this node. */
                 node_id?: string | null;
+                /** @description Only findings about this agent. */
+                agent_id?: string | null;
                 limit?: number;
             };
             header?: {
