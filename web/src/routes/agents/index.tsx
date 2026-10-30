@@ -217,7 +217,7 @@ function AgentsRoute() {
   const landingHeld = useRef(false)
 
   const paintGate = usePaintGate()
-  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index, enabled: paintGate })
+  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
@@ -1251,7 +1251,7 @@ function AgentsRoute() {
     !templatesView &&
     agentStatus(openAgent).key !== 'paused'
   const panel = (placement: 'docked' | 'overlay') =>
-    openAgent ? (
+    openAgent && paintGate ? (
       <AgentPanel
         key={openAgent.id}
         agent={openAgent}
