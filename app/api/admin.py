@@ -568,7 +568,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                     )
             if workload in CLAUDE_ONLY_WORKLOADS:
                 effective_model = resolve_target(value, tier_config)
-                if not effective_model.lower().startswith("claude-"):
+                if not effective_model.startswith("claude-"):
                     raise _ai_routing_refusal(
                         "ai_route_claude_only_workload",
                         field,

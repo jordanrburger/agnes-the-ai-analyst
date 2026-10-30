@@ -597,10 +597,11 @@ sum of the two.
 - **Guardrails second opinion.** The store guardrails first review is routed
   as `store_guardrails` (purpose `llm_review`). The second opinion overrides
   the first verdict, so it may never be weaker. With the switch on it runs on
-  the most expensive, by input price in `src/llm_pricing.py`, of: the tier one
-  above the model the first review actually used (on the ladder `light`,
-  `standard`, `heavy` resolved through `ai.tiers` over `MODEL_TIERS`), the
-  configured second-opinion model (one `MODEL_TIERS` step above the
+  the tier one above the model the first review actually used (on the ladder
+  `light`, `standard`, `heavy` resolved through `ai.tiers` over `MODEL_TIERS`)
+  when that model costs at least as much per input token as the first one, by
+  `src/llm_pricing.py`. Otherwise it runs on the most expensive of: that next
+  tier, the configured second-opinion model (one `MODEL_TIERS` step above the
   configured review model), and the first review's model itself. A tie goes to
   the earlier in that order; a model with no price is left out, and if none
   has a price the configured second-opinion model runs. With the switch off,

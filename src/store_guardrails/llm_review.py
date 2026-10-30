@@ -131,6 +131,13 @@ def _second_review_model(first_model: str, legacy_model: str, ai_config: dict | 
     if not enabled:
         return fallback
     escalated = routing.next_tier_model(first_model, ai_config, enabled=True)
+    if (
+        escalated
+        and known_model(escalated)
+        and known_model(first_model)
+        and resolve_price(escalated).input_per_mtok >= resolve_price(first_model).input_per_mtok
+    ):
+        return escalated
     candidates = [m for m in (escalated, fallback, first_model) if m]
     priced = [(m, resolve_price(m).input_per_mtok) for m in candidates if known_model(m)]
     if not priced:

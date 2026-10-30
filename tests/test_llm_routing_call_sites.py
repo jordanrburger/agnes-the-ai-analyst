@@ -430,6 +430,18 @@ def test_second_opinion_is_never_cheaper_than_the_first_review(tmp_path, instanc
     assert resolve_price(second).input_per_mtok >= resolve_price(first).input_per_mtok
 
 
+def test_second_opinion_prefers_the_next_tier_over_a_pricier_older_model(tmp_path, instance_config):
+    instance_config(
+        ai=_ai(
+            routes={"store_guardrails": "light"},
+            tiers={"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
+        )
+    )
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        ran, _verdict = _two_stage_review(tmp_path)
+    assert [model for _, model in ran] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+
+
 def test_failed_second_opinion_records_the_model_that_ran(tmp_path, instance_config):
     instance_config(
         ai=_ai(
