@@ -867,8 +867,8 @@ def _store_entity_inner_visible(params: Mapping[str, str], user: dict[str, Any])
 def _store_entity_editable(entity_id: str, user: dict[str, Any]) -> bool:
     from contextlib import contextmanager
 
+    from app.api.store import admin_reads_entity
     from app.auth.dependencies import _get_db
-    from app.auth.elevation import admin_reach
     from src.repositories import store_entities_repo
 
     entity = store_entities_repo().get(entity_id)
@@ -877,7 +877,7 @@ def _store_entity_editable(entity_id: str, user: dict[str, Any]) -> bool:
     if entity["owner_user_id"] == user["id"]:
         return True
     with contextmanager(_get_db)() as conn:
-        return admin_reach(user, conn)
+        return admin_reads_entity(entity, user, conn)
 
 
 def _curated_plugin_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:

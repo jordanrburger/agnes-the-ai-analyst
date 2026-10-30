@@ -34866,33 +34866,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/marketplace/flea/{entity_id}/edit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Store Edit
-         * @description Edit page for a flea-market entity (v37 edit feature).
-         *
-         *     Owner or admin only. Pre-fills metadata + lets the submitter
-         *     optionally upload a new bundle (creates v<N+1>). Skipping the
-         *     bundle field updates only metadata. Edit is blocked while a
-         *     prior version is under review — the form surfaces a banner and
-         *     disables Save in that case (the API gate also enforces 409
-         *     server-side).
-         */
-        get: operations["store_edit_marketplace_flea__entity_id__edit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/marketplace/info": {
         parameters: {
             query?: never;
@@ -148416,39 +148389,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_edit_marketplace_flea__entity_id__edit_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */

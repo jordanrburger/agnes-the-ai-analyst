@@ -2404,13 +2404,13 @@ def flea_edit(
     current version, the review that locks Save while it runs, and the
     linter's advisory findings. Owner or admin only; anyone else gets the
     same 404 a missing entity gives, so the entity's existence does not leak."""
-    from app.auth.elevation import admin_reach
+    from app.api.store import admin_reads_entity
     from src.repositories import store_lint_repo
     from src.store_categories import STORE_CATEGORIES
     from src.store_naming import TITLE_ACRONYMS, strip_archive_suffix
 
     entity = store_entities_repo().get(entity_id)
-    if not entity or (entity["owner_user_id"] != user["id"] and not admin_reach(user, conn)):
+    if not entity or (entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn)):
         raise HTTPException(status_code=404, detail="entity_not_found")
     refuse_principal_read(user)
 
