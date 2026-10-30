@@ -338,7 +338,7 @@ def _print_agent(row: dict) -> None:
     reviewed = row.get("effective_run_review") or run_review
     typer.echo(
         f"run_review:        {run_review}"
-        + ("" if reviewed == run_review else " (runs are not reviewed now: needs the tools runtime and model routing)")
+        + ("" if reviewed == run_review else " (not reviewed now: needs the tools runtime and Route AI calls by task)")
     )
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"

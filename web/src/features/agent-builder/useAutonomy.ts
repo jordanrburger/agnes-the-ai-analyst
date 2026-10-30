@@ -11,6 +11,7 @@ import {
   knownKeys,
   mutationError,
   sameSet,
+  type AgentFacts,
   type ApprovalItem,
   type ExecForm,
   type FailedSection,
@@ -283,8 +284,9 @@ export function useAutonomy(
     facts.data?.runtime,
     facts.data?.runReview,
     (patch) => {
-      if (facts.data)
-        queryClient.setQueryData(autonomyKey(factsId, 'facts'), { ...facts.data, ...patch })
+      queryClient.setQueryData<AgentFacts>(autonomyKey(factsId, 'facts'), (current) =>
+        current ? { ...current, ...patch } : current,
+      )
     },
   )
 

@@ -513,10 +513,12 @@ export function executionSummary(
   runtime: Runtime,
   toolsRuntime: boolean,
   dirty: boolean,
+  reviewed = false,
 ): string {
   if (!data) return '…'
-  const shown =
+  const base =
     toolsRuntime && runtime === 'tools' ? 'Tools only' : data.profile ? 'Customized' : 'Defaults'
+  const shown = reviewed ? `${base} · answers reviewed` : base
   return dirty ? `${shown} · not saved` : shown
 }
 
@@ -531,7 +533,7 @@ export function runReviewHint(runReview: RunReview): string {
     return 'A reviewer model checks the answer of every scheduled, triggered or background API run before it is delivered, and the agent revises it once if the reviewer finds a problem. Runs someone waits for are not reviewed. The review is paid from the run’s budgets.'
   if (runReview === 'always')
     return 'A reviewer model checks every answer before it is delivered, and the agent revises it once if the reviewer finds a problem. A run someone waits for takes longer, by one or two model calls. The review is paid from the run’s budgets.'
-  return 'Answers are delivered as the agent writes them.'
+  return 'Answers are delivered as the agent writes them. Turn it on to have a reviewer model check each answer first.'
 }
 
 export function runsSummary(rows: readonly Run[] | undefined, hasMore: boolean): string {

@@ -768,8 +768,8 @@ conversation, or one that read your Personal Knowledge Repository, is never
 repeated, and when a conversation becomes private later, the answers kept
 from its shadow runs are removed.
 
-Where your admin has turned on model routing, an agent on tools only can
-also have its answers **reviewed before delivery**. Under **Review answers
+Where your admin has turned on **Route AI calls by task**, an agent on tools
+only can also have its answers **reviewed before delivery**. Under **Review answers
 before delivery** in the Execution section, choose Off (the default), Runs
 nobody waits for (schedules, triggers and background API calls) or Every
 run. A reviewer model then checks each answer against what the agent did,

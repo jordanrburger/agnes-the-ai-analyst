@@ -101,6 +101,11 @@ export function ExecutionSection({
   const policy = data?.policy
   const diffs = data ? effectiveDiffs(data) : []
   const resettable = !!form && !!data && canResetExec(form, data)
+  const reviewed =
+    toolsRuntime &&
+    modelRouting &&
+    (form?.runtime ?? execution.runtime) === 'tools' &&
+    (form?.runReview ?? execution.runReview) !== 'off'
   return (
     <BuilderSection
       {...chrome}
@@ -118,12 +123,17 @@ export function ExecutionSection({
               form?.runtime ?? execution.runtime,
               toolsRuntime,
               execution.dirty,
+              reviewed,
             )
       }
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        {toolsRuntime ? 'Runtime, sandbox' : 'Sandbox'} image, extra network egress and per-run
-        limits — always inside the bounds your admin sets.
+        {toolsRuntime
+          ? modelRouting
+            ? 'Runtime, answer review, sandbox'
+            : 'Runtime, sandbox'
+          : 'Sandbox'}{' '}
+        image, extra network egress and per-run limits — always inside the bounds your admin sets.
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -175,7 +185,7 @@ export function ExecutionSection({
               <ReadOnlyField
                 label="Review answers before delivery"
                 value="Off"
-                hint="It is set to review answers, which needs tools only and model routing on this instance, so its answers are delivered unreviewed."
+                hint="It is set to review answers, but that needs tools only and your admin's Route AI calls by task setting, so its answers are delivered unreviewed."
               />
             )
           )}
