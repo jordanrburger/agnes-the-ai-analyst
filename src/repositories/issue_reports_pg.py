@@ -30,7 +30,6 @@ from src.models.issue_reports import (
 )
 from src.repositories.issue_triage_pg import (
     NOT_HELD_FROM_TRACKER_SQL,
-    key_released,
     record_decline,
     tracker_triage,
     write_initial_triage,
@@ -732,16 +731,20 @@ class IssueReportsPgRepository:
             prior = (
                 conn.execute(
                     sa.text(
-                        "SELECT external_key, status, external_replies_closed, resolved_by FROM issue_reports "
-                        "WHERE id = :id FOR UPDATE"
+                        "SELECT r.external_key, r.status, r.external_replies_closed, r.resolved_by, "
+                        "EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id "
+                        "AND (COALESCE(CAST(:key AS text), r.external_key) IS NULL "
+                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key))) AS released "
+                        "FROM issue_reports r WHERE r.id = :id FOR UPDATE"
                     ),
-                    {"id": issue_id},
+                    {"id": issue_id, "key": external_key},
                 )
                 .mappings()
                 .first()
             )
             prior_key = prior["external_key"] if prior else None
-            if prior and key_released(conn, issue_id, external_key or prior_key):
+            released_key = external_key or prior_key
+            if prior and prior["released"]:
                 logger.warning(
                     "support change for %s (ticket %s) ignored: the key was released",
                     issue_id,
@@ -763,7 +766,6 @@ class IssueReportsPgRepository:
                     prior_key,
                 )
                 return self._not_applied("other_ticket", linked_key=prior_key)
-            released_key = external_key or prior_key
             from_responder_id = None
             if decline is not None and prior:
                 with_tracker, from_responder_id = tracker_triage(conn, issue_id)

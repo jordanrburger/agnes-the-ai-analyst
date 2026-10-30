@@ -65,19 +65,6 @@ def _insert_move(
     return move_id
 
 
-def key_released(conn: Connection, issue_id: str, key: str | None) -> bool:
-    return (
-        conn.execute(
-            sa.text(
-                "SELECT 1 FROM issue_released_keys WHERE issue_id = :id "
-                "AND (CAST(:key AS text) IS NULL OR external_key = :key) LIMIT 1"
-            ),
-            {"id": issue_id, "key": key},
-        ).first()
-        is not None
-    )
-
-
 def tracker_triage(conn: Connection, issue_id: str) -> tuple[bool, str | None]:
     row = conn.execute(
         sa.text("SELECT responder_kind, responder_id FROM issue_triage WHERE issue_id = :id FOR UPDATE"),
@@ -241,7 +228,12 @@ class IssueTriagePgRepository:
 
     def has_released(self, issue_id: str) -> bool:
         with self._engine.connect() as conn:
-            return key_released(conn, issue_id, None)
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM issue_released_keys WHERE issue_id = :id LIMIT 1"), {"id": issue_id}
+                ).first()
+                is not None
+            )
 
     def list_moves(self, issue_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

@@ -14,6 +14,7 @@ pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 RUBRIC = "/api/admin/issue-triage/rubric"
 PUSH_SECRET = "push-secret-for-tests-" + "x" * 16
 DECLINED = {"reason": "Your **data team** owns this.", "by": "Jana Novakova", "at": "2026-10-28T21:57:28.456Z"}
+T0 = "2026-10-28T21:57:29+00:00"
 TRACKER = {"id": "support", "name": "Support", "description": "Agnes itself is broken.", "kind": "support_tracker"}
 
 
@@ -410,14 +411,33 @@ def _pending(issue_id: str) -> bool:
     return issue_id in {r["id"] for r in repo().list_pending_reports(cutover_at=cutover)}
 
 
-def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env):
+def _assert_held(issue_id: str) -> None:
     from app.services.support_sender import deliver_report
 
+    assert deliver_report(issue_id) is False
+    assert not _pending(issue_id)
+
+
+def _reassign(issue_id: str, responder, reason: str) -> bool:
+    from src.repositories import issue_triage_repo
+
+    return issue_triage_repo().assign(
+        issue_id,
+        state="decided",
+        responder=responder,
+        confidence=None,
+        reason=reason,
+        actor_id="admin1",
+        move="reassign",
+        from_states=("decided",),
+    )
+
+
+def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env):
     row = _sent_to_tracker(env)
-    t0 = "2026-10-28T21:57:29+00:00"
     body = _push(
         env,
-        _change(row["id"], "SUP-1", t0, comments=[_comment("c1", t0)], declined=DECLINED, replies_closed=True),
+        _change(row["id"], "SUP-1", T0, comments=[_comment("c1", T0)], declined=DECLINED, replies_closed=True),
     )
     assert (body["applied"], body["ignored_changes"], body["rejected_changes"]) == (1, [], [])
 
@@ -439,29 +459,17 @@ def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env
         "Jana Novakova",
     )
 
-    assert deliver_report(row["id"]) is False
-    assert not _pending(row["id"])
+    _assert_held(row["id"])
     from src.issue_triage import load_rubric, resolve_responder
-    from src.repositories import issue_triage_repo
 
-    assert issue_triage_repo().assign(
-        row["id"],
-        state="decided",
-        responder=resolve_responder(load_rubric(), "support"),
-        confidence=None,
-        reason="back to support",
-        actor_id="admin1",
-        move="reassign",
-        from_states=("decided",),
-    )
-    assert deliver_report(row["id"]) is False
-    assert not _pending(row["id"])
+    assert _reassign(row["id"], resolve_responder(load_rubric(), "support"), "back to support")
+    _assert_held(row["id"])
     add_comment(env["client"], row["id"], env["analyst_token"])
     assert row["id"] not in {c["issue_id"] for c in repo().list_pending_comments()}
     assert env["filed"] == [row["id"]]
 
     t1 = "2026-10-29T08:00:00+00:00"
-    later = _push(env, _change(row["id"], "SUP-1", t1, comments=[_comment("c1", t0), _comment("c2", t1)]))
+    later = _push(env, _change(row["id"], "SUP-1", t1, comments=[_comment("c1", T0), _comment("c2", t1)]))
     assert later["applied"] == 0
     assert later["ignored_changes"] == [
         {"index": 0, "issue_id": row["id"], "issue_key": "SUP-1", "reason": "released", "linked_key": None}
@@ -475,7 +483,7 @@ def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env
 @pytest.mark.parametrize("off", ["switch", "rubric", "no_key"])
 def test_without_triage_a_decline_resolves_the_report_as_today(env, off):
     row = _sent_to_tracker(env)
-    change = _change(row["id"], "SUP-1", "2026-10-28T21:57:29+00:00", declined=DECLINED)
+    change = _change(row["id"], "SUP-1", T0, declined=DECLINED)
     if off == "switch":
         env["flags"]["issue_triage"] = False
     elif off == "rubric":
@@ -497,33 +505,22 @@ def test_a_decline_of_a_report_filed_before_the_rubric_gives_it_a_responder(env)
     _rubric_on(env, TRACKER)
 
     declined = {**DECLINED, "reason": None}
-    _push(env, _change(before["id"], "SUP-1", "2026-10-28T21:57:29+00:00", declined=declined))
+    _push(env, _change(before["id"], "SUP-1", T0, declined=declined))
 
     triage = _triage(before["id"])
     assert (triage["state"], triage["responder_id"]) == ("decided", "default")
     [move] = _moves(before["id"])
     assert (move["move"], move["from_responder_id"], move["reason"]) == ("decline", None, "no reason given")
-    assert deliver_report(before["id"]) is False
-    assert not _pending(before["id"])
+    _assert_held(before["id"])
 
 
 def test_a_decline_after_the_report_left_the_support_tracker_applies_nothing_of_it(env):
     from src.issue_triage import default_responder, load_rubric
-    from src.repositories import issue_triage_repo
 
     row = _sent_to_tracker(env)
-    assert issue_triage_repo().assign(
-        row["id"],
-        state="decided",
-        responder=default_responder(load_rubric()),
-        confidence=None,
-        reason="taken back",
-        actor_id="admin1",
-        move="reassign",
-        from_states=("decided",),
-    )
+    assert _reassign(row["id"], default_responder(load_rubric()), "taken back")
 
-    assert _push(env, _change(row["id"], "SUP-1", "2026-10-28T21:57:29+00:00", declined=DECLINED))["applied"] == 1
+    assert _push(env, _change(row["id"], "SUP-1", T0, declined=DECLINED))["applied"] == 1
     report = repo().get(row["id"])
     assert (report["status"], report["external_key"]) == ("open", "SUP-1")
     assert [m["move"] for m in _moves(row["id"])] == ["triage", "reassign"]
@@ -541,7 +538,7 @@ def test_a_decline_after_the_report_left_the_support_tracker_applies_nothing_of_
 )
 def test_a_malformed_decline_refuses_its_change(env, declined, status, key):
     row = _sent_to_tracker(env)
-    change = _change(row["id"], key, "2026-10-28T21:57:29+00:00", status=status, declined=declined)
+    change = _change(row["id"], key, T0, status=status, declined=declined)
 
     body = _push(env, change)
     assert body["applied"] == 0
