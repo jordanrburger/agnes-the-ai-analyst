@@ -461,6 +461,149 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
+def _ai_routing_refusal(code: str, field: str, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"error": code, "field": field, "message": message})
+
+
+def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, str]:
+    current = current_ai.get(key)
+    merged = dict(current) if isinstance(current, dict) else {}
+    patch = patch_ai.get(key)
+    if isinstance(patch, dict):
+        for entry, value in patch.items():
+            if value is None:
+                merged.pop(entry, None)
+            else:
+                merged[entry] = value
+    return merged
+
+
+_SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
+
+
+def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
+    patch_ai = sections.get("ai")
+    if not isinstance(patch_ai, dict):
+        return
+    touched = [key for key in ("tiers", "routes", "cascades") if key in patch_ai]
+    if not touched:
+        return
+    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS, resolve_target, route_key, tier_of
+    from connectors.llm.runtime import runtime_enabled
+    from src.observability.llm_context import WORKLOADS
+
+    current_ai = _load_current_instance_yaml().get("ai")
+    current_ai = current_ai if isinstance(current_ai, dict) else {}
+
+    tiers_patch = patch_ai.get("tiers")
+    if "tiers" in patch_ai and not isinstance(tiers_patch, dict) and tiers_patch is not None:
+        raise _ai_routing_refusal("ai_tier_unknown", "ai.tiers", "ai.tiers must map a tier name to a model id")
+    for entry, value in (tiers_patch or {}).items():
+        field = f"ai.tiers.{entry}"
+        if str(entry).strip().lower() not in TIERS:
+            raise _ai_routing_refusal(
+                "ai_tier_unknown", field, f"{entry!r} is not a tier; the tiers are {', '.join(TIERS)}"
+            )
+        if value is not None and not (isinstance(value, str) and value.strip()):
+            raise _ai_routing_refusal("ai_route_empty_target", field, "a tier needs a model id")
+
+    provider = patch_ai.get("provider") if "provider" in patch_ai else current_ai.get("provider")
+    gateway = str(provider or "anthropic").strip().lower() == "openai_compat"
+    effective_tier_models = {
+        str(tier).strip().lower(): model.strip()
+        for tier, model in _effective_ai_map(current_ai, patch_ai, "tiers").items()
+        if isinstance(model, str) and model.strip()
+    }
+    effective_tiers = set(effective_tier_models)
+    tier_config = {"tiers": effective_tier_models}
+    effective_routes = _effective_ai_map(current_ai, patch_ai, "routes")
+    effective_cascades = _effective_ai_map(current_ai, patch_ai, "cascades")
+
+    for kind in ("routes", "cascades"):
+        entries = patch_ai.get(kind)
+        if kind not in patch_ai or entries is None:
+            continue
+        if not isinstance(entries, dict):
+            raise _ai_routing_refusal(
+                "ai_route_bad_key", f"ai.{kind}", f"ai.{kind} must map a workload or workload/purpose to a model"
+            )
+        for entry, value in entries.items():
+            field = f"ai.{kind}.{entry}"
+            parts = str(entry).split("/")
+            if len(parts) > 2 or any(not part.strip() for part in parts):
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key", field, "a key is a workload or workload/purpose with non-blank parts"
+                )
+            workload = parts[0].strip()
+            if workload not in WORKLOADS:
+                raise _ai_routing_refusal(
+                    "ai_route_unknown_workload",
+                    field,
+                    f"{workload!r} is not a workload an LLM call can be labelled with",
+                )
+            if value is None:
+                continue
+            if any(part != part.strip() for part in parts):
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key", field, "a key cannot have spaces around the workload or purpose"
+                )
+            if route_key(workload, parts[1] if len(parts) == 2 else None) == _SECOND_OPINION_KEY:
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key",
+                    field,
+                    "the second opinion is derived from the first review (store_guardrails/llm_review) "
+                    "and cannot be routed",
+                )
+            if not (isinstance(value, str) and value.strip()):
+                raise _ai_routing_refusal("ai_route_empty_target", field, "a route needs a tier or a model id")
+            target = value.strip().lower()
+            canonical_tier = TIER_ALIASES.get(target, target if target in TIERS else None)
+            if gateway:
+                if canonical_tier is not None and canonical_tier not in effective_tiers:
+                    raise _ai_routing_refusal(
+                        "ai_route_tier_unset_on_gateway",
+                        field,
+                        f"the {canonical_tier} tier has no model set in ai.tiers, and a gateway cannot use "
+                        "the default Claude ids; set it or name the gateway's model here",
+                    )
+            if workload in CLAUDE_ONLY_WORKLOADS:
+                effective_model = resolve_target(value, tier_config)
+                if not effective_model.startswith("claude-"):
+                    raise _ai_routing_refusal(
+                        "ai_route_claude_only_workload",
+                        field,
+                        f"{workload} accepts only a Claude model, or a tier whose model is Claude "
+                        f"({value.strip()} resolves to {effective_model})",
+                    )
+            if not gateway:
+                is_claude = canonical_tier is not None or target.startswith("claude-")
+                if not is_claude and not runtime_enabled():
+                    raise _ai_routing_refusal(
+                        "ai_route_not_claude_runtime_off",
+                        field,
+                        "a non-Claude model needs the inprocess_llm_runtime switch on",
+                    )
+            if kind == "cascades" and entry not in effective_routes:
+                raise _ai_routing_refusal(
+                    "ai_cascade_without_route", field, f"{entry!r} has a cascade but no route in ai.routes"
+                )
+
+    for entry, value in (tiers_patch or {}).items():
+        if not isinstance(value, str) or value.strip().lower().startswith("claude-"):
+            continue
+        tier = str(entry).strip().lower()
+        for kind, mapping in (("routes", effective_routes), ("cascades", effective_cascades)):
+            for key, target in mapping.items():
+                workload = str(key).split("/")[0].strip()
+                if workload in CLAUDE_ONLY_WORKLOADS and isinstance(target, str) and tier_of(target) == tier:
+                    raise _ai_routing_refusal(
+                        "ai_route_claude_only_workload",
+                        f"ai.tiers.{entry}",
+                        f"ai.{kind}.{key} sends the Claude-only workload {workload} to the {tier} tier, "
+                        "so the tier needs a Claude model",
+                    )
+
+
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
     server = sections.get("server")
     if not isinstance(server, dict) or "public_url" not in server:
@@ -7013,10 +7156,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "llm_model_routing_enabled", False),
             "hint": (
-                "Per-task model routing. ON lets a sample of agent runs on the tools runtime that only read data be "
-                "repeated in the background on other models and compared with the real answer (shadow runs), once "
-                "agent_review.shadow sets a sample rate and a daily budget. Nothing is delivered or shown to the "
-                "run's user. OFF, or ON with nothing set there, changes nothing. Needs the in-process LLM runtime."
+                "Per-task model routing: each server-side LLM call takes its model from ai.routes by workload "
+                "and purpose, ai.tiers names the light, standard and heavy models, and ai.cascades reruns a "
+                "failed structured answer once on a stronger model. ON also lets a sample of agent runs on the "
+                "tools runtime that only read data be repeated in the background on other models and compared "
+                "with the real answer (shadow runs), once agent_review.shadow sets a sample rate and a daily "
+                "budget; nothing is delivered or shown to the run's user. Off: every call uses its feature's "
+                "model setting or ai.model, as before. Turn on only once every API process and worker runs a "
+                "release that carries it."
             ),
         },
         "otlp_store_first": {
@@ -7579,6 +7726,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
                 "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
                 "Takes effect on the next report."
+            ),
+        },
+        "issue_responders": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_responders", False),
+            "hint": (
+                "With issue triage and its rubric on, members of a responder group work the reports assigned to "
+                "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
             ),
         },
         "issue_reply_follow_up": {
@@ -8669,6 +8824,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "ai": {
+        "tiers": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": "The model behind each tier (light, standard, heavy); an unset tier uses today's default for it.",
+        },
+        "routes": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "Model per kind of AI work: key a workload or workload/purpose, value a tier or a model id. "
+                "Used while the llm_model_routing switch is on."
+            ),
+        },
+        "cascades": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "For a route key, the tier or model that reruns a call once when its structured answer fails a "
+                "check. A cascade needs a route under the same key in ai.routes."
+            ),
+        },
         "vertex": {
             "kind": "object",
             "hint": "Google Vertex AI settings, used when provider='vertex'.",
@@ -10261,6 +10443,7 @@ def update_server_config(
     # skipping for a field this request cannot write anyway.
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
+    _validate_ai_routing(request.sections)
     _validate_ai_vertex_model_regions(request.sections)
 
     _validate_server_section(request.sections)

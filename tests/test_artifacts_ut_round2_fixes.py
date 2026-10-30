@@ -174,15 +174,3 @@ def test_a_planted_return_cookie_cannot_leave_the_artifact(shared_app, seeded_ap
 )
 def test_the_return_path_is_refused_unless_it_stays_in_this_artifact(value):
     assert safe_return_path(value, SHARE) is None
-
-
-# -- 3. one role vocabulary in People & access --------------------------------
-
-
-def test_a_newly_added_group_uses_the_same_role_labels():
-    js = (STATIC / "js" / "artifacts.js").read_text()
-    assert 'const LEVEL_LABELS = { read: "Reader", contribute: "Commenter", manage: "Editor" };' in js
-    assert "opt.textContent = LEVEL_LABELS[lv];" in js
-    assert "lv.charAt(0).toUpperCase()" not in js
-    template = (ROOT / "app" / "web" / "templates" / "artifact_detail.html").read_text()
-    assert "'read': 'Reader', 'contribute': 'Commenter', 'manage': 'Editor'" in template

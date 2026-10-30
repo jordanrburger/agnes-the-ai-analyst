@@ -21,6 +21,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.issue_responders import ResponderScope
 from src.issue_triage import Decline
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
@@ -31,6 +32,7 @@ from src.models.issue_reports import (
 from src.repositories.issue_triage_pg import (
     NOT_HELD_FROM_TRACKER_SQL,
     record_decline,
+    responder_scope_sql,
     tracker_triage,
     write_initial_triage,
 )
@@ -309,6 +311,29 @@ class IssueReportsPgRepository:
         where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
         return self._list(where, params, status=status, limit=limit)
 
+    def list_for_responders(
+        self,
+        scope: ResponderScope,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        return self._list(where, params, status=status, limit=limit)
+
+    def count_for_responders(
+        self,
+        scope: ResponderScope,
+        *,
+        status: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> int:
+        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        return self._count(where, params, status)
+
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
         return self._count("r.created_by = :uid", {"uid": user_id}, status)
 
@@ -541,7 +566,12 @@ class IssueReportsPgRepository:
             from src.repositories.jobs_pg import notify_job_waiters
 
             notify_job_waiters(self._engine)
-        return self.get(issue_id)  # type: ignore[return-value]
+        row = self.get(issue_id)
+        if triage is not None and triage.responder is not None and row is not None:
+            from app.services.issue_responders import announce_assignment
+
+            announce_assignment(row, triage.responder, 1)
+        return row  # type: ignore[return-value]
 
     def add_comment(
         self,
@@ -866,7 +896,21 @@ class IssueReportsPgRepository:
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
+        if outcome["declined"] and decline is not None:
+            self._announce_decline(issue_id, decline)
+        elif (outcome.get("current") or {}).get("status") == "resolved":
+            from app.services.issue_responders import RESOLVED, close_items
+
+            close_items(issue_id, RESOLVED)
         return outcome
+
+    def _announce_decline(self, issue_id: str, decline: Decline) -> None:
+        from app.services.issue_responders import announce_assignment
+        from src.repositories import issue_triage_repo
+
+        row, triage = self.get(issue_id), issue_triage_repo().get(issue_id)
+        if row is not None and triage is not None:
+            announce_assignment(row, decline.responder, int(triage["version"]))
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
@@ -1846,11 +1890,11 @@ class IssueReportsPgRepository:
             return bool(
                 conn.execute(
                     sa.text(
-                        "UPDATE issue_reports "
+                        "UPDATE issue_reports AS r "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND external_error IS NULL "
-                        "   AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = issue_reports.id) "
+                        " WHERE r.id = :id AND r.external_error IS NULL "
+                        f"  AND {NOT_HELD_FROM_TRACKER_SQL} "
                         "   AND ((external_key IS NULL AND status <> 'resolved') "
                         "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),

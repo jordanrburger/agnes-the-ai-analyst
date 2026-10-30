@@ -754,7 +754,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`, `home`, `voice_summary`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -786,6 +786,10 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   an unbounded dump of every call the instance ever made.
 - `GET /api/admin/telemetry/feedback?window=&verdict=up|down` (`agnes admin
   telemetry feedback`) — the chat-turn thumbs queue, see *Feedback* below.
+- `GET /api/admin/telemetry/shadow-runs?window=1d|7d|30d|all` (`agnes admin
+  telemetry shadow-runs`) — how shadow runs on other models compared with
+  the real agent runs, per setup and run length; see
+  [Run review and shadow runs](agents.md#run-review-and-shadow-runs).
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything

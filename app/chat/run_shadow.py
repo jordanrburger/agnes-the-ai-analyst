@@ -31,6 +31,7 @@ from app.chat.run_review import (
     review_answer,
     reviewer_model,
 )
+from connectors.llm.routing import SWITCH
 from connectors.llm.runtime import opened_model
 
 if TYPE_CHECKING:
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "llm_model_routing"
 SHADOW_RUN = "shadow_run"
 SHADOW_REVIEW = "shadow_review"
 SHADOW_JUDGE = "shadow_judge"

@@ -471,15 +471,12 @@ def test_direct_only_visibility_is_shared(env):
 
 
 def test_detail_shared_with_lists_people(env):
-    """The detail page's reach card names a direct grantee as a person
-    ("shared directly") — the ``people`` the router now resolves and passes
-    into ``reach_summary_for`` alongside `shared_with`'s groups."""
     c, tok = env["c"], env["tok"]
     pid = env["pub"]["id"]
     r = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok)
     assert r.status_code == 200, r.text
 
-    detail = c.get(f"/_legacy/artifacts/{pid}", headers=tok)
+    detail = c.get(f"/api/artifacts/{pid}/page-context", headers=tok)
     assert detail.status_code == 200, detail.text
     assert "Only Bob" in detail.text
 
@@ -499,7 +496,7 @@ def test_a_reader_is_told_how_many_people_not_who(env):
     assert r.status_code == 200, r.text
 
     bob = _auth(create_access_token("bob1", "bob@test.com"))
-    reader = c.get(f"/_legacy/artifacts/{pid}", headers=bob)
+    reader = c.get(f"/api/artifacts/{pid}/page-context", headers=bob)
     assert reader.status_code == 200, reader.text
     assert "Only 2 people shared directly" in reader.text
     assert "Cara Secret" not in reader.text and "cara@test.com" not in reader.text
@@ -507,7 +504,7 @@ def test_a_reader_is_told_how_many_people_not_who(env):
     assert c.get(_url(env), headers=bob).status_code in (403, 404)
 
     for manager in (tok, env["admin"]):
-        page = c.get(f"/_legacy/artifacts/{pid}", headers=manager).text
+        page = c.get(f"/api/artifacts/{pid}/page-context", headers=manager).text
         assert "Only Bob and Cara Secret" in page
 
 

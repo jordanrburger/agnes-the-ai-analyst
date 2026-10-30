@@ -12408,6 +12408,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/llm-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Routes
+         * @description Which model each LLM workload and purpose routes to, why, and what it
+         *     cost in the window — the configured route beside the measured calls, with
+         *     a warning for each route that looks wrong. Postgres-backed instances only
+         *     (typed 501 otherwise).
+         */
+        get: operations["llm_routes_api_admin_telemetry_llm_routes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/next-actions": {
         parameters: {
             query?: never;
@@ -12560,6 +12583,32 @@ export interface paths {
          * @description Members of the groups that must send session telemetry, with when each one's last session arrived; `stale` when none arrived within `stale_after_days`.
          */
         get: operations["required_telemetry_api_admin_telemetry_required_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/shadow-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shadow Runs
+         * @description How shadow runs compared with the real agent runs they repeated, per model setup (``arm`` and the
+         *     ``reviewer_model`` it actually used) and real-run length in model calls (``real_model_calls``): the judge's
+         *     verdicts, ``agree_share`` (``same`` or
+         *     ``both_supported`` as a share of judged runs), the average cost and wall time of the real run against the
+         *     shadow run (judge excluded), what the shadow runs spent with the judge, and the share of revised answers.
+         *     Reads ``agent_run_shadows``: Postgres-backed instances only (typed 501 otherwise), and only while the
+         *     ``llm_model_routing`` switch is on (404 otherwise).
+         */
+        get: operations["shadow_runs_api_admin_telemetry_shadow_runs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20393,6 +20442,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/assigned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Assigned Issues
+         * @description The reports assigned to a responder group the caller is in, newest activity first.
+         *
+         *     A group the rubric names as a responder, or the coordinators group behind the default responder (which also
+         *     takes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on
+         *     (`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports
+         *     are filtered by the caller's rights, as on the admin queue.
+         */
+        get: operations["list_assigned_issues_api_issues_assigned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/mine": {
         parameters: {
             query?: never;
@@ -20422,7 +20496,7 @@ export interface paths {
         };
         /**
          * Get Issue
-         * @description One report and its comment thread — the reporter's own, or any as admin.
+         * @description One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, or any as admin.
          *
          *     Each upload carries ``deletable``: whether THIS caller may delete it
          *     (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
@@ -20562,6 +20636,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/{issue_id}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reassign Issue
+         * @description Move a report to another responder of the rubric, with a reason, on the record.
+         *
+         *     A member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller
+         *     read: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at
+         *     once cannot both win. Moving it to the support tracker sends it there through the usual send path. A report
+         *     already linked to a support tracker ticket cannot move elsewhere (`409 withdraw_not_available`). Other refusals:
+         *     `400 missing_reason`, `400 unknown_responder`, `409 restricted_report` (a report this instance withholds from
+         *     outside services cannot go to the support tracker), `409 tracker_unavailable` (no tracker configured, or a report
+         *     filed before the cutover), `409 declined_by_support` (support declined it), `409 not_triaged`, `409 report_resolved`,
+         *     `409 same_responder`. Needs responder queues on (`404 not_found`).
+         */
+        post: operations["reassign_issue_api_issues__issue_id__reassign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Assigned Issue
+         * @description Close a report assigned to a responder group the caller is in, or any report as admin.
+         *
+         *     The admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support
+         *     tracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a
+         *     report the caller does not respond to.
+         */
+        post: operations["resolve_assigned_issue_api_issues__issue_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}/screenshot": {
         parameters: {
             query?: never;
@@ -20571,7 +20698,7 @@ export interface paths {
         };
         /**
          * Get Screenshot
-         * @description Stream the attached screenshot back — the reporter, or any admin.
+         * @description Stream the attached screenshot back — the reporter, a responder of the report, or any admin.
          */
         get: operations["get_screenshot_api_issues__issue_id__screenshot_get"];
         /**
@@ -21539,6 +21666,29 @@ export interface paths {
          *     canonical Claude Code plugin tree, so the same parsers apply.
          */
         get: operations["flea_detail_api_marketplace_flea__entity_id__detail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/marketplace/flea/{entity_id}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Flea Edit
+         * @description What the edit page of a flea entity pre-fills: its metadata, the
+         *     current version, the review that locks Save while it runs, and the
+         *     linter's advisory findings. Owner or admin only; anyone else gets the
+         *     same 404 a missing entity gives, so the entity's existence does not leak.
+         */
+        get: operations["flea_edit_api_marketplace_flea__entity_id__edit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -33348,65 +33498,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/artifacts/{artifact_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Artifact Detail Page
-         * @description `/artifacts/{id}` — link block, versions, people & access,
-         *     comments, trash/restore/purge, rendered by `level` (spec §7, §19).
-         */
-        get: operations["artifact_detail_page_artifacts__artifact_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/artifacts/{artifact_id}/ask": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Artifact Ask Page
-         * @description `/artifacts/{ref}/ask` — the "Ask Agnes" entry point (#2983).
-         *
-         *     Ask Agnes is the artifact's conversation in the chat, with the document
-         *     docked beside it: an askable artifact answers with a redirect to
-         *     ``/chat?artifact=<ref>&ask=1`` (carrying ``&v=N``), which continues the
-         *     reader's newest conversation about it or starts one. On the frozen
-         *     DuckDB app-state backend, which cannot bind a conversation, it goes to
-         *     the unbound Discuss conversation (``/chat?artifact=<ref>``) instead.
-         *
-         *     ``ref`` is the artifact's internal id or its share id, resolved and
-         *     gated exactly as "Discuss in Agnes" is (``resolve_agent_artifact`` +
-         *     ``agent_read_level``): a grant, or — by the CURRENT share id only — a
-         *     public link a signed-in person may open on the reader host. Unreadable,
-         *     or a ``v`` that names no published version, is the ordinary 404 page,
-         *     never a 403 and never a redirect (the existence non-leak every artifact
-         *     surface keeps). Readable but not askable — the instance switch off, the
-         *     artifact not opted in, or a caller who may not start a chat (a
-         *     restricted principal, a user without the chat grant) — renders a plain
-         *     refusal with the way back.
-         */
-        get: operations["artifact_ask_page_artifacts__artifact_id__ask_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/auth/admin/tokens": {
         parameters: {
             query?: never;
@@ -34634,33 +34725,6 @@ export interface paths {
          *     so an unknown / ungranted ``prefixed_name`` is simply absent → 404.
          */
         get: operations["cowork_plugin_zip_marketplace_cowork__prefixed_name__zip_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}/edit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Store Edit
-         * @description Edit page for a flea-market entity (v37 edit feature).
-         *
-         *     Owner or admin only. Pre-fills metadata + lets the submitter
-         *     optionally upload a new bundle (creates v<N+1>). Skipping the
-         *     bundle field updates only metadata. Edit is blocked while a
-         *     prior version is under review — the form surfaces a banner and
-         *     disables Save in that case (the API gate also enforces 409
-         *     server-side).
-         */
-        get: operations["store_edit_marketplace_flea__entity_id__edit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -51219,6 +51283,82 @@ export interface components {
             /** Sharing */
             sharing: string[];
         };
+        /** FleaEditLintFinding */
+        FleaEditLintFinding: {
+            /**
+             * Doc Url
+             * @default
+             */
+            doc_url: string;
+            /** Message */
+            message: string;
+            /** Severity */
+            severity: string;
+        };
+        /** FleaEditPending */
+        FleaEditPending: {
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+        };
+        /** FleaEditResponse */
+        FleaEditResponse: {
+            /** Categories */
+            categories: string[];
+            /**
+             * Category
+             * @default
+             */
+            category: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Has Photo */
+            has_photo: boolean;
+            /**
+             * Lint Findings
+             * @default []
+             */
+            lint_findings: components["schemas"]["FleaEditLintFinding"][];
+            /** Name */
+            name: string;
+            /** Owner Username */
+            owner_username: string;
+            pending?: components["schemas"]["FleaEditPending"] | null;
+            /**
+             * Tagline
+             * @default
+             */
+            tagline: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Title Acronyms */
+            title_acronyms: {
+                [key: string]: string;
+            };
+            /** Type */
+            type: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * Video Url
+             * @default
+             */
+            video_url: string;
+        };
         /** FleaViewerBack */
         FleaViewerBack: {
             /** Href */
@@ -53309,6 +53449,7 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+            triage?: components["schemas"]["IssueTriageView"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -53353,6 +53494,8 @@ export interface components {
             data: components["schemas"]["IssueQueueRow"][];
             /** Mirror Gap */
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
+            /** Responder Queue */
+            responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         /**
@@ -53451,10 +53594,82 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** IssueReassign */
+        IssueReassign: {
+            /**
+             * Reason
+             * @description Why it moves. Required; staff-only.
+             */
+            reason: string;
+            /**
+             * To
+             * @description The rubric id of the responder to move the report to; `default` for the coordinators.
+             */
+            to: string;
+            /**
+             * Version
+             * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
+             */
+            version: number;
+        };
+        /** IssueReassignResult */
+        IssueReassignResult: {
+            /** Number */
+            number: number;
+            responder: components["schemas"]["IssueResponderRef"];
+            /** Version */
+            version: number;
+        };
         /** IssueResolve */
         IssueResolve: {
             /** Resolution Note */
             resolution_note?: string | null;
+        };
+        /** IssueResponderMoveView */
+        IssueResponderMoveView: {
+            /** Actor */
+            actor?: string | null;
+            /** Confidence */
+            confidence?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** From Name */
+            from_name?: string | null;
+            /** Move */
+            move: string;
+            /** Reason */
+            reason?: string | null;
+            /** To Kind */
+            to_kind: string;
+            /** To Name */
+            to_name: string;
+        };
+        /** IssueResponderRef */
+        IssueResponderRef: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * IssueTriageView
+         * @description Who has the report and how it got there. Only the report's responders and admins get it.
+         */
+        IssueTriageView: {
+            /** Moves */
+            moves: components["schemas"]["IssueResponderMoveView"][];
+            /** Reassign To */
+            reassign_to: components["schemas"]["IssueResponderRef"][];
+            responder?: components["schemas"]["IssueResponderRef"] | null;
+            /** State */
+            state: string;
+            /** Version */
+            version: number;
         };
         /**
          * IssueUnlinkExternal
@@ -55007,6 +55222,44 @@ export interface components {
             /** Totals */
             totals: {
                 [key: string]: unknown;
+            };
+            /** Window */
+            window: string;
+        };
+        /** LlmRouteRow */
+        LlmRouteRow: {
+            /** Calls */
+            calls: number;
+            /** Cascade Model */
+            cascade_model: string | null;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Format Failures */
+            format_failures: number;
+            /** Max Input Tokens */
+            max_input_tokens: number;
+            /** Model */
+            model: string;
+            /** Observed Models */
+            observed_models: string[];
+            /** Purpose */
+            purpose: string | null;
+            /** Source */
+            source: string;
+            /** Warnings */
+            warnings: string[];
+            /** Workload */
+            workload: string;
+        };
+        /** LlmRoutesResponse */
+        LlmRoutesResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Routes */
+            routes: components["schemas"]["LlmRouteRow"][];
+            /** Tiers */
+            tiers: {
+                [key: string]: string;
             };
             /** Window */
             window: string;
@@ -66973,6 +67226,21 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+        };
+        /** ShadowRunsResponse */
+        ShadowRunsResponse: {
+            /** Groups */
+            groups: {
+                [key: string]: unknown;
+            }[];
+            /** Notes */
+            notes: string[];
+            /** Totals */
+            totals: {
+                [key: string]: unknown;
+            };
+            /** Window */
+            window: string;
         };
         /** SharePointAccessRefreshJob */
         SharePointAccessRefreshJob: {
@@ -99261,6 +99529,54 @@ export interface operations {
             };
         };
     };
+    llm_routes_api_admin_telemetry_llm_routes_get: {
+        parameters: {
+            query?: {
+                /** @description 1d|7d|30d|all */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmRoutesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     next_actions_api_admin_telemetry_next_actions_get: {
         parameters: {
             query?: {
@@ -99522,6 +99838,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RequiredTelemetryResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shadow_runs_api_admin_telemetry_shadow_runs_get: {
+        parameters: {
+            query?: {
+                /** @description 1d|7d|30d|all */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowRunsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -116555,6 +116919,54 @@ export interface operations {
             };
         };
     };
+    list_assigned_issues_api_issues_assigned_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_my_issues_api_issues_mine_get: {
         parameters: {
             query?: {
@@ -116773,6 +117185,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_issue_api_issues__issue_id__reassign_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueReassign"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueReassignResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_assigned_issue_api_issues__issue_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueRow"];
                 };
             };
             /** @description Not authenticated */
@@ -118544,6 +119058,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginDetailResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    flea_edit_api_marketplace_flea__entity_id__edit_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleaEditResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -146374,75 +146935,6 @@ export interface operations {
             };
         };
     };
-    artifact_detail_page_artifacts__artifact_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    artifact_ask_page_artifacts__artifact_id__ask_get: {
-        parameters: {
-            query?: {
-                /** @description A published version to ask about (default: the head) */
-                v?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_list_tokens_auth_admin_tokens_get: {
         parameters: {
             query?: {
@@ -148103,39 +148595,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_edit_marketplace_flea__entity_id__edit_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */

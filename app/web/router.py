@@ -3,11 +3,9 @@
 Replicates all Flask webapp routes with DuckDB-backed data.
 """
 
-import asyncio
 import logging
 import os
 import re
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -15,12 +13,10 @@ from urllib.parse import quote, urlencode
 
 import duckdb
 import jinja2
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from markupsafe import Markup
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
@@ -29,7 +25,6 @@ from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import guard_protected_account, require_transcript_access
 from app.instance_config import (
-    feature_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
@@ -74,7 +69,6 @@ from app.library_page import (  # noqa: F401
     _LIBRARY_FACET_SEARCH_MAX,
     _LIBRARY_FOLDER_PEEK,
     _LIBRARY_MATCH_LIMIT,
-    _LIBRARY_TRUST_DEFAULT,
     _entity_facet_spec,
     _has_connected_tools,
     _library_child_row_context,
@@ -103,14 +97,13 @@ from app.web.nav_availability import (
     personal_agent_nav_enabled,
     workflows_available,
 )
+from app.web.route_helpers import detail_back, show_unverified_trust, svg_scope
 from app.web.static_assets import static_url
 from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
-from src.metric_urls import metric_link
 from src.repositories import (
     data_packages_repo,
     metric_repo,
-    semantic_model_repo,
     store_entities_repo,
     store_lint_repo,
     store_submissions_repo,
@@ -236,31 +229,6 @@ def _humanbytes(value, precision: int = 2) -> str:
 templates.env.filters["humanbytes"] = _humanbytes
 
 
-def _expiry_date_input(value: object) -> str:
-    """An artifact's stored ``expires_at`` (the exclusive UTC boundary
-    :func:`src.artifacts.service.parse_expiry` writes — midnight AFTER the
-    last valid day) as the ``<input type=date>`` value for that last valid
-    day, so re-saving it unchanged round-trips to the same stored instant.
-    A timed expiry (an ISO instant that is not a UTC midnight) shows the date
-    of the instant itself — it is not a day boundary, and the Lifecycle save
-    sends the field only when the user changed it, so it survives unchanged.
-    Empty when there is no expiry."""
-    from datetime import UTC, datetime, time, timedelta
-
-    if not value:
-        return ""
-    dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    dt = dt.astimezone(UTC)
-    if dt.timetz().replace(tzinfo=None) == time(0):
-        dt -= timedelta(days=1)
-    return dt.strftime("%Y-%m-%d")
-
-
-templates.env.filters["expiry_date_input"] = _expiry_date_input
-
-
 def _utc_minute(value: "datetime | str | None") -> str:
     if not value:
         return ""
@@ -289,50 +257,7 @@ def _store_display_name(name: str | None) -> str:
 templates.env.filters["store_display_name"] = _store_display_name
 
 
-_SVG_ID_RE = re.compile(r"""\bid\s*=\s*(["'])([^"']+)\1""")
-
-
-def _svg_scope(svg: str | None, scope: str) -> Markup:
-    """Suffix every ``id`` an operator-supplied inline SVG declares, and every
-    reference to it (``url(#id)``, ``href="#id"``), with *scope*.
-
-    The instance's brand mark renders at more than one site on one page (the
-    chat hero and the rail's collapsed strip), and a document holds one
-    element per id: a ``fill="url(#grad)"`` in the visible copy resolved to
-    the gradient inside the HIDDEN copy and painted nothing. Scoping per site
-    keeps each copy self-contained without giving up inline SVG (an ``<img>``
-    would lose ``currentColor``). Trusted-operator markup, same as the ``safe``
-    it replaces — this only renames, never sanitises.
-    """
-    if not svg:
-        return Markup("")
-    # Only ids something in the markup points at: those are the ones a
-    # duplicate breaks, and leaving the rest alone keeps e.g. a root `id` an
-    # operator's own CSS might target.
-    referenced = set(re.findall(r"""url\(\s*["']?#([^"')\s]+)""", svg))
-    referenced |= set(re.findall(r"""\bhref\s*=\s*["']#([^"']+)["']""", svg))
-    ids = {m.group(2) for m in _SVG_ID_RE.finditer(svg)} & referenced
-    if not ids:
-        return Markup(svg)
-    suffix = f"--{scope}"
-    alt = "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
-    out = re.sub(
-        rf"""(\bid\s*=\s*["'])({alt})(["'])""",
-        lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
-        svg,
-    )
-    out = re.sub(
-        rf"""(url\(\s*["']?#)({alt})(["']?\s*\))""", lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}", out
-    )
-    out = re.sub(
-        rf"""(\bhref\s*=\s*["']#)({alt})(["'])""",
-        lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
-        out,
-    )
-    return Markup(out)
-
-
-templates.env.filters["svg_scope"] = _svg_scope
+templates.env.filters["svg_scope"] = svg_scope
 
 
 _EXTERNAL_URL_PREFIXES: Final = ("http://", "https://", "//", "data:")
@@ -369,33 +294,6 @@ def cover_variant_url(url: str, width: int) -> str:
 
 templates.env.filters["cover_w"] = cover_variant_url
 templates.env.filters["has_cover_variant"] = has_cover_variant
-
-
-def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
-    """Query string for one pager link.
-
-    Copies every key in ``qs``, overrides ``page_param`` with ``page``, and
-    drops keys that carry the "not filtering" default (``None``/``""``, or
-    a page number of 1). Shared by every paginated section on a detail page
-    (``macros/_detail.html``'s ``pager()`` macro) so a section's own "Next"
-    link can never silently reset another section's active page or search
-    term — the exact bug a bare ``?facts_page={{ n }}`` link had before this
-    existed: it dropped every OTHER query param, which was latent only
-    because there were none yet.
-    """
-    merged = dict(qs)
-    merged[page_param] = page
-    kept: dict[str, Any] = {}
-    for k, v in merged.items():
-        if v is None or v == "":
-            continue
-        if k.endswith("_page") and v == 1:
-            continue
-        kept[k] = v
-    return "?" + urlencode(kept)
-
-
-templates.env.globals["pager_href"] = _pager_href
 
 
 def _issue_screenshot_blocked_paths() -> list[str]:
@@ -469,99 +367,6 @@ def _cant_answer_reports_available() -> bool:
         return available()
     except Exception:
         return False
-
-
-def _support_tracker_categorizes() -> bool:
-    """Whether a report's Category column can ever fill on this instance.
-
-    ``issue_reports.external_category`` has exactly one writer: the inbound
-    push at ``POST /api/support/changes``, which needs
-    ``support.push_secret``. With no tracker pushing, every row's category is
-    null for ever and the column would ship permanently blank.
-
-    Deliberately an INSTANCE-WIDE answer rather than a property of the rows
-    on screen: deciding it from the current page would make the column appear
-    and disappear as the reporter changes the status filter — on **Open**,
-    where nothing has been triaged yet, the table would silently lose a
-    column.
-
-    Two ways to be true, because the configuration alone answers the wrong
-    question: it says whether a category can arrive NEXT, not whether one is
-    already stored. An operator who retires the tracker turns the push off,
-    and every category it wrote stays on its rows — hiding the column then
-    would take real, still-true data off the page. So: a tracker can still
-    push, OR something already has one.
-    """
-    try:
-        from app import support_config
-
-        if support_config.configured():
-            return True
-    except Exception:
-        # Fall through rather than answering "no": a config read that failed
-        # says nothing about what is already stored on the rows, and the
-        # second question can still be answered.
-        pass
-    try:
-        from src.repositories import issue_reports_repo
-
-        return bool(issue_reports_repo().any_external_category())
-    except Exception:
-        # Unreadable app state is not a reason to render a broken table; the
-        # column is the smaller loss, and the per-row badge in the detail
-        # drawer still shows a category this page could not.
-        return False
-
-
-def _support_mirror_gap() -> list[tuple[str, str]]:
-    """Which ``AGNES_SUPPORT_*`` settings stop this instance mirroring reports
-    outbound, but ONLY while that is actually confusing.
-
-    Empty means either the mirror works or nothing is ambiguous. The
-    ambiguous state — and the only one worth a line on this page — is reports
-    piling up locally on an instance that forwards none of them: an admin
-    reading the queue then sees every row unmirrored and nothing saying why
-    (#2655). An instance nobody has reported anything on is not confusing and
-    gets nothing, which is also what keeps this from nagging an operator who
-    deliberately mirrors nowhere.
-
-    Reports still WAITING to be mirrored, not reports in general
-    (``has_unmirrored``): an instance that mirrored for months and then
-    retired its tracker has a key on every row, and telling that admin
-    "nothing here is mirrored" over a queue full of tracker links is simply
-    false. Reports a configured cutover excludes for ever do not count
-    either, for the same reason — repairing the named variables would not
-    move them.
-
-    Deliberately an INSTANCE-WIDE answer, like ``_support_tracker_categorizes``
-    above, rather than a property of the rows on screen: deciding it from the
-    current page would make the notice appear and vanish as the admin changes
-    the status filter.
-
-    Unreadable config or app state answers "nothing to say" rather than
-    guessing: this is a notice, and a notice nobody can act on is worse than
-    silence. Read live for the same reason the two helpers above are:
-    ``support`` is an editable /admin/server-config section, ``instance.yaml``
-    is re-read when the file changes on disk, and the secrets are read from
-    the vault on every call, so a save can clear this notice without a
-    restart.
-    """
-    try:
-        from app import support_config
-        from src.repositories import issue_reports_repo
-
-        gap = support_config.outbound_gap()
-        # Short-circuited, so an instance whose mirror works never pays for
-        # the read: the cheap question (config plus, at most, one vault row
-        # per secret) is asked first and only its answer can make the second
-        # one matter.
-        #
-        # The cutover goes in because a report older than a configured one is
-        # excluded for ever — naming variables whose repair could not drain
-        # it would be the same misdirection this notice exists to end.
-        return gap if gap and issue_reports_repo().has_unmirrored(cutover_at=support_config.cutover_at()) else []
-    except Exception:
-        return []
 
 
 def _admin_setup_rail() -> object:
@@ -715,7 +520,6 @@ from app.web.admin_nav import (
     resolve_section_tabs,
     visible_sections,
 )
-from app.web.browse_destinations import section_owner
 
 vocabulary.install(templates.env)
 templates.env.globals["admin_nav_sections"] = ADMIN_NAV_SECTIONS
@@ -850,7 +654,7 @@ templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 # navigation blanked out, so the parity comparison was between two different
 # chromes. Strips the prefix for the nav only — the URL the browser shows is
 # untouched.
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
+from app.web.legacy_mirror import canonical_chrome_path
 
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
@@ -868,135 +672,10 @@ def _embedded_view(request: Any) -> dict[str, Any] | None:
 templates.env.globals["embedded_view"] = _embedded_view
 
 
-def _show_unverified_trust() -> bool:
-    """Whether the Community trust marker renders. Registered as a global for the
-    same reason as `is_paper` above, and for one more that matters here: an
-    instance-level switch resolved per template would let a stray literal
-    default override the operator's setting either way — when this flag was
-    briefly opt-out, exactly that happened.
-
-    It briefly read `library_show_unverified_trust|default(true)` in
-    `marketplace_item_detail.html`, to stop the marker vanishing on a route that
-    forgot to pass the value. That fixed the disappearance and broke the off
-    switch: any route omitting the variable rendered the marker on an instance
-    that had explicitly disabled it — a silent failure, where the bug it replaced
-    was at least visible. Resolving the flag here removes both failure modes,
-    because there is no per-route value left to forget.
-
-    Same keys and env var as the two per-route callsites, and all three now take
-    their default from `_LIBRARY_TRUST_DEFAULT` (the registry entry) instead of
-    each restating a literal, so they cannot drift. Re-read per call so an admin
-    flipping it in /admin/server-config takes effect without a restart."""
-    try:
-        return feature_enabled(
-            "library",
-            "show_unverified_trust",
-            env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
-            default=_LIBRARY_TRUST_DEFAULT,
-        )
-    except Exception:
-        # Fall back to the declared default, not to a hardcoded off: the only way
-        # here is a malformed config, which is no reason to silently drop a
-        # provenance level the instance never asked to hide.
-        return _LIBRARY_TRUST_DEFAULT
+templates.env.globals["show_unverified_trust_enabled"] = show_unverified_trust
 
 
-templates.env.globals["show_unverified_trust_enabled"] = _show_unverified_trust
-
-
-#: Where a detail page's back link goes in the RAIL layout, per Library
-#: section key. The rail retired Marketplace (/catalog) as a destination —
-#: it is not in the nav and a caller never arrives from it — so a detail
-#: page that sent them "back" there dropped them on a surface they had
-#: never seen. /library is the rail's one browse surface and lists every
-#: one of these kinds, so that is where back goes; `?section=` opens the
-#: matching band (library.html folds them by default). Keys are the
-#: `type_key` vocabulary /library groups by (`_SECTION_LABELS`), plus
-#: `semantics` — see below.
-_RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
-    "data_package": ("/library?section=data_package", "All data packages"),
-    # Memory folds into the Library under rail (spec 2026-08-12): the
-    # standalone /corporate-memory page 302s to this section, so back links
-    # point straight at the band rather than bouncing through the redirect.
-    # Library arrivals still override via ?source=library
-    # (memory_domain_detail.html).
-    "memory_domain": ("/library?section=memory_domain", "All memory"),
-    "recipe": ("/library?section=recipe", "All recipes"),
-    "data_app": ("/apps", "All apps"),
-    "plugin": ("/plugins?view=plugins", "All plugins"),
-    "skill": ("/plugins?view=skills", "All skills"),
-    "agent": ("/agents?view=templates", "All agent templates"),
-    "files": ("/library?section=files", "Library"),
-    "mcp_source": ("/plugins?view=connections", "All connections"),
-    # The flat metric/glossary registries are not a `type_key`: they are a
-    # destination the Library links OUT to, not one of its bands, so they have
-    # no `?section=` to open. They get the Definitions strip's anchor instead.
-    # `#lib-defs` exists exactly when that strip rendered (library.html emits
-    # it under `if library_definitions`, set only when the caller can see at
-    # least one metric or glossary term, or can read a model); when it did
-    # not, the anchor is inert and the browser stays at the top, which is what
-    # a bare /library did anyway. The strip sits ABOVE the inventory now, so
-    # the anchor lands at the head of the page either way.
-    "semantics": ("/library#lib-defs", "Library"),
-}
-
-
-_RAIL_DETAIL_BACK_LIBRARY: dict[str, tuple[str, str]] = {
-    "plugin": ("/library?section=plugin", "All plugins"),
-    "skill": ("/library?section=skill", "All skills"),
-    "mcp_source": ("/library?section=mcp_source", "All connections"),
-}
-
-
-def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None = None) -> dict[str, str]:
-    """Resolve a detail page's back link.
-
-    Always the /library section for the kind (see `_RAIL_DETAIL_BACK`),
-    falling back to the Library itself for a kind with no mapping. The
-    caller-supplied `href`/`label` are the PRE-RAIL destinations (the classic
-    Catalog, Marketplace); they were honest while the topnav carried those
-    rows, and this returned them unchanged on that chrome. Wave 0 (2026-08)
-    retired it, so the branch that read them was unreachable — they are kept
-    in the signature because every call site passes them positionally and
-    they document where the page used to sit.
-
-    Registered as a Jinja global rather than threaded through each route's
-    context so every detail template resolves it the same way, including the
-    ones rendered from a minimal context.
-    """
-    if kind == "data_app" and artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
-        return {"href": "/artifacts?kind=App", "label": "Artifacts"}
-    rail = _RAIL_DETAIL_BACK.get(kind) if get_plugins_destination_enabled() else _RAIL_DETAIL_BACK_LIBRARY.get(kind)
-    rail = rail or _RAIL_DETAIL_BACK.get(kind)
-    if not rail:
-        return {"href": "/library", "label": "Library"}
-    # Named browse destinations own their sections outright once the switch
-    # is on: a detail page's "back" then goes to the destination's own URL
-    # (/marketplace, /data-packages, /memory) instead of the Library band
-    # that used to hold it — same label, since the LIST that link leads to
-    # (every skill, every data package, ...) hasn't changed, only its page.
-    if get_named_browse_destinations_enabled():
-        if kind == "semantics":
-            # Metrics and glossary terms describe governed data; the strip
-            # that links here lives on the Data packages page, so back goes
-            # there — not to a Library that no longer shows it.
-            return {"href": "/data-packages", "label": "Data packages"}
-        dest = section_owner(kind)
-        if dest is not None:
-            # A Marketplace item knows which trust tab lists it; a bare
-            # /marketplace opens Verified, so a Community item's back link
-            # must name its tab or it strands the reader on the other half.
-            if marketplace_tab and marketplace_tab in dest.tabs:
-                tab_label = dest.tab_labels.get(marketplace_tab, marketplace_tab).lower()
-                return {
-                    "href": f"{dest.href}?tab={marketplace_tab}",
-                    "label": rail[1].replace("All ", f"All {tab_label} ", 1),
-                }
-            return {"href": dest.href, "label": rail[1]}
-    return {"href": rail[0], "label": rail[1]}
-
-
-templates.env.globals["detail_back"] = _detail_back
+templates.env.globals["detail_back"] = detail_back
 # The Keboola semantic-layer writer source(s) (`src.semantic.keboola_sources`)
 # — pre- and post-flat-table-cutover — so a template badge/filter matches both
 # without hard-coding the retired literal.
@@ -1328,15 +1007,6 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
     return RedirectResponse(url="/login", status_code=302)
 
 
-def instance_initialized() -> bool:
-    from src.repositories import users_repo
-    from src.service_accounts import SYSTEM_IDENTITY_EMAILS
-
-    repo = users_repo()
-    seeded = sum(1 for email in SYSTEM_IDENTITY_EMAILS if repo.get_by_email(email))
-    return repo.count_all() > seeded
-
-
 def _compute_data_stats() -> dict:
     """Headline data-estate stats shared by /dashboard and /stack.
 
@@ -1388,30 +1058,6 @@ def how_it_works_page(
 
     target = f"/home?tool={quote(tool)}" if tool and get_agent(tool) else "/home"
     return RedirectResponse(target, status_code=302)
-
-
-def _macos_app_connect_url(request: Request) -> str | None:
-    from urllib.parse import quote, urlsplit
-
-    from app.instance_config import get_public_url
-
-    parts = urlsplit((get_public_url() or str(request.base_url)).strip())
-    scheme = parts.scheme.lower()
-    host = parts.hostname
-    if scheme not in ("http", "https") or not host:
-        return None
-    if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
-        return None
-    if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
-        return None
-    try:
-        port = parts.port
-    except ValueError:
-        return None
-    origin = f"{scheme}://[{host}]" if ":" in host else f"{scheme}://{host}"
-    if port and port != (443 if scheme == "https" else 80):
-        origin += f":{port}"
-    return "agnes://connect?server=" + quote(origin, safe="")
 
 
 @router.get("/me/ai-connector", response_class=HTMLResponse)
@@ -1798,73 +1444,6 @@ _LIBRARY_COLLECTIONS_FETCH_CAP = 5000
 _LIBRARY_ENTITY_FACET_LIMIT = 25
 
 
-def _agent_template_redirect(request: Request) -> RedirectResponse | None:
-    from urllib.parse import urlencode
-
-    qp = request.query_params
-    if qp.get("section") == "agent":
-        return RedirectResponse(url="/agents?view=templates", status_code=302)
-    new_id = (qp.get("new") or "").strip()
-    if not new_id:
-        return None
-    try:
-        from src.repositories import store_entities_repo
-
-        entity = store_entities_repo().get(new_id)
-    except Exception:
-        logger.debug("could not resolve /library?new=%s to a store entity", new_id, exc_info=True)
-        return None
-    if entity and (entity.get("type") or "") == "agent":
-        return RedirectResponse(url=f"/agents?{urlencode({'view': 'templates', 'tpl': new_id})}", status_code=302)
-    return None
-
-
-def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
-    """`/library`'s own query-string bands, once `named_browse_destinations`
-    is on: each of these now has its own page (design doc §3.7), so a
-    caller who followed one of these query strings (or a bookmark, or a
-    detail page's back link, since `_detail_back` and `_RAIL_DETAIL_BACK`
-    resolve through the same destination table) is sent to it instead of
-    the folded band. ``files``/``data_app`` and ``?stack=in_stack`` are
-    deliberately absent — they stay Library sections even when the switch
-    is on. 302, not 308, so a later flip of the switch is not cached.
-    """
-    qp = request.query_params
-    section = qp.get("section")
-    if section == "data_package":
-        return RedirectResponse(url="/data-packages", status_code=302)
-    if section == "recipe":
-        return RedirectResponse(url="/data-packages?section=recipe", status_code=302)
-    if section == "memory_domain":
-        return RedirectResponse(url="/memory", status_code=302)
-    if section in ("skill", "plugin"):
-        # Marketplace renders through the same `_render_library`, which reads
-        # `?section=` to open and scroll to that band — so carry it across
-        # rather than landing the reader on the whole shelf.
-        return RedirectResponse(url=f"/marketplace?section={section}", status_code=302)
-    if (qp.get("scope") or "") == "available":
-        return RedirectResponse(url="/marketplace", status_code=302)
-    # The skill/plugin builders hand off to `/library?new=<id>` to reveal the
-    # item just saved. Under the switch that page no longer holds skills,
-    # plugins or agent templates, so resolve the id to its owning destination
-    # (review of #2756) — the builders keep one hand-off in both states.
-    new_id = (qp.get("new") or "").strip()
-    if new_id:
-        try:
-            from src.repositories import store_entities_repo
-
-            entity = store_entities_repo().get(new_id)
-        except Exception:
-            logger.debug("could not resolve /library?new=%s to a store entity", new_id, exc_info=True)
-            entity = None
-        dest = section_owner((entity or {}).get("type") or "") if entity else None
-        if dest is not None:
-            from urllib.parse import urlencode
-
-            return RedirectResponse(url=f"{dest.href}?{urlencode({'new': new_id})}", status_code=302)
-    return None
-
-
 @router.get("/library/facets/{facet}")
 def library_facet_search(
     facet: str,
@@ -1915,47 +1494,6 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return connection_statuses(user)
     except Exception:
         logger.exception("/agents/schedules: reading per-user connections failed")
-        return None
-
-
-def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> str | None:
-    """The flat-registry URL that lands on this document metric's projected
-    row — the model list's "All metrics" tab — or ``None`` when the metric
-    has no row this caller would see there (#1707).
-
-    The return leg of ``_document_metric_hrefs``, resolved the same way: the
-    id the projector would have written for this ``(row, metric)`` either
-    exists in ``metric_definitions`` or it does not. Skipped metrics (no
-    usable expression, unresolvable binding) legitimately have no row, and a
-    link into a filter that matches nothing is worse than no link.
-
-    The row must also survive the metric RBAC filter that page applies
-    (``_first_inaccessible_table``, #953) — a caller whose Data Package stack
-    hides the projected metric's tables would land on an empty filter.
-    Nothing is leaked either way: they are already reading the metric's own
-    object page.
-
-    Best-effort for the same reason as the forward map: a repository failure
-    must cost the link, not the page.
-    """
-
-    try:
-        from app.api.metrics import _first_inaccessible_table
-        from app.web.semantic_layer_view import projected_metric_ids
-        from src.rbac import get_accessible_tables
-
-        expected = sorted(mid for mid, name in projected_metric_ids(row).items() if name == metric_name)
-        rows = [r for r in (metric_repo().get(mid) for mid in expected) if r]
-        if not rows:
-            return None
-        accessible_ids = get_accessible_tables(user, conn)
-        allowed = None if accessible_ids is None else set(accessible_ids)
-        visible = [r for r in rows if _first_inaccessible_table(r, allowed) is None]
-        if not visible:
-            return None
-        return metric_link(str(visible[0]["id"]), str(visible[0].get("name") or metric_name))
-    except Exception as e:  # noqa: BLE001 - the link is best-effort
-        logger.warning("/semantic-layer: registry back-link resolution failed: %s", e)
         return None
 
 
@@ -2011,66 +1549,6 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # editing in place, which is why the list and object-detail pages below
 # still carry none of it.
 # ---------------------------------------------------------------------------
-
-
-def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
-    """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
-
-    ``_readable_model_by_slug`` below is the BROWSE resolver: a slug is unique
-    only per ``(source, source_ref)``, so it picks the newest row the caller
-    can read and two same-slug rows collapse onto one URL. That is right for a
-    card in a list of rows the caller was just shown — but wrong for a link
-    that names ONE row. The Health tab's orphaned/invalid findings carry
-    ``model_id`` precisely because the slug does not identify them, so a link
-    built from the slug alone can open the other row.
-
-    When a caller passes that id, resolve THAT row: still behind
-    ``_can_read_model``, and only when its slug matches the path, so the id
-    can never reach a row the URL does not name. A mismatched, deleted or
-    unreadable id is a 404 rather than a fall back to the slug — silently
-    serving a different model is the defect this exists to close.
-
-    The deeper object drill-down (``/semantic-layer/{slug}/{type}:{name}``)
-    is still slug-resolved; pinning it too is the unique-per-row URL this
-    resolver's own fallback still waits on.
-    """
-    from app.api.semantic_models import _can_read_model
-    from src.semantic.effective import effective_row
-
-    wanted = (model_id or "").strip()
-    if not wanted:
-        row = _readable_model_by_slug(slug, user, conn)
-    else:
-        row = semantic_model_repo().get(wanted)
-        if row is None or str(row.get("slug") or "") != slug or not _can_read_model(user, row, conn):
-            row = None
-    return effective_row(row) if row is not None else None
-
-
-def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
-    """Resolve a slug to the newest ``semantic_models`` row the CALLER CAN READ.
-
-    Slugs are unique only per ``(source, source_ref)`` (``upsert`` prunes only
-    within that scope), so two models can share one — a hand-authored
-    ``manual`` and an imported ``ossie_git``, say. The repo's ``get_by_slug``
-    returns the newest row OVERALL, which for this browse UI means a card the
-    caller can read could resolve to a *different* row: a 404 when they lack a
-    grant on the newest, or the wrong document when they can read both. Picking
-    the newest row THIS caller can read keeps the click on a model they were
-    actually shown (Devin #1398); RBAC stays applied to the row finally served.
-    The residual — a caller who can read two same-slug rows still reaches only
-    the newer from either card — needs a unique-per-row URL and is left with
-    the pre-existing export endpoint that shares the slug-only resolution.
-    """
-    from app.api.semantic_models import _can_read_model
-
-    candidates = [
-        r for r in semantic_model_repo().list_all() if r.get("slug") == slug and _can_read_model(user, r, conn)
-    ]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
-    return candidates[0]
 
 
 @router.get("/corporate-memory", response_class=HTMLResponse)
@@ -2765,57 +2243,6 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 # Store + My AI Stack — community marketplace + per-user composition page.
 # ---------------------------------------------------------------------------
-
-
-@router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
-async def store_edit(
-    entity_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Edit page for a flea-market entity (v37 edit feature).
-
-    Owner or admin only. Pre-fills metadata + lets the submitter
-    optionally upload a new bundle (creates v<N+1>). Skipping the
-    bundle field updates only metadata. Edit is blocked while a
-    prior version is under review — the form surfaces a banner and
-    disables Save in that case (the API gate also enforces 409
-    server-side).
-    """
-    from app.auth.access import is_user_admin
-    from src.store_categories import STORE_CATEGORIES
-
-    entity = store_entities_repo().get(entity_id)
-    if not entity:
-        raise HTTPException(status_code=404, detail="entity_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if entity["owner_user_id"] != user["id"] and not is_admin:
-        # Same 404-no-leak as _enforce_visibility — strangers don't
-        # learn of the entity's existence.
-        raise HTTPException(status_code=404, detail="entity_not_found")
-
-    pending_sub = None
-    if entity.get("visibility_status") == "pending":
-        latest = store_submissions_repo().latest_for_entity(entity_id)
-        if latest and latest.get("status") in ("pending_inline", "pending_llm"):
-            pending_sub = latest
-
-    from src.store_naming import TITLE_ACRONYMS
-
-    ctx = _build_context(
-        request,
-        user=user,
-        entity=entity,
-        is_admin=is_admin,
-        is_owner=entity["owner_user_id"] == user["id"],
-        categories=list(STORE_CATEGORIES),
-        pending_sub=pending_sub,
-        title_acronyms=TITLE_ACRONYMS,
-        owner_username=entity.get("owner_username") or "",
-        lint_findings=store_lint_repo().latest_findings(entity_id, include_dismissed=False),
-    )
-    return templates.TemplateResponse(request, "store_edit.html", ctx)
 
 
 # Legacy /store/{id}, /store, and /my-ai-stack page surfaces all
@@ -4494,44 +3921,6 @@ async def admin_group_detail_redirect(
     return RedirectResponse(url=f"/admin/access?group={quote(group_id, safe='')}", status_code=308)
 
 
-_RESOURCE_VIEW_FACET_WORDS = {
-    "reach": {"everyone": "Everyone", "group": "Groups", "nobody": "Nobody"},
-    "tier": {"required": "Automatic", "available": "Optional"},
-    "origin": {"admin": "Granted here", "owner": "Shared by an owner", "managed": "Managed elsewhere"},
-}
-
-
-def resource_view_target(params: Mapping[str, str]) -> str | None:
-    by = params.get("by")
-    resource = params.get("resource") or ""
-    if by not in ("resource", "bundle") and not resource.startswith("table:"):
-        return None
-    carried: dict[str, str] = {}
-    for key in ("q", "resource", "kind"):
-        if params.get(key):
-            carried[key] = params[key]
-    for key, words in _RESOURCE_VIEW_FACET_WORDS.items():
-        values = [words[v] for v in (params.get(key) or "").split(",") if v in words]
-        if values:
-            carried[key] = ",".join(values)
-    query = urlencode(carried)
-    return "/admin/access/resources" + (f"?{query}" if query else "")
-
-
-def access_view_target(request: Request, _user: dict | None = None) -> str | None:
-    params = request.query_params
-    target = resource_view_target(params)
-    if target:
-        return target
-    if params.get("lens") == "simulate" or params.get("by") == "person" or params.get("user"):
-        user_id = params.get("user")
-        return f"/admin/users/{quote(user_id, safe='')}" if user_id else "/admin/users"
-    if params.get("group") and not params.get("open"):
-        carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
-        return f"/admin/access?{urlencode(carried)}"
-    return None
-
-
 @router.get("/admin/grants", response_class=HTMLResponse)
 async def admin_grants_redirect(request: Request, user: dict = Depends(require_admin)):
     """Backward-compat redirect for the page's oldest URL.
@@ -5091,12 +4480,6 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
     return ctx
-
-
-def _artifact_public_links_enabled() -> bool:
-    from app.instance_config import artifacts_config
-
-    return artifacts_config().get("external_access") != "deny"
 
 
 def _chat_instance_org() -> str:
@@ -6927,121 +6310,6 @@ def artifacts_handoff(
 # each route below picks up at call time.
 
 
-#: The Data panel's refresh cadences, seconds -> label (plain language, no
-#: "seconds" field to type into).
-_ARTIFACT_CADENCE_CHOICES = [
-    (900, "Every 15 minutes"),
-    (3600, "Hourly"),
-    (21600, "Every 6 hours"),
-    (86400, "Daily"),
-]
-
-
-def _artifact_backing_accounts() -> list[dict]:
-    """The technical accounts an artifact's shared data may run under, each
-    with the NAMES of the groups it may serve (``audience_names``). Empty on
-    any failure (including the DuckDB app-state backend, where the audience
-    column does not exist) — the panel then explains how to get one."""
-    from src.repositories import user_groups_repo, users_repo
-
-    try:
-        accounts = users_repo().list_artifact_backing_accounts()
-    except Exception:
-        return []
-    try:
-        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
-    except Exception:
-        group_names = {}
-    for account in accounts:
-        account["audience_names"] = [
-            group_names.get(gid, gid) for gid in account.get("artifact_audience_group_ids") or []
-        ]
-    return accounts
-
-
-def _mark_unreadable_tables(accounts: list[dict], svc: Any, pub: dict) -> None:
-    for account in accounts:
-        try:
-            account["unreadable_tables"] = svc.tables_unreadable_by(pub, account["id"])
-        except Exception:
-            account["unreadable_tables"] = None
-            logger.warning("artifact data panel: could not check what %s may read", account["id"], exc_info=True)
-
-
-def _artifact_unoffered_service_accounts(offered: int) -> int:
-    """How many ACTIVE service accounts the Data panel does NOT offer (no
-    Artifact audience yet) — told to an admin so the picker can say why it
-    lists fewer accounts than /admin/users. Offered accounts are a subset of
-    the active ones, so the difference is exact. 0 on any failure (the
-    DuckDB app-state backend has no service accounts at all)."""
-    from src.repositories import users_repo
-
-    try:
-        active = sum(1 for a in users_repo().list_service_accounts() if a.get("active"))
-    except Exception:  # noqa: BLE001 — advice only; the panel still works
-        return 0
-    return max(0, active - offered)
-
-
-def _any_remote_table_registered() -> bool:
-    """Whether any registered table is queried live (``query_mode='remote'``)."""
-    from src.repositories import table_registry_repo
-
-    try:
-        return any((t.get("query_mode") or "") == "remote" for t in table_registry_repo().list_all())
-    except Exception:
-        return False
-
-
-def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
-    """The groups one artifact is shared with, each with its level.
-
-    Two independent tables meet here, exactly as `/api/sharing` composes them
-    (`app/api/sharing.py`): the READ grant lives in `resource_grants` and is
-    what `current_share_group_ids` reports (with the everyone sentinel
-    collapsed), while `artifact_grants` carries the finer
-    Commenter/Editor level an artifact owner may hand a group on top of
-    it. A group with a read grant and no row in the second table is plain
-    `read` — the level map is a refinement, never the membership.
-
-    `granted_group_ids` lets a list page pass an already-batched read in;
-    omitted, this does the single-resource lookup itself.
-    """
-    from app.services.library_sharing import current_share_group_ids
-    from src.grant_scopes import EVERYONE_TARGET_ID
-    from src.repositories import user_groups_repo
-
-    granted = current_share_group_ids("artifact", artifact_id) if granted_group_ids is None else granted_group_ids
-    try:
-        levels = {g["group_id"]: g["level"] for g in repo.grants_for(artifact_id)}
-    except Exception:
-        levels = {}
-    # A group can hold a Commenter/Editor level in `artifact_grants` with no
-    # plain read row in `resource_grants` (the level table is additive, not
-    # gating) — union both sources so such a group still gets a row here and
-    # the owner can Remove it (issue: detail page dropped it silently).
-    all_group_ids = set(granted) | set(levels)
-    if not all_group_ids:
-        return []
-    try:
-        names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
-    except Exception:
-        names = {}
-    rows = [
-        {
-            "id": gid,
-            "name": "Everyone" if gid == EVERYONE_TARGET_ID else names.get(gid, gid),
-            "level": levels.get(gid, "read"),
-            "is_everyone": gid == EVERYONE_TARGET_ID,
-        }
-        for gid in all_group_ids
-    ]
-    # Everyone first, then alphabetical — the widest audience is the one a
-    # reader checking "who can see this" most needs to see without scanning.
-    rows.sort(key=lambda r: (not r["is_everyone"], r["name"].lower()))
-    return rows
-
-
 @router.get("/artifacts-preview")
 @router.get("/artifacts-filters")
 async def artifacts_index_alias(request: Request):
@@ -7064,681 +6332,9 @@ async def artifacts_content_systems_alias(request: Request):
     return RedirectResponse(url=_systems_tab_url("content-systems", request), status_code=308)
 
 
-def _content_system_viewer(user: dict) -> str:
-    from app.artifacts.access import human_id
-    from src.artifacts.service import ArtifactsService
-
-    return ArtifactsService.content_system_viewer(user) or human_id(user)
-
-
-def _system_link(text: str, href: str | None) -> Markup:
-    if href:
-        return Markup('<a href="{}">{}</a>').format(href, text)
-    return Markup("{}").format(text)
-
-
-def _head_content_system(ref: str | None, user: dict) -> Markup | None:
-    if not ref:
-        return None
-    from src.content_systems import resolve
-
-    try:
-        found = resolve.resolve(ref, _content_system_viewer(user))
-    except resolve.ContentSystemError:
-        return _system_link(ref, None)
-    number = found.ref.rpartition("@")[2]
-    return _system_link(f"{found.title} v{number}", f"/artifacts/content-systems/{quote(found.ref, safe='/@')}")
-
-
-def _head_design_system(ref: str | None, state: str | None) -> Markup | None:
-    if not ref:
-        return None
-    from src.repositories import design_systems_repo
-
-    ds_id, _, number = ref.partition("@")
-    if state == "unresolved" or not number.isdigit():
-        return _system_link(ref, None)
-    repo = design_systems_repo()
-    row = repo.get(ds_id)
-    if not row or repo.get_version(row["id"], int(number)) is None:
-        return _system_link(ref, None)
-    key = row.get("slug") or row["id"]
-    label = f"{row.get('name') or key} v{number}"
-    return _system_link(label, "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}))
-
-
-def _summary_ai_available() -> bool:
-    """Whether the instance has a server-side model a summary suggestion
-    could come from — local work, no network (``summaries.model_info``)."""
-    from src.artifacts.summaries import model_info
-
-    return bool(model_info()["configured"])
-
-
-#: One place for the "Menu shortcuts" fieldset's labels and grouping (For
-#: readers panel). `READER_MENU_ITEMS` (`src/artifacts/reader_menu.py`) is
-#: the vocabulary the API/CLI/reader menu share; this maps each of its keys
-#: onto how the settings UI groups and names it. `test_reader_menu_item_meta_
-#: covers_every_item` in `tests/test_artifacts_reader_menu_settings_ui.py`
-#: fails the moment a key here and in `READER_MENU_ITEMS` disagree.
-_READER_MENU_GROUP_LABELS: dict[str, str] = {
-    "primary": "Primary",
-    "read": "Read",
-    "ai": "AI",
-    "footer": "Footer",
-}
-
-#: (group, plain label) per item key. The label for `chat` is brand-aware
-#: (`_reader_menu_item_label` substitutes the instance's short brand name)
-#: since the reader-menu row itself reads "Ask Agnes" / "Agnes chat" only on
-#: an unbranded instance.
-_READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
-    "copy_link": ("primary", "Copy link"),
-    "comment": ("primary", "Comment"),
-    "present": ("read", "Present as slides"),
-    "versions": ("read", "Version history"),
-    "markdown": ("read", "Download Markdown"),
-    "chat": ("ai", "Ask {brand} / {brand} chat"),
-    "copy_for_ai": ("ai", "Copy for an AI assistant"),
-    "about": ("footer", "About artifacts"),
-}
-
-
-def _reader_menu_item_label(key: str, brand: str) -> str:
-    _, label = _READER_MENU_ITEM_META[key]
-    return label.format(brand=brand)
-
-
-def _reader_menu_item_hint(key: str, *, pub: dict, brand: str) -> str | None:
-    """Availability hints link a shortcut to its own feature switch instead
-    of duplicating it — unchecking a shortcut here never flips the switch."""
-    if key == "present":
-        if (pub.get("presentation") or "available") == "off":
-            return "Unavailable: presentation is off"
-        return None
-    if key == "comment":
-        return "Shown to readers who may comment"
-    if key == "chat":
-        return f"Ask {brand} when it is on for this document, otherwise Open in {brand} chat"
-    return None
-
-
-def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
-    """One row per `READER_MENU_ITEMS` key for the Menu shortcuts fieldset:
-    checked = not in the artifact's `reader_menu_hidden` deny-list. Missing
-    or ``None`` (a backend that has not landed the column yet, or an
-    artifact predating it) means nothing is hidden."""
-    from src.artifacts.reader_menu import READER_MENU_ITEMS
-
-    hidden = set(pub.get("reader_menu_hidden") or [])
-    items = []
-    for key in READER_MENU_ITEMS:
-        group, _ = _READER_MENU_ITEM_META[key]
-        items.append(
-            {
-                "key": key,
-                "id": f"pd-menu-item-{key}",
-                "group": group,
-                "group_label": _READER_MENU_GROUP_LABELS[group],
-                "label": _reader_menu_item_label(key, brand),
-                "hint": _reader_menu_item_hint(key, pub=pub, brand=brand),
-                "checked": key not in hidden,
-            }
-        )
-    return items
-
-
-def _artifact_list_return(value: str | None) -> str:
-    if value and value.startswith("/artifacts-filters"):
-        value = "/artifacts" + value.removeprefix("/artifacts-filters")
-    if value and (value == "/artifacts" or value.startswith("/artifacts?")) and "\\" not in value and "//" not in value:
-        return value
-    return "/artifacts"
-
-
-def _group_member_count(group_id: str) -> int:
-    from src.repositories import user_group_members_repo
-
-    return user_group_members_repo().count_members(group_id)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/artifacts/{{artifact_id}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
-async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
-    """`/artifacts/{id}` — link block, versions, people & access,
-    comments, trash/restore/purge, rendered by `level` (spec §7, §19)."""
-    from app.artifacts.access import at_least, human_id
-    from app.auth.access import is_user_admin
-    from app.instance_config import artifacts_config
-
-    cfg = artifacts_config()
-    if not cfg.get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _require_read, _service
-
-    # A PLAIN call, not `Depends(...)` — see the module note above. 404s
-    # (never 403s) when the caller cannot see the artifact at all, the
-    # same existence non-leak `require_artifact_level` always enforces.
-    user, pub, level = _require_read(request, artifact_id=artifact_id, user=user)
-    svc = _service()
-
-    versions = svc.repo.list_versions(pub["id"])
-    versions.sort(key=lambda v: v["number"], reverse=True)
-    # Wave 3: the head version's summary + keywords sit under the header. The
-    # head is always a live version, so it is in `versions` whenever it exists.
-    head_row = next((v for v in versions if v["number"] == pub.get("head_version")), None) or {}
-
-    # Open threads the caller may see (all of them, or only their own while
-    # comments are not visible to everyone) — the header's "N open comments".
-    comments = svc.list_comments(actor={"id": human_id(user), "level": level}, artifact_id=pub["id"])
-
-    from app.services.library_sharing import visibility_for
-    from src.repositories import users_repo
-
-    owner = await run_in_threadpool(lambda: users_repo().get_by_id(pub["owner_user_id"]))
-
-    # Wave-2 Data panel context: settings + the backing-account picker. Both
-    # are manage-only — a plain reader gets neither, so the panel below is gated purely by their
-    # ABSENCE from the template, the same convention every other
-    # manage-only section on this page already follows.
-    data_settings = None
-    backing_accounts: list = []
-    remote_tables_available = False
-    if at_least(level, "manage"):
-        try:
-            data_settings = svc.data_settings(pub["id"])
-        except Exception:
-            data_settings = None
-        backing_accounts = _artifact_backing_accounts()
-        _mark_unreadable_tables(backing_accounts, svc, pub)
-        remote_tables_available = _any_remote_table_registered()
-    page_admin = is_user_admin(human_id(user))
-    # "Each reader sees their own" is limited to approved authors (the
-    # service refuses the switch with 403 otherwise); the card says up front
-    # whether THIS manager qualifies and which group grants it, instead of
-    # letting them find out from the error. Manage-only, like the panel.
-    viewer_authors: dict | None = None
-    if at_least(level, "manage"):
-        from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
-
-        viewer_authors = {
-            "approved": is_approved_author(human_id(user)),
-            "group": AUTHORS_GROUP,
-            "group_id": authors_group_id() if page_admin else None,
-        }
-    other_service_accounts = (
-        _artifact_unoffered_service_accounts(len(backing_accounts)) if page_admin and at_least(level, "manage") else 0
-    )
-    # Lifecycle's "Send to agent" field: the row stores the agent's internal
-    # id, but a person types (and should read back) its slug — the API
-    # accepts either. One lookup, manage-only; an unresolvable id is shown
-    # as is rather than blanked, so a save does not silently clear it.
-    remind_agent_ref = pub.get("expiry_reminder_agent_id") or ""
-    if remind_agent_ref and at_least(level, "manage"):
-        try:
-            from src.repositories import agents_repo
-
-            agent = await run_in_threadpool(lambda: agents_repo().get_by_id(remind_agent_ref))
-            remind_agent_ref = (agent or {}).get("slug") or remind_agent_ref
-        except Exception:  # noqa: BLE001 — display only; the id still works
-            pass
-
-    # "Ask Agnes" (spec §5.2 / §5.7). The Chat block renders only while the
-    # instance switch is on (absent from the markup, never CSS-hidden) and
-    # offers the VIEWER's own agents — a pin must be one the setting user
-    # owns — plus the current pin by name when it is another editor's, so a
-    # save that leaves it alone never re-sends it. The header's Ask button
-    # follows the reader menu's own guard: switch on, the artifact opted in,
-    # and the viewer able to start a chat (`user_may_start_chat`, the same
-    # predicate `_menu_tail` uses; it also refuses restricted principals).
-    # Both are read per call — the switch is editable at runtime.
-    from app.api.artifacts import _drop_manager_only
-    from app.api.chat import user_may_start_chat
-    from app.artifacts import pages as artifact_pages
-    from app.instance_config import artifact_chat_enabled
-
-    decorated = svc._decorated(pub)
-    if not at_least(level, "manage"):
-        # Same rule as the REST layer: the pin (id + resolved name) and the
-        # reminder recipient are manager-only and never reach a reader's
-        # template context, whatever the markup happens to print.
-        _drop_manager_only(decorated)
-    chat_switch = artifact_chat_enabled()
-    chat_agent_options: list[dict] = []
-    if chat_switch and at_least(level, "manage"):
-        chat_agent_options.append({"value": "", "label": "None"})
-        pinned = decorated.get("chat_agent_id") or ""
-        try:
-            from src.repositories import agents_repo
-
-            own = await run_in_threadpool(lambda: agents_repo().list_for_user(human_id(user)))
-        except Exception:  # noqa: BLE001 — the picker degrades to "None" + the current pin
-            own = []
-        for agent in own:
-            label = str(agent.get("name") or agent.get("slug") or agent["id"])
-            if agent.get("slug"):
-                label = f"{label} ({agent['slug']})"
-            chat_agent_options.append({"value": agent["id"], "label": label})
-        if pinned and all(o["value"] != pinned for o in chat_agent_options):
-            name = decorated.get("chat_agent_name") or pinned
-            chat_agent_options.append({"value": pinned, "label": f"{name} — pinned by another editor"})
-    ask_url = None
-    if chat_switch and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
-        # The same URL the reader menu's "Ask Agnes" opens, by share id.
-        ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
-    # "Incorporate into a new version" on an open comment (#2983): the door
-    # into the full "Discuss in Agnes" conversation, `/chat?artifact=<share
-    # id>` — the comments panel appends `&comment=<thread id>` per row and
-    # the chat page builds the request from that id alone. Offered only to
-    # an Editor (publishing a version is theirs), only when they could start
-    # that chat (the reader menu's own guard), and only while the artifact
-    # can still take a version — a final or trashed one cannot. Stamped as
-    # ONE attribute; the per-row button is the panel's, never the template's.
-    fold_url = None
-    if (
-        at_least(level, "manage")
-        and pub.get("status") not in ("final", "trashed")
-        and pub.get("share_id")
-        and user_may_start_chat(request.app, user)
-    ):
-        fold_url = f"/chat?artifact={quote(str(pub['share_id']), safe='')}"
-
-    owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
-    shared_with = _artifact_shared_with(svc.repo, pub["id"])
-    # A group outside the caller's own shareable set (an admin's or a
-    # previous owner's share) is "foreign": the owner may only remove it,
-    # never edit its role (PR #2969 decision 2). Computed here, server-side,
-    # so the template can stamp `data-foreign` on the row at render time —
-    # the JS Remove handler no longer depends on the async
-    # `/api/sharing/groups` fetch to know a row is foreign, which used to
-    # race the fetch and silently no-op a Remove click that landed first
-    # (issue 2969 review). That fetch still runs, but only to populate the
-    # "add a group" picker.
-    try:
-        from app.services.library_sharing import shareable_group_ids
-
-        _shareable_group_ids = shareable_group_ids(human_id(user), is_admin=page_admin)
-    except Exception:
-        _shareable_group_ids = None
-    for row in shared_with:
-        row["foreign"] = (
-            _shareable_group_ids is not None and not row.get("is_everyone") and row["id"] not in _shareable_group_ids
-        )
-    # Direct, per-person grants (migration 0167) — the People & access
-    # panel's people list, owner-only like the group edit controls; a
-    # failure here should not break the rest of the page.
-    try:
-        shared_users = svc.repo.user_grants_for(pub["id"])
-    except Exception:
-        shared_users = []
-    # People & access shows how many people each group holds — one count per
-    # shared group, on this page only (list pages batch `shared_with` and
-    # never pay for it). An unreadable count is simply not shown.
-    from src.repositories import user_group_members_repo
-
-    for row in shared_with:
-        if row.get("is_everyone"):
-            continue
-        try:
-            row["members"] = await run_in_threadpool(_group_member_count, row["id"])
-        except Exception:
-            row["members"] = None
-    # The artifact's direct (per-user) grants, resolved for the "Who sees
-    # what" card next to `shared_with`'s groups (spec §1) — degrades to none
-    # on a backend without the table (DuckDB app-state) rather than 500ing a
-    # page that is otherwise still readable.
-    try:
-        people = [
-            {"user_id": g["user_id"], "name": g.get("name") or g.get("email") or g["user_id"], "level": g["level"]}
-            for g in svc.repo.user_grants_for(pub["id"])
-        ]
-    except Exception:  # noqa: BLE001 — advisory card content, never the page itself
-        people = []
-    # The "Who sees what" card: who can open it, whose access fetches its
-    # numbers, and whether the two agree — computed here, in plain language,
-    # from the same audience rule the data routes enforce.
-    from app.artifacts.reach_summary import reach_summary_for
-
-    reach = reach_summary_for(
-        pub,
-        svc=svc,
-        viewer_id=human_id(user),
-        level=level,
-        owner_label=owner_label,
-        shared_with=shared_with,
-        data_settings=data_settings,
-        people=people,
-    )
-
-    # For readers: whether the head version is a deck its author built
-    # (explicit slide marks) or a document presentation mode will cut into
-    # slides itself. 0 = checked, not a deck; None = unknown (not a manager,
-    # no head, unreadable blob), which leaves the line out.
-    author_slides: int | None = None
-    if at_least(level, "manage") and pub.get("head_version"):
-        try:
-            from src.artifacts.slides import author_slide_count
-
-            # Object-store read + parse, off the event loop.
-            author_slides = await asyncio.to_thread(lambda: author_slide_count(svc.read_html_text(pub["id"])) or 0)
-        except Exception:  # noqa: BLE001 — advisory line, never the page itself
-            author_slides = None
-
-    decisions_listing = svc.decisions.list_decisions(
-        actor={"id": human_id(user), "level": level}, artifact_id=pub["id"]
-    )
-    decisions_can_write = bool(decisions_listing["may_manage"]) and pub.get("status") != "trashed"
-    decisions_card = {
-        "data": decisions_listing["data"],
-        "can_write": decisions_can_write,
-        "suggest_available": decisions_can_write and _summary_ai_available(),
-        "live_versions": sorted((v["number"] for v in versions if v.get("state") == "live"), reverse=True),
-    }
-
-    my_tags: list[str] | None = None
-    if pub.get("status") != "trashed":
-        try:
-            from app.artifacts.access import require_person
-            from src.repositories import artifact_user_tags_repo
-
-            my_tags = await run_in_threadpool(
-                lambda: artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
-            )
-        except Exception:
-            logger.debug("artifact tags unavailable for this caller", exc_info=True)
-            my_tags = None
-
-    from app.artifacts.edit_entry import edit_entry
-    from app.switches import switch_value
-
-    web_editor = await asyncio.to_thread(edit_entry, request.app, user, pub, level)
-
-    from app.web.spa import _personal_agent_available
-
-    try:
-        personal_agent_available = bool(_personal_agent_available(request, user))
-    except Exception:
-        personal_agent_available = False
-
-    return templates.TemplateResponse(
-        request,
-        "artifact_detail.html",
-        {
-            **_chrome_ctx(request, user),
-            "personal_agent_available": personal_agent_available,
-            "web_editor": web_editor,
-            "tags_link_to_list": bool(switch_value("artifact_web_editor")),
-            "list_href": _artifact_list_return(request.query_params.get("return")),
-            "my_tags": my_tags,
-            "pub": decorated,
-            "external_access": cfg.get("external_access"),
-            "decisions_card": decisions_card,
-            "artifact_chat_switch": chat_switch,
-            "chat_agent_options": chat_agent_options,
-            "chat_questions_limits": _chat_questions_limits(),
-            "ask_url": ask_url,
-            "fold_url": fold_url,
-            "author_slides": author_slides,
-            "level": level,
-            "versions": versions,
-            "head_summary": head_row.get("summary"),
-            "head_keywords": list(head_row.get("keywords") or []),
-            "head_content_system": _head_content_system(head_row.get("content_system_ref"), user),
-            "head_design_system": _head_design_system(head_row.get("design_system_ref"), head_row.get("design_system_ref_state")),
-            "head_summary_source": head_row.get("summary_source"),
-            # Editing a summary is for a manager or the head version's own
-            # author — the same rule `ArtifactsService.set_version_summary`
-            # enforces; the button is simply absent for anybody else.
-            "can_edit_summary": bool(head_row)
-            and (
-                at_least(level, "manage")
-                or (bool(head_row.get("author_user_id")) and head_row.get("author_user_id") == human_id(user))
-            ),
-            # "Generate with AI" in the summary editor: enabled whenever a
-            # server-side model is configured, independent of the automatic
-            # `artifacts.summaries.llm_enabled` switch.
-            "summary_ai_available": _summary_ai_available(),
-            "threads_open": int(comments["counts"].get("open") or 0),
-            "may_comment": bool(comments.get("may_comment")),
-            # `own` when the caller sees only the threads they started (not
-            # an Editor, and comments are not visible to everyone).
-            "comments_scope": comments.get("scope") or "all",
-            "is_page_admin": page_admin,
-            "is_owner": pub.get("owner_user_id") == human_id(user),
-            "other_service_accounts": other_service_accounts,
-            "remind_agent_ref": remind_agent_ref,
-            "owner_label": owner_label,
-            # Who can see it, and with what level — the rail's Sharing block.
-            # Read for everybody, not just the owner: a Commenter arriving
-            # from a link is exactly who wonders "who else has this?".
-            # Instance-visible + open to everyone signed in reaches the whole
-            # instance whatever the group grants say — never show "Private".
-            "share_visibility": (
-                "public"
-                if pub.get("visibility") == "public" and cfg.get("external_access") != "deny"
-                else "workspace"
-                if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
-                else visibility_for("artifact", pub["id"])
-            ),
-            "shared_with": shared_with,
-            "shared_users": shared_users,
-            "reach": reach,
-            "data_settings": data_settings,
-            "viewer_authors": viewer_authors,
-            "backing_accounts": backing_accounts,
-            # The warehouse-tables switch only means something when the
-            # instance HAS a live-queried (`query_mode='remote'`) table;
-            # otherwise it is a control with no effect, so it is not drawn.
-            "remote_tables_available": remote_tables_available,
-            # The cadence select's fixed choices; a stored value outside them
-            # is still offered (and selected) rather than silently replaced.
-            "cadence_choices": _ARTIFACT_CADENCE_CHOICES,
-            # For readers → Menu shortcuts: one row per `READER_MENU_ITEMS`
-            # key, checked/hint/label/grouping precomputed here (single
-            # source, see `_reader_menu_items_context`) rather than in the
-            # template. `decorated` (not `pub`) so a Reader never receives a
-            # manager-only field through this list either — none of the
-            # current keys are manager-only, but the source is the same
-            # redacted dict the rest of the page reads.
-            "reader_menu_items": _reader_menu_items_context(decorated, get_instance_brand_short() or "Agnes"),
-        },
-    )
-
-
-def _chat_questions_limits() -> dict[str, int]:
-    """The suggested-questions caps the Ask Agnes panel states in its hint
-    (issue #2983) — read from the service so the words and the 422 agree."""
-    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
-
-    return {"max": CHAT_QUESTIONS_MAX, "max_chars": CHAT_QUESTION_MAX_CHARS}
-
-
-ARTIFACT_VERSION_MAX = 2_147_483_647
-
-
-def _bound_artifact_chat_supported() -> bool:
-    from src.repositories import use_pg
-
-    return use_pg()
-
-
-def _artifact_askable(request: Request, user: dict, pub: dict) -> bool:
-    from app.api.chat import user_may_start_chat
-    from app.instance_config import artifact_chat_enabled
-
-    return bool(artifact_chat_enabled() and pub.get("chat_enabled") and user_may_start_chat(request.app, user))
-
-
 def _bound_artifact_chat_url(ref: str, version: int | None) -> str:
     url = f"/chat?artifact={quote(str(ref), safe='')}&ask=1"
     return url if version is None else f"{url}&v={int(version)}"
-
-
-def _ask_param(question: str | None) -> str:
-    return f"&ask={quote(question, safe='')}" if question else ""
-
-
-def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
-    from app.middleware.frame_embedding import embedded_page
-
-    if embedded_page(request.scope) is not None:
-        return None
-    params = request.query_params
-    if params.get("artifact"):
-        return None
-    from src.repositories import agents_repo
-
-    try:
-        agent_ref = params.get("agent")
-        if agent_ref:
-            row = agents_repo().get_runnable_by_slug(user["id"], agent_ref)
-            if row and not row.get("is_default"):
-                return f"/agents?open={quote(str(row['id']), safe='')}" + _ask_param(params.get("q"))
-            return None
-        session_id = params.get("session")
-        if not session_id:
-            return None
-        from app.api.chat import _conversation_sessions, _live_conversation
-
-        repo = request.app.state.chat_repo
-        session = repo.get_session(session_id)
-        if session is None or session.user_email != user["email"] or not session.agent_id:
-            return None
-        row = agents_repo().get_by_id(session.agent_id)
-        if not row or row.get("is_default"):
-            return None
-        from app.chat.agent_conversations import is_topic, topics_enabled
-
-        if is_topic(session) and topics_enabled() and agents_repo().get_runnable_by_slug(user["id"], str(row["id"])):
-            return f"/agents?open={quote(str(row['id']), safe='')}&session={quote(session.id, safe='')}" + _ask_param(
-                params.get("q")
-            )
-        rows = _conversation_sessions(repo, user, str(row["id"]))
-        if not any(s.id == session.id for s in rows):
-            return None
-        target = f"/agents?open={quote(str(row['id']), safe='')}"
-        live = _live_conversation(rows)
-        if live is None or live.id != session.id:
-            target += f"&session={quote(session.id, safe='')}"
-        return target + _ask_param(params.get("q"))
-    except Exception:
-        logger.warning("chat: could not decide whether this link opens an agent conversation", exc_info=True)
-        return None
-
-
-def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
-    params = request.query_params
-    ref = params.get("artifact")
-    if not ref or "ask" in params or "session" in params or "action_preview" in params:
-        return None
-    try:
-        from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
-        from app.instance_config import artifacts_config
-
-        if not artifacts_config().get("enabled") or not _bound_artifact_chat_supported():
-            return None
-        pub = resolve_agent_artifact(ref)
-        if pub is None or not at_least(agent_read_level(user, pub, ref), "read"):
-            return None
-        if not _artifact_askable(request, user, pub):
-            return None
-    except Exception:
-        logger.warning("chat: could not decide whether /chat?artifact=%s is askable", ref, exc_info=True)
-        return None
-    return "/chat?" + urlencode([*params.multi_items(), ("ask", "1")])
-
-
-def artifact_ask_target(artifact_id: str, user: dict, v: str | None) -> tuple[dict, int | None]:
-    from app.api.artifacts import _service
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
-
-    pub = resolve_agent_artifact(artifact_id)
-    level = agent_read_level(user, pub, artifact_id) if pub else None
-    if pub is None or level is None or not at_least(level, "read"):
-        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    number: int | None = None
-    if v is not None:
-        try:
-            number = int(v)
-        except ValueError:
-            number = None
-        live = {int(row["number"]) for row in _service().repo.list_versions(pub["id"])}
-        if number is None or not 1 <= number <= ARTIFACT_VERSION_MAX or number not in live:
-            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
-    return pub, number
-
-
-def artifact_ask_redirect(request: Request, user: dict, artifact_id: str, pub: dict, number: int | None) -> str | None:
-    if pub.get("head_version") is None or not _artifact_askable(request, user, pub):
-        return None
-    if _bound_artifact_chat_supported():
-        return _bound_artifact_chat_url(artifact_id, number)
-    return f"/chat?artifact={quote(str(artifact_id), safe='')}"
-
-
-def artifact_ask_refusal(request: Request, user: dict, pub: dict) -> dict:
-    from app.api.artifacts import _service
-    from app.api.chat import user_may_start_chat
-    from app.artifacts.access import effective_level
-
-    decorated = _service()._decorated(pub)
-    back_url = (
-        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
-    )
-    may_chat = user_may_start_chat(request.app, user)
-    return {
-        "title": str(pub.get("title") or ""),
-        "back_url": back_url,
-        "discuss_url": (
-            f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
-        ),
-    }
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/artifacts/{{artifact_id}}/ask", response_class=HTMLResponse, include_in_schema=False
-)
-@router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)
-async def artifact_ask_page(
-    artifact_id: str,
-    request: Request,
-    v: str | None = Query(None, description="A published version to ask about (default: the head)"),
-    user: dict = Depends(get_current_user),
-):
-    """`/artifacts/{ref}/ask` — the "Ask Agnes" entry point (#2983).
-
-    Ask Agnes is the artifact's conversation in the chat, with the document
-    docked beside it: an askable artifact answers with a redirect to
-    ``/chat?artifact=<ref>&ask=1`` (carrying ``&v=N``), which continues the
-    reader's newest conversation about it or starts one. On the frozen
-    DuckDB app-state backend, which cannot bind a conversation, it goes to
-    the unbound Discuss conversation (``/chat?artifact=<ref>``) instead.
-
-    ``ref`` is the artifact's internal id or its share id, resolved and
-    gated exactly as "Discuss in Agnes" is (``resolve_agent_artifact`` +
-    ``agent_read_level``): a grant, or — by the CURRENT share id only — a
-    public link a signed-in person may open on the reader host. Unreadable,
-    or a ``v`` that names no published version, is the ordinary 404 page,
-    never a 403 and never a redirect (the existence non-leak every artifact
-    surface keeps). Readable but not askable — the instance switch off, the
-    artifact not opted in, or a caller who may not start a chat (a
-    restricted principal, a user without the chat grant) — renders a plain
-    refusal with the way back.
-    """
-    from app.instance_config import artifacts_config
-
-    if not artifacts_config().get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-    pub, number = artifact_ask_target(artifact_id, user, v)
-    target = artifact_ask_redirect(request, user, artifact_id, pub, number)
-    if target is not None:
-        return RedirectResponse(url=target, status_code=302)
-    return templates.TemplateResponse(
-        request,
-        "artifact_ask.html",
-        {**_chrome_ctx(request, user), **artifact_ask_refusal(request, user, pub)},
-    )
 
 
 @router.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)

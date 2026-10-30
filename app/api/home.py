@@ -73,7 +73,7 @@ def get_home(
         get_workspace_launcher_word,
     )
     from app.web.agent_registry import AGENTS, build_example_prompts
-    from app.web.router import _macos_app_connect_url
+    from app.web.route_helpers import macos_app_connect_url
     from app.web.static_assets import static_url
     from cli.profile import profile_name_from_server
     from src.repositories import users_repo
@@ -107,5 +107,5 @@ def get_home(
         mcp_connector_ui=get_mcp_connector_ui_enabled(),
         cli_profile_name=profile_name_from_server(server_url) or "<name>",
         macos_app_download=download_enabled(),
-        macos_app_connect_url=_macos_app_connect_url(request),
+        macos_app_connect_url=macos_app_connect_url(request),
     )

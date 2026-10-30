@@ -1540,6 +1540,18 @@ _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events)
 The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.
 _Avoid_: client identity (that is a coding-agent client's account id in session telemetry), user agent (one source of it, not the term)
 
+## LLM
+
+The model behind each server-side AI call, and how an admin chooses it.
+
+**Model Tier**:
+One of three named steps, light, standard and heavy, that an admin points at a model; a call or a Model Route can name a tier in place of a model id, so one setting moves every use of that step. Haiku, sonnet and opus are the same three names.
+_Avoid_: model policy, model mapping, tier policy
+
+**Model Route**:
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once.
+_Avoid_: model policy, model mapping, tier policy
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
@@ -1619,3 +1631,11 @@ _Avoid_: Fallback queue, catch-all
 **Released Key**:
 A support tracker key an issue report has let go of, when support declined the report. The report keeps the key in its history, goes to the default responder, and ignores every later push for that key; it is not filed with support again while the key stays released.
 _Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
+
+**Responder Queue**:
+The issue reports currently assigned to the responders a person answers for, shown on My reports as "Assigned to my teams". A person answers for a responder by being in the group it names, or in the coordinators group for the default responder.
+_Avoid_: Team inbox, assigned list, my queue
+
+**Reassign**:
+Moving an issue report from its responder to another one of the rubric, with a reason, by a person who answers for it or an admin. Recorded in the report's responder history, which only its responders and admins see.
+_Avoid_: Transfer, forward, route (routing is what triage does)

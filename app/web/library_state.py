@@ -60,7 +60,7 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
     from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
-    from app.web.router import _artifact_public_links_enabled
+    from app.web.artifact_page_state import artifact_public_links_enabled
 
     col, row, is_admin, can_parent = resolve_library_file(slug, file_id, user, conn)
     url_scope = read_scope_for_request(user)
@@ -90,7 +90,7 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
             else None
         ),
         artifacts_enabled=artifacts_nav_enabled(),
-        artifact_public_links=_artifact_public_links_enabled(),
+        artifact_public_links=artifact_public_links_enabled(),
     )
 
 

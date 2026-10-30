@@ -95,11 +95,9 @@ from app.web.nav_availability import (
 )
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
+from app.web.route_helpers import access_view_target, detail_back, instance_initialized
 from app.web.router import (
     _build_context,
-    _detail_back,
-    access_view_target,
-    instance_initialized,
     templates,
 )
 from app.web.static_assets import static_url
@@ -348,9 +346,9 @@ def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> s
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
     if user is None:
         return None
-    from app.web.router import _agent_conversation_redirect, _upgrade_discuss_to_bound
+    from app.web.route_helpers import agent_conversation_redirect, upgrade_discuss_to_bound
 
-    return _upgrade_discuss_to_bound(request, user) or _agent_conversation_redirect(request, user)
+    return upgrade_discuss_to_bound(request, user) or agent_conversation_redirect(request, user)
 
 
 _CONNECT_RESULT_PARAMS: Final = ("connected", "connect_error", "retry")
@@ -411,9 +409,9 @@ def _moved_out_of_library(request: Request) -> str | None:
 
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.instance_config import get_named_browse_destinations_enabled
-    from app.web.router import _agent_template_redirect, _library_redirect_when_named
+    from app.web.route_helpers import agent_template_redirect, library_redirect_when_named
 
-    template = _agent_template_redirect(request)
+    template = agent_template_redirect(request)
     if template is not None:
         return template.headers["location"]
     if not get_named_browse_destinations_enabled():
@@ -421,7 +419,7 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     connections = _connections_when_named(request)
     if connections is not None:
         return connections
-    redirect = _library_redirect_when_named(request)
+    redirect = library_redirect_when_named(request)
     return redirect.headers["location"] if redirect is not None else None
 
 
@@ -592,7 +590,7 @@ def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str
 
     if user is None or not artifacts_config().get("enabled"):
         return None
-    from app.web.router import artifact_ask_redirect, artifact_ask_target
+    from app.web.artifact_page_state import artifact_ask_redirect, artifact_ask_target
 
     artifact_id = request.path_params.get("artifact_id", "")
     try:
@@ -603,7 +601,7 @@ def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str
 
 
 def _artifact_ask_readable(artifact_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
-    from app.web.router import artifact_ask_target
+    from app.web.artifact_page_state import artifact_ask_target
 
     try:
         artifact_ask_target(artifact_id, user, query.get("v"))
@@ -911,6 +909,22 @@ def _store_entity_inner_visible(params: Mapping[str, str], user: dict[str, Any])
     return _store_entity_visible(params["entity_id"], user)
 
 
+def _store_entity_editable(entity_id: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.store import admin_reads_entity
+    from app.auth.dependencies import _get_db
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(entity_id)
+    if entity is None:
+        return False
+    if entity["owner_user_id"] == user["id"]:
+        return True
+    with contextmanager(_get_db)() as conn:
+        return admin_reads_entity(entity, user, conn)
+
+
 def _curated_plugin_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
     from src.marketplace_filter import plugin_hidden_on_this_instance
     from src.repositories import marketplace_plugins_repo
@@ -1126,10 +1140,10 @@ def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str
     from contextlib import contextmanager
 
     from app.auth.dependencies import _get_db
-    from app.web.router import _readable_model_for_link
+    from app.web.route_helpers import readable_model_for_link
 
     with contextmanager(_get_db)() as conn:
-        return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
+        return readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
 
 
 def _metric_readable(_: str, metric_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
@@ -1275,6 +1289,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "store_entity": EntityLookup(exists=_store_entity_visible, not_found="entity_not_found"),
+    "store_entity_edit": EntityLookup(exists=_store_entity_editable, not_found="entity_not_found"),
     "store_entity_inner": EntityLookup(
         exists=lambda value, user: False,
         not_found="entity_not_found",
@@ -1762,7 +1777,7 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: boo
         # lenses (a package's detail) leaves the strip out on purpose.
         entry["section_tabs"] = resolve_section_tabs(route.path)
     if route.detail_back:
-        entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
+        entry["detail_back"] = detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
         entry["stylesheets"] = [static_url(sheet) for sheet in route.stylesheets]
     if route.app_screen:

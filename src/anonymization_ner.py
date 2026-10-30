@@ -470,6 +470,22 @@ def parse_entities(reply: str, chunk: str) -> tuple[list[Any], int]:
 
 
 def default_model() -> str:
+    if self_hosted_endpoint() is not None:
+        return legacy_default_model()
+    from connectors.llm.routing import route_model
+
+    return route_model("anonymization", "ner_detect", legacy_model=legacy_default_model())
+
+
+def routed_extraction_model(raw: str) -> str:
+    from connectors.llm.factory import resolve_model_tier
+    from connectors.llm.routing import route_model
+
+    legacy = resolve_model_tier(raw) if raw else legacy_default_model()
+    return route_model("extraction", legacy_model=legacy)
+
+
+def legacy_default_model() -> str:
     """Resolve the detector's model from instance config.
 
     A configured self-hosted endpoint wins outright and its model id is used
@@ -1038,6 +1054,7 @@ class LLMDetector:
                         purpose="ner_detect",
                         usage=None,
                         error_type="temperature_rejected",
+                        error_reason="unsupported_parameter",
                     )
                     self._send_temperature = False
                     kwargs.pop("temperature", None)
