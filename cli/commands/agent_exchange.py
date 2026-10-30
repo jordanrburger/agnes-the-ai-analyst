@@ -106,7 +106,7 @@ def colleagues(
     query: str = typer.Argument(..., help="Part of a name or email, as you would write it"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Find a colleague on this instance by name or email, and whether their agent can be asked."""
+    """Find a colleague whose agent you can ask."""
     resp = api_get("/api/v1/colleagues", params={"q": query})
     if resp.status_code != 200:
         _fail(resp)
@@ -128,7 +128,7 @@ def handoffs(
     limit: int = typer.Option(20, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List work your agents handed to one another, newest first, with where each stands."""
+    """List work your agents handed to each other."""
     resp = api_get("/api/v1/agent-handoffs", params={"limit": limit})
     if resp.status_code != 200:
         _fail(resp)
