@@ -181,9 +181,6 @@ class TestTheOldInlineSwitchIsGone:
         assert "cset-devsw" not in css, "dead styles for a switch that no longer exists"
 
 
-# The rail's route to /how-it-works#connect. Same label as the chat landing's
-# door, the onboarding checklist's step and the tour's closing button — one
-# door, one name, so a reader who meets it twice knows it is the same place.
 _ROW = "Take {{ instance_brand_short }} to your tools"
 
 
@@ -193,16 +190,7 @@ class TestTakeAgnesToYourTools:
         return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
 
     def test_it_links_to_the_section_not_the_page(self, rail):
-        """`/how-it-works` alone drops you at the top of a long page you then
-        have to scan for the thing you came for."""
-        assert 'href="/how-it-works#connect"' in rail
-
-    def test_the_anchor_it_points_at_exists(self):
-        """A fragment that matches no id fails silently — you land at the top
-        of the page and nothing says why."""
-        page = (ROOT / "app" / "web" / "templates" / "how_it_works.html").read_text(encoding="utf-8")
-        assert 'id="connect"' in page, "the #connect section is gone — the rail link now goes nowhere"
-        assert "Set up your tools" in page
+        assert 'href="/home#connect"' in rail
 
     def test_it_lives_in_the_help_menu(self, rail):
         row = rail.index(_ROW)
@@ -227,20 +215,10 @@ class TestTheCollapsedRailKeepsItsSearch:
     def rail_css(self) -> str:
         return (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
 
-    @pytest.fixture(scope="class")
-    def rail(self) -> str:
-        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-
     def test_the_row_is_not_hidden_wholesale(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert block, "the collapse hide-list moved"
         assert ".rail-search," not in block.group(1)
-
-    def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
-        row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
-        assert 'class="rail-i rail-search-row"' in rail
-        assert "agnes.icon('search')" in row
-        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
 
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)

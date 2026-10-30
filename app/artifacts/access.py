@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Path, Request
 
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -357,10 +357,10 @@ def require_artifact_level(required: str):
     404 (never 403) when the caller cannot see the artifact at all — the
     same existence non-leak rule as ``app/api/sharing.py``."""
 
-    def _dep(request: Request, user: Any = Depends(get_current_user)):
+    def _dep(request: Request, artifact_id: str = Path(), user: Any = Depends(get_current_user)):
         from src.repositories import artifacts_repo
 
-        pub = artifacts_repo().get(request.path_params["artifact_id"])
+        pub = artifacts_repo().get(artifact_id)
         level = effective_level(user, pub) if pub else None
         if pub is None or level is None:
             raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})

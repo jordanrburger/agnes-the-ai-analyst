@@ -85,6 +85,7 @@ from app.api.builder_core import (
     OPENING_JOB,
     BuilderAttachment,
     BuilderMessage,
+    BuilderSlotOut,
     Slot,
     attachments_prompt_section,
     clamp_attachments,
@@ -796,7 +797,17 @@ def engine_context(raw: dict[str, Any], user: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-@router.post("/{agent_id}/builder/turn")
+class AgentBuilderTurnOut(BaseModel):
+    reply: str
+    patch: dict[str, Any]
+    suggestions: list[str]
+    engine: str
+    slots: list[BuilderSlotOut]
+    agent: dict[str, Any] | None = None
+    offered: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/{agent_id}/builder/turn", response_model=AgentBuilderTurnOut)
 async def builder_turn(
     agent_id: str,
     payload: BuilderTurnRequest,
@@ -927,7 +938,7 @@ class EngineReplyRequest(BaseModel):
     plugin_candidates: list[PluginCandidate] | None = None
 
 
-@router.post("/{agent_id}/builder/engine-reply")
+@router.post("/{agent_id}/builder/engine-reply", response_model=AgentBuilderTurnOut)
 async def builder_engine_reply(
     agent_id: str,
     payload: EngineReplyRequest,

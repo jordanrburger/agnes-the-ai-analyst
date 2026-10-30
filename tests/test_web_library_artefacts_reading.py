@@ -228,7 +228,7 @@ def test_a_per_file_grant_does_not_open_the_collections_file_list(seeded_app):
     assert r.status_code == 200, r.text
 
     # The premise: that ONE file is now openable by the other caller…
-    assert seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(other)).status_code == 200, (
+    assert seeded_app["client"].get(f"/_legacy/library/{col['slug']}/f/{fid}", headers=_auth(other)).status_code == 200, (
         "the per-file grant did not reach the caller — the assertion below would prove nothing"
     )
     # …and its siblings are still not enumerable.
@@ -259,7 +259,7 @@ def test_a_file_page_backs_out_to_the_library_not_to_its_collection(seeded_app):
     # `?from=library` is the route this test is about — the Library's own rows
     # carry it (see `test_the_library_rows_declare_where_they_came_from`), and
     # it is what puts the arrow on the Library rather than the collection.
-    text = seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}?from=library", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}/f/{fid}?from=library", headers=_auth(tok)).text
 
     crumbs = re.search(r'<nav class="detail-back detail-crumbs".*?</nav>', text, re.S)
     assert crumbs, "the file page still renders a single back link"
@@ -301,13 +301,13 @@ def test_the_back_arrow_follows_the_route_the_reader_took(seeded_app):
         return here.group(1)
 
     # Arrived from the Library list -> back to the Library, folder reopened.
-    from_lib = _arrow(f"/library/{col['slug']}/f/{fid}?from=library")
+    from_lib = _arrow(f"/_legacy/library/{col['slug']}/f/{fid}?from=library")
     assert from_lib.startswith("/library?section=files")
     assert f"open={col['id']}" in from_lib
 
     # Arrived any other way (the collection page, the preview modal, a pasted
     # URL) -> back to the collection, this file's structural parent.
-    assert _arrow(f"/library/{col['slug']}/f/{fid}") == f"/library/{col['slug']}"
+    assert _arrow(f"/_legacy/library/{col['slug']}/f/{fid}") == f"/library/{col['slug']}"
 
 
 def test_the_library_rows_declare_where_they_came_from(seeded_app):
@@ -352,7 +352,7 @@ def test_the_rail_names_the_collection_once(seeded_app):
         .json()["files"][0]["file_id"]
     )
 
-    text = _markup(seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text)
+    text = _markup(seeded_app["client"].get(f"/_legacy/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text)
     rail = re.search(r'<aside class="detail-aside">.*?</aside>', text, re.S)
     # Never skipped on a missing match: the rail IS the default layout, and a
     # skip here would retire the guard the moment the container is renamed.
@@ -393,7 +393,7 @@ def test_the_crumb_trail_renders_on_both_page_bodies(seeded_app, monkeypatch, th
         .json()["files"][0]["file_id"]
     )
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}?from=library", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}/f/{fid}?from=library", headers=_auth(tok)).text
     assert f'data-theme="{theme}"' in text, "the theme under test did not take effect"
     # The rail exists on paper only — which is the point of parametrizing.
     assert ("detail-aside" in text) == (theme == "paper")
@@ -413,7 +413,7 @@ def test_the_source_path_is_navigable_on_both_page_bodies(seeded_app, monkeypatc
     col = _collection(seeded_app, f"Path Both {theme}", tok)
     assert _upload(seeded_app, col["id"], "deep.md", tok, path="Docs/2026/deep.md").status_code in (200, 201)
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(tok)).text
     assert f'data-theme="{theme}"' in text
     labels = [lbl for _h, lbl in re.findall(r'<a class="file__pathseg"\s+href="([^"]+)"[^>]*>([^<]+)</a>', text)]
     assert labels == ["Docs", "2026"], f"path not navigable on the {theme} body: {labels}"
@@ -435,7 +435,7 @@ def test_a_source_path_renders_as_links_that_narrow_the_file_list(seeded_app):
         201,
     )
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(tok)).text
 
     segs = re.findall(r'<a class="file__pathseg"\s+href="([^"]+)"[^>]*>([^<]+)</a>', text)
     assert [label for _href, label in segs] == ["Shared Documents", "Reports", "2026"], segs
@@ -453,7 +453,7 @@ def test_the_filename_is_not_offered_as_a_folder_to_browse(seeded_app):
     col = _collection(seeded_app, "Trailing Folder", tok)
     assert _upload(seeded_app, col["id"], "leaf.md", tok, path="Docs/leaf.md").status_code in (200, 201)
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(tok)).text
     labels = [label for _h, label in re.findall(r'<a class="file__pathseg"\s+href="([^"]+)"[^>]*>([^<]+)</a>', text)]
     assert labels == ["Docs"]
 
@@ -467,7 +467,7 @@ def test_the_path_narrowing_actually_narrows(seeded_app):
     for path in ("A/2026/one.md", "A/2026/two.md", "A/2025/old.md", "B/other.md"):
         assert _upload(seeded_app, col["id"], path.rsplit("/", 1)[-1], tok, path=path).status_code in (200, 201)
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}?q=A/2026", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}?q=A/2026", headers=_auth(tok)).text
     assert "2 of 4 files" in text
     assert "one.md" in text and "two.md" in text
     assert "old.md" not in text and "other.md" not in text
@@ -488,6 +488,6 @@ def test_the_publish_dialog_offers_a_public_link_only_while_the_instance_allows_
         .get(f"/api/collections/{col['id']}/files", headers=_auth(tok))
         .json()["files"][0]["file_id"]
     )
-    text = seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text
     assert "lfd-pub-visibility" in text
     assert ("Public — anyone with the link" in text) is offers_public

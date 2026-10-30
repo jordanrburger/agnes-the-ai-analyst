@@ -43,6 +43,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
+    ArtifactPageContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
@@ -870,6 +871,14 @@ def get_artifact(
     return out
 
 
+@router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
+def get_artifact_page_context(
+    request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
+    from app.artifacts.page_context import page_context
+
+    user, pub, level = ctx
+    return page_context(request, user, pub, level, svc)
 def _ai_available() -> bool:
     from src.artifacts.summaries import model_info
 
@@ -1471,7 +1480,7 @@ def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tupl
     page. Unreadable is the same 404 either way.
     """
     if purpose != "ask":
-        return _require_read(request, user)
+        return _require_read(request, artifact_id=ref, user=user)
     pub = pub_access.resolve_agent_artifact(ref)
     level = pub_access.agent_read_level(user, pub, ref) if pub else None
     if pub is None or level is None or not pub_access.at_least(level, "read"):

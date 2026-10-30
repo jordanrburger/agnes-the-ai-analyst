@@ -351,7 +351,7 @@ function stepMeta(key: string, brand: string, named: boolean): StepMeta | null {
       return {
         label: `Take ${brand} to your tools`,
         why: `Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where ${brand} reaches you when a long run finishes.`,
-        href: '/how-it-works#connect',
+        href: '/home#connect',
         tour: { id: 'connect', step: 'connect' },
       }
     default:

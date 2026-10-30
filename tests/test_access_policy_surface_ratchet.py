@@ -369,6 +369,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "message names the successor only to a caller who can read it; it returns table ids and the admin's "
         "note and reads or returns no row, column or value"
     ),
+    "app/worker/kinds_memory_checks.py::_catalog": (
+        "narrows the table ids memory-check drafting may name to the ones the check runner account is granted, "
+        "by comparing registry ids against that account's grants; it returns ids only and reads or returns no "
+        "row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
@@ -409,7 +414,6 @@ EXEMPT: frozenset[str] = frozenset(
         # declarations/counters (owner/Admin/the app's own service token).
         "src/data_apps/tables_store.py::<module>",
         "src/data_apps/tables_store.py::_escape",
-        "src/data_apps/tables_store.py::bootstrap_table",
         "src/data_apps/tables_store.py::compact_parts",
         "src/data_apps/tables_store.py::recount",
         # Row COUNT of one part the app itself published earlier (idempotent
@@ -417,7 +421,7 @@ EXEMPT: frozenset[str] = frozenset(
         "src/data_apps/tables_store.py::part_row_count",
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
-        "src/data_apps/tables_store.py::_recreate_inner_view",
+        "src/data_apps/tables_store.py::_create_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
         # PUT /registry/{id} -- the get_analytics_db_readonly() call is

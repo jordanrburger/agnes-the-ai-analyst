@@ -352,6 +352,9 @@ def decide_decision_request(
     _audit(user, action, row, decision_id=decision["id"], decision_status=decision["status"], **conflict)
     if body.memory_conflict_choice:
         _audit_memory_change(user, row, body.memory_conflict_choice, decision["id"])
+        from src.corporate_memory.promotion import settle_promotions_quietly
+
+        settle_promotions_quietly()
     return DecisionRequestDecidedOut(
         request=_out(caller, row), decision_id=decision["id"], decision_status=decision["status"]
     )

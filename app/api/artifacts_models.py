@@ -1328,3 +1328,113 @@ class ArtifactKnowledgeResponse(_Out):
     omitted: list[ArtifactKnowledgeOmitted]
     as_of: ArtifactKnowledgeAsOf
     max_chars: int
+
+
+class ArtifactReachCheck(_Out):
+    tone: Literal["ok", "warn", "danger"]
+    text: str
+
+
+class ArtifactReachWho(_Out):
+    text: str
+    detail: str | None = None
+
+
+class ArtifactReachData(_Out):
+    text: str
+    account_id: str | None = None
+    account_name: str | None = None
+
+
+class ArtifactReach(_Out):
+    who: ArtifactReachWho
+    data: ArtifactReachData
+    checks: list[ArtifactReachCheck]
+    ok: bool | None = None
+    password_badge: str | None = None
+    password_inert_note: str | None = None
+
+
+class ArtifactChatAgentOption(_Out):
+    value: str
+    label: str
+
+
+class ArtifactChatQuestionsLimits(_Out):
+    max: int
+    max_chars: int
+
+
+class ArtifactReaderMenuItem(_Out):
+    key: str
+    group: str
+    group_label: str
+    label: str
+    hint: str | None = None
+    checked: bool
+
+
+class ArtifactSharedGroup(_Out):
+    id: str
+    name: str
+    level: str
+    is_everyone: bool = False
+    members: int | None = None
+
+
+class ArtifactBackingAccount(_Out):
+    id: str
+    label: str
+    audience_names: list[str] = Field(default_factory=list)
+    unreadable_tables: list[str] | None = None
+
+
+class ArtifactViewerAuthors(_Out):
+    approved: bool
+    group: str
+    group_id: str | None = None
+
+
+class ArtifactCadenceChoice(_Out):
+    seconds: int
+    label: str
+
+
+class ArtifactDataPanel(_Out):
+    settings: ArtifactDataSettings | None = None
+    backing_accounts: list[ArtifactBackingAccount] = Field(default_factory=list)
+    other_service_accounts: int = 0
+    remote_tables_available: bool = False
+    viewer_authors: ArtifactViewerAuthors
+    cadence_choices: list[ArtifactCadenceChoice] = Field(default_factory=list)
+
+
+class ArtifactPageContext(_Out):
+    level: Literal["read", "contribute", "manage", "owner", "admin"]
+    is_owner: bool
+    is_page_admin: bool
+    owner_label: str
+    threads_open: int
+    my_tags: list[str] | None = Field(
+        default=None, description="The caller's private labels; null when labels are unavailable or it is in the trash."
+    )
+    can_edit_summary: bool
+    summary_ai_available: bool
+    tags_link_to_list: bool
+    public_links: bool
+    ask_url: str | None = None
+    fold_url: str | None = Field(
+        default=None, description="Chat that folds a comment into a new version; Editors on a live artifact only."
+    )
+    edit: ArtifactEditEntry | None = None
+    reach: ArtifactReach
+    chat_switch: bool = False
+    remind_agent_ref: str | None = Field(default=None, description="Editors only: the reminder agent's slug.")
+    author_slides: int | None = Field(
+        default=None, description="Editors only: slides the head version marks itself; 0 when it marks none."
+    )
+    chat_agent_options: list[ArtifactChatAgentOption] = Field(default_factory=list)
+    chat_questions_limits: ArtifactChatQuestionsLimits | None = None
+    reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
+    data_panel: ArtifactDataPanel | None = None
+    shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)

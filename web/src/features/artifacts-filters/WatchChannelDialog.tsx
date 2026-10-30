@@ -392,16 +392,23 @@ export function WebhookGuideDialog({ secret, title, onOpenChange }: WebhookGuide
         <Modal.Body>
           <TooltipProvider>
             <div className="tw:flex tw:flex-col tw:gap-3">
-              <CopyField.Root value={secret ?? ''} mono>
-                <CopyField.Label>Signing secret</CopyField.Label>
-                <CopyField.Box>
-                  <CopyField.Children>{secret}</CopyField.Children>
-                  <CopyField.Button />
-                </CopyField.Box>
-                <CopyField.Footer>
-                  Shown only once. If you lose it, delete the webhook and create it again.
-                </CopyField.Footer>
-              </CopyField.Root>
+              {secret ? (
+                <CopyField.Root value={secret} mono>
+                  <CopyField.Label>Signing secret</CopyField.Label>
+                  <CopyField.Box>
+                    <CopyField.Children>{secret}</CopyField.Children>
+                    <CopyField.Button />
+                  </CopyField.Box>
+                  <CopyField.Footer>
+                    Shown only once. If you lose it, delete the webhook and create it again.
+                  </CopyField.Footer>
+                </CopyField.Root>
+              ) : (
+                <p className={NOTE}>
+                  The signing secret was shown once, when the webhook was created. If you lost it,
+                  remove the webhook and add it again.
+                </p>
+              )}
 
               <p className={SECTION_TITLE}>What it's for</p>
               <p className="tw:m-0 tw:text-sm">

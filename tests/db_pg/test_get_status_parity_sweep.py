@@ -299,6 +299,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/memory/proposals": "improvement_proposals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/items": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/checks": "memory_checks is a Postgres-only table; DuckDB answers the typed 501",
+    "GET /api/memory/reach": (
+        "the corporate memory review API is Postgres-only (delivery_enabled); DuckDB answers the typed 501"
+    ),
     "GET /api/memory/open-questions": (
         "open questions group memory_signals, a Postgres-only table; DuckDB answers the typed 501"
     ),
@@ -387,6 +390,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/v1/wallet/merchants": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/merchants/{merchant_id}": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
     ),
     "GET /api/v1/wallet/notices": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"

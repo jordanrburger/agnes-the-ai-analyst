@@ -5881,6 +5881,52 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 3,
                     "hint": "Repeated teaching: distinct people teaching or correcting in the Topic. Clamped 1-10000.",
                 },
+                "agent": {
+                    "kind": "object",
+                    "hint": (
+                        "Agent findings: the same daily job also flags a named agent whose conversations succeed "
+                        "well below the rest of the instance on the same Topics. Needs "
+                        "`features.agent_instruction_proposals` on. The floors on people, Topics and one person's "
+                        "share can be made stricter, never looser."
+                    ),
+                    "fields": {
+                        "gap_points": {
+                            "kind": "float",
+                            "default": 15.0,
+                            "hint": "Percentage points below the rest of the instance on the same Topics. Clamped 1-100.",
+                        },
+                        "min_conversations": {
+                            "kind": "int",
+                            "default": 20,
+                            "hint": "The agent's conversations within the window. Clamped 1-100000.",
+                        },
+                        "min_users": {
+                            "kind": "int",
+                            "default": 3,
+                            "hint": "Distinct people among them, and behind the failures. Clamped 3-10000.",
+                        },
+                        "min_behavioral_share": {
+                            "kind": "float",
+                            "default": 0.6,
+                            "hint": "Share of failures that are misunderstanding, incomplete or poor answers. Clamped 0-1.",
+                        },
+                        "min_topics": {
+                            "kind": "int",
+                            "default": 2,
+                            "hint": "Topics the failures must span before an Instruction Proposal. Clamped 2-1000.",
+                        },
+                        "min_failures_per_topic": {
+                            "kind": "int",
+                            "default": 2,
+                            "hint": "Behavioural failures a Topic needs to count towards that span. Clamped 1-100000.",
+                        },
+                        "max_person_share": {
+                            "kind": "float",
+                            "default": 0.333,
+                            "hint": "Largest share of the failures one person may hold. Clamped 0.05-0.333.",
+                        },
+                    },
+                },
             },
         },
     },
@@ -5923,6 +5969,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Part of the personal share kept for notes drawn from the person's Personal Knowledge Repository, "
                 "from 0 to 1. The rest stays for the notes the person saved themselves; room either part leaves "
                 "unused goes to the other. Read on every conversation start."
+            ),
+        },
+        "promotion_enabled": {
+            "kind": "bool",
+            "default": _flag_default("memory", "promotion_enabled", False),
+            "hint": (
+                "Let a note's owner suggest it for everyone: a drafted, generalised statement goes to the "
+                "organisation's reviewers and the note stays theirs. Needs corporate memory and session "
+                "analysis. Off: suggesting and drafting answer 404; a suggestion already sent can still be "
+                "withdrawn. Applies at once, no restart."
             ),
         },
     },
@@ -6033,6 +6089,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
                 "approval_policy are not consulted. Everything else still waits for a person."
+            ),
+        },
+        "settle_unproven": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
+                "assistant already answers right without closes as already known, and checks that fail with "
+                "and without it are drafted again once before the proposal waits for a person."
             ),
         },
         "proposal_merge": {
@@ -7383,6 +7448,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answers op rebind. Takes effect on the next reply."
             ),
         },
+        "agent_instruction_proposals": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_instruction_proposals", False),
+            "hint": (
+                "Agent findings: the daily Topic Findings job also lists named agents whose conversations keep "
+                "failing across Topics, and whether each qualifies for an Instruction Proposal. Needs Topic "
+                "Findings on. OFF by default. Takes effect on the next daily run and page load."
+            ),
+        },
         "review_status_column": {
             "kind": "bool",
             "default": _flag_default("features", "review_status_column", False),
@@ -7763,7 +7837,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "connector_ui_enabled", True),
             "hint": (
                 "Expose the user-facing MCP connector surface — /me/ai-connector, "
-                "/mcp-connect, and the MCP tab of /how-it-works#connect, plus their "
+                "/mcp-connect, and the MCP tab of /home#connect, plus their "
                 "nav/palette entries. On by default. Turn off on a VPN/intranet-only "
                 "instance whose cloud-side MCP clients can never reach the endpoint, "
                 "so users are not shown a setup path that cannot work for them. UI "

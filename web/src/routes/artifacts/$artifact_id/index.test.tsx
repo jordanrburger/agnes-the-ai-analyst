@@ -84,6 +84,7 @@ function mount(level: string, extra: Record<string, unknown> = {}, url = `/artif
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts/{artifact_id}',
     routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
+    artifacts: { public_links: true, default_visibility: 'instance', host: null, viewer: true },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(

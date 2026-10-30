@@ -60,7 +60,7 @@ export interface RowContext {
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
   viewer?: boolean
-  onShare: (row: ArtifactRowData) => void
+  onShare?: (row: ArtifactRowData) => void
   onQuickLook?: (row: ArtifactRowData) => void
   canWebEdit?: (row: ArtifactRowData) => boolean
   onWebEdit?: (row: ArtifactRowData) => void
@@ -242,22 +242,21 @@ export function rowTags(
         </TagChip>
       )
     return (
-      <Badge
+      <TagChip
         key={`${source}:${tag}`}
-        variant="tag"
-        color={isActive ? 'blue-inverse' : 'gray-inverse'}
-        title="My label: only you see it"
+        active={isActive}
+        icon={<Lock aria-hidden />}
+        title={`${tag}: my label, only you see it`}
       >
-        <Lock aria-hidden size={10} style={{ marginRight: 3 }} />
         {tag}
-      </Badge>
+      </TagChip>
     )
   })
   if (tags.length > 2)
     out.push(
       <span
         key={`${source}-more`}
-        className="tw:text-xs"
+        className="tw:shrink-0 tw:whitespace-nowrap tw:text-xs"
         data-row-activate-ignore
         style={{ color: T.textMuted }}
         title={tags.slice(2).join(', ')}
@@ -376,48 +375,70 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
   )
 }
 
+interface ChipGroup {
+  key: string
+  chips: ReactNode[]
+}
+
+function ChipLine({
+  row,
+  groups,
+  summary,
+}: {
+  row: ArtifactRowData
+  groups: ChipGroup[]
+  summary: boolean
+}) {
+  if (groups.length === 0 && !summary) return null
+  return (
+    <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+      {groups.length > 0 && (
+        <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
+          {groups.map((group) => (
+            <span key={group.key} className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5">
+              {group.chips}
+            </span>
+          ))}
+        </span>
+      )}
+      {summary && (
+        <span className="tw:min-w-0 tw:flex-1">
+          <SummaryLine row={row} />
+        </span>
+      )}
+    </div>
+  )
+}
+
+function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
+  return [
+    {
+      key: 'public',
+      chips: seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : [],
+    },
+    { key: 'mine', chips: seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : [] },
+  ].filter((group) => group.chips.length > 0)
+}
+
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
-    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
-  ]
+  const groups = chipGroups(row, ctx)
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
+  const text = (
+    <>
+      <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
+      <ChipLine row={row} groups={groups} summary={summary} />
+    </>
+  )
   if (!ctx.kinds)
     return (
       <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
-        <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-        {(tags.length > 0 || summary) && (
-          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-            {tags.length > 0 && (
-              <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
-            )}
-            {summary && (
-              <span className="tw:min-w-0">
-                <SummaryLine row={row} />
-              </span>
-            )}
-          </div>
-        )}
+        {text}
       </div>
     )
   return (
     <div className="tw:flex tw:w-0 tw:items-center tw:gap-3" style={{ minWidth: '100%' }}>
-      <KindMark row={row} size={summary || tags.length > 0 ? 32 : 28} />
-      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">
-        <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-        {(tags.length > 0 || summary) && (
-          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-            {tags.length > 0 && (
-              <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
-            )}
-            {summary && (
-              <span className="tw:min-w-0">
-                <SummaryLine row={row} />
-              </span>
-            )}
-          </div>
-        )}
-      </div>
+      <KindMark row={row} size={summary || groups.length > 0 ? 32 : 28} />
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">{text}</div>
     </div>
   )
 }
@@ -663,8 +684,8 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         )}
         {row.capabilities?.share === true &&
           !trashed &&
-          (app || ctx.viewer ? (
-            <DropdownMenu.Item onSelect={() => ctx.onShare(row)}>Share…</DropdownMenu.Item>
+          ((app || ctx.viewer) && ctx.onShare ? (
+            <DropdownMenu.Item onSelect={() => ctx.onShare?.(row)}>Share…</DropdownMenu.Item>
           ) : (
             <DropdownMenu.Item asChild>
               <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
@@ -944,10 +965,7 @@ function CoverCard({
       : []),
   ]
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
-    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
-  ]
+  const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   return (
     <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
       <GridPreview row={row} ctx={ctx} preview={preview} />
@@ -989,10 +1007,7 @@ export function ArtifactCard({
   const created = dateText(row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
-    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
-  ]
+  const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   const stateShown = seen(ctx, 'status') && statusMark(row) !== null
   const meta = [
     seen(ctx, 'made_by')
