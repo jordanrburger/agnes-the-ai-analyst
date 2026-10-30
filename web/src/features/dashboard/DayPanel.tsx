@@ -192,7 +192,7 @@ function BriefBody({
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {item.kind === 'meeting'
             ? 'Agnes reads the last time you met, your related Linear issues and your Home numbers.'
-            : 'Where this stands and what to do next, from the issue, its comments and today’s meetings.'}{' '}
+            : 'Where this stands and the next step, from its comments and today’s meetings.'}{' '}
           Only you see it.
         </p>
         <Button variant="secondary" size="small" onClick={onPrepare}>

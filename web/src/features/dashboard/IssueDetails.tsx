@@ -1,7 +1,7 @@
 import { ButtonInline, Skeleton } from '@keboola/design'
 import { LinkIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AppLink, ListRow, clock, daysFrom, relativeAgo, shortDate, toDate } from '../../patterns'
 import { FactList, type Fact } from '../../patterns/FactList'
 import { ProseBlock } from '../../patterns/ProseView'
@@ -50,16 +50,20 @@ function inStatusFor(since: string | null | undefined, now: Date): string | null
 }
 
 function statusFact(task: Task, detail: IssueDetail | undefined, now: Date): Fact {
-  const word = task.stage === 'blocked' ? STAGE_WORD.blocked : stageWord(task)
+  const name = stageWord(task)
   const since = inStatusFor(detail?.status_since, now)
+  const byLabel = task.stage === 'blocked' && !/blocked/i.test(name)
   return {
     label: 'Status',
     value: (
       <span className="tw:inline-flex tw:items-center tw:gap-1.5">
         <IssueStage stage={task.stage} label={STAGE_WORD[task.stage]} />
         <span>
-          {word}
-          {since && <span className="tw:text-muted-foreground"> {since}</span>}
+          {byLabel ? STAGE_WORD.blocked : name}
+          <span className="tw:text-muted-foreground">
+            {byLabel ? ` · ${name}` : ''}
+            {since ? ` ${since}` : ''}
+          </span>
         </span>
       </span>
     ),
@@ -77,20 +81,41 @@ function issueLink(key: string, url: string | null | undefined, title?: string |
   )
 }
 
-function facts(task: Task, detail: IssueDetail | undefined, now: Date): Fact[] {
+function blockers(detail: IssueDetail | undefined): ReactNode {
+  if (!detail?.blocked_by.length) return null
+  return (
+    <span className="tw:flex tw:flex-col tw:gap-0.5">
+      {detail.blocked_by.map((ref) => (
+        <span key={ref.key} className="tw:truncate">
+          {issueLink(ref.key, ref.url, ref.title)}
+          {ref.status && <span className="tw:text-muted-foreground"> · {ref.status}</span>}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function facts(task: Task, detail: IssueDetail | undefined, meetings: Date[], now: Date): Fact[] {
   const due = toDate(task.due)
-  const about = task.about
+  const labels = (task.about?.labels ?? []).filter(
+    (name) => name.trim().toLowerCase() !== 'blocked',
+  )
   return [
     statusFact(task, detail, now),
+    { label: 'Blocked by', value: blockers(detail), tone: 'danger' as const },
+    {
+      label: 'Meeting',
+      value: meetings.length ? `${meetings.map((at) => clock(at)).join(' and ')} today` : null,
+    },
     { label: 'Priority', value: task.priority ? PRIORITY_ALL[task.priority] : null },
     { label: 'Due', value: due ? shortDate(due, now) : null },
     {
-      label: 'Part of',
+      label: 'Parent',
       value: detail?.parent
         ? issueLink(detail.parent.key, detail.parent.url, detail.parent.title)
         : null,
     },
-    { label: 'Labels', value: about?.labels?.join(', ') },
+    { label: 'Labels', value: labels.join(', ') },
   ].filter((fact) => fact.value)
 }
 
@@ -101,14 +126,14 @@ function pullLabel(url: string): string | null {
 
 function Links({ links }: { links: IssueDetail['links'] }) {
   return (
-    <div className="landing-list" role="list" aria-label="Linked work">
-      {links.map((link) => {
+    <div className="landing-list" role="list" aria-label="Links">
+      {links.map((link, i) => {
         const pull = pullLabel(link.url)
         const host = hostOf(link.url)
         const logo = HOST_LOGO[host]
         return (
           <ListRow
-            key={link.url}
+            key={`${link.url}-${i}`}
             href={link.url}
             newTab
             mark={
@@ -131,23 +156,31 @@ function Links({ links }: { links: IssueDetail['links'] }) {
 }
 
 function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now: Date }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? detail.comments : detail.comments.slice(0, 1)
+  const hidden = detail.comments.length - shown.length
   const more = (detail.comment_count ?? 0) - detail.comments.length
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      {detail.comments.map((comment, i) => (
+      {shown.map((comment, i) => (
         <article key={`${comment.created_at}-${i}`} className="tw:flex tw:flex-col tw:gap-1">
           <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
             <span className="tw:font-medium tw:text-foreground">{comment.author ?? 'Someone'}</span>
             {comment.created_at && ` · ${relativeAgo(comment.created_at, now)}`}
           </p>
-          <ReadMore lines={4}>
+          <ReadMore lines={3}>
             <div className="tw:text-sm">
               <ProseBlock source={comment.body} />
             </div>
           </ReadMore>
         </article>
       ))}
-      {more > 0 &&
+      {hidden > 0 ? (
+        <ButtonInline onClick={() => setAll(true)} className="tw:self-start">
+          Show {hidden} more
+        </ButtonInline>
+      ) : (
+        more > 0 &&
         (url ? (
           <AppLink
             href={url}
@@ -155,11 +188,12 @@ function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now
             rel="noopener noreferrer"
             className="landing-card__more"
           >
-            {more} more in Linear
+            {more} older in Linear
           </AppLink>
         ) : (
-          <p className="landing-card__more tw:m-0">{more} more in Linear</p>
-        ))}
+          <p className="landing-card__more tw:m-0">{more} older in Linear</p>
+        ))
+      )}
     </div>
   )
 }
@@ -193,59 +227,39 @@ export function IssueSections({
     retry: false,
   })
   const detail = query.data?.state === 'ready' ? query.data : undefined
-  const failed = query.isError || (query.data && query.data.state !== 'ready')
+  const failed = query.isError || query.data?.state === 'error'
   const description = detail?.description ?? item.about?.description
   const mentions = (item.mentions ?? [])
     .map((m) => toDate(m.start))
     .filter((at): at is Date => !!at && at.getTime() > now.getTime() - 60 * 60_000)
   return (
     <>
-      <FactList facts={facts(item, detail, now)} layout="columns" />
-      {detail && detail.blocked_by.length > 0 && (
-        <SidePanelSection title="Blocked by">
-          <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0 tw:text-sm">
-            {detail.blocked_by.map((ref) => (
-              <li key={ref.key}>
-                {issueLink(ref.key, ref.url, ref.title)}
-                {ref.status && <span className="tw:text-muted-foreground"> · {ref.status}</span>}
-              </li>
-            ))}
-          </ul>
-        </SidePanelSection>
-      )}
-      {mentions.length > 0 && (
-        <SidePanelSection title="Today">
-          <p className="tw:m-0 tw:text-sm">
-            On the agenda of your {mentions.map((at) => clock(at)).join(' and ')} meeting
-            {mentions.length > 1 ? 's' : ''}.
-          </p>
-        </SidePanelSection>
-      )}
+      <FactList facts={facts(item, detail, mentions, now)} layout="columns" />
       {brief}
       {query.isPending && (
-        <SidePanelSection title="From Linear">
+        <SidePanelSection title="Latest comment">
           <Loading />
         </SidePanelSection>
       )}
       {failed && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Comments and linked work couldn’t be read from Linear.{' '}
+          Comments and links couldn’t be read from Linear.{' '}
           <ButtonInline onClick={() => void query.refetch()}>Try again</ButtonInline>
         </p>
       )}
-      {detail && detail.links.length > 0 && (
-        <SidePanelSection title={`Linked work · ${detail.links.length}`}>
-          <Links links={detail.links} />
+      {detail && detail.comments.length > 0 && (
+        <SidePanelSection title={detail.comment_count === 1 ? 'Latest comment' : 'Latest comments'}>
+          <Comments detail={detail} url={item.about?.url} now={now} />
         </SidePanelSection>
       )}
-      {detail && detail.comments.length > 0 && (
-        <SidePanelSection title={`Latest comments · ${detail.comment_count}`}>
-          <Comments detail={detail} url={item.about?.url} now={now} />
+      {detail && detail.links.length > 0 && (
+        <SidePanelSection title="Links">
+          <Links links={detail.links} />
         </SidePanelSection>
       )}
       {description && (
         <SidePanelSection title="Description">
-          <ReadMore lines={8}>
+          <ReadMore lines={5}>
             <div className="tw:text-sm">
               <ProseBlock source={description} />
             </div>

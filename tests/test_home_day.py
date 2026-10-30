@@ -376,3 +376,36 @@ def test_issue_detail_without_get_issue_is_unavailable(client, connected, monkey
     c, h = client
     monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: None)
     assert c.get("/api/me/home/day/tasks/TEAG-1?fresh=true", headers=h).json()["state"] == "unavailable"
+
+
+def test_issue_detail_survives_comments_that_cannot_be_read(client, connected, monkeypatch):
+    c, h = client
+    monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: {"tool_id": f"lin.{name}"})
+
+    async def answer(tool_id, body, request, user):
+        if tool_id == "lin.list_comments":
+            raise HTTPException(status_code=502, detail="upstream")
+        return ToolCallResult(text="", data=ISSUE, is_error=False)
+
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=answer):
+        body = c.get("/api/me/home/day/tasks/TEAG-369?fresh=true", headers=h).json()
+    assert body["state"] == "ready" and body["comment_count"] is None and body["links"]
+
+
+def test_issue_text_keeps_autolinks_code_and_comparisons():
+    detail = parse_issue_detail(
+        {"description": "See <https://example.com/x> and `<div>` when a <b and c> d, List<string>"}, None
+    )
+    assert detail.description == "See <https://example.com/x> and `<div>` when a <b and c> d, List<string>"
+
+
+def test_issue_detail_follows_a_disconnect_past_the_cache(client, connected, monkeypatch):
+    c, h = client
+    home_day._issue_cache.set("x", None)
+    monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: {"tool_id": f"lin.{name}"})
+    call = AsyncMock(return_value=ToolCallResult(text="", data=ISSUE, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        assert c.get("/api/me/home/day/tasks/TEAG-369", headers=h).json()["state"] == "ready"
+    monkeypatch.setattr(home_day, "_source_for", lambda user, kind: (None, "not_connected"))
+    assert c.get("/api/me/home/day/tasks/TEAG-369", headers=h).json()["state"] == "not_connected"
+    assert c.get("/api/me/home/day/tasks/TEAG-1%0A", headers=h).status_code == 422

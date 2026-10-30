@@ -128,7 +128,7 @@ describe('the day panel', () => {
     expect(screen.getByText('Show waiting shares')).toBeTruthy()
     expect(screen.getByText('Pull request · agnes #3886')).toBeTruthy()
     expect(screen.getByText('Also show the count on Access.')).toBeTruthy()
-    expect(screen.getByText('3 more in Linear')).toBeTruthy()
+    expect(screen.getByText('3 older in Linear')).toBeTruthy()
     expect(client.issue).toHaveBeenCalledWith('TEAG-1')
   })
 

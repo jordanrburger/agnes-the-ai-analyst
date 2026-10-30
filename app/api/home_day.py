@@ -62,7 +62,8 @@ class DayFeedItem(BaseModel):
     status: Literal["todo", "in_progress", "blocked"] | None = None
     status_name: str | None = None
     stage: Literal["backlog", "triage", "todo", "in_progress", "in_review", "blocked"] | None = Field(
-        default=None, description="Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching."
+        default=None,
+        description="Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching.",
     )
     priority: int | None = Field(default=None, description="Linear priority: 1 urgent, 2 high, 3 medium, 4 low.")
     updated_at: str | None = None
@@ -433,9 +434,7 @@ async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None, 
     if kind == "meetings":
         return DayFeed(state="ready", items=parse_meetings(rows, zone), more_url=CALENDAR_URL)
     items = parse_issues(rows)
-    return DayFeed(
-        state="ready", items=items, more_url=linear_my_issues(items), backlog_count=backlog_count(rows)
-    )
+    return DayFeed(state="ready", items=items, more_url=linear_my_issues(items), backlog_count=backlog_count(rows))
 
 
 @router.get("/day/{kind}", response_model=DayFeed)
@@ -471,7 +470,9 @@ async def day_feed(kind: str, request: Request, user: dict, zone: ZoneInfo | Non
 
 
 ISSUE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$")
-LINEAR_TAG = re.compile(r"</?[a-z][a-z-]*\b[^>]*>")
+LINEAR_TAG = re.compile(
+    r"</?(?:pull-request|issue|user|document|project|mention|cycle|team|initiative|milestone)\b[^>\n]*>"
+)
 COMMENTS_SHOWN = 3
 COMMENT_MAX = 600
 ISSUE_TEXT_MAX = 6000
@@ -523,11 +524,11 @@ def _issue_url(key: str, sibling: str | None) -> str | None:
 
 def _ref(value: Any, sibling: str | None) -> LinearIssueRef | None:
     if isinstance(value, str):
-        return LinearIssueRef(key=value, url=_issue_url(value, sibling)) if ISSUE_KEY.match(value) else None
+        return LinearIssueRef(key=value, url=_issue_url(value, sibling)) if ISSUE_KEY.fullmatch(value) else None
     if not isinstance(value, dict):
         return None
     key = _text(value.get("identifier")) or _text(value.get("id"))
-    if not key:
+    if not key or not ISSUE_KEY.fullmatch(key):
         return None
     return LinearIssueRef(
         key=key,
@@ -612,11 +613,6 @@ async def read_issue(key: str, request: Request, user: dict) -> LinearIssueDetai
     comment_tool = _named_tool(target.source, "list_comments", user)
     try:
         issue = await _issue_call(get_tool, {"id": key, "includeRelations": True}, request, user)
-        comments = (
-            await _issue_call(comment_tool, {"issueId": key, "limit": 50, "orderBy": "createdAt"}, request, user)
-            if comment_tool is not None
-            else None
-        )
     except HTTPException as exc:
         if exc.status_code == 403:
             return LinearIssueDetail(state="expired")
@@ -625,6 +621,14 @@ async def read_issue(key: str, request: Request, user: dict) -> LinearIssueDetai
     if not isinstance(issue, dict):
         logger.info("home issue read returned an error or an unreadable answer")
         return LinearIssueDetail(state="error")
+    comments = None
+    if comment_tool is not None:
+        try:
+            comments = await _issue_call(
+                comment_tool, {"issueId": key, "limit": 250, "orderBy": "createdAt"}, request, user
+            )
+        except HTTPException as exc:
+            logger.info("home issue comments read failed with %s", exc.status_code)
     return parse_issue_detail(issue, comments)
 
 
@@ -638,9 +642,12 @@ async def get_issue_detail(
     """One of the caller's Linear issues in depth: description, how long it has
     sat in its status, parent, blockers, linked pull requests and the newest
     comments, read through the caller's own Linear connection."""
-    if not ISSUE_KEY.match(key):
+    if not ISSUE_KEY.fullmatch(key):
         raise HTTPException(status_code=422, detail={"error": "invalid_issue_key"})
     cache_key = f"{user['id']}|{key.upper()}"
+    if isinstance(target := _target(user, "tasks"), DayFeed):
+        _issue_cache.invalidate(cache_key)
+        return LinearIssueDetail(state=target.state)
     if not fresh and (cached := _issue_cache.get(cache_key)) is not None:
         return cached
     detail = await read_issue(key.upper(), request, user)
