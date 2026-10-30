@@ -4,6 +4,7 @@ from typing import Any
 
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMFormatError, LLMRefusalError, LLMTimeoutError
+from src.session_analysis.llm_model import extractor_model
 
 
 def _snapshot(extractor: Any) -> dict[str, int] | None:
@@ -25,12 +26,21 @@ class CascadeExtractor:
     def __init__(self, primary: StructuredExtractor, secondary: StructuredExtractor) -> None:
         self._primary = primary
         self._secondary = secondary
+        self._answered = primary
         self.last_usage = None
 
     def __getattr__(self, name: str) -> Any:
-        if name in ("_primary", "_secondary"):
+        if name in ("_primary", "_secondary", "_answered"):
             raise AttributeError(name)
         return getattr(self._primary, name)
+
+    @property
+    def model(self) -> str:
+        return extractor_model(self._answered)
+
+    @property
+    def _model(self) -> str:
+        return extractor_model(self._answered)
 
     def extract_json(
         self,
@@ -45,6 +55,7 @@ class CascadeExtractor:
         before_attempt: Callable[[], None] | None = None,
     ) -> dict:
         self.last_usage = None
+        self._answered = self._primary
         started = time.monotonic()
         try:
             result = self._primary.extract_json(
@@ -73,7 +84,7 @@ class CascadeExtractor:
             if remaining <= 0:
                 raise LLMTimeoutError("deadline spent before the stronger model could run")
         try:
-            return self._secondary.extract_json(
+            answer = self._secondary.extract_json(
                 prompt,
                 max_tokens,
                 json_schema,
@@ -83,5 +94,7 @@ class CascadeExtractor:
                 max_attempts=max_attempts,
                 before_attempt=before_attempt,
             )
+            self._answered = self._secondary
+            return answer
         finally:
             self.last_usage = _sum_usage(primary_usage, _snapshot(self._secondary))
