@@ -27,6 +27,8 @@ const GROUP_TONES: Record<StatusGroup, StatusTone> = {
 
 export const SEMANTIC_CHECK_NOTE = 'No checks for semantic edits'
 
+export const SKILL_CHECK_NOTE = 'No checks for skills yet'
+
 export interface ReviewStatus {
   group: StatusGroup
   tone: StatusTone
@@ -56,6 +58,7 @@ export const statusGroup = (proposal: StatusSubject): StatusGroup =>
   proposal.can_decide ? deciderGroup(proposal) : 'others'
 
 const checkNote = (proposal: StatusSubject): { note: string; detail?: string } => {
+  if (proposal.target_kind === 'skill') return { note: SKILL_CHECK_NOTE }
   if (proposal.target_kind !== 'memory') return { note: SEMANTIC_CHECK_NOTE }
   const check = checkState(proposal)
   return { note: checkText(check), detail: check.detail }

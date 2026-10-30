@@ -3039,6 +3039,7 @@ JOB_POSTURE: dict[str, str] = {
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
+    "skill-draft": "job.run",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",

@@ -2001,7 +2001,13 @@ node (`node_id`, `node_name`, `level`, `parent_id`, `node_status`), `kind`,
 the `metrics` it was judged on and `evidence` (up to ten sample
 conversation keys as `source/thread_id`, newest first), both frozen at
 detection,
-`proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. While the
+`proposal_id`, `routing`, `detected_at`, `updated_at` and `dismissed_by`.
+`routing` is set on a low-success Topic Finding once the skill drafter has read
+it: `{route, reason, decided_by, decided_at, model, problem}`, where `route` is
+`skill` (a skill proposal was drafted, its id in `proposal_id`), `memory` (the
+failures are not procedural) or `held` (a draft was refused, `problem`
+`incomplete_draft`, `copies_conversation` or `unusable_output`), and `decided_by` is `rule` when
+the sampled failure types alone decided it, with no LLM call. While the
 `agent_instruction_proposals` switch is on the list also holds agent
 findings (`kind` `agent_low_success`, `level` `agent`): `agent_id` and
 `agent_name` set, `node_id` null, and a `qualification`
@@ -9642,6 +9648,23 @@ from a `source_gap` signal there, never as a memory proposal, so `GET
 (admin-only; a curator gets `403 not_a_curator`). A source gap is never checked
 and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
 `409 source_gap_needs_promotion`.
+
+Skill proposals are `target_kind=skill`: a skill the `skill-draft` job drafted
+from a low-success Topic Finding whose failures are procedural (see
+[`session-analysis.md`](session-analysis.md#skill-proposals)). `GET
+/api/memory/proposals?target_kind=skill` lists them for admins only (a curator
+gets `403 not_a_curator`). Each summary carries `skill`: `{name, description,
+body, target, finding_id, node_id, topic_name, routing_reason,
+overlap_checked}`, where `body` is the drafted `SKILL.md` Markdown (render it
+only through a renderer that escapes raw HTML) and `target` is `{"kind":
+"new"}` or `{"kind": "update", "source": "marketplace" | "store", "name",
+"marketplace_id", "plugin", "path", "entity_id"}`. A skill proposal has no
+evidence rows and `support_distinct_users` is 0; the conversations behind it
+stay on its finding. It is never checked or auto-applied. A PATCH may reject
+it; an approval answers `409 skill_apply_unavailable` until skill checks and
+apply land. While `session_analysis_skill_proposals` is off the list answers
+`404 skill_proposals_disabled` and a skill proposal's `GET` and `PATCH`
+answer `404 proposal_not_found`.
 
 Each source gap's summary carries `gap_kind`: `fix` when it describes something
 someone must correct in the data or documents, `knowledge` when it states lasting

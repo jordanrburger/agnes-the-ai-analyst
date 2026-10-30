@@ -947,6 +947,10 @@ _Avoid_: Alert, insight, problem topic, finding (alone, which on the Improvement
 An Improvement Proposal whose target is one agent's own instructions: a small edit, drafted only when an agent finding shows the agent's behaviour, across several Topics and many people, is the problem, and the last resort after knowledge and skills. It changes text only, never the agent's scope, tools or sharing, and it is reviewed by the agent's owner (and an admin for a shared agent) before it applies.
 _Avoid_: Prompt proposal, system prompt change
 
+**Skill Proposal**:
+An Improvement Proposal whose target is a skill (`target_kind='skill'`): a candidate skill, or an update to an existing marketplace or Store skill, drafted from a low-success Topic Finding whose failures are procedural, meaning how to do the work rather than what is true. An admin reviews it on the Improvement page. It is never applied automatically, and until skill checks exist it can only be rejected or left open.
+_Avoid_: Skill suggestion, suggested skill, skill draft (the draft is its content, not the proposal)
+
 ## Home
 
 The page a person starts their day on.

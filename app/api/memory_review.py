@@ -100,6 +100,7 @@ from src.repositories.memory_items_pg import ItemFilter
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError, volatile_counts_for
 from src.semantic.metric_owner_routes import live_owners, owner_may_see
+from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
 LATEST_COMPARED_RUNS = 4
 COMPARED_ROLES = (ROLE_PROPOSAL, ROLE_RECHECK)
-TargetKind = Literal["memory", "semantic_model", "source_gap"]
+TargetKind = Literal["memory", "semantic_model", "source_gap", "skill"]
 ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
 ProposalCheck = Literal[
     "queued", "checking", "verified", "no_gain", "failed", "could_not_check", "decided_without", "not_checked"
@@ -218,6 +219,37 @@ class MemoryProposalTopicFindingOut(BaseModel):
     node_name: str | None
     detected_at: str | None
     conversations: int = Field(description="How many of this proposal's evidence conversations sit in the node.")
+
+
+class SkillProposalTargetOut(BaseModel):
+    kind: Literal["new", "update"] = Field(
+        description="new when no existing skill covers the procedure, update when the draft improves an existing one."
+    )
+    source: Literal["marketplace", "store"] | None = Field(
+        None, description="For an update: whether the existing skill is in a curated marketplace or the Store."
+    )
+    name: str | None = None
+    marketplace_id: str | None = None
+    plugin: str | None = None
+    path: str | None = Field(None, description="For a marketplace skill: its SKILL.md path inside the repository.")
+    entity_id: str | None = Field(None, description="For a Store skill: the Store item id.")
+
+
+class SkillProposalOut(BaseModel):
+    name: str
+    description: str
+    body: str = Field(
+        description="The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML."
+    )
+    target: SkillProposalTargetOut
+    finding_id: str = Field(description="The Topic Finding the draft answers.")
+    node_id: str
+    topic_name: str
+    routing_reason: str = Field(description="Why the drafter judged the finding's failures procedural.")
+    overlap_checked: bool = Field(
+        description="False when the marketplace or the Store could not be listed in full (a marketplace SKILL.md that "
+        "could not be read counts), so an overlapping skill may exist."
+    )
 
 
 class MemoryCosignOut(BaseModel):
@@ -352,7 +384,10 @@ class MemoryProposalSummaryOut(BaseModel):
     who_decides: MemoryWhoDecidesOut | None = Field(
         None,
         description="Who may decide an open memory proposal, named by role and domain, never by person. Absent once "
-        "it is decided and for semantic-layer findings and source gaps.",
+        "it is decided and for semantic-layer findings, source gaps and skill proposals.",
+    )
+    skill: SkillProposalOut | None = Field(
+        None, description="For a skill proposal (target_kind=skill): the drafted skill and the finding it answers."
     )
     cosigns: list[MemoryCosignOut] = Field(
         default_factory=list,
@@ -934,6 +969,25 @@ def _summary(
         "target_scope": target_scope,
         "who_decides": who_decides(row, curator_sets),
         "cosigns": _cosigns(payload, names or {}),
+        "skill": _skill(row) if row["target_kind"] == TARGET_KIND_SKILL else None,
+    }
+
+
+def _skill(row: dict[str, Any]) -> dict[str, Any]:
+    payload = row.get("payload") or {}
+    skill = payload.get("skill") or {}
+    target = payload.get("target") or {}
+    return {
+        "name": str(skill.get("name") or row["subject"]),
+        "description": str(skill.get("description") or ""),
+        "body": str(skill.get("body") or ""),
+        "target": {key: target.get(key) for key in SkillProposalTargetOut.model_fields}
+        | {"kind": "update" if target.get("kind") == "update" else "new"},
+        "finding_id": str(payload.get("finding_id") or ""),
+        "node_id": str(payload.get("node_id") or ""),
+        "topic_name": str(payload.get("topic_name") or ""),
+        "routing_reason": str(payload.get("routing_reason") or ""),
+        "overlap_checked": payload.get("overlap_checked") is not False,
     }
 
 
@@ -974,6 +1028,12 @@ def _findings_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("session_analysis_topic_findings"))
+
+
+def _skill_proposals_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("session_analysis_skill_proposals"))
 
 
 def _proposal_topics(proposal_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -1425,7 +1485,7 @@ def _review_error(exc: ReviewError) -> HTTPException:
 
 def _proposal_or_404(proposal_id: str) -> dict[str, Any]:
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
-    if row is None:
+    if row is None or (row["target_kind"] == TARGET_KIND_SKILL and not _skill_proposals_on()):
         raise HTTPException(status_code=404, detail={"error": "proposal_not_found"})
     return row
 
@@ -1566,7 +1626,9 @@ def list_memory_proposals(
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-    they own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
+    they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only, and answers
+    `404 skill_proposals_disabled` while the `session_analysis_skill_proposals` switch is off. `action`
+    narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
     any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
     `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
     keeps the proposals matching any of its values. `status=open` lists every
@@ -1580,6 +1642,8 @@ def list_memory_proposals(
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
     if target_kind != "memory" and reviewer.curated is not None and not owner_list:
         raise _forbidden()
+    if target_kind == TARGET_KIND_SKILL and not _skill_proposals_on():
+        raise HTTPException(status_code=404, detail={"error": "skill_proposals_disabled"})
     scope = {
         "target_kind": target_kind,
         "domain_ids": None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
@@ -1674,7 +1738,12 @@ def decide_memory_proposal(
     nothing is applied. An update or conflict resolution whose current item was retired answers
     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
     proposal whose item is already retired closes as applied without changing it.
+
+    A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
+    answers `409 skill_apply_unavailable` until skill checks and apply land, and `404 proposal_not_found` while the
+    `session_analysis_skill_proposals` switch is off.
     """
+    _proposal_or_404(proposal_id)
     guard = {"expected_statement", "expected_title", "as_new_item"}
     edits = (
         body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
@@ -1724,6 +1793,7 @@ def decide_memory_proposal(
         resource=f"improvement_proposal:{proposal_id}",
         params={
             "decision": body.decision,
+            "target_kind": result["proposal"]["target_kind"],
             "action": result["proposal"]["action"],
             "item_id": item["id"] if item else None,
             "edited": sorted(edits),

@@ -1148,6 +1148,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_skill_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "skill_proposals", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Skill proposals: after each Topic Findings run, the drafter decides for every open low-success "
+            "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
+            "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
+            "never applied in this release. Needs `session_analysis_topic_findings` on. Postgres-only. "
+            "One LLM call per finding, to the instance's configured provider. Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         purpose="rollout",
         introduced="2026-10-02",

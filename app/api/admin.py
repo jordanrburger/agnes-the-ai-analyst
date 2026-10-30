@@ -6182,6 +6182,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "skill_proposals": {
+            "kind": "object",
+            "hint": (
+                "Skill proposals: a daily job that reads each open low-success Topic Finding, decides whether its "
+                "failures are procedural and, when they are, drafts a skill for an admin to review on the "
+                "Improvement page. One LLM call per finding. Nothing is applied. Needs Topic Findings on."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "skill_proposals", "enabled"), False),
+                    "hint": "Off by default. Drafting runs after each Topic Findings run.",
+                },
+            },
+        },
     },
     "semantic_layer": {
         "annotations_enabled": {

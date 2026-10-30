@@ -42,6 +42,7 @@ from src.repositories.memory_items_pg import (
 )
 from src.semantic import annotation_review
 from src.semantic.metric_owner_routes import owner_may_see
+from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 from src.sharepoint_access.dependencies import SubjectKind, record
 from src.sharepoint_access.manifest import memory_revision_subject_id
 
@@ -288,6 +289,8 @@ def decide(
             )
         elif kind == TARGET_KIND_SOURCE_GAP:
             _dismiss_source_gap(conn, proposal, decision=decision, actor_id=actor_id, note=note, curated=curated)
+        elif kind == TARGET_KIND_SKILL:
+            _reject_skill(conn, proposal, decision=decision, actor_id=actor_id, note=note, curated=curated)
         elif kind != TARGET_KIND_MEMORY:
             raise ReviewError("unsupported_target_kind", 422)
         else:
@@ -637,6 +640,31 @@ def _dismiss_source_gap(
         raise ReviewError("not_a_curator", 403)
     if decision != "reject":
         raise ReviewError("source_gap_needs_promotion", 409)
+    improvement_proposals_repo().mark_decided(
+        proposal["id"],
+        status=STATUS_REJECTED,
+        decided_by=actor_id,
+        note=note,
+        policy_decision="review",
+        payload=proposal.get("payload") or {},
+        directive_findings=list(proposal.get("directive_findings") or []),
+        conn=conn,
+    )
+
+
+def _reject_skill(
+    conn: Connection,
+    proposal: dict[str, Any],
+    *,
+    decision: str,
+    actor_id: str | None,
+    note: str | None,
+    curated: set[str] | None,
+) -> None:
+    if curated is not None:
+        raise ReviewError("not_a_curator", 403)
+    if decision != "reject":
+        raise ReviewError("skill_apply_unavailable", 409)
     improvement_proposals_repo().mark_decided(
         proposal["id"],
         status=STATUS_REJECTED,

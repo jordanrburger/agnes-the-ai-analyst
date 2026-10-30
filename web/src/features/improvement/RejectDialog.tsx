@@ -11,13 +11,21 @@ export interface RejectDialogProps {
   open: boolean
   count?: number
   gap?: boolean
+  skill?: boolean
   busy: boolean
   progress?: RejectProgress | null
   onCancel: () => void
   onConfirm: (note: string | null) => void
 }
 
-function copy(count: number, gap: boolean) {
+function copy(count: number, gap: boolean, skill: boolean) {
+  if (skill && count === 1)
+    return {
+      title: 'Reject this skill proposal?',
+      body: 'No skill is added or changed. The draft stays, marked rejected.',
+      confirm: 'Reject',
+      busy: 'Rejecting…',
+    }
   if (gap)
     return {
       title: 'Dismiss this source gap?',
@@ -44,6 +52,7 @@ export function RejectDialog({
   open,
   count = 1,
   gap = false,
+  skill = false,
   busy,
   progress = null,
   onCancel,
@@ -53,7 +62,7 @@ export function RejectDialog({
   useEffect(() => {
     if (open) setNote('')
   }, [open])
-  const text = copy(count, gap)
+  const text = copy(count, gap, skill)
   return (
     <ConfirmAction
       open={open}

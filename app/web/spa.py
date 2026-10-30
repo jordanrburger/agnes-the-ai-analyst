@@ -1982,7 +1982,12 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
-    return {**roles, "topic_findings": True} if _topic_findings_available() else roles
+    if not _topic_findings_available():
+        return roles
+    roles["topic_findings"] = True
+    if switch_value("session_analysis_skill_proposals"):
+        roles["skill_proposals"] = True
+    return roles
 
 
 def _graph_enabled() -> bool:

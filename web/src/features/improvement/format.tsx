@@ -34,6 +34,7 @@ export const TARGET_LABELS: Record<string, string> = {
   memory: 'Memory',
   semantic_model: 'Semantic layer',
   source_gap: 'Source gap',
+  skill: 'Skill',
 }
 
 export const GAP_KIND_LABELS: Record<string, string> = {
@@ -135,8 +136,10 @@ const evidencePhrase = (kind: string, addedBy: readonly string[]): string =>
     : (EVIDENCE_VERBS[kind] ?? kind)
 
 export const whyText = (
-  proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by'>,
+  proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by' | 'skill'>,
 ): string => {
+  if (proposal.skill)
+    return `Work keeps failing in ${proposal.skill.topic_name || 'a Conversation Topic'}`
   const kinds = Object.entries(proposal.signal_kinds ?? {})
     .sort(
       (a, b) =>
@@ -191,6 +194,9 @@ export interface NextStep {
   secondaryAction?: NextStepAction
 }
 
+export const SKILL_NOT_APPLIED =
+  'A skill proposal cannot be approved yet: checking and applying skills comes in a later release. Reject a draft that would not help; keep one that would.'
+
 export function nextStep(
   proposal: Pick<
     ProposalSummary,
@@ -207,6 +213,12 @@ export function nextStep(
   canOpenAccess = true,
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
+  if (proposal.target_kind === 'skill')
+    return {
+      label: 'Read the draft',
+      detail: SKILL_NOT_APPLIED,
+      action: { kind: 'reject', label: 'Reject' },
+    }
   const shared = proposal.shared_with
   if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
     const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
