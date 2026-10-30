@@ -7,7 +7,6 @@ import asyncio
 import logging
 import os
 import re
-import secrets
 import threading
 import time
 from collections.abc import Mapping
@@ -90,6 +89,7 @@ from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
 from app.web import vocabulary
+from app.web.csrf import WEB_CSRF_COOKIE, get_or_mint_web_csrf, refresh_web_csrf_cookie, web_csrf_ok
 from app.web.look import look_mode, look_next
 from app.web.nav_availability import (
     agent_conversations_nav_enabled,
@@ -107,6 +107,7 @@ from app.web.nav_availability import (
 )
 from app.web.static_assets import static_url
 from app.web.studio import get_domain as get_studio_domain
+from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
 from src.repositories import (
@@ -690,7 +691,7 @@ def _view_as_state(ctx) -> dict | None:
     request = ctx.get("request")
     csrf_token = ""
     if isinstance(request, Request):
-        csrf_token = request.cookies.get(_WEB_CSRF_COOKIE, "")
+        csrf_token = request.cookies.get(WEB_CSRF_COOKIE, "")
     return {
         "viewer_email": ticket.viewer_email,
         "target_email": ticket.target_email,
@@ -1127,81 +1128,6 @@ def _url_for_shim(endpoint: str, **kw) -> str:
     return _URL_MAP.get(endpoint, f"/{endpoint}")
 
 
-def _read_agnes_ca_pem() -> str | None:
-    """Read the Agnes server's TLS fullchain for inlining into the setup prompt.
-
-    Returns the PEM string when the cert needs trust-bootstrapping —
-    self-signed (leaf issuer == subject), private-CA chain that doesn't
-    terminate in a `certifi`-known root, or any case where we can't
-    cheaply prove the OS would trust it. Returns None when the chain in
-    the served fullchain.pem terminates in a publicly-trusted root that
-    `certifi` already ships (Let's Encrypt's ISRG Root X1, DigiCert,
-    etc.) — clients (Bun-compiled `claude.exe`, system git, Python with
-    certifi) all accept the chain without help.
-
-    Chain validation walks every cert in the served fullchain and
-    succeeds the first time any cert's issuer matches a `certifi` root
-    subject. That captures the standard fullchain shape (leaf +
-    intermediate(s)) where `intermediate.issuer == publicly_trusted_root`,
-    even though the leaf's *immediate* issuer is the intermediate (which
-    is rarely shipped in trust stores — only roots are).
-
-    Inlining a publicly-trusted cert is harmless (clients already trust
-    it via OS roots), but it bloats the prompt and steers users into
-    setting SSL_CERT_FILE unnecessarily, which narrows their Python TLS
-    trust to just this host. So skip when we can confirm broad trust.
-
-    Path is configurable via AGNES_TLS_FULLCHAIN_PATH (defaults to
-    `/data/state/certs/fullchain.pem`, the location `agnes-tls-rotate.sh`
-    writes on every VM and `docker-compose.host-mount.yml` rbinds into
-    the app container). Missing / unreadable / unparseable → None, and
-    the setup prompt falls back to its pre-cert behavior.
-    """
-    path = Path(os.environ.get("AGNES_TLS_FULLCHAIN_PATH", "/data/state/certs/fullchain.pem"))
-    try:
-        if not path.is_file():
-            return None
-        pem = path.read_text(encoding="utf-8")
-    except OSError:
-        return None
-    if "-----BEGIN CERTIFICATE-----" not in pem:
-        return None
-
-    try:
-        from cryptography import x509
-
-        chain = x509.load_pem_x509_certificates(pem.encode("utf-8"))
-        if not chain:
-            return None
-        leaf = chain[0]
-
-        if leaf.issuer == leaf.subject:
-            # Self-signed — definitely needs bootstrap on the client.
-            return pem
-
-        # CA-signed leaf: walk every cert in the served fullchain (leaf +
-        # intermediates) and check whether ANY of their issuers is in
-        # `certifi`'s trust store. The first match means the chain
-        # terminates in a publicly-trusted root, so the client OS / Bun
-        # bundle / certifi already accept it.
-        try:
-            import certifi
-
-            with open(certifi.where(), "rb") as fh:
-                trust_pem = fh.read()
-        except Exception:
-            return pem  # can't enumerate trust → assume bootstrap needed
-
-        trusted_subjects = {ca.subject.rfc4514_string() for ca in x509.load_pem_x509_certificates(trust_pem)}
-        for cert in chain:
-            if cert.issuer.rfc4514_string() in trusted_subjects:
-                return None  # publicly trusted; client OS already accepts
-        return pem
-    except Exception:  # pragma: no cover — defensive: bad PEM / x509 error
-        logger.exception("Failed to evaluate Agnes TLS cert; skipping inline")
-        return None
-
-
 # Sentinel distinguishing "caller omitted conn" from "caller passed conn=None".
 # On Postgres a supplied request conn is ALWAYS None (the system DuckDB is never
 # opened), so None cannot tell an authenticated DB-backed caller (conn=Depends(
@@ -1372,7 +1298,7 @@ def _build_context(
         from app.web.setup_instructions import resolve_lines
 
         server_host = request.url.netloc
-        ca_pem = _read_agnes_ca_pem()
+        ca_pem = read_agnes_ca_pem()
 
         setup_instructions_lines = resolve_lines(
             "agnes.whl",
@@ -1808,9 +1734,6 @@ _SUBMISSION_STATUS_LABEL: dict[str, str] = {
 }
 
 
-
-
-
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
     """Whether to offer this caller the ``/semantic-layer`` browse pages.
 
@@ -1850,7 +1773,6 @@ def _entity_facet_token(value: str) -> str:
     token, so the two can never disagree.
     """
     return value.replace("|", " ")
-
 
 
 #: How many collections `library_page` reads in its one flat
@@ -1972,37 +1894,6 @@ async def artefacts_redirect():
     return RedirectResponse(url="/library", status_code=307)
 
 
-def _is_default_agent(agent_id: str) -> bool:
-    from src.repositories import agents_repo
-
-    opened = agents_repo().get_by_id(agent_id)
-    return bool(opened and opened.get("is_default"))
-
-
-def _instruction_history_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_instruction_history"))
-
-
-def _agent_artifact_reach_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_artifact_reach"))
-
-
-def _standing_instructions_enabled() -> bool:
-    from src.standing_instructions import settings
-
-    return settings.enabled()
-
-
-def _report_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("report_actions"))
-
-
 @router.get("/agents/templates", include_in_schema=False)
 @router.get("/agents/templates/{template_id}", include_in_schema=False)
 def agent_templates_address(request: Request, template_id: str = "") -> RedirectResponse:
@@ -2018,36 +1909,6 @@ def agent_templates_address(request: Request, template_id: str = "") -> Redirect
 async def agent_address(agent_id: str, request: Request) -> RedirectResponse:
     query = [("open", agent_id), *((k, v) for k, v in request.query_params.multi_items() if k != "open")]
     return RedirectResponse(f"/agents?{urlencode(query)}", status_code=307)
-
-
-def _voice_enabled() -> bool:
-    from src.voice.config import voice_config
-
-    try:
-        return bool(voice_config().enabled)
-    except Exception:
-        logger.warning("chat page: voice configuration read failed", exc_info=True)
-        return False
-
-
-def _voice_page_state() -> dict[str, bool]:
-    from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
-
-    try:
-        available = bool(voice_config().enabled)
-    except Exception:
-        logger.warning("agents page: voice configuration read failed", exc_info=True)
-        return {"available": False, "ready": False}
-    if not available:
-        return {"available": False, "ready": False}
-    try:
-        require_voice_ready()
-    except VoiceNotConfigured:
-        return {"available": True, "ready": False}
-    except Exception:
-        logger.warning("agents page: voice readiness check failed", exc_info=True)
-        return {"available": True, "ready": False}
-    return {"available": True, "ready": True}
 
 
 def _connection_statuses_or_none(user: dict) -> list[dict] | None:
@@ -3160,62 +3021,6 @@ async def activity_center_redirect():
     return RedirectResponse(url="/admin/activity", status_code=308)
 
 
-_WEB_CSRF_COOKIE = "web_csrf"
-
-
-def _get_or_mint_web_csrf(request: Request) -> str:
-    """Double-submit CSRF token for state-changing web form POSTs (F2).
-
-    Reuses the caller's existing ``web_csrf`` cookie value when present so
-    several open tabs keep working; otherwise mints a fresh random token. The
-    issuing page must set the cookie via :func:`_set_web_csrf_cookie` on the
-    same response that embeds the token in the form / page JS.
-    """
-    return request.cookies.get(_WEB_CSRF_COOKIE) or secrets.token_urlsafe(32)
-
-
-def _set_web_csrf_cookie(response: Response, request: Request, token: str) -> None:
-    """Set the ``web_csrf`` double-submit cookie (HttpOnly, SameSite=Strict)."""
-    response.set_cookie(
-        _WEB_CSRF_COOKIE,
-        token,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="strict",
-        path="/",
-    )
-
-
-def _refresh_web_csrf_cookie(response: Response, request: Request, token: str) -> None:
-    """Set the cookie only when the caller did not already have one.
-
-    Used on REJECTION paths. Because the cookie is ``SameSite=Strict`` a
-    cross-site POST arrives without it, so unconditionally setting it there
-    would let any site rotate a signed-in admin's token and break the tabs
-    they already have open — a nuisance the CSRF check itself is supposed to
-    prevent, not create (review finding on #1142).
-    """
-    if request.cookies.get(_WEB_CSRF_COOKIE):
-        return
-    _set_web_csrf_cookie(response, request, token)
-
-
-def _web_csrf_ok(request: Request, supplied: str) -> bool:
-    """True when the supplied token matches the ``web_csrf`` cookie (F2).
-
-    A cross-site attacker cannot read the cookie, so cannot forge a matching
-    hidden form field / ``X-CSRF-Token`` header; ``compare_digest`` keeps the
-    comparison timing-safe. Compared as UTF-8 bytes: the str overload raises
-    TypeError on non-ASCII input, and both values are caller-controlled.
-    """
-    cookie_token = request.cookies.get(_WEB_CSRF_COOKIE, "")
-    return (
-        bool(supplied)
-        and bool(cookie_token)
-        and secrets.compare_digest(supplied.encode("utf-8"), cookie_token.encode("utf-8"))
-    )
-
-
 @router.post("/auth/logout", response_class=HTMLResponse)
 async def logout_submit(
     request: Request,
@@ -3236,7 +3041,7 @@ async def logout_submit(
     item on every page must not fire on ambient cookie auth alone, the same
     reasoning the F2 security review applied to :func:`slack_bind_confirm`.
     """
-    if not _web_csrf_ok(request, csrf_token):
+    if not web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
 
     if user is not None:
@@ -3308,7 +3113,7 @@ async def view_as_enter(
     subject), so re-entering requires exiting first — and the read-only guard
     refuses this very POST anyway.
     """
-    if not _web_csrf_ok(request, csrf_token):
+    if not web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
     ticket = _begin_view_as(request, user, user_id, return_to)
 
@@ -3343,7 +3148,7 @@ async def view_as_enter_json(
     token taken from the ``X-CSRF-Token`` header. Returns the page to open;
     the browser navigates there itself.
     """
-    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
     ticket = _begin_view_as(request, user, payload.user_id, payload.return_to)
 
@@ -3439,7 +3244,7 @@ def _attach_view_as_cookie(response: Response, request: Request, ticket: str) ->
     )
     # Guarantee the banner's exit form has a token to submit even if the
     # caller reached here without one in their jar.
-    _refresh_web_csrf_cookie(response, request, _get_or_mint_web_csrf(request))
+    refresh_web_csrf_cookie(response, request, get_or_mint_web_csrf(request))
 
 
 @router.post("/admin/view-as/exit")
@@ -3471,7 +3276,7 @@ async def view_as_exit(
     )
     from src.audit_helpers import log_safe
 
-    if not _web_csrf_ok(request, csrf_token):
+    if not web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
 
     # The ticket alone is a BEARER string — `verify_ticket` checks signature
@@ -3533,8 +3338,6 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 # Store + My AI Stack — community marketplace + per-user composition page.
 # ---------------------------------------------------------------------------
-
-
 
 
 
@@ -5398,7 +5201,7 @@ async def me_profile_refetch_groups(
     Requires the ``X-CSRF-Token`` header to match the ``web_csrf`` cookie
     issued by the profile page (F2 double-submit; the cookie fallback in the
     auth layer means even JSON POSTs are not automatically CSRF-exempt)."""
-    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
     from app.auth.group_sync import fetch_user_groups
 
@@ -5863,35 +5666,10 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     return ctx
 
 
-def _chat_pin_to_home_enabled() -> bool:
-    from app.instance_config import artifacts_config, get_home_dashboard_enabled
-    from src.repositories import use_pg
-
-    try:
-        return bool(get_home_dashboard_enabled() and artifacts_config().get("enabled") and use_pg())
-    except Exception:
-        logger.warning("chat: could not resolve Pin to Home availability", exc_info=True)
-        return False
-
-
 def _artifact_public_links_enabled() -> bool:
     from app.instance_config import artifacts_config
 
     return artifacts_config().get("external_access") != "deny"
-
-
-def _web_journey_metrics_enabled() -> bool:
-    """Whether chat.js should post web-journey timing samples this request.
-
-    Both the kill switch and the Postgres app-state backend (the ingest
-    route and ``web_journey_samples`` are PG-only, A3) must hold — resolved
-    fresh per call, never cached, so an admin's switch flip or a backend
-    migration reaches the next page load.
-    """
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    return bool(switch_value("web_journey_metrics")) and use_pg()
 
 
 def _chat_instance_org() -> str:

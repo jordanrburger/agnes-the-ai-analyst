@@ -1,4 +1,4 @@
-import { Button, Checkbox, Label, SearchInput, TextInput } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, SearchInput, TextInput } from '@keboola/design'
 import { useState } from 'react'
 import { Note, PanelSteps, StateView } from '../../patterns'
 import { foldAccents, plural } from './format'
@@ -119,22 +119,26 @@ export function InvitePanel({
 
   const person = (
     <>
-      <Label htmlFor="invite-email">Email</Label>
-      <TextInput
-        id="invite-email"
-        type="email"
-        value={email}
-        autoComplete="off"
-        onValueChange={setEmail}
-      />
-      <Label htmlFor="invite-name">Name (optional)</Label>
-      <TextInput
-        id="invite-name"
-        value={name}
-        placeholder="Defaults to the part before the @"
-        autoComplete="off"
-        onValueChange={setName}
-      />
+      <FormGroup>
+        <Label htmlFor="invite-email">Email</Label>
+        <TextInput
+          id="invite-email"
+          type="email"
+          value={email}
+          autoComplete="off"
+          onValueChange={setEmail}
+        />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="invite-name">Name (optional)</Label>
+        <TextInput
+          id="invite-name"
+          value={name}
+          placeholder="Defaults to the part before the @"
+          autoComplete="off"
+          onValueChange={setName}
+        />
+      </FormGroup>
       <Checkbox checked={sendInvite} onCheckedChange={(on) => setSendInvite(on === true)}>
         Send an invitation link
       </Checkbox>
@@ -195,36 +199,46 @@ export function InvitePanel({
       {groupNote && <Note tone="neutral">{groupNote}</Note>}
       {creating ? (
         <>
-          <Label htmlFor="invite-new-group">New group name</Label>
-          <TextInput
-            id="invite-new-group"
-            value={newName}
-            autoComplete="off"
-            onValueChange={setNewName}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              void createGroup()
-            }}
-          />
+          <FormGroup>
+            <Label htmlFor="invite-new-group">New group name</Label>
+            <TextInput
+              id="invite-new-group"
+              value={newName}
+              autoComplete="off"
+              onValueChange={setNewName}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                void createGroup()
+              }}
+            />
+          </FormGroup>
           {groupError && <StateView state="failed" message={groupError} />}
-          <Button type="button" variant="primary" size="small" onClick={() => void createGroup()}>
-            Create
-          </Button>
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            onClick={() => {
-              setCreating(false)
-              setGroupError(null)
-            }}
-          >
-            Cancel
-          </Button>
+          <div className="tw:flex tw:gap-2">
+            <Button type="button" variant="primary" size="small" onClick={() => void createGroup()}>
+              Create
+            </Button>
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              onClick={() => {
+                setCreating(false)
+                setGroupError(null)
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
         </>
       ) : (
-        <Button type="button" variant="secondary" size="small" onClick={() => setCreating(true)}>
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          className="tw:self-start"
+          onClick={() => setCreating(true)}
+        >
           + New group
         </Button>
       )}

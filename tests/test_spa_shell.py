@@ -863,10 +863,10 @@ def test_chat_page_data_tells_chat_whether_agent_conversations_are_on(
 ) -> None:
     from app.api import page_data
     from app.chat import agent_conversations
-    from app.web import router
+    from app.web import page_flags
 
     monkeypatch.setattr(agent_conversations, "conversations_enabled", lambda: switch_on)
-    monkeypatch.setattr(router, "_voice_enabled", lambda: False)
+    monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
     assert page_data.chat_page_data(PLAIN_USER)["agent_conversations"] is switch_on
 
@@ -880,10 +880,10 @@ def test_chat_page_data_offers_pin_to_home_only_to_the_owner(
     monkeypatch: pytest.MonkeyPatch, switch_on: bool, view_as: bool, shown: bool
 ) -> None:
     from app.api import page_data
-    from app.web import router
+    from app.web import page_flags
 
-    monkeypatch.setattr(router, "_chat_pin_to_home_enabled", lambda: switch_on)
-    monkeypatch.setattr(router, "_voice_enabled", lambda: False)
+    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
     assert page_data.chat_page_data(PLAIN_USER)["pin_to_home"] is shown
