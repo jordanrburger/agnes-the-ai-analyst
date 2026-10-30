@@ -192,6 +192,13 @@ export const artifactDetailApi = (api: ApiClient) => ({
         body: { users, confirm_broad_share: false },
       }),
     ),
+  removeGroup: (id: string, groupId: string) =>
+    unwrap(
+      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body: { remove_group_ids: [groupId], confirm_broad_share: false },
+      }),
+    ),
   searchPeople: async (q: string): Promise<PersonMatch[]> =>
     (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q, limit: 10 } } }))).data,
   setVisibility: (id: string, visibility: 'instance' | 'public', password?: string) =>

@@ -3,8 +3,8 @@ import type { ArtifactDetail, ShareUser } from './api'
 
 export type Reach = 'public' | 'everyone' | 'private'
 
-export const reachOf = (artifact: ArtifactDetail): Reach =>
-  artifact.visibility === 'public'
+export const reachOf = (artifact: ArtifactDetail, publicLinks = true): Reach =>
+  artifact.visibility === 'public' && publicLinks
     ? 'public'
     : artifact.instance_audience === 'everyone'
       ? 'everyone'

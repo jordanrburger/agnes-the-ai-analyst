@@ -306,7 +306,9 @@ export function useArtifactDetailPage(
           id: 'pd-access',
           title: 'People & access',
           meta: [
-            reachChoices(instanceName, true).find((c) => c.value === reachOf(artifact))?.title,
+            reachChoices(instanceName, true).find(
+              (c) => c.value === reachOf(artifact, context.public_links),
+            )?.title,
             plural((context.shared_groups ?? []).length, 'group'),
           ].join(' · '),
           collapsible: 'closed' as const,

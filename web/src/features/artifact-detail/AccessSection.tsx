@@ -1,6 +1,8 @@
 import { Badge, Button } from '@keboola/design'
-import { useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Note } from '../../patterns'
+import { toast } from '../../patterns/toast'
 import type { ApiClient } from '../../api/client'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from './AccessExtras'
@@ -36,7 +38,25 @@ export function AccessSection({
 }: AccessSectionProps) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
-  const reach = reachChoices(brand, true).find((c) => c.value === reachOf(artifact))
+  const [extraDirty, setExtraDirty] = useState(false)
+  const reach = reachChoices(brand, true).find((c) => c.value === reachOf(artifact, publicLinks))
+  const shareable = useQuery({
+    queryKey: KEYS.shareGroups,
+    queryFn: () => client.shareGroups(),
+    enabled: canShare,
+  })
+  const foreign = (group: SharedGroup) =>
+    canShare &&
+    !group.is_everyone &&
+    shareable.data !== undefined &&
+    !shareable.data.some((target) => target.id === group.id)
+  const remove = useMutation({
+    mutationFn: (groupId: string) => client.removeGroup(artifact.id, groupId),
+    onSuccess: () => {
+      toast.success('Access saved')
+      void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
+    },
+  })
   const rules = rulesOf(artifact)
   return (
     <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
@@ -62,8 +82,29 @@ export function AccessSection({
               >
                 {roleLabel(group.level)}
               </Badge>
+              {foreign(group) && (
+                <Button
+                  variant="danger"
+                  size="small"
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(group.id)}
+                >
+                  Remove
+                </Button>
+              )}
             </div>
           ))
+        )}
+        {groups.some(foreign) && (
+          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+            Shared by an admin or a previous owner — you can remove it; only an admin can change its
+            role.
+          </p>
+        )}
+        {remove.error && (
+          <Note tone="danger" role="alert">
+            Could not save the groups: {remove.error.message}
+          </Note>
         )}
         <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
           <strong>Reader</strong> — reads. <strong>Commenter</strong> — reads and comments.{' '}
@@ -103,7 +144,11 @@ export function AccessSection({
             resourceId: artifact.id,
             title: artifact.title ?? '',
           }}
-          onClose={() => setOpen(false)}
+          extraDirty={extraDirty}
+          onClose={() => {
+            setExtraDirty(false)
+            setOpen(false)
+          }}
           onDeclinesSeen={() => undefined}
           onSaved={() => {
             setOpen(false)
@@ -115,6 +160,7 @@ export function AccessSection({
               artifact={artifact}
               brand={brand}
               publicLinks={publicLinks}
+              onDirtyChange={setExtraDirty}
             />
           }
         />

@@ -1,7 +1,7 @@
 import { Button, Combobox, Select } from '@keboola/design'
 import { Search } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type PersonMatch, type ShareState } from './api'
@@ -11,6 +11,7 @@ export interface PeopleGrantsProps {
   client: ArtifactDetailApi
   artifactId: string
   state: ShareState
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const MIN_QUERY = 2
@@ -22,7 +23,7 @@ const personFrom = (state: ShareState): Person[] =>
     level: u.level || 'read',
   }))
 
-export function PeopleGrants({ client, artifactId, state }: PeopleGrantsProps) {
+export function PeopleGrants({ client, artifactId, state, onDirtyChange }: PeopleGrantsProps) {
   const queryClient = useQueryClient()
   const searchId = useId()
   const [people, setPeople] = useState<Person[]>(() => personFrom(state))
@@ -30,6 +31,7 @@ export function PeopleGrants({ client, artifactId, state }: PeopleGrantsProps) {
   const [pickerKey, setPickerKey] = useState(0)
   const [problem, setProblem] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const term = query.trim()
   const matches = useQuery({
     queryKey: ['artifact-detail', 'people-search', term],

@@ -1,6 +1,6 @@
 import { Button, Checkbox, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ChoiceList, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
@@ -11,6 +11,7 @@ export interface LinkReachProps {
   artifact: ArtifactDetail
   brand: string
   publicLinks: boolean
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 async function saveReach(
@@ -22,6 +23,7 @@ async function saveReach(
 ) {
   const id = artifact.id
   const was = reachOf(artifact)
+  if (!requirePassword && artifact.has_password) await client.clearPassword(id)
   if (reach !== 'public') {
     await client.updateSettings(id, {
       instance_audience: reach === 'everyone' ? 'everyone' : 'shared',
@@ -31,10 +33,9 @@ async function saveReach(
   }
   if (was !== 'public' || password.trim())
     await client.setVisibility(id, 'public', password.trim() || undefined)
-  if (!requirePassword && artifact.has_password) await client.clearPassword(id)
 }
 
-export function LinkReach({ client, artifact, brand, publicLinks }: LinkReachProps) {
+export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange }: LinkReachProps) {
   const queryClient = useQueryClient()
   const passwordId = useId()
   const [reach, setReach] = useState<Reach>(() => reachOf(artifact))
@@ -45,6 +46,7 @@ export function LinkReach({ client, artifact, brand, publicLinks }: LinkReachPro
     reach !== reachOf(artifact) ||
     requirePassword !== Boolean(artifact.has_password) ||
     password.trim() !== ''
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const save = useMutation({
     mutationFn: () => saveReach(client, artifact, reach, requirePassword, password),
     onSuccess: () => {

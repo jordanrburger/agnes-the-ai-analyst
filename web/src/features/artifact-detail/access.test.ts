@@ -4,6 +4,7 @@ import { addPersonProblem, passwordProblem, reachChoices, reachOf } from './acce
 describe('reachOf', () => {
   it('reads the reach from visibility and the instance audience', () => {
     expect(reachOf({ id: 'a', visibility: 'public' })).toBe('public')
+    expect(reachOf({ id: 'a', visibility: 'public' }, false)).toBe('private')
     expect(reachOf({ id: 'a', visibility: 'instance', instance_audience: 'everyone' })).toBe(
       'everyone',
     )

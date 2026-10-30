@@ -1,6 +1,6 @@
 import { Button, Checkbox } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
@@ -9,13 +9,15 @@ import { RULES, rulesOf, type RuleState } from './access'
 export interface CommentRulesProps {
   client: ArtifactDetailApi
   artifact: ArtifactDetail
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-export function CommentRules({ client, artifact }: CommentRulesProps) {
+export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesProps) {
   const queryClient = useQueryClient()
   const [rules, setRules] = useState<RuleState>(() => rulesOf(artifact))
   const saved = rulesOf(artifact)
   const dirty = RULES.some((rule) => rules[rule.key] !== saved[rule.key])
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const save = useMutation({
     mutationFn: () => client.updateSettings(artifact.id, rules),
     onSuccess: () => {
