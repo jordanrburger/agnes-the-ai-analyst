@@ -81,11 +81,11 @@ from app.web.chrome_state import (
     admin_nav_attention,
     admin_nav_attention_hints,
     admin_nav_holder_entries,
+    admin_nav_rights,
+    admin_nav_user,
     admin_setup_rail,
     compute_can_chat,
     journey_rail,
-    admin_nav_rights,
-    admin_nav_user,
     rail_capabilities,
 )
 from app.web.csrf import WEB_CSRF_COOKIE, get_or_mint_web_csrf, refresh_web_csrf_cookie, web_csrf_ok
