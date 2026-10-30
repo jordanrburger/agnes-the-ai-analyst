@@ -29,8 +29,8 @@ DEFAULT_STRUCTURED_OUTPUT = "auto"
 # fleet to a newer model family — callers stay on the abstract tier.
 MODEL_TIERS: dict[str, str] = {
     "haiku": "claude-haiku-5-5",
-    "sonnet": "claude-sonnet-4-6",
-    "opus": "claude-opus-4-7",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
 }
 
 
