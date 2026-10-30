@@ -85,6 +85,31 @@ KEBOOLA_TO_PYARROW_TYPES = {
 }
 
 
+
+def _typed_column_metadata(table_detail: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    definition = table_detail.get("definition")
+    if not (isinstance(definition, dict) and definition) and table_detail.get("isAlias"):
+        definition = (table_detail.get("sourceTable") or {}).get("definition")
+    if not isinstance(definition, dict):
+        return {}
+    column_metadata: Dict[str, List[Dict[str, Any]]] = {}
+    for column in definition.get("columns") or []:
+        if not isinstance(column, dict) or not column.get("name"):
+            continue
+        column_definition = column.get("definition")
+        if not isinstance(column_definition, dict):
+            column_definition = {}
+        entries = []
+        if column.get("basetype"):
+            entries.append({"provider": "storage", "key": "KBC.datatype.basetype", "value": column["basetype"]})
+        if column_definition.get("type"):
+            entries.append({"provider": "storage", "key": "KBC.datatype.type", "value": column_definition["type"]})
+        if column_definition.get("length") is not None:
+            entries.append({"provider": "storage", "key": "KBC.datatype.length", "value": column_definition["length"]})
+        column_metadata[column["name"]] = entries
+    return column_metadata
+
+
 class KeboolaClient:
     """
     Wrapper for Keboola Storage API.
@@ -204,12 +229,13 @@ class KeboolaClient:
             # Keboola API call
             table_detail = self.client.tables.detail(validate_storage_id(table_id))
 
-            # Get column metadata - for alias tables it's in sourceTable.columnMetadata
-            column_metadata = table_detail.get("columnMetadata", {})
-            if not column_metadata and table_detail.get("isAlias"):
-                # For alias tables, get metadata from source table
-                source_table = table_detail.get("sourceTable", {})
-                column_metadata = source_table.get("columnMetadata", {})
+            if table_detail.get("isTyped"):
+                column_metadata = _typed_column_metadata(table_detail)
+            else:
+                column_metadata = table_detail.get("columnMetadata", {})
+                if not column_metadata and table_detail.get("isAlias"):
+                    source_table = table_detail.get("sourceTable", {})
+                    column_metadata = source_table.get("columnMetadata", {})
 
             # Extract relevant metadata
             metadata = {
@@ -218,6 +244,7 @@ class KeboolaClient:
                 "bucket": table_detail.get("bucket", {}).get("id"),
                 "columns": table_detail.get("columns", []),
                 "column_metadata": column_metadata,
+                "is_typed": bool(table_detail.get("isTyped")),
                 "primary_key": table_detail.get("primaryKey", []),
                 "row_count": table_detail.get("rowsCount", 0),
                 "data_size_bytes": table_detail.get("dataSizeBytes", 0),

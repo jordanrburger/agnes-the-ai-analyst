@@ -612,16 +612,17 @@ class TestMetadataAPI:
         monkeypatch.setenv("KBC_STACK_URL", "https://connection.keboola.com")
         monkeypatch.setenv("KBC_STORAGE_TOKEN", "test-token")
 
-        # 4. Mock httpx.AsyncClient so no real HTTP call is made
         import httpx as _httpx
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        mock_response = _httpx.Response(200, json={"ok": True})
-        mock_post = AsyncMock(return_value=mock_response)
+        table_detail = _httpx.Response(200, json={"id": "in.c-main.orders", "isTyped": False, "columns": ["id"]})
+        mock_get = AsyncMock(return_value=table_detail)
+        mock_put = AsyncMock(return_value=_httpx.Response(202, json={"id": 77, "status": "success"}))
+        mock_post = AsyncMock(return_value=_httpx.Response(200, json={"ok": True}))
 
-        # AsyncClient is used as "async with httpx.AsyncClient() as client: await client.post(...)"
-        # We patch the class so the context-manager instance has our mock_post.
         mock_async_client_instance = MagicMock()
+        mock_async_client_instance.get = mock_get
+        mock_async_client_instance.put = mock_put
         mock_async_client_instance.post = mock_post
         mock_async_client_instance.__aenter__ = AsyncMock(return_value=mock_async_client_instance)
         mock_async_client_instance.__aexit__ = AsyncMock(return_value=False)
@@ -632,23 +633,137 @@ class TestMetadataAPI:
                 headers={"Authorization": f"Bearer {admin_token}"},
             )
 
-        # 5. Assertions
         assert resp.status_code == 200
         data = resp.json()
-        assert data.get("pushed") == 1
+        assert data.get("pushed") == 2
+        assert "errors" not in data
+
+        mock_put.assert_called_once()
+        put_url = mock_put.call_args[0][0]
+        assert put_url.endswith("/v2/storage/branch/default/tables/in.c-main.orders/definition")
+        assert mock_put.call_args.kwargs["headers"].get("X-StorageApi-Token") == "test-token"
+        assert mock_put.call_args.kwargs["json"] == {
+            "columns": [{"name": "id", "description": "Order ID"}],
+            "isDescriptionSystemManaged": False,
+        }
 
         mock_post.assert_called_once()
-        call_args = mock_post.call_args
-        # Verify URL contains the source table name
-        called_url = call_args[0][0] if call_args[0] else call_args.kwargs.get("url", "")
-        assert "in.c-main.orders" in called_url
-        # Verify auth header
-        called_headers = call_args.kwargs.get("headers", {})
-        assert called_headers.get("X-StorageApi-Token") == "test-token"
-        # Verify payload structure
-        called_json = call_args.kwargs.get("json", {})
-        assert called_json.get("provider") == "ai-metadata-enrichment"
-        assert isinstance(called_json.get("metadata"), list)
+        post_url = mock_post.call_args[0][0]
+        assert post_url.endswith("/v2/storage/tables/in.c-main.orders/columns/id/metadata")
+        post_json = mock_post.call_args.kwargs["json"]
+        assert post_json["provider"] == "ai-metadata-enrichment"
+        assert post_json["metadata"] == [{"key": "KBC.datatype.basetype", "value": "STRING"}]
+
+    def test_push_typed_table_writes_no_metadata_rows(self, seeded_client, monkeypatch):  # noqa: F811
+        client, admin_token, _ = seeded_client
+
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        conn = get_system_db()
+        TableRegistryRepository(conn).register(
+            id="kbc_typed",
+            name="Typed",
+            source_type="keboola",
+            source_table="in.c-main.typed",
+        )
+        conn.close()
+
+        client.post(
+            "/api/admin/metadata/kbc_typed",
+            json={
+                "columns": [
+                    {"column_name": "id", "basetype": "INTEGER", "description": "Row ID"},
+                    {"column_name": "ghost", "basetype": "STRING", "description": "Not a column"},
+                ]
+            },
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+
+        monkeypatch.setenv("KBC_STACK_URL", "https://connection.keboola.com")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "test-token")
+
+        import httpx as _httpx
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        table_detail = _httpx.Response(200, json={"id": "in.c-main.typed", "isTyped": True, "columns": ["id"]})
+        job_running = _httpx.Response(202, json={"id": 78, "status": "waiting"})
+        job_done = _httpx.Response(200, json={"id": 78, "status": "success"})
+        mock_get = AsyncMock(side_effect=[table_detail, job_done])
+        mock_put = AsyncMock(return_value=job_running)
+        mock_post = AsyncMock(return_value=_httpx.Response(200, json={"ok": True}))
+
+        mock_async_client_instance = MagicMock()
+        mock_async_client_instance.get = mock_get
+        mock_async_client_instance.put = mock_put
+        mock_async_client_instance.post = mock_post
+        mock_async_client_instance.__aenter__ = AsyncMock(return_value=mock_async_client_instance)
+        mock_async_client_instance.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("httpx.AsyncClient", return_value=mock_async_client_instance), patch(
+            "app.api.metadata._DEFINITION_JOB_POLL_INTERVAL", 0
+        ):
+            resp = client.post(
+                "/api/admin/metadata/kbc_typed/push",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["pushed"] == 1
+        assert data["errors"] == ["ghost: not a column of in.c-main.typed"]
+        mock_post.assert_not_called()
+        assert mock_get.call_args_list[1][0][0].endswith("/v2/storage/jobs/78")
+        assert [c["name"] for c in mock_put.call_args.kwargs["json"]["columns"]] == ["id"]
+
+    def test_push_reports_a_failed_definition_job(self, seeded_client, monkeypatch):  # noqa: F811
+        client, admin_token, _ = seeded_client
+
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        conn = get_system_db()
+        TableRegistryRepository(conn).register(
+            id="kbc_failing",
+            name="Failing",
+            source_type="keboola",
+            source_table="in.c-main.failing",
+        )
+        conn.close()
+
+        client.post(
+            "/api/admin/metadata/kbc_failing",
+            json={"columns": [{"column_name": "id", "description": "Row ID"}]},
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+
+        monkeypatch.setenv("KBC_STACK_URL", "https://connection.keboola.com")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "test-token")
+
+        import httpx as _httpx
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        mock_async_client_instance = MagicMock()
+        mock_async_client_instance.get = AsyncMock(
+            return_value=_httpx.Response(200, json={"isTyped": True, "columns": ["id"]})
+        )
+        mock_async_client_instance.put = AsyncMock(
+            return_value=_httpx.Response(202, json={"id": 79, "status": "error", "error": {"message": "boom"}})
+        )
+        mock_async_client_instance.post = AsyncMock()
+        mock_async_client_instance.__aenter__ = AsyncMock(return_value=mock_async_client_instance)
+        mock_async_client_instance.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("httpx.AsyncClient", return_value=mock_async_client_instance):
+            resp = client.post(
+                "/api/admin/metadata/kbc_failing/push",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["pushed"] == 0
+        assert data["errors"] == ["column descriptions: storage job failed"]
 
 
 # ---- Hybrid Query ----
