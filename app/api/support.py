@@ -535,16 +535,18 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         return _error(400, code, str(exc))
 
     from app.services.issue_reply_notify import notify_report_updates, record_report_update
-    from src.issue_triage import decline_plan
+    from src.issue_triage import decline_plan, decline_responder
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = declined = 0
     report_updates: dict[str, dict[str, Any]] = {}
     ignored: list[dict[str, Any]] = []
+    responder = decline_responder() if any(change["declined"] for _, change in changes) else None
     for index, change in changes:
         try:
-            decline = decline_plan(change.pop("declined"))
+            declined_change = change.pop("declined")
+            decline = decline_plan(declined_change, responder) if declined_change and responder else None
             result = repo.apply_external_change(**change, decline=decline)
         except IntegrityError as exc:
             # ONLY the deduplication index is a conflict worth retrying. Any

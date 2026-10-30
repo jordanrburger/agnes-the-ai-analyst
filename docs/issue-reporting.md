@@ -579,7 +579,8 @@ group, so neither send path files it again, and its queued and later
 replies stay queued: the reply queue only sends for a report with a key.
 Every later push naming that key applies nothing and is listed as ignored
 with reason `released`. The decline counts only while the report is the
-support tracker's: one already assigned elsewhere takes the push without it.
+support tracker's: one already assigned elsewhere takes the push's replies
+and fields but keeps its status.
 With the switch or the rubric off, `declined` is ignored and the report
 resolves as before. The reporter sees the report open again with support's
 replies and no tracker key; the decline reason is staff-only, kept on the
@@ -587,8 +588,10 @@ move.
 
 A released key lives in `issue_released_keys` (report, key, cause
 `decline` or `withdraw`, the move that released it, when), so a withdraw
-reuses it, and a relink that sends the report back to support deletes the
-row first.
+reuses it. A report with a released key is held from the tracker whatever
+its responder, so even an assignment back to the support tracker files
+nothing: nothing deletes the row yet, and a relink that sends the report back
+to support must delete it first.
 
 The triage state and every assignment (with its reason, who made it and
 when) live in tables of their own, `issue_triage`,

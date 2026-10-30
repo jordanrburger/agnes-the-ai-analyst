@@ -415,12 +415,15 @@ def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env
 
     row = _sent_to_tracker(env)
     t0 = "2026-10-28T21:57:29+00:00"
-    body = _push(env, _change(row["id"], "SUP-1", t0, comments=[_comment("c1", t0)], declined=DECLINED))
+    body = _push(
+        env,
+        _change(row["id"], "SUP-1", t0, comments=[_comment("c1", t0)], declined=DECLINED, replies_closed=True),
+    )
     assert (body["applied"], body["ignored_changes"], body["rejected_changes"]) == (1, [], [])
 
     report = repo().get(row["id"])
     assert (report["status"], report["external_key"], report["external_key_history"]) == ("open", None, ["SUP-1"])
-    assert report["resolved_at"] is None
+    assert (report["resolved_at"], report["external_replies_closed"]) == (None, False)
     assert [c["external_comment_id"] for c in repo().list_comments(row["id"])] == ["c1"]
     triage = _triage(row["id"])
     assert (triage["state"], triage["responder_id"], triage["responder_kind"]) == ("decided", "default", "group")
@@ -436,6 +439,21 @@ def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env
         "Jana Novakova",
     )
 
+    assert deliver_report(row["id"]) is False
+    assert not _pending(row["id"])
+    from src.issue_triage import load_rubric, resolve_responder
+    from src.repositories import issue_triage_repo
+
+    assert issue_triage_repo().assign(
+        row["id"],
+        state="decided",
+        responder=resolve_responder(load_rubric(), "support"),
+        confidence=None,
+        reason="back to support",
+        actor_id="admin1",
+        move="reassign",
+        from_states=("decided",),
+    )
     assert deliver_report(row["id"]) is False
     assert not _pending(row["id"])
     add_comment(env["client"], row["id"], env["analyst_token"])
@@ -506,7 +524,8 @@ def test_a_decline_after_the_report_left_the_support_tracker_applies_nothing_of_
     )
 
     assert _push(env, _change(row["id"], "SUP-1", "2026-10-28T21:57:29+00:00", declined=DECLINED))["applied"] == 1
-    assert repo().get(row["id"])["external_key"] == "SUP-1"
+    report = repo().get(row["id"])
+    assert (report["status"], report["external_key"]) == ("open", "SUP-1")
     assert [m["move"] for m in _moves(row["id"])] == ["triage", "reassign"]
 
 

@@ -32,7 +32,7 @@ from src.repositories.issue_triage_pg import (
     NOT_HELD_FROM_TRACKER_SQL,
     key_released,
     record_decline,
-    with_support_tracker,
+    tracker_triage,
     write_initial_triage,
 )
 
@@ -764,13 +764,20 @@ class IssueReportsPgRepository:
                 )
                 return self._not_applied("other_ticket", linked_key=prior_key)
             released_key = external_key or prior_key
-            if decline is not None and prior and (released_key is None or not with_support_tracker(conn, issue_id)):
-                logger.warning(
-                    "decline of %s from %s not applied: the report left the support tracker", issue_id, external_key
-                )
-                decline = None
+            from_responder_id = None
+            if decline is not None and prior:
+                with_tracker, from_responder_id = tracker_triage(conn, issue_id)
+                if released_key is None or not with_tracker:
+                    logger.warning(
+                        "decline of %s from %s not applied: the report left the support tracker",
+                        issue_id,
+                        external_key,
+                    )
+                    decline = None
+                    status = prior["status"]
             if decline is not None:
                 status = "open"
+                external_replies_closed = False
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -851,28 +858,13 @@ class IssueReportsPgRepository:
                 }
             outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
             if applied and decline is not None and released_key is not None:
-                self._release_link(conn, issue_id, released_key)
-                record_decline(conn, issue_id, released_key, decline)
+                self._detach(conn, issue_id, history_key=released_key)
+                record_decline(conn, issue_id, released_key, decline, from_responder_id=from_responder_id)
                 outcome["declined"] = True
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
         return outcome
-
-    @classmethod
-    def _release_link(cls, conn: Any, issue_id: str, key: str) -> None:
-        assignments = ", ".join(
-            f"{column} = DEFAULT" for column in cls._EXTERNAL_COLUMNS if column != "external_key_history"
-        )
-        conn.execute(
-            sa.text(
-                f"UPDATE issue_reports SET {assignments}, "
-                "external_key_history = array_append(external_key_history, CAST(:key AS text)), "
-                "external_attempts = 0, removed_attachment_ids = NULL, "
-                "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
-            ),
-            {"id": issue_id, "key": key},
-        )
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
@@ -2200,6 +2192,78 @@ class IssueReportsPgRepository:
         "external_key_history",
     )
 
+    @classmethod
+    def _detach(cls, conn: Any, issue_id: str, *, history_key: str | None = None) -> int:
+        # Built from a class constant, never from caller input.
+        assignments = ", ".join(
+            f"{column} = DEFAULT" for column in cls._EXTERNAL_COLUMNS if column != "external_key_history"
+        )
+        history = (
+            "external_key_history = DEFAULT"
+            if history_key is None
+            else "external_key_history = array_append(external_key_history, CAST(:key AS text))"
+        )
+        conn.execute(
+            sa.text(
+                f"UPDATE issue_reports SET {assignments}, {history}, external_attempts = 0, "
+                # The removed ids are the old ticket's: the next ticket
+                # numbers its own files and must not inherit them.
+                "removed_attachment_ids = NULL, "
+                "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"id": issue_id, "key": history_key},
+        )
+        # **Release the report's COMMENTS from their own stamps too.**
+        # The operator is here because the link was wrong, and the send
+        # failures recorded against this thread were recorded through
+        # that same wrong link — a tracker that answered 404 for the
+        # report answered 404 for every reply on it. Leaving those
+        # stamped would release the report and leave its conversation
+        # stranded, with no route out but SQL.
+        #
+        # Only the failure stamp. `external_comment_id` stays, here as
+        # in `_EXTERNAL_COLUMNS`: it is the echo guard, and clearing it
+        # would re-send comments the tracker already holds.
+        released_comments = int(
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comments SET external_error = NULL, external_attempts = 0, "
+                    "       next_attempt_at = current_timestamp "
+                    "WHERE issue_id = :id AND external_error IS NOT NULL"
+                ),
+                {"id": issue_id},
+            ).rowcount
+            or 0
+        )
+        # **And their FILES, fully re-armed** — the stamp AND the tracker
+        # id. A file refused with `unknown_issue` was refused through the
+        # same wrong link, and a file that DID cross holds an id belonging
+        # to the old ticket: kept, the re-filed comment would name it and
+        # the new ticket would drop it. Cleared, the file is sent again to
+        # whichever ticket the report files as next, and the receiver's
+        # `idem:cattach` (per ticket since intake #24) mints a fresh id
+        # there rather than replaying the old one. Only on comments still
+        # unsent — a file whose comment has gone can never be drawn into
+        # it, so re-arming it would only ship an orphan.
+        conn.execute(
+            sa.text(
+                "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                "       attempts = 0, next_attempt_at = current_timestamp "
+                "  FROM issue_comments c "
+                " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                "   AND c.external_comment_id IS NULL"
+                # A removed file has no bytes to re-send, and clearing
+                # the id support's removal matched would make that
+                # removal read as the uploader's own.
+                "   AND u.removed_at IS NULL"
+            ),
+            {"id": issue_id},
+        )
+        # The backoff is reset with the rest: a report whose attempts
+        # pushed `next_attempt_at` hours out would otherwise be released
+        # into a queue that will not look at it until then.
+        return released_comments
+
     def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
         """Release a report from the external tracker that owns its status.
 
@@ -2238,8 +2302,6 @@ class IssueReportsPgRepository:
         re-linking, blocks until this transaction commits instead of
         interleaving with it.
         """
-        # Built from a class constant, never from caller input.
-        assignments = ", ".join(f"{column} = DEFAULT" for column in self._EXTERNAL_COLUMNS)
         with self._engine.begin() as conn:
             # `status` rides along on the SAME locked read, so the refusal
             # below can carry it. A caller that looked it up afterwards
@@ -2274,65 +2336,7 @@ class IssueReportsPgRepository:
             # "the external mirror is holding this report".
             if cleared is None and current["external_error"] is None and not current["external_replies_closed"]:
                 raise IssueNotExternallyManaged(issue_id, status=current["status"])
-            conn.execute(
-                sa.text(
-                    f"UPDATE issue_reports SET {assignments}, external_attempts = 0, "
-                    # The removed ids are the old ticket's: the next ticket
-                    # numbers its own files and must not inherit them.
-                    "removed_attachment_ids = NULL, "
-                    "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"id": issue_id},
-            )
-            # **Release the report's COMMENTS from their own stamps too.**
-            # The operator is here because the link was wrong, and the send
-            # failures recorded against this thread were recorded through
-            # that same wrong link — a tracker that answered 404 for the
-            # report answered 404 for every reply on it. Leaving those
-            # stamped would release the report and leave its conversation
-            # stranded, with no route out but SQL.
-            #
-            # Only the failure stamp. `external_comment_id` stays, here as
-            # in `_EXTERNAL_COLUMNS`: it is the echo guard, and clearing it
-            # would re-send comments the tracker already holds.
-            released_comments = int(
-                conn.execute(
-                    sa.text(
-                        "UPDATE issue_comments SET external_error = NULL, external_attempts = 0, "
-                        "       next_attempt_at = current_timestamp "
-                        "WHERE issue_id = :id AND external_error IS NOT NULL"
-                    ),
-                    {"id": issue_id},
-                ).rowcount
-                or 0
-            )
-            # **And their FILES, fully re-armed** — the stamp AND the tracker
-            # id. A file refused with `unknown_issue` was refused through the
-            # same wrong link, and a file that DID cross holds an id belonging
-            # to the old ticket: kept, the re-filed comment would name it and
-            # the new ticket would drop it. Cleared, the file is sent again to
-            # whichever ticket the report files as next, and the receiver's
-            # `idem:cattach` (per ticket since intake #24) mints a fresh id
-            # there rather than replaying the old one. Only on comments still
-            # unsent — a file whose comment has gone can never be drawn into
-            # it, so re-arming it would only ship an orphan.
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
-                    "       attempts = 0, next_attempt_at = current_timestamp "
-                    "  FROM issue_comments c "
-                    " WHERE c.id = u.comment_id AND u.issue_id = :id "
-                    "   AND c.external_comment_id IS NULL"
-                    # A removed file has no bytes to re-send, and clearing
-                    # the id support's removal matched would make that
-                    # removal read as the uploader's own.
-                    "   AND u.removed_at IS NULL"
-                ),
-                {"id": issue_id},
-            )
-            # The backoff is reset with the rest: a report whose attempts
-            # pushed `next_attempt_at` hours out would otherwise be released
-            # into a queue that will not look at it until then.
+            released_comments = self._detach(conn, issue_id)
         row = self.get(issue_id)
         if row is None:
             return None

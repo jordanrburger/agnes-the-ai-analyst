@@ -266,6 +266,8 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
+    if repo.has_released(str(row["id"])):
+        return True
     triage = repo.get(str(row["id"]))
     if triage is not None:
         return triage.get("responder_kind") != "support_tracker"
@@ -275,14 +277,16 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
     return True
 
 
-def decline_plan(declined: Mapping[str, Any] | None) -> Decline | None:
-    if declined is None or not triage_on():
+def decline_responder() -> Responder | None:
+    if not triage_on():
         return None
     rubric = load_rubric()
-    if not rubric.enabled:
-        return None
+    return default_responder(rubric) if rubric.enabled else None
+
+
+def decline_plan(declined: Mapping[str, Any], responder: Responder) -> Decline:
     return Decline(
-        responder=default_responder(rubric),
+        responder=responder,
         reason=declined["reason"] or REASON_NO_DECLINE_REASON,
         by=declined["by"],
         at=declined["at"],

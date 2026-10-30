@@ -23,7 +23,8 @@ from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
 NOT_HELD_FROM_TRACKER_SQL = (
     "NOT EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id "
-    "AND t.responder_kind IS DISTINCT FROM 'support_tracker')"
+    "AND t.responder_kind IS DISTINCT FROM 'support_tracker') "
+    "AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id)"
 )
 
 
@@ -77,18 +78,20 @@ def key_released(conn: Connection, issue_id: str, key: str | None) -> bool:
     )
 
 
-def with_support_tracker(conn: Connection, issue_id: str) -> bool:
-    kind = conn.execute(
-        sa.text("SELECT responder_kind FROM issue_triage WHERE issue_id = :id FOR UPDATE"), {"id": issue_id}
+def tracker_triage(conn: Connection, issue_id: str) -> tuple[bool, str | None]:
+    row = conn.execute(
+        sa.text("SELECT responder_kind, responder_id FROM issue_triage WHERE issue_id = :id FOR UPDATE"),
+        {"id": issue_id},
     ).first()
-    return kind is None or kind[0] == "support_tracker"
+    if row is None:
+        return True, None
+    return row[0] in (None, "support_tracker"), row[1]
 
 
-def record_decline(conn: Connection, issue_id: str, key: str, decline: Decline) -> None:
+def record_decline(
+    conn: Connection, issue_id: str, key: str, decline: Decline, *, from_responder_id: str | None
+) -> None:
     responder = decline.responder
-    prior = conn.execute(
-        sa.text("SELECT responder_id FROM issue_triage WHERE issue_id = :id"), {"id": issue_id}
-    ).scalar()
     conn.execute(
         sa.text(
             """INSERT INTO issue_triage (issue_id, state, responder_id, responder_kind, set_at)
@@ -104,7 +107,7 @@ def record_decline(conn: Connection, issue_id: str, key: str, decline: Decline) 
         conn,
         issue_id,
         move=MOVE_DECLINE,
-        from_responder_id=prior,
+        from_responder_id=from_responder_id,
         responder=responder,
         confidence=None,
         reason=decline.reason,
@@ -235,6 +238,10 @@ class IssueTriagePgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def has_released(self, issue_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return key_released(conn, issue_id, None)
 
     def list_moves(self, issue_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
