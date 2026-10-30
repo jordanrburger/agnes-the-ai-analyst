@@ -94434,6 +94434,42 @@
         "title": "SetupTokenItem",
         "type": "object"
       },
+      "ShadowRunsResponse": {
+        "properties": {
+          "groups": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "totals": {
+            "additionalProperties": true,
+            "title": "Totals",
+            "type": "object"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "groups",
+          "totals",
+          "notes"
+        ],
+        "title": "ShadowRunsResponse",
+        "type": "object"
+      },
       "SharePointAccessRefreshJob": {
         "properties": {
           "connection_id": {
@@ -154398,6 +154434,74 @@
         "summary": "Required Telemetry",
         "tags": [
           "admin-telemetry-ingest"
+        ]
+      }
+    },
+    "/api/admin/telemetry/shadow-runs": {
+      "get": {
+        "description": "How shadow runs compared with the real agent runs they repeated, per model setup (``arm`` and the\n``reviewer_model`` it actually used) and real-run length in model calls (``real_model_calls``): the judge's\nverdicts, ``agree_share`` (``same`` or\n``both_supported`` as a share of judged runs), the average cost and wall time of the real run against the\nshadow run (judge excluded), what the shadow runs spent with the judge, and the share of revised answers.\nReads ``agent_run_shadows``: Postgres-backed instances only (typed 501 otherwise), and only while the\n``llm_model_routing`` switch is on (404 otherwise).",
+        "operationId": "shadow_runs_api_admin_telemetry_shadow_runs_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d|all",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "30d",
+              "description": "1d|7d|30d|all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowRunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shadow Runs",
+        "tags": [
+          "admin-telemetry"
         ]
       }
     },

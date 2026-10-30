@@ -237,6 +237,7 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
             reply(tool("submit_comparison", "j1", same=True, differences="")),
         ],
     )
+    assert env.client.get("/api/admin/telemetry/shadow-runs", headers=_auth(env.admin)).status_code == 404
     _shadow_on(env, monkeypatch)
     agent = _agent(env)
 
@@ -267,6 +268,18 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
             workload="agent_review", purposes=[purpose], since=since, subject_id=row["id"]
         )
         assert spent > 0, purpose
+    summary = env.client.get("/api/admin/telemetry/shadow-runs", headers=_auth(env.admin))
+    assert summary.status_code == 200, summary.text
+    (group,) = summary.json()["groups"]
+    assert (group["arm"], group["reviewer_model"], group["real_model_calls"], group["runs"], group["judged"]) == (
+        "claude-haiku-5-5+review",
+        "claude-opus-5-5",
+        "1-2",
+        1,
+        1,
+    )
+    assert (group["agree_share"], group["revised_share"]) == (1.0, 1.0)
+    assert group["shadow_usd"] > 0
 
     import sqlalchemy as sa
 

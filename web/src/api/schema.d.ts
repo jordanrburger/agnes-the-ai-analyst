@@ -12591,6 +12591,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/shadow-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shadow Runs
+         * @description How shadow runs compared with the real agent runs they repeated, per model setup (``arm`` and the
+         *     ``reviewer_model`` it actually used) and real-run length in model calls (``real_model_calls``): the judge's
+         *     verdicts, ``agree_share`` (``same`` or
+         *     ``both_supported`` as a share of judged runs), the average cost and wall time of the real run against the
+         *     shadow run (judge excluded), what the shadow runs spent with the judge, and the share of revised answers.
+         *     Reads ``agent_run_shadows``: Postgres-backed instances only (typed 501 otherwise), and only while the
+         *     ``llm_model_routing`` switch is on (404 otherwise).
+         */
+        get: operations["shadow_runs_api_admin_telemetry_shadow_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/summary": {
         parameters: {
             query?: never;
@@ -67250,6 +67276,21 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** ShadowRunsResponse */
+        ShadowRunsResponse: {
+            /** Groups */
+            groups: {
+                [key: string]: unknown;
+            }[];
+            /** Notes */
+            notes: string[];
+            /** Totals */
+            totals: {
+                [key: string]: unknown;
+            };
+            /** Window */
+            window: string;
+        };
         /** SharePointAccessRefreshJob */
         SharePointAccessRefreshJob: {
             /** Connection Id */
@@ -99753,6 +99794,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RequiredTelemetryResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shadow_runs_api_admin_telemetry_shadow_runs_get: {
+        parameters: {
+            query?: {
+                /** @description 1d|7d|30d|all */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowRunsResponse"];
                 };
             };
             /** @description Not authenticated */
