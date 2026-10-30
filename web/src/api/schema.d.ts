@@ -22940,6 +22940,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/knowledge-repository/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capture Progress
+         * @description How far your repository has been read into your own personal notes, and how many notes drawn from it are saved or wait for you.
+         */
+        get: operations["get_capture_progress_api_me_knowledge_repository_capture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository/capture/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Capture Backfill
+         * @description Start reading the pages of your repository not read yet into your own personal notes, ten pages at a time, through the same checks as after a push. Follow it with `GET /capture`. `409 personal_memory_off` while memory about you is off, `503 capture_backfill_not_queued` when it could not be queued.
+         */
+        post: operations["start_capture_backfill_api_me_knowledge_repository_capture_backfill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository/files/{path}": {
         parameters: {
             query?: never;
@@ -24400,7 +24440,9 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
+         *     they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only, and answers
+         *     `404 skill_proposals_disabled` while the `session_analysis_skill_proposals` switch is off. `action`
+         *     narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
          *     any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
          *     `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
          *     keeps the proposals matching any of its values. `status=open` lists every
@@ -24457,6 +24499,10 @@ export interface paths {
          *     nothing is applied. An update or conflict resolution whose current item was retired answers
          *     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
          *     proposal whose item is already retired closes as applied without changing it.
+         *
+         *     A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
+         *     answers `409 skill_apply_unavailable` until skill checks and apply land, and `404 proposal_not_found` while the
+         *     `session_analysis_skill_proposals` switch is off.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -41701,6 +41747,11 @@ export interface components {
             inbound_triggers?: boolean | null;
             /** Instruction History */
             instruction_history: boolean;
+            /**
+             * Model Routing
+             * @default false
+             */
+            model_routing: boolean;
             /** Report Actions */
             report_actions: boolean;
             /** Standing Instructions */
@@ -42022,6 +42073,29 @@ export interface components {
             changes: components["schemas"]["CaptureChangeOut"][];
             /** Status */
             status: string;
+        };
+        /**
+         * CaptureProgress
+         * @description How far your Personal Knowledge Repository has been read into your own personal notes: the entity, topic, project and source pages it reads, how many of them are read at their current version, and the notes drawn from them that are saved or wait for you.
+         */
+        CaptureProgress: {
+            /** Active Notes */
+            active_notes: number;
+            /** Captured Files */
+            captured_files: number;
+            /** Eligible Files */
+            eligible_files: number;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Queued
+             * @default false
+             */
+            queued: boolean;
+            /** Remaining Files */
+            remaining_files: number;
+            /** Waiting Notes */
+            waiting_notes: number;
         };
         /** CatalogParentPackage */
         CatalogParentPackage: {
@@ -45599,6 +45673,8 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Run Review */
+            run_review?: string | null;
             /** Runtime */
             runtime?: string | null;
             /** Sign In Modes */
@@ -55230,8 +55306,16 @@ export interface components {
             calls: number;
             /** Cascade Model */
             cascade_model: string | null;
+            /** Cascade Only Cost Per Call Usd */
+            cascade_only_cost_per_call_usd: number | null;
+            /** Cost Per Call Usd */
+            cost_per_call_usd: number | null;
             /** Cost Usd */
             cost_usd: number;
+            /** Escalation Rate */
+            escalation_rate: number | null;
+            /** Escalations */
+            escalations: number;
             /** Format Failures */
             format_failures: number;
             /** Max Input Tokens */
@@ -55240,6 +55324,8 @@ export interface components {
             model: string;
             /** Observed Models */
             observed_models: string[];
+            /** Ok Calls */
+            ok_calls: number;
             /** Purpose */
             purpose: string | null;
             /** Source */
@@ -57632,6 +57718,8 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
+            skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
             statement: string;
             /** Status */
@@ -57659,7 +57747,7 @@ export interface components {
              */
             topic_findings?: components["schemas"]["MemoryProposalTopicFindingOut"][];
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
-            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings, source gaps and skill proposals. */
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryProposalSummaryOut */
@@ -57780,6 +57868,8 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
+            skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
             statement: string;
             /** Status */
@@ -57801,7 +57891,7 @@ export interface components {
             title: string;
             /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
             topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
-            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings, source gaps and skill proposals. */
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryProposalTopicFindingOut */
@@ -57915,6 +58005,8 @@ export interface components {
             questions?: boolean | null;
             /** Review Status */
             review_status?: boolean | null;
+            /** Skill Proposals */
+            skill_proposals?: boolean | null;
             /** Topic Findings */
             topic_findings?: boolean | null;
         };
@@ -67713,6 +67805,68 @@ export interface components {
             /** Skill Name */
             skill_name: string;
         };
+        /** SkillProposalOut */
+        SkillProposalOut: {
+            /**
+             * Body
+             * @description The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.
+             */
+            body: string;
+            /** Description */
+            description: string;
+            /**
+             * Finding Id
+             * @description The Topic Finding the draft answers.
+             */
+            finding_id: string;
+            /** Name */
+            name: string;
+            /** Node Id */
+            node_id: string;
+            /**
+             * Overlap Checked
+             * @description False when the marketplace or the Store could not be listed in full (a marketplace SKILL.md that could not be read counts), so an overlapping skill may exist.
+             */
+            overlap_checked: boolean;
+            /**
+             * Routing Reason
+             * @description Why the drafter judged the finding's failures procedural.
+             */
+            routing_reason: string;
+            target: components["schemas"]["SkillProposalTargetOut"];
+            /** Topic Name */
+            topic_name: string;
+        };
+        /** SkillProposalTargetOut */
+        SkillProposalTargetOut: {
+            /**
+             * Entity Id
+             * @description For a Store skill: the Store item id.
+             */
+            entity_id?: string | null;
+            /**
+             * Kind
+             * @description new when no existing skill covers the procedure, update when the draft improves an existing one.
+             * @enum {string}
+             */
+            kind: "new" | "update";
+            /** Marketplace Id */
+            marketplace_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Path
+             * @description For a marketplace skill: its SKILL.md path inside the repository.
+             */
+            path?: string | null;
+            /** Plugin */
+            plugin?: string | null;
+            /**
+             * Source
+             * @description For an update: whether the existing skill is in a curated marketplace or the Store.
+             */
+            source?: ("marketplace" | "store") | null;
+        };
         /** SkillUsageRow */
         SkillUsageRow: {
             /** Author */
@@ -70963,10 +71117,15 @@ export interface components {
             node_status: string;
             /** Parent Id */
             parent_id: string | null;
-            /** Proposal Id */
+            /**
+             * Proposal Id
+             * @description The skill proposal drafted from a low-success Topic Finding, once there is one.
+             */
             proposal_id: string | null;
             /** @description On an agent finding, whether it qualifies for an Instruction Proposal, rechecked by each daily run while it is open. Null on a Topic Finding. */
             qualification: components["schemas"]["AgentFindingQualification"] | null;
+            /** @description For a low-success Topic Finding: whether the drafter sent it to a skill or left it with memory, and why. Absent until the drafter has read it, always for a Category, and while the `session_analysis_skill_proposals` switch is off, when a skill proposal's `proposal_id` is left out too. */
+            routing?: components["schemas"]["TopicFindingRouting"] | null;
             /**
              * Status
              * @enum {string}
@@ -70996,6 +71155,32 @@ export interface components {
             available: boolean;
             /** Reason */
             reason: string | null;
+        };
+        /** TopicFindingRouting */
+        TopicFindingRouting: {
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /**
+             * Decided By
+             * @description rule: the sampled failure types alone ruled a procedure out, with no LLM call.
+             * @enum {string}
+             */
+            decided_by: "rule" | "model";
+            /** Model */
+            model?: string | null;
+            /** Problem */
+            problem?: ("incomplete_draft" | "copies_conversation" | "unusable_output") | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Route
+             * @description skill: the failures are procedural and a skill proposal was drafted (see proposal_id). memory: they are about what is true, so the finding stays with memory. held: judged procedural, but the draft was refused (see problem).
+             * @enum {string}
+             */
+            route: "skill" | "memory" | "held";
         };
         /** TopicFindings */
         TopicFindings: {
@@ -71685,6 +71870,8 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Run Review */
+            run_review?: string | null;
             /** Runtime */
             runtime?: string | null;
             /** Sign In Modes */
@@ -121928,6 +122115,96 @@ export interface operations {
             };
         };
     };
+    get_capture_progress_api_me_knowledge_repository_capture_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureProgress"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_capture_backfill_api_me_knowledge_repository_capture_backfill_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureProgress"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_own_repository_file_api_me_knowledge_repository_files__path__get: {
         parameters: {
             query?: {
@@ -125460,7 +125737,7 @@ export interface operations {
                 limit?: number;
                 cursor?: string | null;
                 q?: string | null;
-                target_kind?: "memory" | "semantic_model" | "source_gap";
+                target_kind?: "memory" | "semantic_model" | "source_gap" | "skill";
                 action?: ("create" | "update" | "retire" | "resolve_conflict")[] | null;
                 domain_id?: string[] | null;
                 check?: ("queued" | "checking" | "verified" | "no_gain" | "failed" | "could_not_check" | "decided_without" | "not_checked")[] | null;

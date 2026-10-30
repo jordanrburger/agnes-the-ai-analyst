@@ -63,7 +63,7 @@ class TestSourcePipelineStrip:
     def test_strip_is_computed_per_connection(self, seeded_app):
         import uuid
 
-        from app.web.router import _source_pipelines
+        from app.web.source_state import source_pipelines
         from src.repositories import source_connections_repo
 
         conn_id = f"probe-{uuid.uuid4().hex[:8]}"
@@ -74,7 +74,7 @@ class TestSourcePipelineStrip:
             config={"stack_url": "https://connection.keboola.com"},
         )
         try:
-            strips = _source_pipelines()
+            strips = source_pipelines()
             assert conn_id in strips
             cells = strips[conn_id]
             assert set(cells) == {"tables", "sync", "semantic", "feeds"}
@@ -93,7 +93,7 @@ class TestSourcePipelineStrip:
         an empty or misleading one)."""
         import uuid
 
-        from app.web.router import _source_pipelines
+        from app.web.source_state import source_pipelines
         from src.repositories import source_connections_repo
 
         conn_id = f"bqprobe-{uuid.uuid4().hex[:8]}"
@@ -104,7 +104,7 @@ class TestSourcePipelineStrip:
             config={"project_id": "acme-warehouse"},
         )
         try:
-            cells = _source_pipelines()[conn_id]
+            cells = source_pipelines()[conn_id]
             assert "semantic" not in cells
             assert {"tables", "sync", "feeds"}.issubset(cells)
         finally:
@@ -113,7 +113,7 @@ class TestSourcePipelineStrip:
     def test_a_registered_table_is_attributed_to_its_connection(self, seeded_app):
         import uuid
 
-        from app.web.router import _source_pipelines
+        from app.web.source_state import source_pipelines
         from src.repositories import source_connections_repo, table_registry_repo
 
         conn_id = f"attrprobe-{uuid.uuid4().hex[:8]}"
@@ -134,7 +134,7 @@ class TestSourcePipelineStrip:
             connection_id=conn_id,
         )
         try:
-            cells = _source_pipelines()[conn_id]
+            cells = source_pipelines()[conn_id]
             assert cells["tables"]["count"] == 1
             assert cells["tables"]["basis"] == "connection"
             # Registered but in no package — the end of the chain says so.
@@ -152,7 +152,7 @@ class TestSourcePipelineStrip:
         has already synced."""
         import uuid
 
-        from app.web.router import _source_pipelines
+        from app.web.source_state import source_pipelines
         from src.repositories import glossary_repo, metric_repo, source_connections_repo
 
         conn_id = f"semprobe-{uuid.uuid4().hex[:8]}"
@@ -179,7 +179,7 @@ class TestSourcePipelineStrip:
             source_ref=conn_id,
         )
         try:
-            cells = _source_pipelines()[conn_id]
+            cells = source_pipelines()[conn_id]
             assert cells["semantic"]["metrics"] == 1
             assert cells["semantic"]["terms"] == 1
         finally:
@@ -203,7 +203,7 @@ class TestSourcesIsEveryConnector:
         or not anything wrote a `source_connections` row for it."""
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import table_registry_repo
 
         tid = f"bqderived-{uuid.uuid4().hex[:6]}"
@@ -216,7 +216,7 @@ class TestSourcesIsEveryConnector:
             query_mode="remote",
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             card = next((d for d in inv["derived"] if d["source_type"] == "bigquery"), None)
             assert card is not None, "a registered BigQuery table must surface a BigQuery card"
             assert card["derived"] is True
@@ -234,7 +234,7 @@ class TestSourcesIsEveryConnector:
         guard instead, and never a semantic cell."""
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import table_registry_repo
 
         tid = f"bqcost-{uuid.uuid4().hex[:6]}"
@@ -247,7 +247,7 @@ class TestSourcesIsEveryConnector:
             query_mode="remote",
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             card = next(d for d in inv["derived"] if d["source_type"] == "bigquery")
             cells = inv["pipelines"][card["id"]]
             assert "cost" in cells and "semantic" not in cells
@@ -263,7 +263,7 @@ class TestSourcesIsEveryConnector:
         connection means the page must show that one and not both."""
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         conn_id = f"bqreal-{uuid.uuid4().hex[:8]}"
@@ -274,7 +274,7 @@ class TestSourcesIsEveryConnector:
             config={"project_id": "acme-warehouse"},
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             assert conn_id in inv["pipelines"]
             assert not [d for d in inv["derived"] if d["source_type"] == "bigquery"]
         finally:
@@ -298,7 +298,7 @@ class TestSharePointSourceCard:
         for the whole page."""
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
@@ -309,7 +309,7 @@ class TestSharePointSourceCard:
             config={"tenant_id": "t1", "client_id": "c1"},
         )
         try:
-            inv = _source_inventory(user={"id": "admin1", "email": "admin@test.com"})
+            inv = source_inventory(user={"id": "admin1", "email": "admin@test.com"})
             fs = inv["pipelines"][conn_id]["file_source"]
             assert fs["crawl"]["documents"] == 0
             assert fs["extract"] == {}
@@ -372,9 +372,9 @@ class TestSharePointSourceCard:
             },
         )
         try:
-            from app.web.router import _source_inventory
+            from app.web.source_state import source_inventory
 
-            fs = _source_inventory()["pipelines"][conn_id]["file_source"]
+            fs = source_inventory()["pipelines"][conn_id]["file_source"]
             assert fs["scopes_total"] == 1
 
             from app.api.admin_sharepoint import list_scopes
@@ -394,7 +394,7 @@ class TestSharePointSourceCard:
     def test_schedule_row_is_static_and_honest(self, seeded_app):
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
@@ -405,7 +405,7 @@ class TestSharePointSourceCard:
             config={"tenant_id": "t1", "client_id": "c1"},
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             schedule = inv["pipelines"][conn_id]["file_source"]["schedule"]
             assert schedule["text"] == "built-in crawler"
             # TCRD-226's in-Agnes schedule state is a SEPARATE, additive
@@ -439,7 +439,7 @@ class TestSharePointSourceCard:
         import uuid
         from datetime import datetime
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
@@ -464,7 +464,7 @@ class TestSharePointSourceCard:
             },
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             in_agnes = inv["pipelines"][conn_id]["file_source"]["schedule"]["in_agnes"]
             assert in_agnes["enabled"] is True
             assert in_agnes["schedule"] == "every 4h"
@@ -487,7 +487,7 @@ class TestSharePointSourceCard:
         extraction now" click needs to actually succeed."""
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
@@ -507,7 +507,7 @@ class TestSharePointSourceCard:
             config={"tenant_id": "t1", "client_id": "c1"},
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             in_agnes = inv["pipelines"][conn_id]["file_source"]["schedule"]["in_agnes"]
             assert in_agnes["extraction_ready"] is True
             assert in_agnes["extraction_unready_reason"] is None
@@ -523,7 +523,7 @@ class TestSharePointSourceCard:
         page already knew about."""
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
@@ -550,7 +550,7 @@ class TestSharePointSourceCard:
         try:
 
             def _gate():
-                return _source_inventory()["pipelines"][conn_id]["file_source"]["schedule"]["in_agnes"]
+                return source_inventory()["pipelines"][conn_id]["file_source"]["schedule"]["in_agnes"]
 
             g = _gate()
             assert g["facts_extraction_ready"] is False
@@ -575,7 +575,7 @@ class TestSharePointSourceCard:
         this page follows."""
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
@@ -586,7 +586,7 @@ class TestSharePointSourceCard:
             config={},
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             cert = inv["pipelines"][conn_id]["file_source"]["certificate"]
             assert cert["origin"] is None
             assert cert["error"] is not None
@@ -603,7 +603,7 @@ class TestSharePointSourceCard:
         """
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
@@ -623,7 +623,7 @@ class TestSharePointSourceCard:
 
         monkeypatch.setattr("src.repositories.connection_secrets_repo", lambda: _VaultRepo())
         try:
-            cert = _source_inventory()["pipelines"][conn_id]["file_source"]["certificate"]
+            cert = source_inventory()["pipelines"][conn_id]["file_source"]["certificate"]
             assert cert["error"] is None, f"a resolvable vault credential must not report an error: {cert}"
             assert cert["origin"] == "vault"
             assert cert["set_at"] and cert["set_at"].startswith("2026-08-20T12:00:00")
@@ -634,7 +634,7 @@ class TestSharePointSourceCard:
     def test_certificate_row_never_carries_the_value(self, seeded_app, monkeypatch):
         import uuid
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
@@ -648,7 +648,7 @@ class TestSharePointSourceCard:
             "SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nvalue\n-----END PRIVATE KEY-----"
         )
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             cert = inv["pipelines"][conn_id]["file_source"]["certificate"]
             assert cert["origin"] == "env"
             assert cert["env_name"] == "SHAREPOINT_CERT_PRIVATE_KEY"
@@ -672,7 +672,7 @@ class TestSharePointSourceCard:
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.x509.oid import NameOID
 
-        from app.web.router import _source_inventory
+        from app.web.source_state import source_inventory
         from src.repositories import source_connections_repo
 
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -704,7 +704,7 @@ class TestSharePointSourceCard:
         )
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", pem)
         try:
-            inv = _source_inventory()
+            inv = source_inventory()
             cert_cell = inv["pipelines"][conn_id]["file_source"]["certificate"]
             assert cert_cell["origin"] == "env"  # settings-resolution field, unaffected
             assert cert_cell["subject"] == "CN=agnes-test"
@@ -757,11 +757,11 @@ class TestSourcePipelinesEndpoint:
 
     def test_it_serves_the_same_dict_the_template_inlines(self, seeded_app):
         """No new data — it is `_source_pipelines()`, the page's own context."""
-        from app.web.router import _source_pipelines
+        from app.web.source_state import source_pipelines
 
         resp = self._get(seeded_app, seeded_app["admin_token"])
         assert resp.status_code == 200
-        assert set(resp.json()) == set(_source_pipelines())
+        assert set(resp.json()) == set(source_pipelines())
 
     def test_non_admin_is_refused(self, seeded_app):
         assert self._get(seeded_app, seeded_app["analyst_token"]).status_code == 403
@@ -807,11 +807,11 @@ class TestDataSourcesOverviewEndpoint:
             source_connections_repo().delete(conn_id)
 
     def test_derived_rows_come_after_connection_rows(self, seeded_app, monkeypatch):
-        import app.web.router as web_router
+        import app.web.source_state as source_state
 
         monkeypatch.setattr(
-            web_router,
-            "_source_inventory",
+            source_state,
+            "source_inventory",
             lambda user=None: {
                 "pipelines": {"derived:jira": {"sync": {"errors": 1, "last_sync": None, "age_minutes": None}}},
                 "connections": [{"id": "c1", "source_type": "keboola", "name": "Sales", "is_default": True}],

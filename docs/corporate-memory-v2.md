@@ -57,6 +57,7 @@ corporate_memory_v2:
   enabled: false
   approval_policy: review      # review | auto
   min_distinct_users: 2        # under auto only, 1-50
+  auto_audience_hints: [org-wide]  # under auto only: org-wide and/or team
 ```
 
 - **`enabled`** (default `false`) — gates memory signal capture,
@@ -102,6 +103,37 @@ corporate_memory_v2:
   (`403 widening_needs_admin`); a curator approves the same proposal with the
   item's own scope. The decision's audit row records `widened_from`.
 
+  **Audience hints.** On the support path (verified, `min_distinct_users`,
+  one domain, no conflict items) a proposal also needs an audience hint that
+  `auto_audience_hints` allows, or none (`policy._auto_hint`). The default
+  allows `org-wide` only; an admin who adds `team` lets team-hinted knowledge
+  apply too. `personal`, a legacy `engagement` hint and any unknown hint never
+  apply automatically, whatever the key says. The hint never changes scope:
+  a team-hinted create applies with the scope its proposal carries (`all` for
+  everything the agent writes), and the widening rule above still holds. The
+  owner path and the trusted-upstream path keep requiring `org-wide` or no
+  hint. Allowing `team` also lets through a lesson whose hint the signal pass
+  could not read, because `FALLBACK_AUDIENCE` records it as `team`.
+
+  **Re-checking waiting proposals.** A proposal is offered to the policy when
+  its check finishes and when the improvement agent writes it. Every memory
+  check tick (every 10 minutes) also offers it again: the tick runs
+  `review.sweep_verified()` over open `verified` memory proposals, oldest
+  first, looking at up to 500 and applying at most 20 a pass. Each pass
+  continues after the last proposal the previous pass looked at and starts
+  again from the oldest once it reaches the newest, so proposals the policy
+  keeps declining never hide newer ones; the position lives in the worker's
+  memory and a restart starts again from the oldest. A proposal
+  verified before an admin switched to `auto`, lowered `min_distinct_users`
+  or allowed `team` applies on a coming tick. `policy_decision` stays the
+  only decider: under `review` the sweep applies nothing (it does not even
+  read the queue unless `auto` or `trust_upstream_approval` is on), and it
+  runs no checks and makes no model calls. Every automatic apply, from the
+  sweep, a finished check or the improvement agent, writes a
+  `memory.proposal_decide` audit row with `decided_as: policy` (and
+  `resolving_author` on the owner path). The tick's stats report
+  `auto_applied`.
+
   **Settling proposals the checks show no gain for** (the
   `memory_settle_unproven` switch, `corporate_memory_v2.settle_unproven`,
   default `false`; only under `auto`). A proposal whose checks end `no_lift`
@@ -126,6 +158,10 @@ corporate_memory_v2:
   switch off or under `review`, both cases end `no_lift` as before.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
+- **`auto_audience_hints`** — consulted under `auto` only; a list from
+  `org-wide` and `team`, default `[org-wide]`. An empty list, or one naming
+  no known hint, means the default. Editable in `/admin/server-config`
+  (Corporate memory → Knowledge applied automatically).
 
 This is the fail-closed rule: with no configuration, `approval_policy` is
 `review`, and an unknown value falls back to `review` too, so every proposal
@@ -353,10 +389,12 @@ no one receives is dropped like an unknown id.
 The agent cannot choose a group, so every proposal it writes has `scope:
 all` and carries the signal's `audience_hint` in its payload (`org-wide`,
 `team` or `personal`; signals captured before 2026-10 may also carry
-`engagement`, which is treated like `team`). A lesson whose hint is anything
-but `org-wide` is never auto-applied, whatever the approval
-policy: the reviewer narrows its scope to the right `group:<id>` when
-approving it, or rejects it.
+`engagement`, which is treated like `team` except that it is never
+auto-applied). A lesson whose hint is not `org-wide` waits for a reviewer,
+unless the admin has added `team` to `auto_audience_hints` and the hint is
+`team`; a `personal` hint always waits. The reviewer narrows its scope to the
+right `group:<id>` when approving it, or rejects it; a team-hinted lesson
+applied automatically keeps `scope: all`.
 
 An identical lesson already recorded in an open proposal is attached to it as
 evidence with no model call, so the same lesson taught by several people, in
@@ -733,7 +771,17 @@ can never rescope a note. The refusals:
   person's own scope;
 - `422 private_source_note`: `memory_items.private_source_at` is set (its source
   was private when captured, or became private later, through `pin_private`), or
-  its repository source cannot be confirmed as not private.
+  its repository source cannot be confirmed as not private;
+- `422 repository_note_not_shared`: a repository note suggested for
+  organisation review whose page's front matter does not say
+  `federation_scope: org` right now, or cannot be read.
+
+A repository note reaches organisation review only through `promote`. The
+link claim reads the page's labels `FOR SHARE` in the promotion's own
+transaction, so a relabel either lands first and refuses it or waits until it
+commits; a later relabel pins the note and retracts the undecided promotion.
+`suggest_memory_note` refuses every repository note with `422
+repository_derived_note`.
 
 `write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
 note written with `replaces` keeps the provenance of the note it replaces.
@@ -1123,8 +1171,22 @@ When the day's recorded spend leaves no room for another attempt, the job
 claims no new proposals; they stay `drafted` for the next day. The evaluation
 running then is scored from the attempts it finished when every arm already
 has the completed attempts a result needs (two of three); otherwise it ends
-`unverified` with `budget_exhausted`. Either way the run stops there rather
-than moving on to the next proposal.
+`unverified` with `budget_exhausted`, and its runs still record the answers it
+paid for, so the proposal's check summary shows them. Either way the run stops
+there rather than moving on to the next proposal.
+
+Before an evaluation's first attempt, and again each time it resumes, its open
+attempts are priced at the mean cost of a check attempt over the last 7 days
+(`$0.50` with no history). When that total would fit a whole day's budget but
+not what is left of today's, no attempt starts. The evaluation stays open, the
+proposal stays `evaluating`, and the evaluation is parked until the reset at
+00:00 UTC (its lease is held by `budget_wait` until then). The tick moves on:
+smaller proposals that fit today's budget are still claimed and checked, and
+the stale sweep leaves a parked evaluation alone. A parked evaluation reads
+`budget_wait` as its reason in the API, and its check wait gives the reset time
+and its place, ahead of the queued proposals because it resumes first. A budget
+raised during the day reaches it only after the reset. An evaluation larger
+than a whole day's budget is not held back; it runs until the budget stops it.
 
 ### The runner
 
@@ -1529,6 +1591,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.enabled` | `corporate_memory_v2` | `true` | The rebuilt memory: signals, proposals, checks, delivery, re-checks. |
 | `corporate_memory_v2.approval_policy` | — | `review` | Every proposal waits for a person during the pilot (spec row 2). |
 | `corporate_memory_v2.min_distinct_users` | — | `2` | Only matters under `auto`. |
+| `corporate_memory_v2.auto_audience_hints` | — | `[org-wide]` | Only matters under `auto`; add `team` to apply team-hinted knowledge. |
 | `corporate_memory_v2.check_daily_budget_usd` | — | `5` | Spec row 26. |
 | `corporate_memory_v2.check_runs_per_arm` | — | `3` | Spec row 26. |
 | `corporate_memory_v2.check_margin` | — | `0.5` | Spec row 26. |

@@ -665,6 +665,13 @@ context window is smaller than the largest input it was sent, or a route for a
 workload that only works with Claude whose model is not Claude (that call
 ignores the route).
 
+For a route with a cascade, the view also shows how often the stronger model
+had to step in (the escalation rate), what one completed call cost, and what it
+would have cost had the cascade model answered every call (the cascade-only
+cost per call). When the cascade alone would be cheaper, the route carries the
+`cascade_costs_more` warning: send that purpose back to the cascade model's
+tier and drop the cheaper first attempt.
+
 ## SharePoint read model
 
 This applies only when you have connected SharePoint. The **SharePoint read
@@ -1387,6 +1394,20 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   no knowledge or skill proposal on the same conversations is still waiting,
   and its instructions can be edited. Private conversations are never
   counted. Nothing is changed yet; `--level agent` lists only these.
+- Skill proposals: if you also turn on **skill proposals** under session
+  analysis in [Instance settings](/admin/server-config), {{ brand }} reads
+  each Topic where work keeps failing and decides whether a missing
+  procedure is the cause. When it is, it drafts a skill, or an update to a
+  skill your marketplace or the Store already has, and lists it on
+  [Improvement](/admin/improvement) with the other proposals, marked
+  **Skill**. The drafter is told to leave out names and personal details; it
+  removes email addresses and phone numbers and refuses a draft that copies
+  conversation text, but read each draft before you keep it. A draft is
+  never applied automatically: for now you can read it
+  and **Reject** it, and applying skills comes in a later release. The
+  **Skill** column on the Topic Findings tab says what was decided for
+  each Topic and why. `agnes admin memory proposals list --target skill`
+  lists the drafts.
 
 ### Hide weak search results
 

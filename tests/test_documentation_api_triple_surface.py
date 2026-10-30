@@ -1461,6 +1461,15 @@ _EXEMPT: dict[str, str] = {
         "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
         "and are offered only in a Private Session"
     ),
+    "/api/me/knowledge-repository/capture": (
+        "how far a person's own repository has been read into their personal notes is shown by "
+        "`agnes knowledge-repo capture status`; no MCP tool, because the notes it counts already reach the "
+        "person's own conversations as memory"
+    ),
+    "/api/me/knowledge-repository/capture/backfill": (
+        "pouring a person's whole repository into their memory is that person's own decision, started with "
+        "`agnes knowledge-repo capture backfill`; no agent tool may start it"
+    ),
     "/api/me/knowledge-repository/local-only-paths": (
         "which folders never leave a person's computer is that person's own choice, made with "
         "`agnes knowledge-repo local-only add|remove|list`; no agent tool may widen what reaches Agnes"

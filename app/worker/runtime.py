@@ -933,8 +933,11 @@ async def _run_one(
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)
                 hb_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                try:
                     await hb_task
+                except asyncio.CancelledError:
+                    if (current := asyncio.current_task()) is not None and current.cancelling():
+                        raise
     finally:
         # Safe to reset unconditionally, including when handed off: the
         # handler future already copied its own context at creation time

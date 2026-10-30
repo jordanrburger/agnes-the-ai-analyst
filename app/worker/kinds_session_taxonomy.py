@@ -117,6 +117,13 @@ def _model(policy: NamingPolicy) -> str:
     return fallback.strip() if isinstance(fallback, str) else ""
 
 
+def naming_legacy_model() -> str | None:
+    from app.worker.kinds_session_facets import session_analysis_legacy_model
+    from src.corporate_memory.llm_client import ai_block
+
+    return session_analysis_legacy_model(_model(get_session_analysis_taxonomy_config()) or None, ai_block())
+
+
 def build_naming_extractor(policy: NamingPolicy) -> Any:
     from app.worker.kinds_session_facets import session_analysis_extractor
 

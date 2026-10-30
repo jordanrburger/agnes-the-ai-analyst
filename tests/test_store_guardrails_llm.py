@@ -951,7 +951,7 @@ class TestReviewGates:
             models = [c.kwargs["model"] for c in extractor.call_args_list]
 
         assert sub["status"] == "approved"
-        assert models == ["claude-haiku-5-5", "claude-sonnet-4-6"]
+        assert models == ["claude-haiku-5-5", "claude-sonnet-5-5"]
         assert sub["llm_findings"]["first_opinion"]["findings"][0]["severity"] == "high"
 
     def test_a_description_that_follows_the_previous_hint_passes(self, conn, plugin_dir):

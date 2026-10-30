@@ -154,6 +154,14 @@ def test_routing_only_ai_block_keeps_the_environment_key(monkeypatch, enabled):
     assert routed._model == ("claude-haiku-4-5-20251001" if enabled else DEFAULT_MODEL)
 
 
+def test_routed_extractor_trusts_an_explicit_none(monkeypatch):
+    calls = []
+    monkeypatch.setattr("connectors.llm.factory._load_ai_config_or_none", lambda: calls.append(1) or {"model": "x"})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-0000000000000000000000")
+    create_routed_extractor("builder", ai_config=None)
+    assert calls == []
+
+
 def test_routed_extractor_keeps_a_missing_model_unset():
     ai = {"provider": "google", "api_key": "x"}
     with (

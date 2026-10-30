@@ -32,6 +32,7 @@ from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
+from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
@@ -629,7 +630,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "latency_ms": "Call duration in milliseconds, when measured.",
             "status": "ok or error.",
             "error_type": "Error classification, when status=error.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "error_reason": f"Why the call failed, from a closed list ({', '.join(LLM_ERROR_REASONS)}); never the provider's message. A failure with no message to read (a stream that broke after it started) is `other` unless the status says more. NULL when status is ok and on calls recorded before this column existed.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "prompt_chars": "Character length of the prompt content, when captured.",
             "completion_chars": "Character length of the completion content, when captured.",
             "stop_reason": "Model's own stop/finish reason, when reported.",
@@ -841,11 +843,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "purpose": "Fine-grained call-site label.",
             "model": "Model the caller asked for.",
             "error_type": "Error classification; `other` replaces any value that is not a short label.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "latency_ms": "Call duration in milliseconds, when measured.",
             "trace_id": "Exported span's trace id (hex), when OTLP export is on.",
             "span_id": "Exported span's own id (hex), when OTLP export is on.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "error_reason": f"Why the call failed, from a closed list: {', '.join(LLM_ERROR_REASONS)}. Never the provider's message.",
         },
     ),
     _ops_table(

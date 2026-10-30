@@ -778,7 +778,14 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   (`agnes admin telemetry llm-cost`) — grouped totals: calls, the four token
   kinds, `cost_usd`, `cached_input_share`, and `priced_models` (which
   model(s) the group's rows were actually priced at, so a figure is never
-  taken on trust).
+  taken on trust). `calls` counts only the calls that completed;
+  `failed_calls` counts the ones that errored, `incomplete_calls` the ones
+  that were interrupted before finishing, and `error_types` lists the distinct
+  error types the group's failures carried. Tokens and `cost_usd` cover every
+  call, completed or not, and `totals` carries the same `failed_calls` and
+  `incomplete_calls`. A group whose calls all failed therefore shows
+  `calls: 0` with its failures beside it, instead of passing for a free
+  success.
 - `GET /api/admin/telemetry/llm-calls?session_id=|turn_id=|job_id=|user_id=&limit=&before=&before_id=`
   (`agnes admin telemetry llm-calls`) — the detail rows for one turn, session,
   job or user, newest first, cursor by `created_at`. At least one of the
@@ -1679,7 +1686,9 @@ One record per session:
 | `deployment_environment` | the instance label the logs and spans carry |
 | `conversation_start`, `conversation_end`, `duration_seconds` | first and last message timestamps |
 | `turn_count`, `message_count`, `tool_call_count`, `tool_calls_sequence` | derived from messages and parts |
-| `llm_run_count`, `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost`, `primary_model`, `provider` | summed from the session's `llm_calls` rows; fallback to `chat_messages` token columns when no `llm_calls` row exists |
+| `llm_run_count` | the session's completed (`ok`) `llm_calls` rows; failed and interrupted calls are not counted |
+| `primary_model`, `provider` | taken from the session's completed calls, and null when every call failed |
+| `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost` | summed over every `llm_calls` row of the session, failed and interrupted ones included; fallback to `chat_messages` token columns when no `llm_calls` row exists |
 | `cost_status` | `ledger` (measured from `llm_calls`), `transcript` (priced from `chat_messages` token columns), or `unavailable` (zeros, never a silent zero) |
 | `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message (a guest's turn copied out of a co-session); it carries no email |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
@@ -1889,7 +1898,7 @@ stale row, and the snapshot and list tables are upserted (the `_active` list is 
 watermark, so one failing table neither stops the others nor widens their
 windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the
-token is the vault row `ops_export/token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. Status: `agnes admin ops-export
+token is the vault row `ops_export/token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. The last table of each run is `export_status`: one row per exported table with its `status` (`ok`, `failed` or `missing`), the `rows` it sent in its last run and its `last_success_at`, so a table with no rows in the window reads as `ok` with 0 rows and is told apart from one that failed. Status: `agnes admin ops-export
 status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`

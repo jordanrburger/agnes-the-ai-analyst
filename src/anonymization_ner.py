@@ -477,12 +477,16 @@ def default_model() -> str:
     return route_model("anonymization", "ner_detect", legacy_model=legacy_default_model())
 
 
-def routed_extraction_model(raw: str) -> str:
+def extraction_legacy_model(raw: str) -> str:
     from connectors.llm.factory import resolve_model_tier
+
+    return resolve_model_tier(raw) if raw else legacy_default_model()
+
+
+def routed_extraction_model(raw: str) -> str:
     from connectors.llm.routing import route_model
 
-    legacy = resolve_model_tier(raw) if raw else legacy_default_model()
-    return route_model("extraction", legacy_model=legacy)
+    return route_model("extraction", legacy_model=extraction_legacy_model(raw))
 
 
 def legacy_default_model() -> str:
@@ -1054,6 +1058,7 @@ class LLMDetector:
                         purpose="ner_detect",
                         usage=None,
                         error_type="temperature_rejected",
+                        error_reason="unsupported_parameter",
                     )
                     self._send_temperature = False
                     kwargs.pop("temperature", None)

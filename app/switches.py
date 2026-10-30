@@ -1148,6 +1148,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_skill_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "skill_proposals", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Skill proposals: after each Topic Findings run, the drafter decides for every open low-success "
+            "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
+            "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
+            "never applied in this release. Needs `session_analysis_topic_findings` on. Postgres-only. "
+            "One LLM call per finding, to the instance's configured provider. Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         purpose="rollout",
         introduced="2026-10-02",
@@ -3401,6 +3421,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
+            "After each push Agnes reads a person's changed entity, topic, project and source pages (never the "
+            "daily action-item files) into their own personal notes, at most "
+            "`knowledge_repository.capture_max_per_run` (default 5) per push, each citing its page and commit; a "
+            "model check refuses a note about someone else, and each note is saved or waits by the person's own "
+            "memory setting. `agnes knowledge-repo capture backfill` reads the rest, ten pages a job. A note whose "
+            "page is deleted, moves under a Local-Only Path or no longer says it is retired. "
             "Personal notes drawn from a person's Personal Knowledge Repository reach only conversations that "
             "are theirs alone, on their default agent or an agent they own, whose origin is the person's own "
             "chat or own token. The first such note a conversation would receive makes it "
@@ -3409,8 +3435,12 @@ SWITCHES: tuple[Switch, ...] = (
             "a shared agent and an agent's own notes receive none, and the laptop copy (`agnes pull`) never carries one. "
             "They get their own part of the person's share of the memory budget, `memory.rules_share_repository`, "
             "plus whatever the person's typed notes leave unused, so they never crowd out what the person typed. Needs "
-            "`knowledge_repository` and chat user memory. Off: no such note is delivered anywhere; notes already "
-            "saved stay on the person's notes page. Postgres only. Read on every call."
+            "`knowledge_repository` and chat user memory. Off: nothing is read from repositories, no such note is "
+            "delivered anywhere and the capture routes answer 404; notes already saved stay on the person's notes "
+            "page, except that for a person who has such notes each push still retires a note whose page was "
+            "deleted or moved under a Local-Only Path and pins a note whose page turned private, reading no page "
+            "text, so turning the switch back on revives none. Postgres only. "
+            "Read on every call."
         ),
     ),
     Switch(

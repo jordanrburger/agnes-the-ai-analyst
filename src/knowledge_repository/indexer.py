@@ -261,6 +261,7 @@ def index_once(user_id: str) -> dict[str, Any]:
     return {
         "status": "indexed",
         "head_sha": head,
+        "base_sha": state["indexed_sha"],
         "changed": len(changed),
         "removed": len(removed),
         "moved": len(moved),
@@ -276,13 +277,20 @@ def run(payload: dict) -> dict:
     with index.index_lock(user_id) as held:
         if not held:
             return {"status": "busy"}
-        for _ in range(_MAX_PASSES):
+        base: str | None = None
+        for attempt in range(_MAX_PASSES):
             result = index_once(user_id)
+            if attempt == 0:
+                base = result.get("base_sha")
             if result["status"] != "indexed" or storage.head(user_id) == result.get("head_sha"):
                 break
     head = storage.head(user_id) if storage.exists(user_id) else None
     if head is not None and head != result.get("head_sha") and result["status"] in ("indexed", "current"):
         enqueue(user_id, follow_up=head)
+    elif result["status"] == "indexed":
+        from src.knowledge_repository import capture
+
+        capture.after_index(user_id, str(result["head_sha"]), base)
     return result
 
 

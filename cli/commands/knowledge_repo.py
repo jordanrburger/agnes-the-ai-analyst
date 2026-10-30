@@ -379,3 +379,50 @@ def lease_release(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("The writer lease is free." if not force else "The writer lease is free; its old holder is fenced.")
+
+
+capture_app = typer.Typer(
+    help="Personal notes drawn from the pages of your repository.\n\n"
+    "Agnes reads your entity, topic, project and source pages, never your daily action items.",
+    no_args_is_help=True,
+)
+knowledge_repo_app.add_typer(capture_app, name="capture")
+
+
+def _print_capture(data: dict) -> None:
+    if not data["enabled"]:
+        typer.echo("Memory about you is off, so nothing is read from your repository.")
+    typer.echo(
+        f"Read: {data['captured_files']} of {data['eligible_files']} pages; {data['remaining_files']} still to read"
+    )
+    typer.echo(f"Notes from your repository: {data['active_notes']} saved, {data['waiting_notes']} waiting for you")
+
+
+@capture_app.command("status")
+def capture_status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show how far your repository has been read into your personal notes."""
+    resp = api_get(f"{_PATH}/capture")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    _print_capture(data)
+
+
+@capture_app.command("backfill")
+def capture_backfill(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Read the unread pages of your repository into your personal notes.
+
+    It reads ten pages at a time until none is left. Follow it with `agnes knowledge-repo capture status`.
+    """
+    resp = api_post(f"{_PATH}/capture/backfill")
+    if resp.status_code != 202:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo("Started reading your repository into your personal notes.")
+    _print_capture(data)

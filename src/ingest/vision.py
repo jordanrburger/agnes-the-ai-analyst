@@ -29,12 +29,16 @@ def image_transcription_enabled() -> bool:
     return bool(switch_value("image_transcription"))
 
 
-def _model() -> str:
+def legacy_model() -> str:
     from connectors.llm.factory import resolve_model_tier
+
+    return resolve_model_tier(os.environ.get("AGNES_VISION_MODEL", "").strip() or _FALLBACK_MODEL)
+
+
+def _model() -> str:
     from connectors.llm.routing import route_model
 
-    legacy = resolve_model_tier(os.environ.get("AGNES_VISION_MODEL", "").strip() or _FALLBACK_MODEL)
-    return route_model("vision", "image_caption", legacy_model=legacy)
+    return route_model("vision", "image_caption", legacy_model=legacy_model())
 
 
 def vision_available() -> bool:

@@ -717,13 +717,13 @@ def test_attention_counts_land_on_the_row_that_opens_the_queue():
 def test_only_decisions_waiting_on_an_admin_are_counted():
     from app.services.admin_dashboard import ResolvedSignal
     from app.web.admin_signals import ZONE_NEEDS_YOU, Signal
-    from app.web.router import _admin_nav_attention
+    from app.web.chrome_state import admin_nav_attention
 
     def resolved(key, severity, href, count, failed=False):
         signal = None if failed else Signal(count=count, href=href, blurb="")
         return ResolvedSignal(key=key, title=key, zone=ZONE_NEEDS_YOU, severity=severity, signal=signal, failed=failed)
 
-    counts = _admin_nav_attention(
+    counts = admin_nav_attention(
         {
             "needs_you": [
                 resolved("memory", "action", "/admin/improvement", 3),
@@ -885,11 +885,11 @@ class TestImprovementSectionRendering:
 
 class TestCuratorImprovementEntry:
     def _decide(self, monkeypatch, *, admin, reachable, user=None):
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: admin)
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", lambda u: reachable)
-        return _memory_review_nav_enabled({"id": "u1"} if user is None else user)
+        return memory_review_nav_enabled({"id": "u1"} if user is None else user)
 
     def test_a_curator_gets_the_entry(self, monkeypatch) -> None:
         assert self._decide(monkeypatch, admin=False, reachable=True) is True
@@ -901,16 +901,16 @@ class TestCuratorImprovementEntry:
         assert self._decide(monkeypatch, admin=True, reachable=True) is False
 
     def test_no_user_gets_nothing(self, monkeypatch) -> None:
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
-        assert _memory_review_nav_enabled(None) is False
+        assert memory_review_nav_enabled(None) is False
 
     def test_a_failing_lookup_hides_the_entry(self, monkeypatch) -> None:
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
         def boom(user):
             raise RuntimeError("down")
 
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", boom)
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: False)
-        assert _memory_review_nav_enabled({"id": "u1"}) is False
+        assert memory_review_nav_enabled({"id": "u1"}) is False

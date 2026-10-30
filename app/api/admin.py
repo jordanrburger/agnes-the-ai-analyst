@@ -5028,6 +5028,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "past it can be taken by another place. Read on every acquire and renew."
             ),
         },
+        "capture_max_per_run": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Most personal notes one push may add from a person's repository, when notes from Personal "
+                "Knowledge Repositories are on (knowledge_repository_capture switch). Pages left over are read "
+                "after the next push or by the person's own backfill. Read on every capture run."
+            ),
+        },
     },
     "agent_review": {
         "reviewer_model": {
@@ -5036,7 +5045,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reviews an agent run's answer before it is delivered (a run review). It is set "
                 "here for the whole instance and never taken from the agent's own model setting. A Claude model "
-                "id. Used by the shadow runs' reviews while the llm_model_routing switch is on. Read on every review."
+                "id. A model route for agent_review/run_review wins over it. Used by run reviews and the shadow runs' "
+                "reviews while the llm_model_routing switch is on. Read on every review."
             ),
         },
         "shadow": {
@@ -6181,6 +6191,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "skill_proposals": {
+            "kind": "object",
+            "hint": (
+                "Skill proposals: a daily job that reads each open low-success Topic Finding, decides whether its "
+                "failures are procedural and, when they are, drafts a skill for an admin to review on the "
+                "Improvement page. One LLM call per finding. Nothing is applied. Needs Topic Findings on."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "skill_proposals", "enabled"), False),
+                    "hint": "Off by default. Drafting runs after each Topic Findings run.",
+                },
+            },
+        },
     },
     "semantic_layer": {
         "annotations_enabled": {
@@ -6292,7 +6317,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Who applies a memory proposal. review (default): a person decides every one. "
                 "Under auto, a create or update proposal is applied without a person only when "
                 "its memory check verified it, at least min_distinct_users people support it, it "
-                "names one domain and its audience is not narrower than everyone. A conflict applies without "
+                "names one domain and its audience hint is one auto_audience_hints allows. A conflict applies without "
                 "a reviewer only when a decision owner of every domain it touches wrote and confirmed the "
                 "newer statement themselves, its memory check verified it, it names one domain and it reaches "
                 "everyone; every other conflict and every retirement waits for a person."
@@ -6302,6 +6327,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "auto_audience_hints": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": ["org-wide"],
+            "hint": (
+                "Under auto: which audience hints a create or update may carry and still apply without a person. "
+                "org-wide (default) and team; personal never applies automatically and an unknown value is "
+                "ignored. An empty list, or one with no known value, means org-wide only. The hint never changes "
+                "the proposal's scope. Read on every call."
+            ),
         },
         "check_daily_budget_usd": {
             "kind": "float",
@@ -7631,9 +7667,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_repository_capture", False),
             "hint": (
-                "Deliver personal notes drawn from a person's Personal Knowledge Repository, only to their own "
-                "private conversations on their default agent or an agent they own. Needs the Personal Knowledge "
-                "Repository and chat user memory. OFF by default: no such note is delivered anywhere."
+                "Read each person's changed repository pages into their own personal notes after every push, and "
+                "deliver those notes only to their own private conversations on their default agent or an agent "
+                "they own. Needs the Personal Knowledge Repository and chat user memory. OFF by default: nothing "
+                "is read from repositories and no such note is delivered anywhere."
             ),
         },
         "improvement_five_tabs": {
@@ -21200,9 +21237,9 @@ def get_data_sources_overview(
     """
     from app.secrets_vault import can_store_secrets
     from app.switches import switch_value
-    from app.web.router import _source_inventory
+    from app.web.source_state import source_inventory
 
-    inventory = _source_inventory(user=user)
+    inventory = source_inventory(user=user)
     pipelines = inventory["pipelines"]
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
@@ -21231,6 +21268,6 @@ def get_source_pipelines(
     SharePoint source's facts/edges counts); every other cell is
     caller-independent.
     """
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    return _source_pipelines(user=user)
+    return source_pipelines(user=user)

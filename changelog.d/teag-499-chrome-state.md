@@ -1,0 +1,2 @@
+### Internal
+- The rail, admin-nav and chat-capability helpers (admin-nav attention, hints and holder entries, the admin setup and journey rails, `rail_capabilities`, the agent-panel switch, the can-chat predicate, the chat capability snapshot and the chat landing with its reach and starter helpers) moved from `app/web/router.py` to `app/web/chrome_state.py`; the rail model, the me, agent-builder and chat APIs, feature availability and the auth context import them from there.

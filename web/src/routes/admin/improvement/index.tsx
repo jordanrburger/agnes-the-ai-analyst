@@ -4,11 +4,12 @@ import { useCallback, useMemo, useState } from 'react'
 import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
-import { hasSemanticTarget } from '../../../features/improvement/bulk'
+import { hasSemanticTarget, hasSkillTarget } from '../../../features/improvement/bulk'
 import { ApproveProposalDialog } from '../../../features/improvement/ApproveProposalDialog'
 import { withItemsInvolved } from '../../../features/improvement/conflict-columns'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
+import { SKILL_NOT_APPLIED } from '../../../features/improvement/format'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
@@ -295,8 +296,8 @@ function ReviewRoute() {
           actions={[
             {
               label: 'Approve',
-              disabled: hasSemanticTarget(chosen),
-              disabledReason: SEMANTIC_BULK_REASON,
+              disabled: hasSemanticTarget(chosen) || hasSkillTarget(chosen),
+              disabledReason: hasSkillTarget(chosen) ? SKILL_NOT_APPLIED : SEMANTIC_BULK_REASON,
               onClick: () => setDialog({ kind: 'approve-many', proposals: chosen }),
             },
             {
@@ -333,6 +334,7 @@ function ReviewRoute() {
         <RejectDialog
           open
           count={dialog.kind === 'reject-many' ? dialog.proposals.length : 1}
+          skill={dialog.kind === 'reject-one' && dialog.proposal.target_kind === 'skill'}
           busy={decisions.busy}
           progress={decisions.progress}
           onCancel={cancelDialog}

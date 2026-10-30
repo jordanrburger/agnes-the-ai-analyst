@@ -106,6 +106,7 @@ signer-address re-check fences a reservation made under the old key.
 |---|---|---|
 | `WalletPurchase.cfg` | all safety invariants, freeze/unfreeze, switch off/on | clean, 2.3 M distinct states, ~30 s |
 | `WalletPurchase__authority__slow.cfg` (weekly) | same, with user freeze, revoke, merchant block, switch off/on | clean, 9.1 M states, ~1.5 min |
+| `WalletPurchase__authority_once.cfg` | same as the weekly authority config with one admin step (`MaxAdmin = 1`): each of user freeze, revoke, merchant block and flag against every purchase interleaving, on every PR | clean, 2.9 M distinct states |
 | `WalletPurchase__rotation.cfg` | same, with one key rotation or network switch | clean, 1.7 M states, ~40 s |
 | `WalletPurchase__liveness.cfg` | `SignedResolves` under fairness, no admin writers | clean, 109 k states, ~45 s |
 | `WalletPurchase__mandate_edit.cfg` | same, with one mandate edit | clean, 4.9 M states, ~40 s |

@@ -362,6 +362,7 @@ function ProposalRoute() {
       <RejectDialog
         open={dialog === 'reject'}
         gap={gap}
+        skill={proposal.data?.target_kind === 'skill'}
         busy={decide.isPending}
         onCancel={() => setDialog(null)}
         onConfirm={(note) => decide.mutate({ decision: 'reject', note })}

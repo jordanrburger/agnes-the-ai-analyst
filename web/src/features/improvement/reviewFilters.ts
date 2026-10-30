@@ -45,9 +45,13 @@ export const actionOptions = (kinds: readonly Kind[]): string[] => [
 const checksIn = (status: string): ProposalCheck[] =>
   DECIDED_WITHOUT_LABELS[status] ? [...MEMORY_CHECKS, DECIDED_WITHOUT] : MEMORY_CHECKS
 
+const UNCHECKED_KINDS: readonly Kind[] = ['semantic_model', 'skill']
+
 export const checkOptions = (kinds: readonly Kind[], status: string): string[] => [
   ...(kinds.includes('memory') ? checksIn(status).map((check) => checkLabel(check, status)) : []),
-  ...(kinds.includes('semantic_model') ? [checkLabel(NOT_CHECKED, status)] : []),
+  ...(kinds.some((kind) => UNCHECKED_KINDS.includes(kind))
+    ? [checkLabel(NOT_CHECKED, status)]
+    : []),
 ]
 
 export const domainOptions = (domains: readonly Domain[]): string[] => [
@@ -71,7 +75,8 @@ const checksFor = (
   status: string,
 ): ProposalCheck[] | null => {
   if (names.length === 0) return []
-  if (kind === 'semantic_model') return names.includes(checkLabel(NOT_CHECKED, status)) ? [] : null
+  if (UNCHECKED_KINDS.includes(kind))
+    return names.includes(checkLabel(NOT_CHECKED, status)) ? [] : null
   const checks = checksIn(status).filter((check) => names.includes(checkLabel(check, status)))
   return checks.length > 0 ? checks : null
 }

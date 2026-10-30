@@ -30,6 +30,7 @@ class SessionTopicFinding(Base):
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     dismissed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    routing: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     qualification: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
