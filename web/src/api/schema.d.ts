@@ -14226,6 +14226,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/ask-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Ask Context
+         * @description What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is.
+         */
+        get: operations["get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -38764,6 +38784,21 @@ export interface components {
             status: "ok" | "warn" | "bad" | "off";
             /** Summary */
             summary: string;
+        };
+        /** ArtifactAskContext */
+        ArtifactAskContext: {
+            /**
+             * Back Url
+             * @description The artifact page, or its reader link for a caller admitted only by the public link.
+             */
+            back_url: string;
+            /**
+             * Discuss Url
+             * @description The artifact's Discuss conversation; null when the caller may not start a chat.
+             */
+            discuss_url?: string | null;
+            /** Title */
+            title: string;
         };
         /**
          * ArtifactAudienceRequest
@@ -103766,6 +103801,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get: {
+        parameters: {
+            query?: {
+                /** @description A published version to ask about (default: the head). */
+                v?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactAskContext"];
                 };
             };
             /** @description Not authenticated */

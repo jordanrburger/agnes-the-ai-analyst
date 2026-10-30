@@ -570,6 +570,29 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
     return target
 
 
+def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    if user is None or not _artifacts_enabled():
+        return None
+    from app.web.router import artifact_ask_redirect, artifact_ask_target
+
+    artifact_id = request.path_params.get("artifact_id", "")
+    try:
+        pub, number = artifact_ask_target(artifact_id, user, request.query_params.get("v"))
+    except HTTPException:
+        return None
+    return artifact_ask_redirect(request, user, artifact_id, pub, number)
+
+
+def _artifact_ask_readable(artifact_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from app.web.router import artifact_ask_target
+
+    try:
+        artifact_ask_target(artifact_id, user, query.get("v"))
+    except HTTPException:
+        return False
+    return True
+
+
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "apps_into_artifacts": _apps_into_artifacts_redirect,
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
@@ -591,6 +614,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
     "memory_named": _named_destination_redirect("/library?section=memory_domain"),
     "semantic_layer_tabs": _semantic_layer_redirect,
+    "artifact_ask": _artifact_ask_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -1268,6 +1292,9 @@ ENTITIES: dict[str, EntityLookup] = {
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
     "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
     "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
+    "artifact_ask": EntityLookup(
+        exists=lambda value, user: False, not_found="artifact_not_found", exists_for_query=_artifact_ask_readable
+    ),
     "artifact_action": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
     ),
