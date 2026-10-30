@@ -4,11 +4,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMTimeoutError
 from src.session_analysis.llm_model import extractor_model
+
+if TYPE_CHECKING:
+    from connectors.llm.routing import RouteDecision
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +72,9 @@ def build_default_model_extractor(
     workload: str,
     purpose: str | None = None,
 ) -> StructuredExtractor:
-    from connectors.llm.routing import LabelledExtractor, resolve_route, routing_enabled
+    from connectors.llm.routing import LabelledExtractor, RouteDecision
 
-    decision = resolve_route(workload, purpose, ai_config=ai, legacy_model=pinned, enabled=routing_enabled())
+    decision = _decide(ai, pinned, workload, purpose)
     if decision.source == "agent_pin" or decision.source.startswith("route:"):
         from connectors.llm import create_routed_extractor
 
@@ -79,7 +82,14 @@ def build_default_model_extractor(
     inner = _default_model_extractor(
         ai, pinned=pinned, default_model=default_model, fallback_model=fallback_model, owner=owner, setting=setting
     )
-    return LabelledExtractor(inner, decision, workload, purpose)
+    label = RouteDecision(extractor_model(inner) or decision.model, None, "legacy")
+    return LabelledExtractor(inner, label, workload, purpose)
+
+
+def _decide(ai: dict | None, pinned: str, workload: str, purpose: str | None) -> RouteDecision:
+    from connectors.llm.routing import resolve_route, routing_enabled
+
+    return resolve_route(workload, purpose, ai_config=ai, legacy_model=pinned, enabled=routing_enabled())
 
 
 def _default_model_extractor(
@@ -125,38 +135,48 @@ def build_memory_extractor() -> StructuredExtractor:
         )
 
     if routing_enabled() and _has_purpose_routes(ai, MEMORY_WORKLOAD):
-        return PurposeRoutedExtractor(build)
+        return PurposeRoutedExtractor(build, lambda purpose: _decide(ai, pinned, MEMORY_WORKLOAD, purpose))
     return build(None)
 
 
 class PurposeRoutedExtractor:
-    def __init__(self, build: Callable[[str | None], StructuredExtractor]) -> None:
+    def __init__(
+        self,
+        build: Callable[[str | None], StructuredExtractor],
+        decide: Callable[[str | None], RouteDecision],
+    ) -> None:
         self._build = build
+        self._decide = decide
         self._lock = threading.Lock()
-        default = build(None)
-        self._by_purpose: dict[str | None, StructuredExtractor] = {None: default}
-        self._last = default
+        self._default = build(None)
+        self._default_decision = decide(None)
+        self._by_purpose: dict[str | None, StructuredExtractor] = {None: self._default}
+        self._local = threading.local()
 
     def _for(self, purpose: str | None) -> StructuredExtractor:
         with self._lock:
             extractor = self._by_purpose.get(purpose)
             if extractor is None:
-                extractor = self._build(purpose)
+                routed = self._decide(purpose) != self._default_decision
+                extractor = self._build(purpose) if routed else self._default
                 self._by_purpose[purpose] = extractor
-            self._last = extractor
-            return extractor
+        self._local.last = extractor
+        return extractor
+
+    def _last(self) -> StructuredExtractor:
+        return getattr(self._local, "last", self._default)
 
     @property
     def last_usage(self) -> Any:
-        return getattr(self._last, "last_usage", None)
+        return getattr(self._last(), "last_usage", None)
 
     @property
     def _model(self) -> str:
-        return extractor_model(self._last)
+        return extractor_model(self._last())
 
     @property
     def model(self) -> str:
-        return extractor_model(self._last)
+        return extractor_model(self._last())
 
     def extract_json(self, *args: Any, **kwargs: Any) -> dict:
         from src.observability.llm_context import current_llm_context
