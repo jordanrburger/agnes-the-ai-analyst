@@ -163,7 +163,7 @@ def test_a_restricted_principal_gets_a_404_not_a_crash(tmp_path, monkeypatch, pg
     from fastapi import HTTPException
 
     from app.auth.session_principal import AgentPrincipal
-    from app.web.router import _resolve_library_file
+    from app.web.library_state import resolve_library_file
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
     build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
@@ -176,7 +176,7 @@ def test_a_restricted_principal_gets_a_404_not_a_crash(tmp_path, monkeypatch, pg
         intersection={"collection": frozenset({COL})},
     )
     try:
-        _resolve_library_file(COL, "cf_1", principal, None)
+        resolve_library_file(COL, "cf_1", principal, None)
     except HTTPException as exc:
         assert exc.status_code == 404
     else:
