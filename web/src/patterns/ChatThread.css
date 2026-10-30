@@ -594,6 +594,9 @@ button.chat-agent-chip:focus-visible {
 .chat-thinking__label {
   color: var(--ds-text-muted);
   font-size: var(--ds-fs-caption, 12px);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   animation: chat-thinking-fade-in 0.4s ease-out 1.2s both;
 }
@@ -611,4 +614,124 @@ button.chat-agent-chip:focus-visible {
   .chat-thinking__label {
     animation: none;
   }
+}
+
+.chat-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.chat-sources__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-sources__heading {
+  margin: 0 0 2px;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+}
+
+.chat-sources__note {
+  margin: 0 0 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+}
+
+.chat-sources__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-source {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ds-radius-md, 8px);
+  background: transparent;
+  color: var(--ds-text-primary);
+  font: inherit;
+  font-size: var(--fs-13, 13px);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.chat-source:hover {
+  background: var(--ds-state-hover);
+}
+
+.chat-source:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.chat-source--static {
+  cursor: default;
+}
+
+.chat-source--static:hover {
+  background: transparent;
+}
+
+.chat-source__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--ds-text-muted);
+}
+
+.chat-source__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-source__kind {
+  flex: none;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+}
+
+.chat-foot-toggle--static {
+  cursor: default;
+}
+
+.chat-foot-toggle--static:hover {
+  background: transparent;
+  color: var(--ds-text-secondary);
+}
+
+.chat-foot-toggle__after::before {
+  content: '·';
+  margin-right: 5px;
+}
+
+.chat-sources__content {
+  color: var(--ds-text-primary);
+  font-size: var(--fs-13, 13px);
+}
+
+.chat-foot-hover {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: min(420px, 60vh);
+  margin: 0 -8px;
+  padding: 0 8px;
+  overflow-y: auto;
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-13, 13px);
 }

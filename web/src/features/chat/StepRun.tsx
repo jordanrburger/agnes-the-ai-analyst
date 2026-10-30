@@ -38,7 +38,7 @@ export const StepRun = ({
       <InlineStepGroup
         label={label}
         variant={variant}
-        statusMark={next && !live && variant !== 'error' ? false : undefined}
+        statusMark={next && !live && variant === 'success' ? false : undefined}
         isExpanded={expanded}
         onToggle={() => setExpanded((open) => !open)}
         surface="var(--ds-surface)"

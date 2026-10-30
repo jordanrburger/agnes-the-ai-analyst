@@ -500,6 +500,12 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] Assumptions: "N assumptions" in the footer row; only the ones made on Agnes's own judgment carry a mark
 - [x] A failed turn reads as one line in the reading column with Retry and Details (`ChatInlineNotice`), and the failed answer above it drops its action row
 - [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
+
+## Decided changes from the chat audit (Evgeniia, 30 Oct)
+
+- [x] Before the first words the thinking orb and a quiet activity line show instead of the plain spinner (`ChatThinking`)
+- [x] A finished answer's step line drops its status mark; a failed or declined run keeps it (AIKit `InlineStepGroup statusMark`)
+- [x] Sources and assumptions are one quiet line, "N sources · N not checked · N assumptions"; the list shows on hover, focus, click or tap, grouped into used, named, named but not checked, and assumptions; a source opens its detail in the side panel, which stays for details only (`ChatFootHover`, `ChatSourceList`; AIKit `AnswerSources` stays for the classic look)
 - [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
 
 ## Boot hand-offs

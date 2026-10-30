@@ -1,6 +1,15 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Badge, Button } from '@keboola/design'
-import { Copy, File, Hand, Lightbulb, ListChecks } from '@keboola/design/icons'
+import {
+  ChartLine,
+  Copy,
+  Database,
+  File,
+  Hand,
+  Lightbulb,
+  ListChecks,
+  Table2,
+} from '@keboola/design/icons'
 import { useState } from 'react'
 import {
   ChatAgentChip,
@@ -9,12 +18,14 @@ import {
   ChatAnswerFrame,
   ChatCardEyebrow,
   ChatFootPanel,
+  ChatFootHover,
   ChatFootToggle,
   ChatDock,
   ChatFileCards,
   ChatFootToggles,
   ChatInlineNotice,
   ChatProcess,
+  ChatSourceList,
   ChatStarterChips,
   ChatSuggestions,
   ChatThinking,
@@ -191,6 +202,69 @@ export const Thinking: Story = {
       <ChatThinking label="Getting the agent ready…" moment="connecting" />
       <ChatThinking label="Thinking…" />
       <ChatThinking label="Querying data…" moment="searching" />
+    </div>
+  ),
+}
+
+const SOURCE_GROUPS = [
+  {
+    id: 'used',
+    label: 'Used to answer',
+    items: [
+      {
+        id: 'orders',
+        icon: <Table2 size={14} />,
+        label: 'orders',
+        kind: 'table',
+        onOpen: () => {},
+      },
+      {
+        id: 'net-revenue',
+        icon: <ChartLine size={14} />,
+        label: 'Net revenue',
+        kind: 'metric',
+        onOpen: () => {},
+      },
+    ],
+  },
+  {
+    id: 'unchecked',
+    label: 'Named in the answer, not checked',
+    note: 'The answer named these, but nothing opened them while answering.',
+    items: [
+      {
+        id: 'fx',
+        icon: <Table2 size={14} />,
+        label: 'fx_rates_daily',
+        kind: 'table',
+        onOpen: () => {},
+      },
+    ],
+  },
+]
+
+export const SourceList: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <div style={{ width: 360 }}>
+      <ChatSourceList groups={SOURCE_GROUPS} />
+    </div>
+  ),
+}
+
+export const SourcesOnHover: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <div style={{ paddingTop: 240 }}>
+      <ChatFootHover
+        icon={<Database aria-hidden />}
+        label="3 sources"
+        note="1 not checked"
+        after="1 assumption"
+        title="Sources"
+      >
+        {() => <ChatSourceList groups={SOURCE_GROUPS} />}
+      </ChatFootHover>
     </div>
   ),
 }
