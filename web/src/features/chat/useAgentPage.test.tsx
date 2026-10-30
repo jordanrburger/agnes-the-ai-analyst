@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentIndexRow } from '../agents-list/model'
-import { agentPageMenu } from './useAgentPage'
+import { AGENT_PANEL_BUTTON_ID } from './AgentPanelButton'
+import { agentPageMenu, useAgentPage } from './useAgentPage'
 
 const OWNED = {
   id: 'a1',
@@ -55,5 +57,29 @@ describe('agentPageMenu', () => {
     const goTo = vi.fn()
     agentPageMenu(OWNED, vi.fn(), goTo).find((i) => i.label === 'Edit agent')!.onSelect!()
     expect(goTo).toHaveBeenCalledWith(expect.stringContaining('a1'))
+  })
+})
+
+describe('useAgentPage', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  it('focuses the agent panel button when the Agents page hands focus back', () => {
+    const parent = { postMessage: vi.fn() } as unknown as Window
+    vi.spyOn(window, 'parent', 'get').mockReturnValue(parent)
+    document.body.innerHTML = `<button id="${AGENT_PANEL_BUTTON_ID}">Agent panel</button>`
+    renderHook(() => useAgentPage(true))
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes:agent-panel-focus' },
+          origin: window.location.origin,
+          source: parent,
+        }),
+      )
+    })
+    expect(document.activeElement?.id).toBe(AGENT_PANEL_BUTTON_ID)
   })
 })

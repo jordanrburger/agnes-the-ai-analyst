@@ -10,6 +10,8 @@ function finding(overrides: Partial<TopicFinding> = {}): TopicFinding {
   return {
     id: 'f1',
     node_id: 'n1',
+    agent_id: null,
+    agent_name: null,
     node_name: 'Chasing late invoices',
     level: 'topic',
     parent_id: 'c1',
@@ -24,6 +26,7 @@ function finding(overrides: Partial<TopicFinding> = {}): TopicFinding {
     detected_at: '2026-10-19T07:00:00Z',
     updated_at: '2026-10-20T07:00:00Z',
     dismissed_by: null,
+    qualification: null,
     ...overrides,
   }
 }
@@ -37,6 +40,28 @@ function routes(dismissed: string[]) {
         findings: [
           finding({ status: dismissed.includes('f1') ? 'dismissed' : 'open' }),
           finding({ id: 'f2', node_name: 'Pipeline reviews', status: 'resolved' }),
+          finding({
+            id: 'f3',
+            node_id: null,
+            node_name: null,
+            agent_id: 'a1',
+            agent_name: 'Revenue helper',
+            level: 'agent',
+            kind: 'agent_low_success',
+            qualification: {
+              qualifies: false,
+              rules: {
+                across_topics: true,
+                not_explained: false,
+                many_people: true,
+                editable: true,
+              },
+              waiting_on: ['p1'],
+              instructions: 'inline',
+              not_editable_reason: null,
+              checked_at: '2026-10-20T07:00:00Z',
+            },
+          }),
         ],
       }),
     'POST /api/admin/session-analysis/taxonomy/findings/f1/dismiss': () => {
@@ -57,8 +82,14 @@ describe('/admin/improvement/findings', () => {
 
     await screen.findByText('Chasing late invoices')
     const open = section('Needs attention')
-    expect(within(open).getByText(/40% succeeded, against 80%/)).toBeTruthy()
+    expect(within(open).getByText(/40% succeeded, against 80% across the instance/)).toBeTruthy()
     expect(within(section('Closed')).getByText('Pipeline reviews')).toBeTruthy()
+    expect(within(open).getByText('Revenue helper')).toBeTruthy()
+    expect(
+      within(open).getByText(
+        /Not ready for an Instruction Proposal: a knowledge or skill proposal/,
+      ),
+    ).toBeTruthy()
 
     await user.click(
       within(open).getByRole('button', {

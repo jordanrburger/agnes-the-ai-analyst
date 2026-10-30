@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolPart } from './model'
-import { noteFromTool } from './userNotes'
+import { noteFromTool, notesOf } from './userNotes'
 
 const envelope = (payload: object) =>
   JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(payload) }] })
@@ -22,6 +22,60 @@ describe('memory note proposals', () => {
       id: 'n1',
       agentId: 'a1',
       content: 'Report volumes in hectolitres.',
+    })
+  })
+
+  it('shows the note a docker-sandbox chat proposed for everyone after a refused first call', () => {
+    const remember = (id: string, args: Record<string, string>, result: object): ToolPart => ({
+      type: 'tool',
+      tool: 'mcp__agnes-foundation__remember',
+      tool_use_id: id,
+      state: 'output-available',
+      args,
+      result: JSON.stringify(result, null, 2),
+    })
+    const notes = notesOf({
+      id: 'm1',
+      persistedId: 'm1',
+      role: 'assistant',
+      parts: [
+        remember(
+          't1',
+          {
+            scope: 'organization',
+            origin: 'stated',
+            content: 'Our fiscal year starts in July.',
+            replaces: 'mem_1',
+          },
+          { ok: false, code: 'invalid_organization_note', hint: 'Never replaces a note.' },
+        ),
+        remember(
+          't2',
+          {
+            scope: 'organization',
+            origin: 'stated',
+            content: 'Our fiscal year starts in July, not in January.',
+          },
+          {
+            ok: true,
+            id: 'n2',
+            status: 'pending',
+            replaces: null,
+            flags: [],
+            scope: 'organization',
+            can_suggest: true,
+            agent_id: 'a1',
+          },
+        ),
+      ],
+    })
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatchObject({
+      id: 'n2',
+      scope: 'organization',
+      canSuggest: true,
+      replaces: null,
+      reloaded: true,
     })
   })
 

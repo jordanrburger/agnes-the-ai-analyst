@@ -5310,6 +5310,103 @@
         "title": "AgentBuilderTurnOut",
         "type": "object"
       },
+      "AgentFindingQualification": {
+        "properties": {
+          "checked_at": {
+            "description": "When the daily job last checked the rules.",
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "enum": [
+                  "inline",
+                  "artifact",
+                  "git"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the agent's instructions live; `git` is applied by the repository's maintainers.",
+            "title": "Instructions"
+          },
+          "not_editable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the instructions cannot be edited: `default_agent`, `personal_agent_built_in`, `agent_missing` or `unknown_source`.",
+            "title": "Not Editable Reason"
+          },
+          "qualifies": {
+            "description": "Every rule holds, so the finding may go to the instruction drafter.",
+            "title": "Qualifies",
+            "type": "boolean"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/AgentFindingRules"
+          },
+          "waiting_on": {
+            "description": "The proposals the finding waits for before it can qualify.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Waiting On",
+            "type": "array"
+          }
+        },
+        "required": [
+          "qualifies",
+          "rules",
+          "waiting_on",
+          "instructions",
+          "not_editable_reason",
+          "checked_at"
+        ],
+        "title": "AgentFindingQualification",
+        "type": "object"
+      },
+      "AgentFindingRules": {
+        "properties": {
+          "across_topics": {
+            "description": "The agent's behavioural failures span at least two Conversation Topics.",
+            "title": "Across Topics",
+            "type": "boolean"
+          },
+          "editable": {
+            "description": "The agent's instructions are inline, an Instruction Artifact or a git file, and not a Personal agent's built-in rules.",
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "many_people": {
+            "description": "The failures come from at least three people, and no one person holds more than a third of them.",
+            "title": "Many People",
+            "type": "boolean"
+          },
+          "not_explained": {
+            "description": "No open knowledge or skill proposal, and none decided within the window, rests on the same conversations or their Topics.",
+            "title": "Not Explained",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "across_topics",
+          "not_explained",
+          "many_people",
+          "editable"
+        ],
+        "title": "AgentFindingRules",
+        "type": "object"
+      },
       "AgentIndexCounts": {
         "properties": {
           "knowledge": {
@@ -9694,6 +9791,45 @@
         "title": "ArtifactAudienceResponse",
         "type": "object"
       },
+      "ArtifactBackingAccount": {
+        "properties": {
+          "audience_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Audience Names",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unreadable_tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreadable Tables"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ArtifactBackingAccount",
+        "type": "object"
+      },
       "ArtifactByShareResponse": {
         "properties": {
           "head_version": {
@@ -9756,6 +9892,24 @@
         "title": "ArtifactByShareResponse",
         "type": "object"
       },
+      "ArtifactCadenceChoice": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seconds",
+          "label"
+        ],
+        "title": "ArtifactCadenceChoice",
+        "type": "object"
+      },
       "ArtifactCapabilities": {
         "properties": {
           "ask_agnes": {
@@ -9786,6 +9940,42 @@
           "ask_agnes"
         ],
         "title": "ArtifactCapabilities",
+        "type": "object"
+      },
+      "ArtifactChatAgentOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ArtifactChatAgentOption",
+        "type": "object"
+      },
+      "ArtifactChatQuestionsLimits": {
+        "properties": {
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max",
+          "max_chars"
+        ],
+        "title": "ArtifactChatQuestionsLimits",
         "type": "object"
       },
       "ArtifactChatState": {
@@ -10929,6 +11119,52 @@
           }
         },
         "title": "ArtifactCreate",
+        "type": "object"
+      },
+      "ArtifactDataPanel": {
+        "properties": {
+          "backing_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactBackingAccount"
+            },
+            "title": "Backing Accounts",
+            "type": "array"
+          },
+          "cadence_choices": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactCadenceChoice"
+            },
+            "title": "Cadence Choices",
+            "type": "array"
+          },
+          "other_service_accounts": {
+            "default": 0,
+            "title": "Other Service Accounts",
+            "type": "integer"
+          },
+          "remote_tables_available": {
+            "default": false,
+            "title": "Remote Tables Available",
+            "type": "boolean"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "viewer_authors": {
+            "$ref": "#/components/schemas/ArtifactViewerAuthors"
+          }
+        },
+        "required": [
+          "viewer_authors"
+        ],
+        "title": "ArtifactDataPanel",
         "type": "object"
       },
       "ArtifactDataQuery": {
@@ -15117,9 +15353,53 @@
             ],
             "title": "Ask Url"
           },
+          "author_slides": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: slides the head version marks itself; 0 when it marks none.",
+            "title": "Author Slides"
+          },
           "can_edit_summary": {
             "title": "Can Edit Summary",
             "type": "boolean"
+          },
+          "chat_agent_options": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactChatAgentOption"
+            },
+            "title": "Chat Agent Options",
+            "type": "array"
+          },
+          "chat_questions_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactChatQuestionsLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "chat_switch": {
+            "default": false,
+            "title": "Chat Switch",
+            "type": "boolean"
+          },
+          "data_panel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataPanel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "edit": {
             "anyOf": [
@@ -15130,6 +15410,18 @@
                 "type": "null"
               }
             ]
+          },
+          "fold_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chat that folds a comment into a new version; Editors on a live artifact only.",
+            "title": "Fold Url"
           },
           "is_owner": {
             "title": "Is Owner",
@@ -15175,6 +15467,25 @@
           },
           "reach": {
             "$ref": "#/components/schemas/ArtifactReach"
+          },
+          "reader_menu_items": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReaderMenuItem"
+            },
+            "title": "Reader Menu Items",
+            "type": "array"
+          },
+          "remind_agent_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: the reminder agent's slug.",
+            "title": "Remind Agent Ref"
           },
           "summary_ai_available": {
             "title": "Summary Ai Available",
@@ -15783,6 +16094,50 @@
           "kind"
         ],
         "title": "ArtifactReader",
+        "type": "object"
+      },
+      "ArtifactReaderMenuItem": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_label": {
+            "title": "Group Label",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "group_label",
+          "label",
+          "checked"
+        ],
+        "title": "ArtifactReaderMenuItem",
         "type": "object"
       },
       "ArtifactReadsResponse": {
@@ -17429,6 +17784,35 @@
           "may_publish"
         ],
         "title": "ArtifactVersionsResponse",
+        "type": "object"
+      },
+      "ArtifactViewerAuthors": {
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          }
+        },
+        "required": [
+          "approved",
+          "group"
+        ],
+        "title": "ArtifactViewerAuthors",
         "type": "object"
       },
       "ArtifactWatch": {
@@ -103997,6 +104381,29 @@
       },
       "TopicFinding": {
         "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent an agent finding is about; null on a Topic Finding.",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
           "detected_at": {
             "format": "date-time",
             "title": "Detected At",
@@ -104029,7 +104436,8 @@
             "enum": [
               "low_success",
               "recurring_missing_knowledge",
-              "repeated_teaching"
+              "repeated_teaching",
+              "agent_low_success"
             ],
             "title": "Kind",
             "type": "string"
@@ -104057,8 +104465,16 @@
             "type": "object"
           },
           "node_id": {
-            "title": "Node Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Conversation Topic or Category; null on an agent finding.",
+            "title": "Node Id"
           },
           "node_name": {
             "anyOf": [
@@ -104097,6 +104513,17 @@
             ],
             "title": "Proposal Id"
           },
+          "qualification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentFindingQualification"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On an agent finding, whether it qualifies for an Instruction Proposal, rechecked by each daily run while it is open. Null on a Topic Finding."
+          },
           "status": {
             "enum": [
               "open",
@@ -104128,6 +104555,8 @@
         "required": [
           "id",
           "node_id",
+          "agent_id",
+          "agent_name",
           "node_name",
           "level",
           "parent_id",
@@ -104141,7 +104570,8 @@
           "proposal_id",
           "detected_at",
           "updated_at",
-          "dismissed_by"
+          "dismissed_by",
+          "qualification"
         ],
         "title": "TopicFinding",
         "type": "object"
@@ -141980,7 +142410,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings": {
       "get": {
-        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. A finding\nresolves itself once its condition has stayed clear for a full window; it\nnever changes anything by itself. `evidence` names sample conversations\nby key, so this read is audited. Answers `404` while the\n`session_analysis_topic_findings` switch is off.",
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. While the\n`agent_instruction_proposals` switch is on it also evaluates every named\nagent against the rest of the instance on the same Topics, records at\nmost one open agent finding per agent, and keeps its `qualification` for\nan Instruction Proposal current; while that switch is off agent findings\nare left out. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while the `session_analysis_topic_findings` switch is off.",
         "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
         "parameters": [
           {
@@ -142022,7 +142452,8 @@
                     "enum": [
                       "low_success",
                       "recurring_missing_knowledge",
-                      "repeated_teaching"
+                      "repeated_teaching",
+                      "agent_low_success"
                     ],
                     "type": "string"
                   },
@@ -142046,7 +142477,8 @@
                 {
                   "enum": [
                     "topic",
-                    "category"
+                    "category",
+                    "agent"
                   ],
                   "type": "string"
                 },
@@ -142075,6 +142507,25 @@
               ],
               "description": "Only findings on this node.",
               "title": "Node Id"
+            }
+          },
+          {
+            "description": "Only findings about this agent.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only findings about this agent.",
+              "title": "Agent Id"
             }
           },
           {
@@ -142142,7 +142593,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
       "post": {
-        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node. The same node and kind are flagged again only\nafter the condition has stayed clear for a full window and then returns.",
+        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node or agent. The same node or agent and kind are\nflagged again only after the condition has stayed clear for a full window\nand then returns. An agent finding answers `404` while the\n`agent_instruction_proposals` switch is off.",
         "operationId": "dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post",
         "parameters": [
           {

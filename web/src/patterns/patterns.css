@@ -8,6 +8,10 @@
    tokens yet, so gaps/padding below are literal pixels, matching the rest
    of the codebase. */
 
+.timestamp-tooltip[data-state='closed'] {
+  display: none;
+}
+
 .page-action-menu {
   max-width: 360px;
 }
@@ -10589,6 +10593,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .tag-chip__toggle {
   height: auto;
-  min-width: 0;
   padding: 0;
+}
+
+.tag-chip {
+  min-width: min(1.75rem, 30%);
+  flex-shrink: 100;
+}
+
+.tag-chip--active {
+  flex-shrink: 1;
 }
