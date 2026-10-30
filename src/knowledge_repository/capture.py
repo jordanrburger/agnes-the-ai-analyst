@@ -548,11 +548,8 @@ def after_index(user_id: str, head: str, base: str | None) -> None:
         enqueue(user_id, INCREMENTAL, follow_up=head, base_sha=base)
 
 
-def erase_notes(user_id: str) -> int:
+def erase_notes(user_id: str, *, conn: Any) -> int:
     from src.repositories import memory_notes_repo
 
-    notes = memory_notes_repo()
-    erased = 0
-    for note in repository_notes(user_id):
-        erased += int(notes.erase(note["id"], reader=_memory_reader(user_id)))
-    return erased
+    ids = [str(note["id"]) for note in repository_notes(user_id)]
+    return int(memory_notes_repo().erase_many(ids, reader=_memory_reader(user_id), conn=conn))

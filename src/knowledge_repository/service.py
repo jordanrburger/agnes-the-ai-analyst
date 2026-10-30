@@ -81,7 +81,7 @@ def _capture_paused(user_id: str) -> Iterator[None]:
 
 def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
     from src.knowledge_repository import capture
-    from src.repositories import RequiresPostgresBackend
+    from src.repositories import RequiresPostgresBackend, memory_items_repo
 
     lock = writer_lock(user_id)
     if not lock.acquire(timeout=120):
@@ -91,8 +91,10 @@ def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
             size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
             staged = storage.stage_erase(user_id)
             try:
-                row_deleted = _repo().delete(user_id)
-                _index_repo().clear(user_id)
+                with memory_items_repo().transaction() as conn:
+                    capture.erase_notes(user_id, conn=conn)
+                    row_deleted = _repo().delete(user_id, conn=conn)
+                    _index_repo().clear(user_id, conn=conn)
             except RequiresPostgresBackend:
                 row_deleted = False
             except Exception:
@@ -107,10 +109,6 @@ def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
                     500,
                     "The repository could not be removed from disk; try again",
                 ) from exc
-            try:
-                capture.erase_notes(user_id)
-            except RequiresPostgresBackend:
-                pass
     finally:
         lock.release()
     return {"erased": bool(row_deleted or staged is not None or purged), "size_bytes": size}

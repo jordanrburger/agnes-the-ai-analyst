@@ -73,43 +73,33 @@ def _source_page(note: Mapping[str, Any]) -> tuple[str, str] | None:
     return (owner, str(path)) if path and owner else None
 
 
-def live_private(note: Mapping[str, Any]) -> bool:
+def _page_label(note: Mapping[str, Any], conn: Any) -> tuple[str, str | None] | None:
+    page = _source_page(note)
+    if page is None:
+        return None
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.knowledge_repository.reader import RepositoryReader
+    from src.repositories import RequiresPostgresBackend, knowledge_repository_index_repo
+
+    try:
+        return knowledge_repository_index_repo().page_label(
+            reader=RepositoryReader.privacy(page[0]), path=page[1], conn=conn
+        )
+    except (RequiresPostgresBackend, SQLAlchemyError):
+        return None
+
+
+def live_private(note: Mapping[str, Any], *, conn: Any = None) -> bool:
     if note.get("source_kind") != PERSONAL_REPO:
         return False
-    page = _source_page(note)
-    if page is None:
-        return True
-    from sqlalchemy.exc import SQLAlchemyError
-
-    from src.knowledge_repository.reader import RepositoryReader
-    from src.repositories import RequiresPostgresBackend, knowledge_repository_index_repo
-
-    try:
-        visibility = knowledge_repository_index_repo().visibility(
-            reader=RepositoryReader.privacy(page[0]), path=page[1]
-        )
-    except (RequiresPostgresBackend, SQLAlchemyError):
-        return True
-    return visibility != "normal"
+    label = _page_label(note, conn)
+    return label is None or label[0] != "normal"
 
 
-def live_shared(note: Mapping[str, Any]) -> bool:
-    page = _source_page(note)
-    if page is None:
-        return False
-    from sqlalchemy.exc import SQLAlchemyError
-
-    from src.knowledge_repository.reader import RepositoryReader
-    from src.repositories import RequiresPostgresBackend, knowledge_repository_index_repo
-
-    try:
-        return bool(
-            knowledge_repository_index_repo().declares_organisation(
-                reader=RepositoryReader.privacy(page[0]), path=page[1]
-            )
-        )
-    except (RequiresPostgresBackend, SQLAlchemyError):
-        return False
+def live_shared(note: Mapping[str, Any], *, conn: Any = None) -> bool:
+    label = _page_label(note, conn)
+    return label is not None and label[1] == "org"
 
 
 def refuse_leaving(

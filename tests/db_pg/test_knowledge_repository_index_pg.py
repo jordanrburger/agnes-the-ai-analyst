@@ -123,7 +123,7 @@ def test_a_repository_note_counts_as_private_unless_its_page_is_normal_now(vault
     assert live_shared(note("knowledge-base/topics/standup.md", scope="user:analyst2")) is False
     assert live_shared({"scope": "user:analyst1", "source_kind": "personal_repo"}) is False
     with pytest.raises(ValueError):
-        knowledge_repository_index_repo().visibility(
+        knowledge_repository_index_repo().page_label(
             reader=RepositoryReader.owner("analyst1"), path="knowledge-base/projects/widget/widget.md"
         )
 

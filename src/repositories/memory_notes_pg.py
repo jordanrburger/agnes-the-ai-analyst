@@ -470,6 +470,11 @@ class MemoryNotesPgRepository:
             self._erase_items(conn, [id])
         return True
 
+    def erase_many(self, ids: Ids, *, reader: MemoryReader, conn: Connection) -> int:
+        held = [id for id in dict.fromkeys(ids) if self._target(conn, id, reader, for_update=True) is not None]
+        self._erase_items(conn, held)
+        return len(held)
+
     def erase_agent(self, agent_id: str) -> int:
         with self._engine.begin() as conn:
             ids = list(
@@ -647,7 +652,13 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
     ).first()
     if row is None:
         return None
-    from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, refuse_leaving
+    from src.corporate_memory.scope_moves import (
+        ORGANISATION_REVIEW,
+        PERSONAL_REPO,
+        REPOSITORY_DERIVED_NOTE,
+        ScopeMoveRefused,
+        refuse_leaving,
+    )
 
     locked = conn.execute(
         sa.select(_items.c.id, _items.c.source_kind, _items.c.source_ref, _items.c.private_source_at)
@@ -656,6 +667,8 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
     ).first()
     if locked is None:
         return None
+    if locked.source_kind == PERSONAL_REPO:
+        raise ScopeMoveRefused(422, REPOSITORY_DERIVED_NOTE)
     refuse_leaving(
         {
             "scope": None,

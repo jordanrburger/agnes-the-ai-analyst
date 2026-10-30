@@ -135,7 +135,13 @@ class KnowledgeRepositoriesPgRepository:
             )
         return bool(updated.rowcount)
 
-    def delete(self, user_id: str) -> bool:
-        with self._engine.begin() as conn:
-            deleted = conn.execute(sa.text("DELETE FROM knowledge_repositories WHERE user_id = :u"), {"u": user_id})
-        return bool(deleted.rowcount)
+    def delete(self, user_id: str, *, conn: Any = None) -> bool:
+        if conn is not None:
+            return bool(_delete_repository(conn, user_id))
+        with self._engine.begin() as owned:
+            return bool(_delete_repository(owned, user_id))
+
+
+def _delete_repository(conn: Any, user_id: str) -> int:
+    deleted = conn.execute(sa.text("DELETE FROM knowledge_repositories WHERE user_id = :u"), {"u": user_id})
+    return int(deleted.rowcount or 0)

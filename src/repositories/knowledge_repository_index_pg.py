@@ -153,10 +153,13 @@ class KnowledgeRepositoryIndexPgRepository:
         with self._engine.begin() as conn:
             self._delete_paths(conn, user_id, paths)
 
-    def clear(self, user_id: str) -> None:
-        with self._engine.begin() as conn:
-            for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
-                conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
+    def clear(self, user_id: str, *, conn: Any = None) -> None:
+        if conn is None:
+            with self._engine.begin() as owned:
+                self.clear(user_id, conn=owned)
+            return
+        for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
+            conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
 
     @staticmethod
     def _delete_paths(conn: Any, user_id: str, paths: list[str]) -> None:
@@ -289,25 +292,18 @@ class KnowledgeRepositoryIndexPgRepository:
             )
         return [dict(row) for row in rows]
 
-    def visibility(self, *, reader: RepositoryReader, path: str) -> str | None:
+    def page_label(self, *, reader: RepositoryReader, path: str, conn: Any = None) -> tuple[str, str | None] | None:
         user_id = reader.require_privacy()
-        with self._engine.connect() as conn:
-            return conn.execute(
-                sa.text("SELECT visibility FROM knowledge_repository_files WHERE user_id = :u AND path = :p"),
-                {"u": user_id, "p": path},
-            ).scalar()
-
-    def declares_organisation(self, *, reader: RepositoryReader, path: str) -> bool:
-        user_id = reader.require_privacy()
-        with self._engine.connect() as conn:
-            declared = conn.execute(
-                sa.text(
-                    "SELECT label->>'federation_scope_declared' FROM knowledge_repository_files "
-                    "WHERE user_id = :u AND path = :p"
-                ),
-                {"u": user_id, "p": path},
-            ).scalar()
-        return declared == "org"
+        query = sa.text(
+            "SELECT visibility, label->>'federation_scope_declared' FROM knowledge_repository_files "
+            "WHERE user_id = :u AND path = :p FOR SHARE"
+        )
+        if conn is None:
+            with self._engine.connect() as owned:
+                row = owned.execute(query, {"u": user_id, "p": path}).first()
+        else:
+            row = conn.execute(query, {"u": user_id, "p": path}).first()
+        return (str(row[0]), row[1]) if row is not None else None
 
     def mark_captured(self, user_id: str, path: str, blob_sha: str) -> None:
         with self._engine.begin() as conn:

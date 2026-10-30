@@ -776,6 +776,13 @@ can never rescope a note. The refusals:
   organisation review whose page's front matter does not say
   `federation_scope: org` right now, or cannot be read.
 
+A repository note reaches organisation review only through `promote`. The
+link claim reads the page's labels `FOR SHARE` in the promotion's own
+transaction, so a relabel either lands first and refuses it or waits until it
+commits; a later relabel pins the note and retracts the undecided promotion.
+`suggest_memory_note` refuses every repository note with `422
+repository_derived_note`.
+
 `write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
 note written with `replaces` keeps the provenance of the note it replaces.
 `suggest_memory_note` refuses a pending note the same way, whichever route calls

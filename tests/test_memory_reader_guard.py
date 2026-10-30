@@ -55,6 +55,7 @@ WRITES = {
     "dismiss",
     "ensure_run",
     "erase",
+    "erase_many",
     "erase_agent",
     "erase_user",
     "exclusive",
