@@ -274,7 +274,8 @@ export function CompareView({
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [tab])
-  const count = counts.left === null || counts.right === null ? null : counts.left + counts.right
+  const count =
+    counts.left === null || counts.right === null ? null : Math.max(counts.left, counts.right)
   const step = (dir: 1 | -1) => {
     const side = (counts.right ?? 0) > 0 ? 'right' : 'left'
     frames.current[side]?.contentWindow?.postMessage({ type: 'agnes-embed-diff-step', dir }, '*')
