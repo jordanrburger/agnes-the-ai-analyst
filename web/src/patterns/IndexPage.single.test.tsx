@@ -2,7 +2,9 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { NothingFound } from './NothingFound'
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { chromium, type Browser } from '@playwright/test'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { Facet, FacetSelection } from './facets'
 import { IndexPage, type IndexAside, type IndexViewsModel, type QueryLike } from '.'
 
@@ -207,18 +209,56 @@ describe('IndexPage — aside', () => {
 })
 
 describe('NothingFound query isolation', () => {
+  let browser: Browser
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true })
+  })
+
+  afterAll(async () => {
+    await browser?.close()
+  })
+
   it.each(['مرحبا\u202eevil', 'ordinary LTR query', 'x'.repeat(2000)])(
     'TEAG-928 contains query direction controls without changing surrounding text: %s',
-    (term) => {
-      const marker = 'teag928-control-query'
-      const { container, rerender } = render(
-        <NothingFound term={marker} filtered where="in Library" tail="Try another search." />,
-      )
-      const surrounding = container.textContent?.replace(marker, '')
-      rerender(<NothingFound term={term} filtered where="in Library" tail="Try another search." />)
-      const isolated = within(container).getByText(term, { exact: true })
-      expect(getComputedStyle(isolated).unicodeBidi).toMatch(/^isolate(?:-override)?$/)
-      expect(container.textContent?.replace(term, '')).toBe(surrounding)
+    async (term) => {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+      try {
+        const marker = 'teag928-control-query'
+        const where = 'teag928boundary'
+        const renderMessage = (query: string) =>
+          renderToStaticMarkup(<NothingFound term={query} filtered where={where} />)
+        await page.setContent(renderMessage(marker))
+        const surrounding = (await page.locator('body').textContent())?.replace(marker, '')
+        await page.setContent(renderMessage(term))
+        const observed = await page.evaluate(
+          ({ term, where }) => {
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+            let node = walker.nextNode()
+            while (node && !node.textContent?.includes(where)) node = walker.nextNode()
+            if (!node) throw new Error('Missing surrounding boundary text')
+            const start = node.textContent!.indexOf(where)
+            const range = document.createRange()
+            range.setStart(node, start)
+            range.setEnd(node, start + 1)
+            const first = range.getBoundingClientRect()
+            range.setStart(node, start + where.length - 1)
+            range.setEnd(node, start + where.length)
+            const last = range.getBoundingClientRect()
+            return {
+              queryPreserved: document.body.textContent?.includes(term),
+              surrounding: document.body.textContent?.replace(term, ''),
+              boundaryReadsLeftToRight: first.left < last.left && first.top === last.top,
+            }
+          },
+          { term, where },
+        )
+        expect(observed.queryPreserved).toBe(true)
+        expect(observed.surrounding).toBe(surrounding)
+        expect(observed.boundaryReadsLeftToRight).toBe(true)
+      } finally {
+        await page.close()
+      }
     },
   )
 })
