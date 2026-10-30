@@ -4879,11 +4879,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "agent_exchanges": {
-        "default_approval": {
-            "kind": "string",
-            "default": "always",
-            "hint": "For people who did not choose: 'always' (every reply to another person's agent waits for the person's ok) or 'when_needed' (their agent answers by itself and asks them only when it does not know, the answer would commit them, or they must decide). A person's own choice wins. Read on every call.",
-        },
         "max_turns_per_thread": {
             "kind": "int",
             "default": 6,
@@ -7360,6 +7355,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "member may read. Needs agent conversations. OFF answers 404 chat_channels_disabled on every "
                 "channel route and cancels running channel turns; nothing is deleted. Turn on only once every "
                 "gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_exchanges_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_exchanges_enabled", False),
+            "hint": (
+                "Questions between people's agents in Agent Channels: only a person who set Sharing Rules can be "
+                "asked, and every reply waits for that person's OK unless they chose otherwise. Needs Chat Channels "
+                "and autonomous agents. OFF answers 404 agent_exchanges_disabled and hides the tools. Read on every "
+                "request."
+            ),
+        },
+        "agent_handoffs_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_handoffs_enabled", False),
+            "hint": (
+                "An agent hands work to another agent of the same owner and gets the result back where it handed "
+                "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
+                "Read on every request."
             ),
         },
         "agent_topics_enabled": {

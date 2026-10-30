@@ -8,7 +8,10 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.source_access.session_origin import AGENT_EXCHANGE_ORIGIN
+
 OPEN_STATES = ("asked", "proposed")
+_ANSWER_CHAIN_MAX_DEPTH = 16
 
 
 _EXCHANGE_COLUMNS = (
@@ -233,6 +236,31 @@ class AgentExchangesPgRepository:
                 .mappings()
                 .first()
             )
+
+    def open_for_asker_session(self, session_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_EXCHANGE_COLUMNS} FROM agent_exchanges WHERE asker_session_id = :s AND state IN "
+                        f"{OPEN_STATES} ORDER BY created_at"
+                    ),
+                    {"s": session_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def topic_closed_on(conn: Connection, session_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text("SELECT 1 FROM chat_sessions WHERE id = :id AND thread_closed_at IS NOT NULL"),
+                {"id": session_id},
+            ).first()
+            is not None
+        )
 
     def thread_history(self, thread_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -500,14 +528,16 @@ class AgentExchangesPgRepository:
             return (
                 conn.execute(
                     sa.text(
-                        "SELECT 1 FROM chat_sessions s LEFT JOIN agent_runs r ON r.session_id = s.id "
-                        "LEFT JOIN agent_task_runs tr ON tr.run_id = r.id LEFT JOIN agent_tasks t ON t.id = tr.task_id "
-                        "WHERE s.id = :s AND t.subject_id LIKE 'agent-thread:%' "
-                        "UNION ALL SELECT 1 FROM chat_sessions c JOIN agent_runs r ON r.session_id = c.delegated_from "
+                        "WITH RECURSIVE chain(id, delegated_from, origin, depth) AS ("
+                        "SELECT id, delegated_from, origin, 0 FROM chat_sessions WHERE id = :s "
+                        "UNION ALL SELECT c.id, c.delegated_from, c.origin, chain.depth + 1 FROM chat_sessions c "
+                        "JOIN chain ON c.id = chain.delegated_from WHERE chain.depth < :max_depth) "
+                        "SELECT 1 FROM chain WHERE chain.origin = :origin "
+                        "UNION ALL SELECT 1 FROM chain JOIN agent_runs r ON r.session_id = chain.id "
                         "JOIN agent_task_runs tr ON tr.run_id = r.id JOIN agent_tasks t ON t.id = tr.task_id "
-                        "WHERE c.id = :s AND t.subject_id LIKE 'agent-thread:%' LIMIT 1"
+                        "WHERE t.subject_id LIKE 'agent-thread:%' LIMIT 1"
                     ),
-                    {"s": session_id},
+                    {"s": session_id, "origin": AGENT_EXCHANGE_ORIGIN, "max_depth": _ANSWER_CHAIN_MAX_DEPTH},
                 ).first()
                 is not None
             )

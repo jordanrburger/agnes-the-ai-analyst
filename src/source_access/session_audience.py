@@ -6,6 +6,7 @@ from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import (
     _LEGACY_SLACK,
+    AGENT_EXCHANGE_ORIGIN,
     ALLOWED_ORIGINS,
     LEGACY_SURFACE_ORIGINS,
     REFUSED_ORIGINS,
@@ -17,7 +18,7 @@ SHARED_ORIGIN = "shared"
 
 REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
 REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm"}
-AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper"})
+AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper", AGENT_EXCHANGE_ORIGIN})
 REPOSITORY_HINT = (
     "Your Personal Knowledge Repository is read only in a conversation that is yours alone, with no agent "
     "or with an agent you own (in a Slack direct message, private notes are left out). Ask in a conversation "

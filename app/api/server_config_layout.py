@@ -4656,13 +4656,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Minutes after a question until the asking agent first tells its owner how it stands. Later notes wait twice as long, at most 8 hours.",
     },
-    "agent_exchanges.default_approval": {
-        "label": "When an agent asks its owner before replying",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "For people who set nothing: always (the default) makes every reply wait for the person's ok; when_needed lets the agent answer by itself unless it needs the person.",
-    },
     "agent_exchanges.max_consults_per_run": {
         "label": "Agents an answering agent may consult",
         "area": "server",

@@ -58,12 +58,5 @@ def checkin_minutes() -> int:
     return _setting("checkin_minutes", DEFAULT_CHECKIN_MINUTES)
 
 
-def default_approval() -> str:
-    from app.instance_config import get_value
-
-    value = str(get_value("agent_exchanges", "default_approval", default=None) or DEFAULT_APPROVAL).strip()
-    return value if value in APPROVAL_MODES else DEFAULT_APPROVAL
-
-
 def is_exchange_subject(subject_id: str | None) -> bool:
     return bool(subject_id) and str(subject_id).startswith(SUBJECT_PREFIX)

@@ -25,6 +25,7 @@ NOTE_BODY_CHARS = 1500
 TITLE_MAX_CHARS = 80
 ACCEPT_FROM = ("everyone", "listed")
 INTERACTIVE_TRIGGERS = frozenset({"chat", "manual"})
+REPOSITORY_SESSION_CODE = "exchange_from_repository_session"
 APPROVE_WORDS = frozenset(
     {
         "ok",
@@ -308,7 +309,7 @@ def set_policy(
         consult_agent_ids=consult_ids,
         rules=rules_text,
         updated_by=actor_user_id,
-        approval=approval or (None if current else settings.default_approval()),
+        approval=approval or (None if current else settings.DEFAULT_APPROVAL),
     )
     _audit(
         actor_user_id,
@@ -710,6 +711,7 @@ def ask(
         _require_acts_for(agent, caller_user_id)
         if _repo().is_answer_session(str(session_id)):
             raise TaskRefusal(409, "exchange_from_answer_run")
+        _refuse_repository_session(str(session_id))
     question_text = _clean(question, QUESTION_MAX_CHARS, missing="question_required", too_long="question_too_long")
     why_text = _clean(why, WHY_MAX_CHARS, missing="why_required", too_long="why_too_long")
     asker = _user(caller_user_id if in_person else agent.get("owner_user_id"))
@@ -867,6 +869,13 @@ def ask(
     return result
 
 
+def _refuse_repository_session(session_id: str) -> None:
+    from src.source_access.session_audience import repository_touched
+
+    if repository_touched(session_id):
+        raise TaskRefusal(409, REPOSITORY_SESSION_CODE)
+
+
 def _budget_exhausted(agent: dict[str, Any]) -> bool:
     try:
         from app.api.broker_agent_policy import check_budget
@@ -969,6 +978,7 @@ SOURCE_MAX_CHARS = 300
 
 def send_direct(*, session_id: str, caller_user_id: str, text: str, sources: list[str] | None = None) -> dict[str, Any]:
     require_enabled()
+    _refuse_repository_session(session_id)
     from src.agent_tasks import questions
     from src.agent_tasks.commands import _conversations
     from src.repositories import agent_exchanges_pg
@@ -1736,7 +1746,14 @@ def _checkin_on(conn: Any, row: dict[str, Any], task: dict[str, Any] | None, *, 
     zone = _zone(str(row["asker_user_id"]))
     lang = person_language(str(row["asker_user_id"]))
     info = progress(row, task, now=now, zone=zone, lang=lang)
-    if info["status"] in CLOSED_STATUSES or owner is None or not owner.get("email") or owner.get("active") is False:
+    topic_closed = bool(row.get("asker_session_id")) and store.topic_closed_on(conn, str(row["asker_session_id"]))
+    if (
+        topic_closed
+        or info["status"] in CLOSED_STATUSES
+        or owner is None
+        or not owner.get("email")
+        or owner.get("active") is False
+    ):
         store.set_checkin_on(conn, row["id"], checkin_at=None, checkins=count)
         return 0
     name = first_name(_user(row["answerer_user_id"]))
@@ -1979,6 +1996,20 @@ def _withdraw(row: dict[str, Any], owner_id: str, *, actor_user_id: str, via: st
         "exchange_id": row["id"],
         "message": f"Withdrew the question to {who}'s agent; no more notes about it. Tell your owner in one line.",
     }
+
+
+def cancel_for_closed_topic(session_id: str) -> int:
+    if not settings.enabled():
+        return 0
+    cancelled = 0
+    for row in _repo().open_for_asker_session(session_id):
+        owner_id = str(row["asker_user_id"])
+        try:
+            _withdraw(row, owner_id, actor_user_id=owner_id, via="topic_closed")
+            cancelled += 1
+        except TaskRefusal:
+            continue
+    return cancelled
 
 
 def list_for_user(user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:

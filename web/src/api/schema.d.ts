@@ -28157,6 +28157,174 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-exchanges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Exchanges
+         * @description Questions between agents, newest first, each with where it stands now: `status` (`queued`: their agent has not started; `running`: it is working on the answer; `retrying`: it could not start and tries again at `next_try_at`; `waiting_for_approval`: an answer waits for its owner's OK since `waiting_since`; `stalled`; `expired`: no answer within `agent_exchanges.wait_days`; `answered` with the `reply`, `answered_at` and `answered_by`; `declined`; `cancelled`), a sentence saying the same (`status_text`) and a link to the thread. With a person's own sign-in: the questions their agents asked and the ones their answering agent got. From an agent's run: the questions this agent asked and, for its owner's chat, the ones waiting for its owner (`direction: answered`, with the proposed `draft` once there is one).
+         */
+        get: operations["list_agent_exchanges_api_v1_agent_exchanges_get"];
+        put?: never;
+        /**
+         * Ask Colleague Agent
+         * @description Ask another person's agent a question (`colleague_email` takes their email or their name as written, such as "Zdeněk" or "Matyáše"; `409 colleague_ambiguous` lists `candidates`): from a live session of the asking agent's owner, or as a person with your own sign-in or personal access token (the CLI, an MCP client). From an agent session the question and `why` are posted under the agent's name; as a person they are posted under your own name, and the reply reaches your conversation with `agent` (a slug or id of your agent; default the agent that answers for you, else your default agent). Either way they go into the Agent Channel of the two people (created on first use, both are members), in a new thread or in `thread_id`. The other person's answering agent answers as its own owner within their Sharing Rules, by itself or, when it must or its owner chose `approval: always`, only after its owner answers ok. From a run that holds a task the task waits on the thread and this run must stop (`waiting: true`), until the reply or `wait_until` (an ISO time or `16:00`, `30m`), whichever comes first, else `agent_exchanges.wait_days`; otherwise the reply is posted into the owner's conversation with the agent the moment it lands, and until then a short note there says how it stands, first after `agent_exchanges.checkin_minutes`, then less often. `404 colleague_not_found|thread_not_found`, `409 colleague_not_accepting|colleague_agent_unavailable|exchange_pending_in_thread|exchange_thread_limit|exchange_from_answer_run|exchange_from_repository_session` (a conversation that read your Personal Knowledge Repository cannot ask another person's agent; ask from a new conversation), `403 colleague_not_accepting_from_you|exchange_owner_only`, `429 exchange_daily_limit|colleague_agent_budget_exhausted`, `422 question_required|why_required|colleague_is_you`.
+         */
+        post: operations["ask_colleague_agent_api_v1_agent_exchanges_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-exchanges/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Reply
+         * @description Propose the reply to another person's agent, from the run that prepares it, and ask the owner to decide. `decision` names what the owner must decide or tell (a decision brief); `options` are up to three other concrete answers the owner can pick with one click. The owner gets a card with the question, the reason, the decision, the proposed text and what was checked; `ok` posts exactly this text into the thread, `no` declines, anything else continues the task with the owner's guidance. This run then yields. `409 propose_requires_exchange_task|no_open_question`, `422 draft_required|reasoning_required|draft_too_long`.
+         */
+        post: operations["propose_reply_api_v1_agent_exchanges_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-exchanges/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Reply
+         * @description Answer another person's agent directly, from the run that prepares the answer, when its owner chose `approval: when_needed`. The text and its `sources` are posted into the Agent Channel thread under the answering agent's name, marked as answered without asking the owner, the owner's topic gets a copy, and the task ends. `409 approval_required` when the owner wants to approve every reply (use `channel_reply_propose`), `409 send_requires_exchange_task|no_open_question|exchange_waiting_for_owner`, `422 text_required|text_too_long|source_too_long`.
+         */
+        post: operations["send_reply_api_v1_agent_exchanges_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-exchanges/{exchange_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Exchange
+         * @description One question between agents with where it stands now (`status`, `status_text`, as in the list) and the reply once it was sent. While a reply waits for your ok (`awaiting_your_answer`), the answering owner also gets the proposed `draft` and what the agent checked (`reasoning`); the asking side never sees a draft. From an agent's run only a question this agent asked or one waiting for its owner. Anyone else gets `404 exchange_not_found`.
+         */
+        get: operations["get_agent_exchange_api_v1_agent_exchanges__exchange_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-exchanges/{exchange_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Agent Exchange
+         * @description Decide on the reply your agent proposed to another person's agent, as the owner, with your own sign-in or personal access token (never an agent's credential). `ok` (also `yes`, `ano`, `send`) posts exactly the proposed text into the Agent Channel thread; `no` (also `ne`, `decline`) tells the other side you chose not to share it; anything else is guidance and your agent prepares a new draft. `404 exchange_not_found` for anyone but the answering owner, `409 exchange_not_waiting_for_you` when no draft waits.
+         */
+        post: operations["answer_agent_exchange_api_v1_agent_exchanges__exchange_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-exchanges/{exchange_id}/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply From Owner Chat
+         * @description Send the owner's answer to another person's agent from the owner's live chat with the agent that answers for them, after the owner said in that chat what to answer or to send the proposed draft. `text` is posted into the Agent Channel thread exactly as given, marked as approved by the owner, and must be the owner's own words from that chat, the proposed draft or an option after the owner's ok, or a wording the agent showed there and the owner confirmed (`409 reply_not_verbatim` otherwise); `decline: true` tells the other side the owner will not share it. Closes the question card and the answering task. Only the owner's own live chat (`403 exchange_owner_only`, `409 reply_requires_owner_chat`); `404 exchange_not_found` for a question not waiting for this agent's owner, `409 exchange_already_answered`, `422 text_required|text_too_long`.
+         */
+        post: operations["reply_from_owner_chat_api_v1_agent_exchanges__exchange_id__reply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-exchanges/{exchange_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw Agent Exchange
+         * @description Withdraw a question you or your agent asked another person's agent while it still waits for an answer, for example when you no longer need it. The question closes, the notes on how it stands stop, the other side's answering task and approval card close, and a line in the Agent Channel thread says it was withdrawn. With your own sign-in, or from your agent's run (only a question this agent asked for you). `404 exchange_not_found` for anyone else, `409 exchange_already_closed` once it was answered, declined or withdrawn.
+         */
+        post: operations["withdraw_agent_exchange_api_v1_agent_exchanges__exchange_id__withdraw_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Handoffs
+         * @description Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.
+         */
+        get: operations["list_handoffs_api_v1_agent_handoffs_get"];
+        put?: never;
+        /**
+         * Hand Off
+         * @description Hand work to another agent of the same owner and carry on, from a run of the handing agent. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`.
+         */
+        post: operations["hand_off_api_v1_agent_handoffs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-posts": {
         parameters: {
             query?: never;
@@ -28602,6 +28770,26 @@ export interface paths {
          *     change.
          */
         post: operations["update_agent_template_from_agent_api_v1_agent_templates__template_id__update_from_agent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-thread-waits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wait On Thread
+         * @description Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`); `409 wait_requires_task`, `422 until_*` as for `task_wait`.
+         */
+        post: operations["wait_on_thread_api_v1_agent_thread_waits_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30376,6 +30564,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/colleagues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Colleagues
+         * @description People on this instance matching a name or email, best match first: their name, email and whether their agent can be asked with `POST /api/v1/agent-exchanges` (`can_be_asked`). Matching ignores case and accents and tolerates inflected names ("Zdeňka" finds Zdeněk). Use it to find a colleague inside Agnes before looking anywhere else.
+         */
+        get: operations["find_colleagues_api_v1_colleagues_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/shared/{token}": {
         parameters: {
             query?: never;
@@ -30513,6 +30721,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/agent-exchange-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Policy
+         * @description Whether other people's agents may ask one of your agents, and on which terms: the answering agent, who may ask (`everyone` on the instance or `listed` emails), which of your other agents it may consult (empty means all of them) and your Sharing Rules. `configured: false` means no other person's agent can ask you.
+         */
+        get: operations["get_my_policy_api_v1_me_agent_exchange_policy_get"];
+        /**
+         * Put My Policy
+         * @description Let other people's agents ask one of your agents, or change the terms. `agent` is the slug or id of your agent that answers (required the first time), `accept_from` is `everyone` or `listed` with `allowed_emails`, `consult_agents` lists your agents it may consult while preparing an answer (empty means all of yours), `rules` are your Sharing Rules: what it may share and what never. `approval` is `when_needed` (your own opt-in: your agent answers by itself and asks you only when it does not know, the answer would commit you, or you must decide) or `always` (the default: every answer waits for your ok). Fields left out keep their value. `422 agent_not_yours|invalid_accept_from|invalid_approval|rules_too_long`.
+         */
+        put: operations["put_my_policy_api_v1_me_agent_exchange_policy_put"];
+        post?: never;
+        /**
+         * Delete My Policy
+         * @description Stop other people's agents from asking your agents. Questions already asked keep their state.
+         */
+        delete: operations["delete_my_policy_api_v1_me_agent_exchange_policy_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/push-devices": {
         parameters: {
             query?: never;
@@ -30559,6 +30795,30 @@ export interface paths {
          *     nothing. Another account's device answers 404.
          */
         delete: operations["remove_push_device_api_v1_me_push_devices__device_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/own-sharing-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Own Sharing Rules
+         * @description The calling agent's view of its owner's consent and Sharing Rules for questions from other people's agents. Only a session of the agent's owner (`403 exchange_owner_only`, `409 exchange_requires_agent_session`).
+         */
+        get: operations["get_own_sharing_rules_api_v1_own_sharing_rules_get"];
+        /**
+         * Put Own Sharing Rules
+         * @description Set, from a chat the owner types themselves, whether this agent answers other people's agents for its owner (`answers`) and on which terms (`accept_from`, `allowed_emails`, `consult_agents`, `rules`). `answers: false` stops all questions. A scheduled, triggered or answering run is refused (`403 sharing_rules_need_owner_chat`), as is anyone but the owner (`403 exchange_owner_only`).
+         */
+        put: operations["put_own_sharing_rules_api_v1_own_sharing_rules_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -36887,6 +37147,53 @@ export interface components {
             /** Suggestions */
             suggestions: string[];
         };
+        /**
+         * AgentExchangeCard
+         * @description A decision brief: the answers the owner can send to another person's agent.
+         */
+        AgentExchangeCard: {
+            /** Choices */
+            choices: components["schemas"]["AgentExchangeChoice"][];
+            /** Edit Prefix */
+            edit_prefix: string;
+            /** Edit Text */
+            edit_text: string;
+            labels: components["schemas"]["AgentExchangeCardLabels"];
+            /** Lang */
+            lang: string;
+        };
+        /**
+         * AgentExchangeCardLabels
+         * @description The card's words in the owner's language.
+         */
+        AgentExchangeCardLabels: {
+            /** Btn Cancel */
+            btn_cancel: string;
+            /** Btn Decline */
+            btn_decline: string;
+            /** Btn Edit */
+            btn_edit: string;
+            /** Btn Send */
+            btn_send: string;
+            /** Btn Send Edited */
+            btn_send_edited: string;
+            /** Card Answered */
+            card_answered: string;
+            /** Card Status */
+            card_status: string;
+        };
+        /**
+         * AgentExchangeChoice
+         * @description One answer the owner can send to another person's agent with one click.
+         */
+        AgentExchangeChoice: {
+            /** Answer */
+            answer: string;
+            /** Label */
+            label: string;
+            /** Text */
+            text: string;
+        };
         /** AgentFindingQualification */
         AgentFindingQualification: {
             /**
@@ -37228,8 +37535,14 @@ export interface components {
             answered: boolean;
             /** Answered Late */
             answered_late: boolean;
+            exchange?: components["schemas"]["AgentExchangeCard"] | null;
             /** Expires At */
             expires_at?: string | null;
+            /**
+             * For Owner
+             * @default false
+             */
+            for_owner: boolean;
             /** Paused */
             paused: boolean;
             /** Question Id */
@@ -42791,6 +43104,10 @@ export interface components {
         };
         /** ChatChannelMessageOut */
         ChatChannelMessageOut: {
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
             /** Author Kind */
             author_kind: string;
             /** Author Name */
@@ -42896,6 +43213,11 @@ export interface components {
         };
         /** ChatChannelRailChannelOut */
         ChatChannelRailChannelOut: {
+            /**
+             * Agent Channel
+             * @default false
+             */
+            agent_channel: boolean;
             /** Blocked */
             blocked: boolean;
             /** Id */
@@ -44135,6 +44457,20 @@ export interface components {
             /** Collaborators */
             collaborators: components["schemas"]["CollaboratorOut"][];
         };
+        /** ColleagueListOut */
+        ColleagueListOut: {
+            /** Data */
+            data: components["schemas"]["ColleagueOut"][];
+        };
+        /** ColleagueOut */
+        ColleagueOut: {
+            /** Can Be Asked */
+            can_be_asked: boolean;
+            /** Email */
+            email: string;
+            /** Name */
+            name: string;
+        };
         /** CollectionFact */
         CollectionFact: {
             /** Claim Count */
@@ -45050,6 +45386,15 @@ export interface components {
         ConsolidateTargetSpec: {
             /** Name */
             name: string;
+        };
+        /** ConsultAgentOut */
+        ConsultAgentOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Slug */
+            slug?: string | null;
         };
         /** ContactAddedOut */
         ContactAddedOut: {
@@ -49608,6 +49953,277 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** ExchangeAnswerBody */
+        ExchangeAnswerBody: {
+            /** Text */
+            text: string;
+        };
+        /** ExchangeAnswerOut */
+        ExchangeAnswerOut: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ok" | "no" | "guidance";
+            /** Exchange Id */
+            exchange_id: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "late" | "ignored";
+        };
+        /** ExchangeAskBody */
+        ExchangeAskBody: {
+            /** Agent */
+            agent?: string | null;
+            /** Colleague Email */
+            colleague_email: string;
+            /** Question */
+            question: string;
+            /**
+             * Thread Id
+             * @default
+             */
+            thread_id: string;
+            /**
+             * Wait Until
+             * @default
+             */
+            wait_until: string;
+            /** Why */
+            why: string;
+        };
+        /** ExchangeAskOut */
+        ExchangeAskOut: {
+            /** Answering Agent */
+            answering_agent: string;
+            /** Asked */
+            asked: string;
+            /** Channel Id */
+            channel_id: string;
+            /** Exchange Id */
+            exchange_id: string;
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "asked";
+            /** Thread Id */
+            thread_id: string;
+            /**
+             * Thread Title
+             * @default
+             */
+            thread_title: string;
+            /** Url */
+            url: string;
+            /** Waiting */
+            waiting: boolean;
+        };
+        /** ExchangeDetailOut */
+        ExchangeDetailOut: {
+            /** Answered At */
+            answered_at?: string | null;
+            /** Answered By */
+            answered_by?: ("agent_alone" | "approved" | "person") | null;
+            /** Answerer */
+            answerer: string;
+            /** Answerer Agent */
+            answerer_agent: string;
+            /** Asker */
+            asker: string;
+            /** Asker Agent */
+            asker_agent: string;
+            /**
+             * Awaiting Your Answer
+             * @default false
+             */
+            awaiting_your_answer: boolean;
+            /** Channel Id */
+            channel_id: string;
+            /** Consulted */
+            consulted: string[];
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "asked" | "answered";
+            /** Draft */
+            draft?: string | null;
+            /** Id */
+            id: string;
+            /** Next Checkin At */
+            next_checkin_at?: string | null;
+            /** Next Try At */
+            next_try_at?: string | null;
+            /**
+             * Options
+             * @default []
+             */
+            options: string[];
+            /** Question */
+            question: string;
+            /** Reasoning */
+            reasoning?: string | null;
+            /** Reply */
+            reply?: string | null;
+            /** State */
+            state: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "retrying" | "waiting_for_approval" | "stalled" | "expired" | "answered" | "declined" | "cancelled";
+            /**
+             * Status Text
+             * @default
+             */
+            status_text: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+            /** Waiting Since */
+            waiting_since?: string | null;
+            /** Why */
+            why: string;
+        };
+        /** ExchangeListOut */
+        ExchangeListOut: {
+            /** Data */
+            data: components["schemas"]["ExchangeOut"][];
+        };
+        /** ExchangeOut */
+        ExchangeOut: {
+            /** Answered At */
+            answered_at?: string | null;
+            /** Answered By */
+            answered_by?: ("agent_alone" | "approved" | "person") | null;
+            /** Answerer */
+            answerer: string;
+            /** Answerer Agent */
+            answerer_agent: string;
+            /** Asker */
+            asker: string;
+            /** Asker Agent */
+            asker_agent: string;
+            /**
+             * Awaiting Your Answer
+             * @default false
+             */
+            awaiting_your_answer: boolean;
+            /** Channel Id */
+            channel_id: string;
+            /** Consulted */
+            consulted: string[];
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "asked" | "answered";
+            /** Draft */
+            draft?: string | null;
+            /** Id */
+            id: string;
+            /** Next Checkin At */
+            next_checkin_at?: string | null;
+            /** Next Try At */
+            next_try_at?: string | null;
+            /**
+             * Options
+             * @default []
+             */
+            options: string[];
+            /** Question */
+            question: string;
+            /** Reply */
+            reply?: string | null;
+            /** State */
+            state: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "retrying" | "waiting_for_approval" | "stalled" | "expired" | "answered" | "declined" | "cancelled";
+            /**
+             * Status Text
+             * @default
+             */
+            status_text: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+            /** Waiting Since */
+            waiting_since?: string | null;
+            /** Why */
+            why: string;
+        };
+        /** ExchangePolicyBody */
+        ExchangePolicyBody: {
+            /** Accept From */
+            accept_from?: ("everyone" | "listed") | null;
+            /** Agent */
+            agent?: string | null;
+            /** Allowed Emails */
+            allowed_emails?: string[] | null;
+            /** Approval */
+            approval?: ("always" | "when_needed") | null;
+            /** Consult Agents */
+            consult_agents?: string[] | null;
+            /** Rules */
+            rules?: string | null;
+        };
+        /** ExchangeReplyBody */
+        ExchangeReplyBody: {
+            /**
+             * Decline
+             * @default false
+             */
+            decline: boolean;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
+        /** ExchangeReplyOut */
+        ExchangeReplyOut: {
+            /** Exchange Id */
+            exchange_id: string;
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "sent" | "declined";
+        };
+        /** ExchangeWithdrawOut */
+        ExchangeWithdrawOut: {
+            /** Exchange Id */
+            exchange_id: string;
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "withdrawn";
+        };
         /** ExecutionPolicyOut */
         ExecutionPolicyOut: {
             /** Allowed Egress Hosts */
@@ -52231,6 +52847,72 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HandoffBody */
+        HandoffBody: {
+            /** Agent */
+            agent: string;
+            /**
+             * Context
+             * @default
+             */
+            context: string;
+            /** Goal */
+            goal: string;
+        };
+        /** HandoffListOut */
+        HandoffListOut: {
+            /** Data */
+            data: components["schemas"]["HandoffView"][];
+        };
+        /** HandoffOut */
+        HandoffOut: {
+            /** Agent */
+            agent: string;
+            /** Handoff Id */
+            handoff_id: string;
+            /** Message */
+            message: string;
+            /** Session Id */
+            session_id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "handed_off";
+            /** Waiting */
+            waiting: boolean;
+        };
+        /** HandoffView */
+        HandoffView: {
+            /** Created At */
+            created_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** From Agent */
+            from_agent: string;
+            /** Goal */
+            goal: string;
+            /** Id */
+            id: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "chat" | "channel" | "unattended";
+            /** Result */
+            result?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "working" | "retrying" | "done" | "failed";
+            /** Status Text */
+            status_text: string;
+            /** To Agent */
+            to_agent: string;
         };
         /** HasSecretResponse */
         HasSecretResponse: {
@@ -60271,6 +60953,21 @@ export interface components {
             /** Word */
             word: string;
         };
+        /** OwnPolicyBody */
+        OwnPolicyBody: {
+            /** Accept From */
+            accept_from?: ("everyone" | "listed") | null;
+            /** Allowed Emails */
+            allowed_emails?: string[] | null;
+            /** Answers */
+            answers?: boolean | null;
+            /** Approval */
+            approval?: ("always" | "when_needed") | null;
+            /** Consult Agents */
+            consult_agents?: string[] | null;
+            /** Rules */
+            rules?: string | null;
+        };
         /** OwnerAssignment */
         OwnerAssignment: {
             /**
@@ -61225,6 +61922,40 @@ export interface components {
             /** Sample Skipped Reason */
             sample_skipped_reason?: ("identity_only_policy" | "sampling_unsupported" | "no_partitioned_window" | "window_too_expensive" | "window_price_unknown" | "window_failed") | null;
         };
+        /** PolicyOut */
+        PolicyOut: {
+            /** Accept From */
+            accept_from?: ("everyone" | "listed") | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /**
+             * Allowed Emails
+             * @default []
+             */
+            allowed_emails: string[];
+            /** Answers */
+            answers: boolean;
+            /** Approval */
+            approval?: ("always" | "when_needed") | null;
+            /** Configured */
+            configured: boolean;
+            /**
+             * Consult Agents
+             * @default []
+             */
+            consult_agents: components["schemas"]["ConsultAgentOut"][];
+            /**
+             * Rules
+             * @default
+             */
+            rules: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** PolicyPreviewColumn */
         PolicyPreviewColumn: {
             /**
@@ -61918,6 +62649,34 @@ export interface components {
         PromptPutRequest: {
             /** Content */
             content: string;
+        };
+        /** ProposeBody */
+        ProposeBody: {
+            /**
+             * Decision
+             * @default
+             */
+            decision: string;
+            /** Draft */
+            draft: string;
+            /** Options */
+            options?: string[];
+            /** Reasoning */
+            reasoning: string;
+        };
+        /** ProposeOut */
+        ProposeOut: {
+            /** Exchange Id */
+            exchange_id: string;
+            /** Message */
+            message: string;
+            /** Question Id */
+            question_id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "proposed";
         };
         /** ProposeScheduleRequest */
         ProposeScheduleRequest: {
@@ -66092,6 +66851,25 @@ export interface components {
             synced: number;
         } & {
             [key: string]: unknown;
+        };
+        /** SendBody */
+        SendBody: {
+            /** Sources */
+            sources?: string[];
+            /** Text */
+            text: string;
+        };
+        /** SendOut */
+        SendOut: {
+            /** Exchange Id */
+            exchange_id: string;
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "sent";
         };
         /** SendSessionMessageBody */
         SendSessionMessageBody: {
@@ -70433,6 +71211,51 @@ export interface components {
             title?: string | null;
             /** Unread */
             unread: boolean;
+        };
+        /** ThreadWaitBody */
+        ThreadWaitBody: {
+            /** After Seq */
+            after_seq?: number | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Until */
+            until: string;
+        };
+        /** ThreadWaitOut */
+        ThreadWaitOut: {
+            /**
+             * Arrived
+             * @description Messages that already arrived after `after_seq`; the task then continues at once.
+             */
+            arrived: number;
+            /** Message */
+            message: string;
+            /** Note */
+            note: string;
+            /** Replayed */
+            replayed: boolean;
+            /**
+             * Resumed At Once
+             * @default false
+             */
+            resumed_at_once: boolean;
+            /** State */
+            state: string;
+            /** Task Id */
+            task_id: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Timezone */
+            timezone: string;
+            /** Until */
+            until: string;
+            /** Until Local */
+            until_local: string;
         };
         /** TileCandidate */
         TileCandidate: {
@@ -133247,6 +134070,492 @@ export interface operations {
             };
         };
     };
+    list_agent_exchanges_api_v1_agent_exchanges_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExchangeListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_colleague_agent_api_v1_agent_exchanges_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExchangeAskBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExchangeAskOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_reply_api_v1_agent_exchanges_propose_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_reply_api_v1_agent_exchanges_send_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_exchange_api_v1_agent_exchanges__exchange_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                exchange_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExchangeDetailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_agent_exchange_api_v1_agent_exchanges__exchange_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                exchange_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExchangeAnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExchangeAnswerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reply_from_owner_chat_api_v1_agent_exchanges__exchange_id__reply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                exchange_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExchangeReplyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExchangeReplyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_agent_exchange_api_v1_agent_exchanges__exchange_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                exchange_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExchangeWithdrawOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_handoffs_api_v1_agent_handoffs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hand_off_api_v1_agent_handoffs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_agent_post_api_v1_agent_posts_post: {
         parameters: {
             query?: never;
@@ -134144,6 +135453,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentTemplateItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wait_on_thread_api_v1_agent_thread_waits_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadWaitBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadWaitOut"];
                 };
             };
             /** @description Not authenticated */
@@ -139544,6 +140902,53 @@ export interface operations {
             };
         };
     };
+    find_colleagues_api_v1_colleagues_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ColleagueListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_shared_agent_file_api_v1_files_shared__token__get: {
         parameters: {
             query?: never;
@@ -139746,6 +141151,143 @@ export interface operations {
             };
         };
     };
+    get_my_policy_api_v1_me_agent_exchange_policy_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_my_policy_api_v1_me_agent_exchange_policy_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExchangePolicyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_my_policy_api_v1_me_agent_exchange_policy_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_push_devices_api_v1_me_push_devices_get: {
         parameters: {
             query?: never;
@@ -139900,6 +141442,100 @@ export interface operations {
             };
             /** @description push_device_not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_own_sharing_rules_api_v1_own_sharing_rules_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_own_sharing_rules_api_v1_own_sharing_rules_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnPolicyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -46,8 +46,8 @@ def is_answer_session(session_id: str | None) -> bool:
 
         value = bool(agent_exchanges_repo().is_answer_session(session_id))
     except Exception:
-        logger.warning("agent exchange guard: could not classify session %s", session_id, exc_info=True)
-        value = False
+        logger.warning("agent exchange guard: could not classify session %s; refusing", session_id, exc_info=True)
+        return True
     if value:
         if len(_cache) > 2000:
             _cache.clear()

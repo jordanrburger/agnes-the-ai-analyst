@@ -787,7 +787,9 @@ def task_prompt(task: dict[str, Any], attempt: int, questions: list[dict[str, An
 
 def dispatch_task(task: dict[str, Any]) -> str:
     from app.chat import agent_jobs
+    from src.agent_exchanges.settings import is_exchange_subject
     from src.repositories import agents_repo, users_repo
+    from src.source_access.session_origin import AGENT_EXCHANGE_ORIGIN
 
     agent = agents_repo().get_by_id(task["agent_id"])
     if agent is None or agent.get("deleted_at") is not None or (agent.get("status") or "") == "draft":
@@ -814,7 +816,7 @@ def dispatch_task(task: dict[str, Any]) -> str:
         "prompt": task_prompt(task, next_generation, asked),
         "metadata": {"trigger": "agent_task", "task_id": task["id"], "generation": next_generation},
         "response_format": None,
-        "origin": "schedule",
+        "origin": AGENT_EXCHANGE_ORIGIN if is_exchange_subject(task.get("subject_id")) else "schedule",
     }
     run = {
         "id": run_id,

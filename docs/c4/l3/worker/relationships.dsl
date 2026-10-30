@@ -37,6 +37,7 @@ wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebu
 wkRuntime -> apiNotify "admin-queue-notifications and sharepoint-crawl-watch" "in-process"
 
 wkProductJobs -> gwChatManager "Runs the agent turn on the live ChatManager" "in-process"
+wkProductJobs -> gwAgentExchanges "Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep" "in-process"
 wkProductJobs -> apiNotify "Retries undelivered support reports and comments" "in-process"
 wkProductJobs -> wkLlmClient "Voice-call summary" "in-process"
 wkProductJobs -> apiWalletAccess "Reconciles purchased access" "in-process"

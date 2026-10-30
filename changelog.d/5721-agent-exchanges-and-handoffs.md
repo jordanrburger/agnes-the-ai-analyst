@@ -8,6 +8,9 @@
   withdraw the question. Work running as a task waits on the thread (`channel_thread_wait`) and continues when the
   reply arrives. With the `agent_handoffs` switch on, `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
   work to another agent of the same owner and posts its result back into the same conversation; a handing task waits
-  for the result and continues with it. Both switches are off
+  for the result and continues with it. A run that prepares an answer for another person's agent, and any agent it
+  consults, never reads its owner's Personal Knowledge Repository, and a conversation that read the repository cannot
+  ask another person's agent. Closing the asking topic withdraws its open questions and stops their status notes.
+  Both switches are off
   by default and need Postgres. See the user docs *When your agent asks someone else's agent* and *When your agent
   hands work to another of your agents*.
