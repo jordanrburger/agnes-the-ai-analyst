@@ -775,6 +775,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             "name": "user@example.com",
             "is_admin": False,
             "can_chat": False,
+            "can_read_transcripts": False,
         },
         "csrf_token": "tok",
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
