@@ -41699,6 +41699,11 @@ export interface components {
             inbound_triggers?: boolean | null;
             /** Instruction History */
             instruction_history: boolean;
+            /**
+             * Model Routing
+             * @default false
+             */
+            model_routing: boolean;
             /** Report Actions */
             report_actions: boolean;
             /** Standing Instructions */
@@ -45597,6 +45602,8 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Run Review */
+            run_review?: string | null;
             /** Runtime */
             runtime?: string | null;
             /** Sign In Modes */
@@ -71683,6 +71690,8 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Run Review */
+            run_review?: string | null;
             /** Runtime */
             runtime?: string | null;
             /** Sign In Modes */

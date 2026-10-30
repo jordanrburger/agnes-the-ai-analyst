@@ -1293,6 +1293,7 @@ def _run_agent_response(payload: dict) -> dict:
             owner_user_id=payload.get("owner_user_id"),
             origin=_agent_response_origin(payload),
             start_guard=start_deadline_guard(payload.get(JOB_CREATED_AT_PAYLOAD_KEY)),
+            background=True,
             **mandate_kwargs,
             **bind_kwargs,
         )

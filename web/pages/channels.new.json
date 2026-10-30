@@ -13,7 +13,6 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Behind the chat_channels feature switch, which needs agent_conversations and a Postgres app-state backend: _chat_channels_available() (app/web/spa.py) is true only when use_pg() holds, and chat channels are a PG-only feature under the A3 ratchet. The gate server runs on the DuckDB app-state backend, so even with the switches set the route 302s to `/`, which lands on /home. Unblocked by a gate server on Postgres."
+    "masks": []
   }
 }

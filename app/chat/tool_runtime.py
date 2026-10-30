@@ -6,6 +6,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -16,6 +17,10 @@ logger = logging.getLogger(__name__)
 RUNTIME_SANDBOX = "sandbox"
 RUNTIME_TOOLS = "tools"
 RUNTIMES = (RUNTIME_SANDBOX, RUNTIME_TOOLS)
+RUN_REVIEW_OFF = "off"
+RUN_REVIEW_BACKGROUND = "background"
+RUN_REVIEW_ALWAYS = "always"
+RUN_REVIEWS = (RUN_REVIEW_OFF, RUN_REVIEW_BACKGROUND, RUN_REVIEW_ALWAYS)
 RESULT_POLL_S = 2.0
 BINDING_RENEW_S = 60.0
 RUN_THREADS = 32
@@ -46,6 +51,24 @@ def effective_runtime(agent: dict[str, Any] | None) -> str:
 
 def runs_in_process(agent: dict[str, Any] | None) -> bool:
     return effective_runtime(agent) == RUNTIME_TOOLS
+
+
+def stored_run_review(agent: dict[str, Any] | None) -> str:
+    value = (agent or {}).get("run_review")
+    return value if value in RUN_REVIEWS else RUN_REVIEW_OFF
+
+
+def effective_run_review(agent: dict[str, Any] | None) -> str:
+    from connectors.llm.routing import routing_enabled
+
+    if routing_enabled() and runs_in_process(agent):
+        return stored_run_review(agent)
+    return RUN_REVIEW_OFF
+
+
+def reviews_run(agent: dict[str, Any] | None, *, background: bool) -> bool:
+    mode = effective_run_review(agent)
+    return mode == RUN_REVIEW_ALWAYS or (mode == RUN_REVIEW_BACKGROUND and background)
 
 
 def in_process_agent(agent_id: str | None) -> dict[str, Any] | None:
@@ -166,7 +189,14 @@ def admit(user_email: str, chat_id: str, prompt: str) -> Callable[[], None]:
 
 
 def tool_turn(
-    agent: dict[str, Any], session_id: str, turn_id: str, prompt: str, caller_email: str, **ids: str | None
+    agent: dict[str, Any],
+    session_id: str,
+    turn_id: str,
+    prompt: str,
+    caller_email: str,
+    *,
+    background: bool = False,
+    **ids: str | None,
 ) -> ToolTurn:
     from app.chat.tool_runtime_turn import ToolTurn
     from src.repositories import users_repo
@@ -183,6 +213,7 @@ def tool_turn(
         caller_email=caller_email,
         run_id=ids.get("run_id"),
         job_id=ids.get("job_id"),
+        background=background,
     )
 
 
@@ -321,6 +352,8 @@ def run_result(turn: ToolTurn, outcome: TurnOutcome | None) -> dict[str, Any]:
     }
     if outcome is not None and outcome.error_kind:
         result["error"] = {"kind": outcome.error_kind, "message": outcome.error_message or outcome.error_kind}
+    if outcome is not None and outcome.review is not None:
+        result["review"] = outcome.review
     if outcome is not None and outcome.unattended_denials:
         result["unattended_denials"] = outcome.unattended_denials
         result["unattended_denied_tool"] = outcome.unattended_denied_tool
@@ -377,6 +410,7 @@ async def run_one_shot(
     run_id: str | None = None,
     on_session_created: Callable[[str], None] | None = None,
     session: Any = None,
+    background: bool = False,
 ) -> dict[str, Any]:
     from src.repositories import chat_session_repo
     from src.repositories.agent_runs_pg import BIND_DISPATCHABLE, RunDispatchRefused
@@ -398,7 +432,9 @@ async def run_one_shot(
             bound = await asyncio.to_thread(bind_run, chat_id, turn_id)
             if bound not in BIND_DISPATCHABLE:
                 raise RunDispatchRefused(bound)
-        turn = await asyncio.to_thread(tool_turn, agent, chat_id, turn_id, prompt, user_email, run_id=run_id)
+        turn = await asyncio.to_thread(
+            partial(tool_turn, agent, chat_id, turn_id, prompt, user_email, run_id=run_id, background=background)
+        )
         await asyncio.to_thread(record_prompt, turn)
     except (Exception, asyncio.CancelledError):
         if release is not None:
@@ -413,6 +449,7 @@ async def run_one_shot(
 def _turn_result(chat_id: str, turn_id: str) -> dict[str, Any] | None:
     from app.chat.manager import TURN_FAILED_REASON
     from app.chat.tool_runtime_turn import unattended_denials
+    from src.agent_runs import turn_review
     from src.repositories import chat_message_repo
 
     message = chat_message_repo().assistant_message_for_turn(chat_id, turn_id)
@@ -433,7 +470,8 @@ def _turn_result(chat_id: str, turn_id: str) -> dict[str, Any] | None:
         kind = str(marker.get("error_kind") or "turn_failed")
         error = {"kind": kind, "message": str(marker.get("error_message") or kind)}
         return {"answer": None, "error": error, **denied}
-    return {"answer": content, "error": None, **denied}
+    review = turn_review(chat_id, turn_id)
+    return {"answer": content, "error": None, **denied, **({"review": review} if review is not None else {})}
 
 
 async def await_result(*, chat_id: str, turn_id: str | None, timeout_s: float) -> dict[str, Any]:
@@ -500,7 +538,14 @@ def dispatch_job(payload: dict, claim: Any, agent: dict[str, Any], *, run_id: st
         return False
     try:
         turn = tool_turn(
-            agent, session.id, turn_id, payload["prompt"], payload["owner_email"], job_id=claim.job_id, run_id=run_id
+            agent,
+            session.id,
+            turn_id,
+            payload["prompt"],
+            payload["owner_email"],
+            job_id=claim.job_id,
+            run_id=run_id,
+            background=True,
         )
         record_prompt(turn)
     except Exception as exc:
