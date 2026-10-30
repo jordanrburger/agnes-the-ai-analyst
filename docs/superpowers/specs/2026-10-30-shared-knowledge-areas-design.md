@@ -174,6 +174,7 @@ federation_defaults:
 - `privacy.py` implements the Stage 2 precedence from §4, reading the policy from the indexed commit. It never encodes folder rules of its own.
 - The indexer stores the effective `federation_scope`, the declared one, `ceiling` and `federation_source` per file. Label diffs between commits already drive re-labelling; a narrowed scope is a label change.
 - The indexer runs the extended conformance corpus (test exception: non-obvious logic).
+- **Organisation review moves to the effective scope.** Since #5849, suggesting a repository-derived memory note for organisation review needs the page's `federation_scope_declared` to be `org` right now (`live_shared` in `src/corporate_memory/scope_moves.py`). That reads the frontmatter only, so it ignores folder ceilings. A8 switches it to the effective `federation_scope == org`, so a ceiling of `none` (people notes, meeting transcripts) also blocks organisation review.
 
 ### 5.2 The reader
 
