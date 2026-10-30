@@ -879,6 +879,23 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
 
+    def oldest_ids(
+        self, status: str, *, limit: int, reader: MemoryReader, target_kind: str = TARGET_KIND_MEMORY
+    ) -> list[str]:
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.target_kind == target_kind,
+                proposals.c.status == status,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [str(row[0]) for row in conn.execute(stmt)]
+
     def _scoped(
         self,
         stmt,

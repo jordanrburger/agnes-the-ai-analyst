@@ -431,13 +431,13 @@ def test_retiring_an_item_directly(store):
     assert (missing.value.code, missing.value.status) == ("item_not_found", 404)
 
 
-def _verified_auto_proposal(proposals, pg_engine_with_schema, statement):
+def _verified_auto_proposal(proposals, pg_engine_with_schema, statement, **overrides):
     import sqlalchemy as sa
 
     proposal = proposals.create(
         action="create",
         subject="bench",
-        payload=_payload(statement=statement),
+        payload=_payload(statement=statement, **overrides),
         evidence=[
             {
                 "evidence_kind": "signal",
@@ -493,6 +493,36 @@ def test_decide_under_auto_declines_when_the_policy_no_longer_holds(store, monke
     assert (excinfo.value.code, excinfo.value.status) == ("policy_declined", 409)
     assert items.count(reader=MemoryReader.organisation()) == 0
     assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "verified"
+
+
+@pytest.mark.parametrize(
+    ("hint", "allowed", "applied"),
+    [
+        ("team", ("org-wide", "team"), 1),
+        ("team", None, 0),
+        ("personal", ("org-wide", "team", "personal"), 0),
+    ],
+)
+def test_the_sweep_applies_a_waiting_verified_create_only_for_an_allowed_audience_hint(
+    store, monkeypatch, pg_engine_with_schema, hint, allowed, applied
+):
+    from src.corporate_memory import review
+
+    proposals, items = store
+    config = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 1}
+    if allowed is not None:
+        config["auto_audience_hints"] = allowed
+    monkeypatch.setattr(review, "get_memory_config", lambda: config)
+    proposal = _verified_auto_proposal(
+        proposals, pg_engine_with_schema, "Bench means the is_bench flag.", audience_hint=hint
+    )
+    assert review.sweep_verified() == {"considered": 1, "applied": applied}
+    assert items.count(reader=MemoryReader.organisation()) == applied
+    stored = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    assert stored["status"] == ("applied" if applied else "verified")
+    if applied:
+        assert stored["policy_decision"] == "auto"
+        assert items.list_active_for_delivery(reader=MemoryReader.organisation())[0]["scope"] == "all"
 
 
 def test_an_approved_edit_keeps_a_multi_line_statement_verbatim(store):

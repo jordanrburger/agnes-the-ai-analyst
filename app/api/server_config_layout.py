@@ -4863,6 +4863,19 @@ FIELDS: dict[str, _Field] = {
         "help": "How many different people's conversations must support a proposal before "
         "it is applied automatically. Between 1 and 50.",
     },
+    "corporate_memory_v2.auto_audience_hints": {
+        "label": "Audiences applied automatically",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Which audiences automatic approval may apply knowledge for. Knowledge about one person "
+        "always waits for a reviewer. This never widens who sees an item.",
+        "control": "checks",
+        "option_labels": {
+            "org-wide": ["Everyone in the organization", ""],
+            "team": ["One team, group or project", ""],
+        },
+    },
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",
@@ -4996,7 +5009,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
-    (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
+    (
+        ("corporate_memory_v2.min_distinct_users", "corporate_memory_v2.auto_audience_hints"),
+        {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]},
+    ),
     (
         ("company_decisions.bundle_token_budget", "company_decisions.request_file_per_minute"),
         {"key": "company_decisions.enabled", "values": [True]},
