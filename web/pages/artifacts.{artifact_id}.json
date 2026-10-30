@@ -1,10 +1,10 @@
 {
   "path": "/artifacts/{artifact_id}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Artifact",
     "chrome": "app",
     "guard": "artifacts",
@@ -17,7 +17,9 @@
     "seed": "artifact",
     "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Unblocked together with /artifacts."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/artifacts/{artifact_id}",
+    "flipped": "2026-10-30",
     "heads": {
       "jinja": [
         "app/web/templates/artifact_detail.html",
