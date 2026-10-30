@@ -258,6 +258,18 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+STUB_DATABASE_URL = "postgresql+psycopg://gates@127.0.0.1:5432/"
+
+
+def with_stub_python(binder: Path) -> Path:
+    python = binder / "python"
+    python.write_text(
+        '#!/bin/sh\n[ "$1" = "-" ] || exit 0\ncat >/dev/null\necho "%s${3:-postgres}"\n' % STUB_DATABASE_URL
+    )
+    python.chmod(0o755)
+    return binder.parent
+
+
 @pytest.fixture
 def stub_venv(tmp_path) -> Path:
     """A virtualenv whose `uvicorn` exits immediately, like a real one whose bind failed."""
@@ -266,7 +278,7 @@ def stub_venv(tmp_path) -> Path:
     uvicorn = binder / "uvicorn"
     uvicorn.write_text("#!/bin/sh\necho 'ERROR: [Errno 48] Address already in use' >&2\nexit 1\n")
     uvicorn.chmod(0o755)
-    return binder.parent
+    return with_stub_python(binder)
 
 
 @pytest.fixture
@@ -277,7 +289,7 @@ def idle_venv(tmp_path) -> Path:
     uvicorn = binder / "uvicorn"
     uvicorn.write_text('#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 120\n')
     uvicorn.chmod(0o755)
-    return binder.parent
+    return with_stub_python(binder)
 
 
 @pytest.fixture
@@ -293,7 +305,7 @@ def slow_venv(tmp_path) -> Path:
     uvicorn = binder / "uvicorn"
     uvicorn.write_text("#!/bin/sh\nsleep 6\necho 'ERROR: [Errno 48] Address already in use' >&2\nexit 1\n")
     uvicorn.chmod(0o755)
-    return binder.parent
+    return with_stub_python(binder)
 
 
 @pytest.fixture
@@ -314,7 +326,7 @@ def recording_venv(tmp_path) -> Path:
         "exit 1\n"
     )
     uvicorn.chmod(0o755)
-    return binder.parent
+    return with_stub_python(binder)
 
 
 def run_start(
@@ -931,7 +943,7 @@ def wedged_venv(tmp_path) -> Path:
     uvicorn = binder / "uvicorn"
     uvicorn.write_text('#!/bin/sh\ntrap \'\' TERM\necho $$ > "$0.pid"\nwhile :; do sleep 1; done\n')
     uvicorn.chmod(0o755)
-    return binder.parent
+    return with_stub_python(binder)
 
 
 def test_giving_up_on_a_wedged_server_frees_the_port_before_start_returns(
@@ -971,7 +983,7 @@ def env_recording_venv(tmp_path) -> Path:
     uvicorn = binder / "uvicorn"
     uvicorn.write_text("#!/bin/sh\nexport -p >\"$0.env\"\nexit 1\n")
     uvicorn.chmod(0o755)
-    return binder.parent
+    return with_stub_python(binder)
 
 
 def _recorded_env(venv: Path) -> dict[str, str]:
@@ -1019,8 +1031,8 @@ def test_the_gate_server_never_inherits_a_real_instances_state(free_port, tmp_pa
     assert data == tmp_path / "data", handed
     assert Path(handed["STATE_DIR"]) == data / "state", handed
     assert Path(handed["CONFIG_DIR"]) == REPO / "config", handed
+    assert handed["DATABASE_URL"] == f"{STUB_DATABASE_URL}agnes_gates_{free_port}", handed
     for hostile in (
-        "DATABASE_URL",
         "AGNES_DB_URL",
         "AGNES_VAULT_KEY",
         "AGNES_OAUTH_ENC_KEY",

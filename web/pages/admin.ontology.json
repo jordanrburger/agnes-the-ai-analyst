@@ -12,7 +12,6 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Postgres-only page: ontology drafts live in Postgres-only tables and the fact graph is off by default, so on this DuckDB-backed gate server the page shows only its blocked state view and the comparison would audit that, not the builder."
+    "masks": []
   }
 }

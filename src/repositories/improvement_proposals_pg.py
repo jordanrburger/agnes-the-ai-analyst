@@ -880,6 +880,27 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
 
+    def oldest_verified(
+        self, *, limit: int, reader: MemoryReader, after: tuple[datetime, str] | None = None
+    ) -> list[tuple[datetime, str]]:
+        proposals = self._proposals
+        stmt = sa.select(proposals.c.created_at, proposals.c.id).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.status == STATUS_VERIFIED,
+            reader.proposal_clause(proposals),
+        )
+        if after is not None:
+            created, last_id = after
+            stmt = stmt.where(
+                sa.or_(
+                    proposals.c.created_at > created,
+                    sa.and_(proposals.c.created_at == created, proposals.c.id > last_id),
+                )
+            )
+        stmt = stmt.order_by(proposals.c.created_at, proposals.c.id).limit(limit)
+        with self._engine.connect() as conn:
+            return [(row[0], str(row[1])) for row in conn.execute(stmt)]
+
     def _scoped(
         self,
         stmt,

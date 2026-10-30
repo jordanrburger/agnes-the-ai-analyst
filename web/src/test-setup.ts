@@ -6,10 +6,15 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach } from 'vitest'
 import { ToastHost } from './patterns/toast'
 
+const realSetTimeout = globalThis.setTimeout
+
 // vitest runs without `globals`, so Testing Library never registers its own
 // auto-cleanup — without this every render leaks into the next test's DOM and
 // queries start finding two of everything.
-afterEach(cleanup)
+afterEach(async () => {
+  cleanup()
+  await new Promise((resolve) => realSetTimeout(resolve, 0))
+})
 
 let toastRoot: Root | undefined
 let toastContainer: HTMLElement | undefined

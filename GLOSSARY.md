@@ -545,6 +545,10 @@ _Avoid_: Contested, conflicted, Attribute Conflict (a different thing in the fac
 Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**. In the approve dialog the organization-wide scope reads **No extra limit**, because the item's domains still limit who it reaches; **Reaches** there shows the result before approval.
 _Avoid_: Audience (the field's old name), visibility, share
 
+**Audience Hint**:
+Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: it never decides who an item reaches. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
+_Avoid_: Audience (alone), audience tier, scope
+
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it. One piece of knowledge waits in one proposal: knowledge about the same task as an open proposal of the same domains and Memory Scope, such as a caveat to a recipe, is combined into it with the evidence of both, and a reviewer can merge one such proposal into another. The one merged away is a **merged proposal**: it is closed, names the proposal that now holds its knowledge, and never changes an item.
 _Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal)
@@ -1272,7 +1276,7 @@ Where an agent's unattended runs (agent API calls, schedules, triggers, delegati
 _Avoid_: Engine (the kai engine and the native runner are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
 
 **Run Review**:
-A check of an agent run's answer by a stronger model before it is delivered. The reviewer sees the task, every tool result and the proposed answer, and approves it or sends it back once with its reasons. Its model is set for the whole instance, never taken from the agent's own model. For now it runs only inside Shadow Runs.
+A check of an agent run's answer by a stronger model before it is delivered. The reviewer sees the task, every tool result and the proposed answer, and approves it or sends it back once with its reasons. Its model is set for the whole instance (a model route for it wins), never taken from the agent's own model. An agent's owner turns it on per agent for runs nobody waits for (`background`) or for every run (`always`), on agents running on tools only; Shadow Runs use it too. A reviewer that fails or runs out of time never holds the answer back: it is delivered unreviewed.
 _Avoid_: Advisor (one that answers the agent's questions during a run), critic, judge (that is the Shadow Judge)
 
 **Shadow Run**:
@@ -1535,6 +1539,10 @@ _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 **Ops Export**:
 The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on.
 _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
+
+**Export Status**:
+The last table of every Ops Export run: one row per table that run exported, with whether it went through, how many rows it sent and when it last succeeded. It lets the reader of the bucket tell a table with nothing new to send from one that failed, and never counts as a table of operating data.
+_Avoid_: health check, heartbeat (that is the instance's own health report)
 
 **MCP Client Name**:
 The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.

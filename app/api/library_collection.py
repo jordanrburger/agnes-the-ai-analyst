@@ -114,7 +114,7 @@ class CollectionFactsResponse(BaseModel):
 def _file_out(collection: dict, f: dict) -> CollectionPageFile:
     from urllib.parse import quote
 
-    from app.web.router import _humanbytes
+    from app.web.library_index import humanbytes
 
     status = f.get("processing_status") or "pending"
     detail = f.get("processing_detail") or {}
@@ -140,7 +140,7 @@ def _file_out(collection: dict, f: dict) -> CollectionPageFile:
         filename=filename,
         file_type=f.get("file_type") or "",
         size_bytes=f.get("size_bytes"),
-        size_label=_humanbytes(f.get("size_bytes") or 0, 1),
+        size_label=humanbytes(f.get("size_bytes") or 0, 1),
         processing_status=status,
         reason=reason,
         bundle_children=int(detail.get("children", 0)) if bundle else None,

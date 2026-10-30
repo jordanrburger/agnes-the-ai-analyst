@@ -1391,7 +1391,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # cycle between the two modules.
     from app.api.semantic_models import readable_semantic_model_rows
     from app.instance_config import get_data_apps_config
-    from app.library_page import data_apps_nav_enabled
+    from app.library_page import (
+        _LIBRARY_FOLDER_PEEK,
+        _entity_facet_spec,
+        data_apps_nav_enabled,
+    )
+    from app.library_page import facts_repo_if_available as _facts_repo_if_available
     from app.resource_types import ResourceType
     from app.services.artefact_access import (
         VISIBILITY_LABELS,
@@ -1400,15 +1405,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     )
     from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
     from app.services.semantic_layer_list import glossary_terms_count as _glossary_terms_count
-    from app.web.router import (
-        _LIBRARY_COLLECTIONS_FETCH_CAP,
-        _LIBRARY_ENTITY_FACET_LIMIT,
-        _LIBRARY_FOLDER_PEEK,
-        _catalog_card_upload,
-        _entity_facet_spec,
-        _entity_facet_token,
-        _facts_repo_if_available,
-        _has_readable_semantic_model,
+    from app.web.library_index import (
+        LIBRARY_COLLECTIONS_FETCH_CAP,
+        LIBRARY_ENTITY_FACET_LIMIT,
+        catalog_card_upload,
+        entity_facet_token,
+        has_readable_semantic_model,
     )
     from src.repositories import (
         corpus_files_repo,
@@ -1551,7 +1553,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # actually renders; nothing here narrows the fetch by visibility,
         # so there is nothing left that could turn the caller's OWN visible
         # count into a truncated, misleading one.
-        _all_cols = fc_repo.list(limit=_LIBRARY_COLLECTIONS_FETCH_CAP)
+        _all_cols = fc_repo.list(limit=LIBRARY_COLLECTIONS_FETCH_CAP)
     except Exception as e:
         _lost("files and collections", e)
     # One batch call for every card, not one call per card: each singular
@@ -1627,7 +1629,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 _facts_scope,
                 _visible_ids,
                 types=[t for t, _k, _lbl in _entity_facets],
-                limit_per_type=_LIBRARY_ENTITY_FACET_LIMIT,
+                limit_per_type=LIBRARY_ENTITY_FACET_LIMIT,
             )
             _menu_fact_ids = [v["fact_id"] for vals in _entity_top.values() for v in vals]
             if _menu_fact_ids:
@@ -1676,7 +1678,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         "size_bytes": f0.get("size_bytes"),
                     }
             fact_count = _node_counts.get(col["id"], 0)
-            c = _catalog_card_upload(
+            c = catalog_card_upload(
                 {
                     "id": col["id"],
                     "name": col.get("name") or col.get("slug"),
@@ -1762,7 +1764,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # dict, so a key left on `c` is silently dropped.
             _ent = _entity_values.get(col["id"]) or {}
             for _ftype, _fkey, _flabel in _entity_facets:
-                row[f"entity_{_fkey}"] = [_entity_facet_token(v) for v in (_ent.get(_ftype) or [])]
+                row[f"entity_{_fkey}"] = [entity_facet_token(v) for v in (_ent.get(_ftype) or [])]
             # Artefact-only affordances: Stack membership + file-count sort key.
             row["in_stack"] = col["id"] in in_stack_ids
             row["stack_state"] = "in_stack" if row["in_stack"] else "available"
@@ -2804,7 +2806,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # twice is the #1707 bug.
         try:
             _model_rows = readable_semantic_model_rows(auth.user, conn, surface="/library")
-            _has_readable_model = _has_readable_semantic_model(auth.user, conn, surface="/library", rows=_model_rows)
+            _has_readable_model = has_readable_semantic_model(auth.user, conn, surface="/library", rows=_model_rows)
             _model_count = len({str(r.get("slug") or "") for r in _model_rows})
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not resolve a readable semantic model: %s", e)

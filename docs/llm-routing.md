@@ -651,10 +651,38 @@ ledger saw in the window or that `ai.routes` or `ai.cascades` names:
   purpose in the window, so a row where the configured model and the observed
   models differ shows a route that was just changed, a pin, or a call site
   that does not follow the route;
-- `calls`, `cost_usd`, `format_failures` (failed calls whose error was a
-  format, truncation or refusal error, which is what a cascade reacts to) and
-  `max_input_tokens`;
+- `calls` (every call), `ok_calls` (the calls that completed with `status ok`),
+  `cost_usd` (every call, billed failures included), `format_failures` (failed
+  calls whose error was a format, truncation or refusal error, which is what a
+  cascade reacts to) and `max_input_tokens`;
+- `escalations`, `escalation_rate`, `cost_per_call_usd` and
+  `cascade_only_cost_per_call_usd`, defined below;
 - `warnings`.
+
+An escalation is a successful call on the cascade model. `escalations` counts
+the successful calls recorded on `cascade_model` and is 0 when the route has no
+cascade or the cascade model is the route's own model. `escalation_rate` is
+`escalations / ok_calls`: the share of completed calls that needed the stronger
+model.
+
+`cost_per_call_usd` is `cost_usd / ok_calls`. It counts every call's cost,
+escalations and failed attempts that were billed included, so it is what one
+completed call cost end to end.
+
+`cascade_only_cost_per_call_usd` is what the same work would have cost with
+only the cascade model: the tokens of the primary model's completed calls,
+priced at the cascade model's rates, plus what the cascade model's own calls
+actually cost, divided by `ok_calls`. The primary model's failed attempts drop
+out, since running the cascade alone would not have made them. It prices the
+primary tokens at the cascade's normal rate, without the long-prompt tier, so
+it is an approximation for very long prompts. It is empty when the route has
+no cascade, when it has no completed call, when the route's own model had no
+calls in the window, or when the cascade model has no known price (a gateway
+model missing from the price table and the bundled external snapshot). All three ratios are empty (`-` in the CLI) while
+`ok_calls` is 0.
+
+A config change inside the window mixes the old and the new route in one row,
+so read these numbers over a window that starts after the last change.
 
 The view warns instead of refusing, because these depend on the ledger or on
 other settings:
@@ -667,6 +695,7 @@ other settings:
 | `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
 | `unknown_model` | the model, an observed model or the cascade model has no price in the price table and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
+| `cascade_costs_more` | `cost_per_call_usd` is higher than `cascade_only_cost_per_call_usd`, so the cascade costs more than running the cascade model alone would; send the purpose back to the cascade's tier |
 
 Before turning the switch on, an admin checks a route in two places. The save
 itself refuses every route the resolver would reject (the codes above), with

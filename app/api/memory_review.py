@@ -96,6 +96,7 @@ from src.repositories.improvement_proposals_pg import (
     ProposalFacets,
     statement_fingerprint,
 )
+from src.repositories.memory_checks_pg import BUDGET_WAIT, EVALUATION_RUNNING
 from src.repositories.memory_items_pg import ItemFilter
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError, volatile_counts_for
@@ -906,12 +907,18 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else value
 
 
+def _evaluation_reason(row: dict[str, Any]) -> str | None:
+    if row.get("status") == EVALUATION_RUNNING and row.get("leased_by") == BUDGET_WAIT:
+        return BUDGET_WAIT
+    return row.get("reason")
+
+
 def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if row is None:
         return None
     return {
         "status": row["status"],
-        "reason": row.get("reason"),
+        "reason": _evaluation_reason(row),
         "baseline_rate": row.get("baseline_rate"),
         "candidate_rate": row.get("candidate_rate"),
         "finished_at": _iso(row.get("finished_at")),
@@ -1184,6 +1191,7 @@ def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVeri
     tally = tally_evaluation(memory_checks_repo().runs_for_evaluation(row["id"], reader=MemoryReader.organisation()))
     fields = {
         **_fields(MemoryVerificationOut, row, "started_at"),
+        "reason": _evaluation_reason(row),
         "finished_at": _iso(row.get("finished_at")),
         "candidate_passes": tally.with_item.passes if tally.with_item else None,
         "candidate_attempts": tally.with_item.attempts if tally.with_item else None,

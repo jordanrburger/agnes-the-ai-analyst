@@ -333,15 +333,28 @@ _extractor_cache: tuple[str, Any] | None = None
 _extractor_lock = threading.Lock()
 
 
-def triage_extractor() -> Any:
+def _pinned_triage_model() -> str:
     from app.instance_config import get_value
+
+    return str(get_value("issue_triage", "model", default="") or "").strip()
+
+
+def triage_legacy_model() -> str | None:
+    from src.corporate_memory.llm_client import ai_block, default_legacy_model
+
+    return default_legacy_model(
+        ai_block(), pinned=_pinned_triage_model(), default_model=TRIAGE_MODEL, fallback_model=""
+    )
+
+
+def triage_extractor() -> Any:
     from connectors.llm.factory import page_ai_key
     from connectors.llm.routing import routing_enabled
     from connectors.llm.runtime import runtime_enabled
     from src.corporate_memory.llm_client import ai_block, build_default_model_extractor
 
     ai = ai_block()
-    pinned = str(get_value("issue_triage", "model", default="") or "").strip()
+    pinned = _pinned_triage_model()
     vault_key = hashlib.sha256(page_ai_key().encode()).hexdigest()
     key = json.dumps([ai, pinned, vault_key, runtime_enabled(), routing_enabled()], sort_keys=True, default=str)
     global _extractor_cache

@@ -2885,10 +2885,10 @@ async def get_suggestions(
     _reject_restricted_principal(user, "read suggested actions")
     from app.auth_context import build_auth_context
     from app.chat.suggestions import build_suggestions
-    from app.web.router import _chat_capability_snapshot
+    from app.web.chrome_state import chat_capability_snapshot
 
     auth = build_auth_context(user, request=request, conn=conn)
-    return build_suggestions(auth, _chat_capability_snapshot(conn, user))
+    return build_suggestions(auth, chat_capability_snapshot(conn, user))
 
 
 @router.get("/landing", response_model=ChatLanding)
@@ -2903,11 +2903,11 @@ def get_landing(
     """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
     del preview
     _reject_restricted_principal(user, "read the chat landing")
-    from app.web.router import _chat_landing
+    from app.web.chrome_state import chat_landing
     from src.request_memo import request_memo
 
     with request_memo():
-        return _chat_landing(request, user, conn)
+        return chat_landing(request, user, conn)
 
 
 class JourneyUpdateBody(BaseModel):

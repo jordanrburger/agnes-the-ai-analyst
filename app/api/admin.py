@@ -5036,7 +5036,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reviews an agent run's answer before it is delivered (a run review). It is set "
                 "here for the whole instance and never taken from the agent's own model setting. A Claude model "
-                "id. Used by the shadow runs' reviews while the llm_model_routing switch is on. Read on every review."
+                "id. A model route for agent_review/run_review wins over it. Used by run reviews and the shadow runs' "
+                "reviews while the llm_model_routing switch is on. Read on every review."
             ),
         },
         "shadow": {
@@ -6315,7 +6316,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Who applies a memory proposal. review (default): a person decides every one. "
                 "Under auto, a create or update proposal is applied without a person only when "
                 "its memory check verified it, at least min_distinct_users people support it, it "
-                "names one domain and its audience is not narrower than everyone. A conflict applies without "
+                "names one domain and its audience hint is one auto_audience_hints allows. A conflict applies without "
                 "a reviewer only when a decision owner of every domain it touches wrote and confirmed the "
                 "newer statement themselves, its memory check verified it, it names one domain and it reaches "
                 "everyone; every other conflict and every retirement waits for a person."
@@ -6325,6 +6326,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "auto_audience_hints": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": ["org-wide"],
+            "hint": (
+                "Under auto: which audience hints a create or update may carry and still apply without a person. "
+                "org-wide (default) and team; personal never applies automatically and an unknown value is "
+                "ignored. An empty list, or one with no known value, means org-wide only. The hint never changes "
+                "the proposal's scope. Read on every call."
+            ),
         },
         "check_daily_budget_usd": {
             "kind": "float",
