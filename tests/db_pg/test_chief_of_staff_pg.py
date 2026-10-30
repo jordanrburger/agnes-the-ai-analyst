@@ -97,3 +97,26 @@ def test_landing_is_onboarding_then_the_chief_of_staff_unless_the_operator_set_a
 
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/catalog")
     assert resolve_post_login_redirect("owner1") == "/catalog"
+
+
+def test_settings_keep_one_previous_version_and_empty_priorities_clear(tmp_path, monkeypatch, pg_engine):
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from src.repositories import agent_settings_versions_repo, agents_repo
+
+    agents_repo().create(id="ag-self", owner_user_id="owner1", name="Self", slug="self", status="ready")
+    repo = agent_settings_versions_repo()
+
+    repo.save("ag-self", {"tone": "warm"}, by_user_id="owner1", reason="update")
+    second = repo.save("ag-self", {"tone": "short"}, by_user_id="owner1", reason="update")
+    latest = repo.get_latest("ag-self")
+    assert latest["id"] == second["id"]
+    assert latest["snapshot"] == {"tone": "short"}
+    repo.delete(second["id"])
+    assert repo.get_latest("ag-self") is None
+
+    repo.set_priorities("ag-self", "1. Hiring\n2. Q4 plan")
+    repo.set_priorities("ag-self", "1. Q4 plan")
+    assert repo.get_priorities("ag-self") == "1. Q4 plan"
+    repo.set_priorities("ag-self", "  ")
+    assert repo.get_priorities("ag-self") == ""

@@ -19,6 +19,14 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    existing = set(sa.inspect(op.get_bind()).get_table_names())
+    if "agent_priorities" not in existing:
+        _create_priorities()
+    if "agent_settings_versions" not in existing:
+        _create_settings_versions()
+
+
+def _create_priorities() -> None:
     op.create_table(
         "agent_priorities",
         sa.Column("agent_id", sa.String(), sa.ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True),
@@ -27,6 +35,9 @@ def upgrade() -> None:
             "updated_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
     )
+
+
+def _create_settings_versions() -> None:
     op.create_table(
         "agent_settings_versions",
         sa.Column("id", sa.String(), primary_key=True),

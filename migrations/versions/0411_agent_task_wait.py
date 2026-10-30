@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0411_agent_task_wait"
@@ -19,8 +18,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("agent_tasks", sa.Column("resume_note", sa.Text(), nullable=True))
-    op.drop_constraint("ck_agent_task_runs_yield", "agent_task_runs", type_="check")
+    op.execute("ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS resume_note TEXT")
+    op.execute("ALTER TABLE agent_task_runs DROP CONSTRAINT IF EXISTS ck_agent_task_runs_yield")
     op.create_check_constraint(
         "ck_agent_task_runs_yield",
         "agent_task_runs",
@@ -29,10 +28,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_constraint("ck_agent_task_runs_yield", "agent_task_runs", type_="check")
+    op.execute("UPDATE agent_task_runs SET yield_kind = 'deliver' WHERE yield_kind = 'wait'")
+    op.execute("ALTER TABLE agent_task_runs DROP CONSTRAINT IF EXISTS ck_agent_task_runs_yield")
     op.create_check_constraint(
         "ck_agent_task_runs_yield",
         "agent_task_runs",
         "yield_kind IS NULL OR yield_kind IN ('ask', 'deliver')",
     )
-    op.drop_column("agent_tasks", "resume_note")
+    op.execute("ALTER TABLE agent_tasks DROP COLUMN IF EXISTS resume_note")

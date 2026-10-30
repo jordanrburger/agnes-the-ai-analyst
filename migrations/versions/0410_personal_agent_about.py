@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0410_personal_agent_about"
@@ -19,8 +18,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("personal_agents", sa.Column("about", sa.Text(), nullable=True))
+    op.execute("ALTER TABLE personal_agents ADD COLUMN IF NOT EXISTS about TEXT")
 
 
 def downgrade() -> None:
-    op.drop_column("personal_agents", "about")
+    op.execute("ALTER TABLE personal_agents DROP COLUMN IF EXISTS about")
