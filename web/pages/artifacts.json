@@ -18,6 +18,9 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      "[data-preview]"
+    ],
+    "reason": "Each card's cover is a live preview of the artifact loaded from the reader host, which the gate server does not serve; it settles to loading or unavailable on its own timer, so two renders catch it in different states."
   }
 }

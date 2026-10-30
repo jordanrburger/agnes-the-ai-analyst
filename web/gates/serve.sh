@@ -11,13 +11,6 @@
 # ACTIVATED virtualenv first ($VIRTUAL_ENV), then $ROOT/.venv, then PATH: a git
 # worktree can carry a .venv of its own that is not the one you activated, and
 # CI installs into the system interpreter with no .venv at all.
-#
-# Every off-by-default PAGE switch is turned on: with a switch off the router
-# answers its pages with a 302 to `/`, Playwright follows it, and the gate
-# would audit the home page under the gated route's name. `assertLanded`
-# (lib/render.ts) fails on any such redirect, so a new switch shows up here as
-# a red gate naming the route — add the variable below, or `skip` the page
-# with a reason.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -398,17 +391,19 @@ PY
 }
 
 reset_database() {
-  "$PYTHON" - "$PG_URL" "$GATES_DB" <<'PY'
+  PYTHONPATH="$ROOT" "$PYTHON" - "$PG_URL" "$GATES_DB" <<'PY'
 import sys
 
 import sqlalchemy as sa
+
+from src.sql_ident import quote_ident
 
 url = sa.engine.make_url(sys.argv[1]).set(drivername="postgresql+psycopg")
 name = sys.argv[2]
 engine = sa.create_engine(url, isolation_level="AUTOCOMMIT")
 with engine.connect() as conn:
-    conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-    conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
+    conn.execute(sa.text(f"DROP DATABASE IF EXISTS {quote_ident(name)} WITH (FORCE)"))
+    conn.execute(sa.text(f"CREATE DATABASE {quote_ident(name)}"))
 engine.dispose()
 print(url.set(database=name).render_as_string(hide_password=False))
 PY
@@ -469,18 +464,6 @@ case "${1:-}" in
     DATABASE_URL="$(reset_database)"
     (
       cd "$ROOT"
-      # The server is handed an environment this script ENUMERATES, not the one it inherited.
-      # It runs with LOCAL_DEV_MODE=1 — no authentication, every request an admin — so anything
-      # the caller exported for a real instance would reach it unguarded. Pinning the few
-      # variables that were known to matter was the wrong shape for that: the app resolves
-      # dozens of AGNES_* settings, its vault and OAuth encryption keys, a coordination backend
-      # and a Redis URL straight from the environment, and the list grows with the app. `env -i`
-      # inverts the default, so a variable nobody thought of here is absent rather than silently
-      # in force, and one added to the app tomorrow needs no change here to stay out. Carried
-      # over is only what a process needs to run at all; every setting below is set outright.
-      # The signing key is generated per start rather
-      # than taken from the caller — a disposable server on a disposable data directory has no
-      # reason to share a real instance's secret.
       CARRY=(PATH="$PATH" HOME="$HOME")
       for inherited in TMPDIR LANG LC_ALL; do
         if [ -n "${!inherited:-}" ]; then CARRY+=("$inherited=${!inherited}"); fi
