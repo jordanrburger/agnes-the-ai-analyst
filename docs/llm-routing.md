@@ -668,3 +668,9 @@ other settings:
 | `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
 | `unknown_model` | the model, an observed model or the cascade model has no price in the price table and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
+
+Before turning the switch on, an admin checks a route in two places. The save
+itself refuses every route the resolver would reject (the codes above), with
+the switch on or off. `agnes admin telemetry llm-cost --by purpose` and
+`llm-calls` show which workloads and purposes are making calls today, and on
+which models. The routes view then confirms the result once routing is live.
