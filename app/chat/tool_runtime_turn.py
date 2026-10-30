@@ -555,6 +555,9 @@ class RunGuard(AbstractCapability[None]):
         return response
 
 
+DRAFT_STOPS = frozenset({"max_turns", "turn_timeout", "budget_exhausted", "run_budget_exhausted"})
+
+
 class ReviewSkipped(Exception):
     def __init__(self, kind: str) -> None:
         super().__init__(kind)
@@ -648,7 +651,8 @@ class TurnReview:
             reason = f"revision_stopped:{self.restored}"
         elif failure is not None:
             reason = failure.kind if isinstance(failure, ReviewSkipped) else type(failure).__name__
-        status = "reviewed" if loop.results else ("skipped" if isinstance(failure, ReviewSkipped) else "failed")
+        unreviewed = failure is not None and self.restored is None
+        status = ("skipped" if isinstance(failure, ReviewSkipped) else "failed") if unreviewed else "reviewed"
         return {
             "status": status,
             "reviewer": self.model,
@@ -780,7 +784,7 @@ def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOu
     try:
         run_coroutine(lambda: _run(turn, state, spec, model, instructions))
     except TurnStopped as stopped:
-        if state.review is not None and state.review.restore(stopped.kind):
+        if state.review is not None and stopped.kind in DRAFT_STOPS and state.review.restore(stopped.kind):
             return _draft_outcome(state, model)
         outcome = _outcome(
             state,
@@ -801,7 +805,7 @@ def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOu
         if error is None:
             logger.warning("tool runtime: the run of agent %s failed", turn.agent.get("id"), exc_info=True)
         kind = "model_error" if error is not None else "turn_crashed"
-        if state.review is not None and state.review.restore(kind):
+        if state.review is not None and error is not None and state.review.restore(kind):
             return _draft_outcome(state, model)
         return _outcome(
             state,

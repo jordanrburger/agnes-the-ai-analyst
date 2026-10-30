@@ -1,10 +1,3 @@
-"""agents.run_review: which of an agent's runs a reviewer checks before the answer is delivered
-
-Revision ID: 0445_agents_run_review
-Revises: 0444_issue_triage_version
-Create Date: 2026-10-30
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

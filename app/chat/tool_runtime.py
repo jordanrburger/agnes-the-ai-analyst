@@ -449,6 +449,7 @@ async def run_one_shot(
 def _turn_result(chat_id: str, turn_id: str) -> dict[str, Any] | None:
     from app.chat.manager import TURN_FAILED_REASON
     from app.chat.tool_runtime_turn import unattended_denials
+    from src.agent_runs import turn_review
     from src.repositories import chat_message_repo
 
     message = chat_message_repo().assistant_message_for_turn(chat_id, turn_id)
@@ -469,7 +470,8 @@ def _turn_result(chat_id: str, turn_id: str) -> dict[str, Any] | None:
         kind = str(marker.get("error_kind") or "turn_failed")
         error = {"kind": kind, "message": str(marker.get("error_message") or kind)}
         return {"answer": None, "error": error, **denied}
-    return {"answer": content, "error": None, **denied}
+    review = turn_review(chat_id, turn_id)
+    return {"answer": content, "error": None, **denied, **({"review": review} if review is not None else {})}
 
 
 async def await_result(*, chat_id: str, turn_id: str | None, timeout_s: float) -> dict[str, Any]:

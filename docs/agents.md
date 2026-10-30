@@ -227,12 +227,20 @@ person's daily spend. The answer is always delivered:
 - a reviewer that fails, cannot be reached or would start with less than a
   minute left before the run's deadline, or a budget that is used up, leaves
   the proposed answer delivered unreviewed (`failed` or `skipped`);
-- a revision that cannot finish (a limit, the deadline, an error) delivers
-  the original answer and says so (`revision_stopped:<cause>`).
+- a revision stopped by the turn limit, the deadline, a budget or a model
+  error delivers the original answer and says so (`revision_stopped:<cause>`);
+  a cancellation, a pause, a deletion or a crash ends the run as it would
+  without a review.
 
-The outcome is `review` in the run's end facts and in the synchronous agent
-API answer: `status` (`reviewed`, `failed`, `skipped`), `reviewer`, each
-verdict with its reasons, `revised`, `reason`, `cost_usd` and `duration_ms`.
+The outcome is kept with the run (its end detail, cleared when the run is
+purged) and returned as `review` in the synchronous agent API answer and in
+a background job's result (`GET /api/v1/jobs/{job_id}`); the run list and
+run detail do not show it, since they carry no message text. `status`
+describes the delivered answer
+(`reviewed` when it got a verdict, `failed` or `skipped` when its review did
+not run), then `reviewer`, each verdict with its reasons, `revised`, `reason`,
+`cost_usd` and `duration_ms`. A copy of the agent keeps its stored setting,
+even while the setting does not apply.
 
 **Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
 eligible when it ended with an answer and no error and tried no tool whose

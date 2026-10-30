@@ -366,6 +366,9 @@ def test_a_reviewed_run_is_revised_once_and_delivers_only_the_revised_answer(env
 
 
 def test_a_reviewer_that_cannot_answer_leaves_the_answer_delivered_unreviewed(env, monkeypatch):
+    from src.agent_runs import turn_review
+    from src.repositories import chat_message_repo
+
     install_runtime_client(monkeypatch, [reply(text("There are three tables."))])
     agent = _agent(env)
     _review_always(env, agent)
@@ -376,3 +379,30 @@ def test_a_reviewer_that_cannot_answer_leaves_the_answer_delivered_unreviewed(en
     body = answered.json()
     assert body["answer"] == "There are three tables."
     assert (body["review"]["status"], body["review"]["verdicts"]) == ("failed", [])
+    turn = chat_message_repo().list_messages(body["session_id"])[-1].turn_id
+    assert turn_review(body["session_id"], turn)["status"] == "failed"
+
+
+def test_a_revision_stopped_by_the_turn_limit_delivers_the_reviewed_draft(env, monkeypatch):
+    install_runtime_client(
+        monkeypatch,
+        [
+            reply(text("There are three tables.")),
+            reply(tool("submit_review", "r1", verdict="revise", reasons="Name the tables.")),
+            reply(tool("catalog", "t1")),
+        ],
+    )
+    agent = _agent(env)
+    limited = env.client.put(
+        f"/api/v1/agents/{agent['id']}/execution-profile", json={"max_turns": 2}, headers=_auth(env.token)
+    )
+    assert limited.status_code == 200, limited.text
+    _review_always(env, agent)
+
+    answered = _ask(env, agent)
+
+    assert answered.status_code == 200, answered.text
+    body = answered.json()
+    assert body["answer"] == "There are three tables."
+    review = body["review"]
+    assert (review["status"], review["revised"], review["reason"]) == ("reviewed", False, "revision_stopped:max_turns")

@@ -2410,6 +2410,8 @@ async def duplicate_agent(
         user=user,
         conn=conn,
     )
+    if stored_run_review(row) != created.get("run_review"):
+        agents_repo().update(created["id"], run_review=stored_run_review(row))
     if kept_tables:
         copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
         agents_repo().set_scope(created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"])
