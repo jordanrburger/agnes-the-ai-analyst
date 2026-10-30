@@ -57,8 +57,12 @@ def _session_analysis_model() -> str:
 
 def _build(ai: dict | None, model: str | None) -> StructuredExtractor:
     from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm.factory import provider_settings
 
-    return create_extractor_from_env_or_config({**ai, "model": model} if ai and model else ai, model=model or None)
+    settings = provider_settings(ai)
+    return create_extractor_from_env_or_config(
+        {**settings, "model": model} if settings and model else settings, model=model or None
+    )
 
 
 def build_default_model_extractor(
@@ -116,11 +120,12 @@ def _has_purpose_routes(ai: dict | None, workload: str) -> bool:
 
 
 def build_memory_extractor() -> StructuredExtractor:
+    from connectors.llm.factory import provider_settings
     from connectors.llm.routing import routing_enabled
 
     ai = ai_block()
     pinned = configured_memory_model()
-    fallback_model = _session_analysis_model() if ai else ""
+    fallback_model = _session_analysis_model() if provider_settings(ai) else ""
 
     def build(purpose: str | None) -> StructuredExtractor:
         return build_default_model_extractor(

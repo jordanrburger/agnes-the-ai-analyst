@@ -302,6 +302,15 @@ def llm_configured(ai_config: dict | None = None) -> bool:
         return False
 
 
+ROUTING_KEYS = ("tiers", "routes", "cascades")
+
+
+def provider_settings(ai_config: dict | None) -> dict | None:
+    if not ai_config:
+        return None
+    return {key: value for key, value in ai_config.items() if key not in ROUTING_KEYS} or None
+
+
 def create_extractor_from_env_or_config(
     ai_config: dict | None,
     *,
@@ -327,6 +336,7 @@ def create_extractor_from_env_or_config(
     otherwise use ``DEFAULT_MODEL``; with an ``ai_config`` the caller sets
     the model in that dict.
     """
+    ai_config = provider_settings(ai_config)
     if ai_config:
         return create_extractor(ai_config)
 
@@ -380,10 +390,12 @@ def create_routed_extractor(
         enabled=routing_enabled(),
     )
 
+    settings = provider_settings(ai)
+
     def build(model: str | None) -> StructuredExtractor:
         if model is None:
-            return create_extractor_from_env_or_config(ai or None)
-        return create_extractor_from_env_or_config({**ai, "model": model} if ai else None, model=model)
+            return create_extractor_from_env_or_config(settings)
+        return create_extractor_from_env_or_config({**settings, "model": model} if settings else None, model=model)
 
     extractor = build(None if decision.source == "default" else decision.model)
     if decision.cascade_model:

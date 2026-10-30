@@ -462,11 +462,15 @@ def _skipped(reason: str) -> dict:
 
 def session_analysis_extractor(model: str | None, purpose: str) -> Any:
     from connectors.llm import create_routed_extractor
+    from connectors.llm.factory import provider_settings
     from src.corporate_memory.llm_client import ai_block
 
     ai = ai_block()
     return create_routed_extractor(
-        "session_analysis", purpose=purpose, legacy_model=model if ai else None, ai_config=ai or {}
+        "session_analysis",
+        purpose=purpose,
+        legacy_model=model if provider_settings(ai) else None,
+        ai_config=ai or {},
     )
 
 

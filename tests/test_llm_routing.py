@@ -141,6 +141,19 @@ def test_routed_extractor_switch_on_builds_the_cascade():
     assert routed.decision.source == "route:session_analysis"
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_routing_only_ai_block_keeps_the_environment_key(monkeypatch, enabled):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-env")
+    ai = {"routes": {"session_analysis": "light"}, "tiers": {"light": "claude-haiku-4-5-20251001"}}
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=enabled),
+        patch("connectors.llm.factory.page_ai_key", return_value=None),
+        patch("connectors.llm.factory.runtime_enabled", return_value=False),
+    ):
+        routed = create_routed_extractor("session_analysis", ai_config=ai)
+    assert routed._model == ("claude-haiku-4-5-20251001" if enabled else DEFAULT_MODEL)
+
+
 def test_routed_extractor_keeps_a_missing_model_unset():
     ai = {"provider": "google", "api_key": "x"}
     with (
