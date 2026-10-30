@@ -106,6 +106,7 @@ def _export_table(
     days_override: int | None,
     totals: RunTotals,
     checkpoint: Callable[[bool], None],
+    selected: frozenset[str],
 ) -> dict[str, Any]:
     table_id = f"{cfg['bucket']}.{table}"
     checkpoint(True)
@@ -122,7 +123,7 @@ def _export_table(
     if table in rows.INSTANCE_TABLES:
         from src.ops_export.instance_tables import read_instance_table
 
-        view_columns, view_rows = read_instance_table(table)
+        view_columns, view_rows = read_instance_table(table, selected)
     else:
         view_columns = catalog[f"ops_{table}"]
         if rows.is_windowed_recent_table(table):
@@ -195,9 +196,11 @@ def _run_tables(
                 days_override=days_override,
                 totals=totals,
                 checkpoint=checkpoint,
+                selected=frozenset(tables),
             )
             outcome["last_success_at"] = now.isoformat()
-            totals.ok += 1
+            if table != rows.STATUS_TABLE:
+                totals.ok += 1
         except RunAborted:
             raise
         except TableMissing:
