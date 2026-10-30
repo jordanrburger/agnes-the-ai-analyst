@@ -113,10 +113,10 @@ def _can_chat(request: Any, user: Principal, account_id: str) -> bool:
     """
     if request is None:
         return False
-    from app.web.router import _compute_can_chat
+    from app.web.chrome_state import compute_can_chat
 
     viewer = user if isinstance(user, dict) else ({"id": account_id} if account_id else None)
-    return bool(_compute_can_chat(request, viewer))
+    return bool(compute_can_chat(request, viewer))
 
 
 def _features(conn: Any, *, request: Any = None, user: Principal = None, account_id: str = "") -> dict[str, bool]:

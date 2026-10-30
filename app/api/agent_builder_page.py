@@ -7,8 +7,8 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import can_access, require_agent_profiles_enabled
-from app.auth.elevation import admin_reach
 from app.auth.dependencies import get_current_user
+from app.auth.elevation import admin_reach
 from app.resource_types import ResourceType
 
 router = APIRouter(
@@ -128,6 +128,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         wallet_spending,
     )
     from app.services.agent_ingredients import knowledge_sources_for
+    from app.web.chrome_state import agent_panel_nav_enabled
     from app.web.page_flags import (
         agent_artifact_reach_enabled,
         instruction_history_enabled,
@@ -135,7 +136,6 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         standing_instructions_enabled,
         voice_page_state,
     )
-    from app.web.router import _agent_panel_nav_enabled
 
     knowledge = knowledge_sources_for(user)
     chat_enabled = chat_is_available(app)
@@ -157,7 +157,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
             artifact_reach=agent_artifact_reach_enabled(),
             inbound_triggers=get_agent_inbound_triggers_enabled(),
             tools_runtime=tools_runtime_available(),
-            agent_panel=_agent_panel_nav_enabled(),
+            agent_panel=agent_panel_nav_enabled(),
         ),
         wallet=WalletSpending.model_validate(w) if (w := wallet_spending(user["id"])) else None,
         daily_limit=DailySpendLimit.model_validate(d)
