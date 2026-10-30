@@ -119,7 +119,6 @@ from src.repositories import (
     corpus_files_repo,
     data_packages_repo,
     file_corpora_repo,
-    memory_domains_repo,
     metric_repo,
     resource_grants_repo,
     semantic_model_repo,
@@ -128,10 +127,8 @@ from src.repositories import (
     store_submissions_repo,
     sync_state_repo,
     table_registry_repo,
-    usage_repo,
     user_group_members_repo,
     user_groups_repo,
-    user_stack_subscriptions_repo,
     users_repo,
 )
 from src.request_memo import memoized
@@ -3052,57 +3049,6 @@ async def corporate_memory(user: dict = Depends(get_current_user)):
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/memory/d/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/memory/d/{slug}", response_class=HTMLResponse)
-def memory_domain_detail(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-domain drill-down: header, stack membership and the active memory
-    items in the domain that the caller receives."""
-    from app.api.stack_views import domain_detail_payload
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-
-    domain = memory_domains_repo().get_by_slug(slug)
-    if not domain:
-        raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
-        raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{slug}")
-
-    source_hint = request.query_params.get("source", "direct")
-    try:
-        usage_repo().emit_server_event(
-            event_type="memory_domain.view",
-            user_id=user["id"],
-            username=user.get("email") or user["id"],
-            props={"slug": slug, "source": source_hint},
-        )
-    except Exception:
-        logger.warning("usage_events emit failed for memory_domain.view")
-
-    resolver = StackResolver(conn)
-    effective_required = resolver.is_required(user["id"], ResourceType.MEMORY_DOMAIN, domain["id"])
-    in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
-        user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"]
-    )
-    payload = domain_detail_payload(domain["id"], user, conn) or {"items": []}
-
-    ctx = _build_context(
-        request,
-        user=user,
-        domain=domain,
-        items=payload["items"],
-        effective_requirement="required" if effective_required else "available",
-        in_stack=in_stack,
-        source=source_hint,
-    )
-    return templates.TemplateResponse(request, "memory_domain_detail.html", ctx)
 
 
 #: The three audiences the local-dev switch can render as. `None` is the
