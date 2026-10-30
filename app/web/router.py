@@ -99,6 +99,7 @@ from app.services.package_overview import (
 )
 from app.web import vocabulary
 from app.web.look import look_mode, look_next
+from app.web.static_assets import static_url
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -130,25 +131,6 @@ from src.sync_state_key import sync_state_row_for_registry_row
 def _resolved_home_route() -> str:
     """Lazy wrapper so tests/monkeypatch on env vars are honoured per-request."""
     return get_home_route()
-
-
-_STATIC_DIR = Path(__file__).resolve().parent / "static"
-
-
-def _static_url(path: str) -> str:
-    """Build /static/<path> with a cache-buster query string.
-
-    Appends ``?v=<file_mtime_int>`` so a redeploy that changes a CSS/JS file
-    invalidates browser + proxy caches without operator intervention.
-    Missing files return the bare URL — FastAPI's StaticFiles will surface
-    the 404 normally. Cheap (one ``os.stat`` per template variable use).
-    """
-    full = _STATIC_DIR / path
-    try:
-        v = int(full.stat().st_mtime)
-        return f"/static/{path}?v={v}"
-    except OSError:
-        return f"/static/{path}"
 
 
 logger = logging.getLogger(__name__)
@@ -458,7 +440,7 @@ templates.env.globals["ds_button_reject_owned_attrs"] = _ds_button_reject_owned_
 # Stateless asset helper — register as a global so EVERY template resolves CSS/JS
 # URLs even on routes that build a minimal context (e.g. the studio pages).
 # Without this, base_ds.html emits <link href=""> and the page renders unstyled.
-templates.env.globals["static_url"] = _static_url
+templates.env.globals["static_url"] = static_url
 
 
 def _agent_attention_count(user: dict | None) -> int:
@@ -1615,7 +1597,7 @@ def _build_context(
 
     ctx = {
         **_chrome_ctx(request, user),
-        "static_url": _static_url,
+        "static_url": static_url,
         "setup_instructions_lines": setup_instructions_lines,
         "server_url": ctx_server_url,
     }

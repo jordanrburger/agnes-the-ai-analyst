@@ -25,8 +25,8 @@ from app.web.router import (
     _data_apps_nav_enabled,
     _journey_rail,
     _onboarding_enabled,
-    _static_url,
 )
+from app.web.static_assets import static_url
 
 CAPABILITIES: tuple[str, ...] = (
     "can_chat",
@@ -157,7 +157,7 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             "instance": instance,
             "logo": _svg_data_uri(logo),
             "logo_mark": _svg_data_uri(get_instance_logo_mark_svg()) if logo else None,
-            "orb": _static_url("img/agnes-orb.webp"),
+            "orb": static_url("img/agnes-orb.webp"),
         },
         "user": {
             "name": user.get("name") or "",

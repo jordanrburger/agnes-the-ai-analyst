@@ -96,12 +96,12 @@ from app.web.router import (
     _notifications_nav_enabled,
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
-    _static_url,
     _workflows_available,
     access_view_target,
     instance_initialized,
     templates,
 )
+from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
 
 log = logging.getLogger(__name__)
@@ -1691,7 +1691,7 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: boo
     if route.detail_back:
         entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
-        entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
+        entry["stylesheets"] = [static_url(sheet) for sheet in route.stylesheets]
     if route.app_screen:
         entry["app_screen"] = True
     for key in ("guard", "access", "entity", "redirect"):
