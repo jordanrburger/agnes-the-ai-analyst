@@ -2283,7 +2283,7 @@ def flea_viewer(
         is_own_unflagged_private,
     )
     from app.instance_config import get_store_verification_enabled
-    from app.web.router import _detail_back, _show_unverified_trust
+    from app.web.route_helpers import detail_back, show_unverified_trust
 
     repo = store_entities_repo()
     base = repo.get(entity_id)
@@ -2306,11 +2306,11 @@ def flea_viewer(
     elif verification_state == "verified":
         trust_level = "verified"
     else:
-        trust_level = "community" if _show_unverified_trust() else None
+        trust_level = "community" if show_unverified_trust() else None
     marketplace_tab: Literal["verified", "community"] = (
         "verified" if publisher_kind == "organization" or verification_state == "verified" else "community"
     )
-    back = _detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
+    back = detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
 
     response = FleaViewerResponse(
         entity_id=entity_id,
