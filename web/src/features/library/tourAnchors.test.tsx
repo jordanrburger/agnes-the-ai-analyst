@@ -10,7 +10,7 @@ import type { LibraryPage as ClassicLibraryPage } from '../library-classic/types
 import { addMenu } from './addMenu'
 import { AgentsUseIt, CardAction } from './AgentsUseIt'
 import { CatalogAction } from './catalog'
-import type { ColumnContext } from './columns'
+import { card, makeColumns, type ColumnContext } from './columns'
 import { entry, SECTION } from './fixtures'
 import type { LibraryPage } from './types'
 
@@ -26,7 +26,15 @@ function selectorOf(key: string): string {
 const skill = (stack_state: string) =>
   entry(`s-${stack_state}`, { stack_state }, { section: { ...SECTION, key: 'skill' } })
 
-const ctx = { onToggleAgents: vi.fn(), onDetails: vi.fn() } as unknown as ColumnContext
+const ctx = {
+  onToggleAgents: vi.fn(),
+  onDetails: vi.fn(),
+  onShare: vi.fn(),
+  onMakePrivate: vi.fn(),
+  instanceName: 'Acme',
+  fields: ['sharing'],
+  detailsHref: () => '/library/x',
+} as unknown as ColumnContext
 
 const ADD_MENU = { add_menu: { upload: true, build: true, source: true } }
 
@@ -55,6 +63,20 @@ describe('welcome tour anchors on the React Library and Marketplace', () => {
       if (!action) throw new Error('no Add action')
       const { container, unmount } = render(<PrimaryActionButton action={action} />)
       expect(container.querySelector(add)).not.toBeNull()
+      unmount()
+    }
+  })
+
+  it('marks the sharing control on a row and on a card for the share step', () => {
+    const share = selectorOf('share')
+    const mine = entry('mine', { ownership: 'mine', visibility_label: 'Private' })
+    const sharing = makeColumns({ ...ctx, rows: [mine] }).find((column) => column.id === 'sharing')
+    for (const node of [
+      sharing?.cell(mine),
+      card(ctx)(mine, { actions: null, select: null, anySelected: false }),
+    ]) {
+      const { container, unmount } = render(<TooltipProvider>{node}</TooltipProvider>)
+      expect(container.querySelector(share)).not.toBeNull()
       unmount()
     }
   })
