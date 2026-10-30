@@ -1524,7 +1524,7 @@ class SyncRetryBatchClient(FakeBatchClient):
         calls = self.sync_calls
         reply_text = retry_reply
 
-        def _create(*, model, max_tokens, system, messages):
+        def _create(*, model, max_tokens, thinking, system, messages):
             calls.append({"model": model, "max_tokens": max_tokens, "messages": messages})
             return _fake_message(reply_text, usage={"input_tokens": 10, "output_tokens": 5})
 
