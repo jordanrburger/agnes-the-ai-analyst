@@ -219,3 +219,20 @@ def test_routes_without_primary_model_calls_have_no_cascade_cost(seeded_app_both
     assert row["cost_per_call_usd"] > 0
     assert row["cascade_only_cost_per_call_usd"] is None
     assert "cascade_costs_more" not in row["warnings"]
+
+
+def test_routes_view_shows_the_legacy_model(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("ocr", "scan_ocr", "claude-sonnet-5", 100, "ok", None))
+    with patch("src.ingest.scan_ocr.legacy_default_model", return_value="claude-sonnet-5"):
+        row = _row(_routes(seeded_app_both, ai={"model": "claude-haiku-5-5"}), "ocr", "scan_ocr")
+    assert (row["model"], row["source"]) == ("claude-sonnet-5", "legacy")
+
+
+def test_routes_view_shows_the_auto_title_default_tier(seeded_app_both):
+    from connectors.llm.factory import MODEL_TIERS
+
+    _pg_only(seeded_app_both)
+    _seed(("auto_title", None, "claude-haiku-5-5", 100, "ok", None))
+    row = _row(_routes(seeded_app_both, ai={"model": "claude-sonnet-5"}), "auto_title", None)
+    assert (row["model"], row["source"]) == (MODEL_TIERS["haiku"], "default_tier:light")

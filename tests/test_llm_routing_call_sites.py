@@ -1,4 +1,6 @@
+import ast
 import importlib
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -463,3 +465,54 @@ def test_failed_second_opinion_records_the_model_that_ran(tmp_path, instance_con
         ran, verdict = _two_stage_review(tmp_path, second_error="boom")
     assert verdict["second_opinion"] == {"model": "claude-opus-5-5", "error": "boom"}
     assert ran[-1] == ("llm_review_second_opinion", "claude-opus-5-5")
+
+
+ROUTING_CALLS = {"route_model", "create_routed_extractor", "resolve_route"}
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _literal(node):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _literal_legacy_call_keys():
+    from connectors.llm.routing import route_key
+
+    for folder in ("app", "src", "services", "cli"):
+        for path in (ROOT / folder).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(node, ast.Call) or not node.args:
+                    continue
+                name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+                keywords = {kw.arg: kw.value for kw in node.keywords}
+                if name not in ROUTING_CALLS or not {"legacy_model", "default_tier"} & keywords.keys():
+                    continue
+                workload = _literal(node.args[0])
+                purpose_node = node.args[1] if len(node.args) > 1 else keywords.get("purpose")
+                purpose = _literal(purpose_node) if purpose_node is not None else None
+                if workload and (purpose_node is None or purpose):
+                    yield route_key(workload, purpose)
+
+
+def _load(path):
+    module, _, name = path.partition(":")
+    return getattr(importlib.import_module(module), name)
+
+
+def test_every_legacy_call_site_is_registered():
+    from connectors.llm.routing import CALL_SITE_DEFAULTS
+
+    keys = set(_literal_legacy_call_keys())
+    assert {"auto_title", "ocr/scan_ocr", "store_guardrails/llm_review"} <= keys
+    assert keys <= set(CALL_SITE_DEFAULTS)
+    assert all(callable(_load(path)) for path, _ in CALL_SITE_DEFAULTS.values() if path)
+
+
+def test_call_site_defaults_fall_back_to_the_workload_and_survive_a_failing_function(caplog):
+    from connectors.llm.routing import call_site_defaults
+
+    assert call_site_defaults("auto_title", "anything") == (None, "light")
+    assert call_site_defaults("builder", "turn") == (None, None)
+    with patch("src.ingest.scan_ocr.legacy_default_model", side_effect=RuntimeError("boom")):
+        assert call_site_defaults("ocr", "scan_ocr") == (None, None)
+    assert "ocr/scan_ocr" in caplog.text

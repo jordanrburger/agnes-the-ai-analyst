@@ -1055,16 +1055,23 @@ def _model() -> str:
     """
     from src.anonymization_ner import routed_extraction_model
 
-    raw = ""
+    return routed_extraction_model(_raw_model())
+
+
+def _raw_model() -> str:
     try:
         from app.instance_config import get_value
 
         value = get_value("extraction", "facts", "model", default="")
-        if isinstance(value, str) and value.strip():
-            raw = value.strip()
-    except Exception:  # noqa: BLE001 — no config package/instance.yaml is fine
-        raw = ""
-    return routed_extraction_model(raw)
+    except Exception:  # noqa: BLE001
+        return ""
+    return value.strip() if isinstance(value, str) and value.strip() else ""
+
+
+def legacy_model() -> str:
+    from src.anonymization_ner import extraction_legacy_model
+
+    return extraction_legacy_model(_raw_model())
 
 
 #: ``extraction.facts.retry_mode`` values (cost-levers task, retry lever).

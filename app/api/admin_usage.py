@@ -42,6 +42,7 @@ from connectors.llm.factory import (
 from connectors.llm.routing import (
     CLAUDE_ONLY_WORKLOADS,
     TIERS,
+    call_site_defaults,
     context_window,
     resolve_route,
     resolve_target,
@@ -944,7 +945,10 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
 
     rows: list[dict[str, Any]] = []
     for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        decision = resolve_route(workload, purpose, ai_config=ai, enabled=enabled)
+        legacy_model, default_tier = call_site_defaults(workload, purpose)
+        decision = resolve_route(
+            workload, purpose, ai_config=ai, enabled=enabled, legacy_model=legacy_model, default_tier=default_tier
+        )
         warnings = list(row["warnings"])
         observed = list(row["models"])
         checked = list(dict.fromkeys([decision.model, *observed]))
