@@ -1828,9 +1828,6 @@ _SUBMISSION_STATUS_LABEL: dict[str, str] = {
 }
 
 
-
-
-
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
     """Whether to offer this caller the ``/semantic-layer`` browse pages.
 
@@ -1870,7 +1867,6 @@ def _entity_facet_token(value: str) -> str:
     token, so the two can never disagree.
     """
     return value.replace("|", " ")
-
 
 
 #: How many collections `library_page` reads in its one flat
@@ -1992,37 +1988,6 @@ async def artefacts_redirect():
     return RedirectResponse(url="/library", status_code=307)
 
 
-def _is_default_agent(agent_id: str) -> bool:
-    from src.repositories import agents_repo
-
-    opened = agents_repo().get_by_id(agent_id)
-    return bool(opened and opened.get("is_default"))
-
-
-def _instruction_history_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_instruction_history"))
-
-
-def _agent_artifact_reach_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_artifact_reach"))
-
-
-def _standing_instructions_enabled() -> bool:
-    from src.standing_instructions import settings
-
-    return settings.enabled()
-
-
-def _report_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("report_actions"))
-
-
 @router.get("/agents/templates", include_in_schema=False)
 @router.get("/agents/templates/{template_id}", include_in_schema=False)
 def agent_templates_address(request: Request, template_id: str = "") -> RedirectResponse:
@@ -2038,36 +2003,6 @@ def agent_templates_address(request: Request, template_id: str = "") -> Redirect
 async def agent_address(agent_id: str, request: Request) -> RedirectResponse:
     query = [("open", agent_id), *((k, v) for k, v in request.query_params.multi_items() if k != "open")]
     return RedirectResponse(f"/agents?{urlencode(query)}", status_code=307)
-
-
-def _voice_enabled() -> bool:
-    from src.voice.config import voice_config
-
-    try:
-        return bool(voice_config().enabled)
-    except Exception:
-        logger.warning("chat page: voice configuration read failed", exc_info=True)
-        return False
-
-
-def _voice_page_state() -> dict[str, bool]:
-    from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
-
-    try:
-        available = bool(voice_config().enabled)
-    except Exception:
-        logger.warning("agents page: voice configuration read failed", exc_info=True)
-        return {"available": False, "ready": False}
-    if not available:
-        return {"available": False, "ready": False}
-    try:
-        require_voice_ready()
-    except VoiceNotConfigured:
-        return {"available": True, "ready": False}
-    except Exception:
-        logger.warning("agents page: voice readiness check failed", exc_info=True)
-        return {"available": True, "ready": False}
-    return {"available": True, "ready": True}
 
 
 def _connection_statuses_or_none(user: dict) -> list[dict] | None:
@@ -3897,10 +3832,6 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 # Store + My AI Stack — community marketplace + per-user composition page.
 # ---------------------------------------------------------------------------
-
-
-
-
 
 
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
@@ -6278,35 +6209,10 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     return ctx
 
 
-def _chat_pin_to_home_enabled() -> bool:
-    from app.instance_config import artifacts_config, get_home_dashboard_enabled
-    from src.repositories import use_pg
-
-    try:
-        return bool(get_home_dashboard_enabled() and artifacts_config().get("enabled") and use_pg())
-    except Exception:
-        logger.warning("chat: could not resolve Pin to Home availability", exc_info=True)
-        return False
-
-
 def _artifact_public_links_enabled() -> bool:
     from app.instance_config import artifacts_config
 
     return artifacts_config().get("external_access") != "deny"
-
-
-def _web_journey_metrics_enabled() -> bool:
-    """Whether chat.js should post web-journey timing samples this request.
-
-    Both the kill switch and the Postgres app-state backend (the ingest
-    route and ``web_journey_samples`` are PG-only, A3) must hold — resolved
-    fresh per call, never cached, so an admin's switch flip or a backend
-    migration reaches the next page load.
-    """
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    return bool(switch_value("web_journey_metrics")) and use_pg()
 
 
 def _chat_instance_org() -> str:
