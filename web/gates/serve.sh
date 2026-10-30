@@ -373,14 +373,28 @@ YAML
 
 GATES_DB="agnes_gates_$PORT"
 
-require_pg_url() {
-  if [ -z "$PG_URL" ]; then
-    echo "AGNES_GATES_PG_URL is not set. The gate server's app-state is Postgres: point it at a" >&2
-    echo "server it may create and drop the database $GATES_DB on, for example" >&2
-    echo "  docker run -d --rm -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine" >&2
-    echo "  AGNES_GATES_PG_URL=postgresql://postgres@127.0.0.1:5432/postgres web/gates/serve.sh start" >&2
-    exit 2
-  fi
+PG_DATA="$OUT/pg-$PORT"
+
+start_pgserver() {
+  mkdir -p "$PG_DATA"
+  "$PYTHON" - "$PG_DATA" <<'PY'
+import sys
+
+import pixeltable_pgserver as pgserver
+
+print(pgserver.get_server(sys.argv[1], cleanup_mode=None).get_uri())
+PY
+}
+
+stop_pgserver() {
+  [ -f "$PG_DATA/postmaster.pid" ] || return 0
+  "$PYTHON" - "$PG_DATA" <<'PY'
+import sys
+
+from pixeltable_pgserver.pgexec import pgexec
+
+pgexec("pg_ctl", ("-w", "-D", sys.argv[1], "stop", "-m", "fast"))
+PY
 }
 
 reset_database() {
@@ -402,7 +416,6 @@ PY
 
 case "${1:-}" in
   start)
-    require_pg_url
     acquire_start_lock
     # `kill -0` proves a pid is alive, never that it is ours: pid numbers are reused and a
     # pidfile outlives the process it names. `stop` has always asked `is_ours` before acting on
@@ -452,6 +465,7 @@ case "${1:-}" in
       exit 1
     fi
     reset_data
+    if [ -z "$PG_URL" ]; then PG_URL="$(start_pgserver)"; fi
     DATABASE_URL="$(reset_database)"
     (
       cd "$ROOT"
@@ -539,7 +553,8 @@ case "${1:-}" in
         echo "is stale; removing it without signalling that process." >&2
       fi
     fi
-    rm -f "$PIDFILE" ;;
+    rm -f "$PIDFILE"
+    stop_pgserver ;;
   url)
     echo "http://127.0.0.1:$PORT" ;;
   *)
