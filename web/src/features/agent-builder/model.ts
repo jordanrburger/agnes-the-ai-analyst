@@ -78,7 +78,7 @@ const editAllowed = (card: unknown): boolean =>
   isRecord(card) &&
   isRecord(card.management) &&
   isRecord(card.management.edit) &&
-  card.management.edit.allowed === true
+  card.management.edit.available === true
 
 const binding = (value: unknown): BuilderAgent['prompt_binding'] =>
   isRecord(value) && typeof value.git_path === 'string' ? { git_path: value.git_path } : null

@@ -12,11 +12,11 @@ const json = (body: unknown, status = 200) =>
 
 const CONTEXT = { viewer: { is_admin: true }, knowledge: [], plugins: [], connections: [] }
 
-const othersAgent = (allowed: boolean) => ({
+const othersAgent = (available: boolean) => ({
   id: 'a9',
   name: 'Dana’s agent',
   mine: false,
-  card: { management: { edit: { allowed } } },
+  card: { management: { edit: { available } } },
 })
 
 function serve(agent: unknown) {
