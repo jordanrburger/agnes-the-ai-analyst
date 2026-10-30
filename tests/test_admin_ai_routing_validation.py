@@ -25,43 +25,27 @@ def _refused(seeded_app, ai: dict, code: str, field: str, *, runtime: bool = Fal
     assert detail["field"] == field
 
 
-def test_unknown_tier_is_refused(seeded_app):
-    _refused(seeded_app, {"tiers": {"medium": "x"}}, "ai_tier_unknown", "ai.tiers.medium")
-
-
-def test_tier_alias_is_not_a_tier_key(seeded_app):
-    _refused(seeded_app, {"tiers": {"haiku": "x"}}, "ai_tier_unknown", "ai.tiers.haiku")
-
-
-def test_unknown_workload_is_refused(seeded_app):
-    _refused(seeded_app, {"routes": {"bilder": "light"}}, "ai_route_unknown_workload", "ai.routes.bilder")
-
-
-def test_malformed_route_key_is_refused(seeded_app):
-    _refused(seeded_app, {"routes": {"builder/a/b": "light"}}, "ai_route_bad_key", "ai.routes.builder/a/b")
-
-
-def test_blank_route_target_is_refused(seeded_app):
-    _refused(seeded_app, {"routes": {"builder": " "}}, "ai_route_empty_target", "ai.routes.builder")
-
-
-def test_non_claude_route_is_refused_while_runtime_is_off(seeded_app):
-    _refused(
-        seeded_app,
-        {"routes": {"builder": "gemini-2.5-flash"}},
-        "ai_route_not_claude_runtime_off",
-        "ai.routes.builder",
-    )
-
-
-def test_non_claude_route_for_a_claude_only_workload_is_refused(seeded_app):
-    _refused(
-        seeded_app,
-        {"routes": {"ocr": "gemini-2.5-flash"}},
-        "ai_route_claude_only_workload",
-        "ai.routes.ocr",
-        runtime=True,
-    )
+@pytest.mark.parametrize(
+    ("ai", "code", "field", "runtime"),
+    [
+        ({"tiers": {"medium": "x"}}, "ai_tier_unknown", "ai.tiers.medium", False),
+        ({"tiers": {"haiku": "x"}}, "ai_tier_unknown", "ai.tiers.haiku", False),
+        ({"routes": {"bilder": "light"}}, "ai_route_unknown_workload", "ai.routes.bilder", False),
+        ({"routes": {"builder/a/b": "light"}}, "ai_route_bad_key", "ai.routes.builder/a/b", False),
+        ({"routes": {"builder": " "}}, "ai_route_empty_target", "ai.routes.builder", False),
+        ({"routes": {"builder": "gemini-2.5-flash"}}, "ai_route_not_claude_runtime_off", "ai.routes.builder", False),
+        ({"routes": {"ocr": "gemini-2.5-flash"}}, "ai_route_claude_only_workload", "ai.routes.ocr", True),
+        ({"cascades": {"builder": "heavy"}}, "ai_cascade_without_route", "ai.cascades.builder", False),
+        (
+            {"provider": "openai_compat", "routes": {"builder": "light"}},
+            "ai_route_tier_unset_on_gateway",
+            "ai.routes.builder",
+            False,
+        ),
+    ],
+)
+def test_invalid_routing_config_is_refused(seeded_app, ai, code, field, runtime):
+    _refused(seeded_app, ai, code, field, runtime=runtime)
 
 
 def test_non_claude_tier_behind_a_claude_only_route_is_refused(seeded_app):
@@ -73,19 +57,6 @@ def test_non_claude_tier_behind_a_claude_only_route_is_refused(seeded_app):
         "ai_route_claude_only_workload",
         "ai.tiers.light",
         runtime=True,
-    )
-
-
-def test_cascade_without_route_is_refused(seeded_app):
-    _refused(seeded_app, {"cascades": {"builder": "heavy"}}, "ai_cascade_without_route", "ai.cascades.builder")
-
-
-def test_gateway_tier_route_needs_the_tier_set(seeded_app):
-    _refused(
-        seeded_app,
-        {"provider": "openai_compat", "routes": {"builder": "light"}},
-        "ai_route_tier_unset_on_gateway",
-        "ai.routes.builder",
     )
 
 

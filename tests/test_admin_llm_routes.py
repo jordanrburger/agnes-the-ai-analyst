@@ -107,22 +107,17 @@ def test_llm_routes_flags_unseen_purpose(seeded_app_both):
     assert row["source"] == "route:session_analysis/session_facet"
 
 
-def test_llm_routes_flags_unknown_model(seeded_app_both):
+@pytest.mark.parametrize(
+    ("model", "input_tokens", "warning"),
+    [("claude-haiku-5.5", 100, "unknown_model"), ("claude-haiku-4-5", 250000, "context_window")],
+)
+def test_llm_routes_flags_a_bad_model(seeded_app_both, model, input_tokens, warning):
     _pg_only(seeded_app_both)
-    ai = {"routes": {"builder/turn": "claude-haiku-5.5"}}
-    _seed(("builder", "turn", "claude-haiku-5.5", 100, "ok", None))
-    row = _row(_routes(seeded_app_both, ai), "builder", "turn")
-    assert row["model"] == "claude-haiku-5.5"
-    assert "unknown_model" in row["warnings"]
-
-
-def test_llm_routes_flags_context_window(seeded_app_both):
-    _pg_only(seeded_app_both)
-    ai = {"routes": {"builder/turn": "claude-haiku-4-5"}}
-    _seed(("builder", "turn", "claude-haiku-4-5", 250000, "ok", None))
-    row = _row(_routes(seeded_app_both, ai), "builder", "turn")
-    assert row["max_input_tokens"] == 250000
-    assert "context_window" in row["warnings"]
+    _seed(("builder", "turn", model, input_tokens, "ok", None))
+    row = _row(_routes(seeded_app_both, {"routes": {"builder/turn": model}}), "builder", "turn")
+    assert row["model"] == model
+    assert row["max_input_tokens"] == input_tokens
+    assert warning in row["warnings"]
 
 
 def test_llm_routes_flags_cascade_without_route(seeded_app_both):
