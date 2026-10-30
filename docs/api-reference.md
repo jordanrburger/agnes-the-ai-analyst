@@ -1659,7 +1659,8 @@ window, use `GET /export`.
   window, plus `escalations` (successful calls on the cascade model),
   `escalation_rate`, `cost_per_call_usd` and
   `cascade_only_cost_per_call_usd` (null without a cascade, without a
-  completed call, or when the route's own model had no calls in the window). A row carries
+  completed call, when the route's own model had no calls in the window, or
+  when the cascade model has no known price). A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route`,
   `tier_unset_on_gateway`, `claude_only_non_claude` and

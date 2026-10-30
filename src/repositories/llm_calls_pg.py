@@ -322,6 +322,10 @@ class LlmCallsPgRepository:
             "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
             "COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens, "
+            "COALESCE(SUM(input_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_input_tokens, "
+            "COALESCE(SUM(output_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_output_tokens, "
+            "COALESCE(SUM(cache_read_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_cache_read_tokens, "
+            "COALESCE(SUM(cache_creation_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_cache_creation_tokens, "
             "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
             "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
             "AS format_failures "
@@ -365,6 +369,10 @@ class LlmCallsPgRepository:
                         "output_tokens": 0,
                         "cache_read_tokens": 0,
                         "cache_creation_tokens": 0,
+                        "ok_input_tokens": 0,
+                        "ok_output_tokens": 0,
+                        "ok_cache_read_tokens": 0,
+                        "ok_cache_creation_tokens": 0,
                         "cost_usd": 0.0,
                     },
                 )
@@ -373,6 +381,8 @@ class LlmCallsPgRepository:
                 bucket["output_tokens"] += int(r["output_tokens"])
                 bucket["cache_read_tokens"] += int(r["cache_read_tokens"])
                 bucket["cache_creation_tokens"] += int(r["cache_creation_tokens"])
+                for kind in ("input", "output", "cache_read", "cache_creation"):
+                    bucket[f"ok_{kind}_tokens"] += int(r[f"ok_{kind}_tokens"])
                 bucket["cost_usd"] += float(r["cost_usd"])
         for entry in folded.values():
             entry["models"].sort()

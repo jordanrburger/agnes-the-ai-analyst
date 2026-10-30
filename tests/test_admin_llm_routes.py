@@ -29,7 +29,7 @@ def _seed(*calls):
 
     rows = []
     for workload, purpose, model, tokens, status, error_type, *response in calls:
-        usage = {"input_tokens": tokens, "output_tokens": 10, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+        usage = {"input_tokens": tokens, "output_tokens": 10 if tokens else 0, "cache_read_tokens": 0, "cache_creation_tokens": 0}
         record = build_record(
             kind="generation",
             context=LlmCallContext(workload=workload, purpose=purpose),
@@ -217,6 +217,35 @@ def test_routes_without_primary_model_calls_have_no_cascade_cost(seeded_app_both
     row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
     assert row["ok_calls"] == 3
     assert row["cost_per_call_usd"] > 0
+    assert row["cascade_only_cost_per_call_usd"] is None
+    assert "cascade_costs_more" not in row["warnings"]
+
+
+def test_routes_do_not_warn_when_failed_primary_calls_reported_no_usage(seeded_app_both):
+    _pg_only(seeded_app_both)
+    ai = {
+        "routes": {"session_analysis/session_facets": "claude-haiku-5-5"},
+        "cascades": {"session_analysis/session_facets": "claude-sonnet-5-5"},
+    }
+    rows = [("session_analysis", "session_facets", "claude-haiku-5-5", 0, "error", "LLMFormatError")] * 4
+    rows += [("session_analysis", "session_facets", "claude-sonnet-5-5", 10_000, "ok", None)] * 4
+    _seed(*rows)
+    row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
+    assert row["cascade_only_cost_per_call_usd"] == pytest.approx(row["cost_per_call_usd"], abs=1e-4)
+    assert "cascade_costs_more" not in row["warnings"]
+
+
+def test_routes_leave_an_unpriceable_cascade_without_a_cascade_cost(seeded_app_both):
+    _pg_only(seeded_app_both)
+    ai = {
+        "routes": {"session_analysis/session_facets": "claude-haiku-5-5"},
+        "cascades": {"session_analysis/session_facets": "acme-unpriced-model-x"},
+    }
+    rows = [("session_analysis", "session_facets", "claude-haiku-5-5", 10_000, "ok", None)] * 3
+    rows += [("session_analysis", "session_facets", "acme-unpriced-model-x", 10_000, "ok", None)]
+    _seed(*rows)
+    row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
+    assert row["escalations"] == 1
     assert row["cascade_only_cost_per_call_usd"] is None
     assert "cascade_costs_more" not in row["warnings"]
 

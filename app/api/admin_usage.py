@@ -52,7 +52,7 @@ from connectors.llm.routing import (
 )
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
-from src.llm_pricing import aggregate_cost_usd, known_model
+from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price_key
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.usage_events import collect_server_events
 from src.repositories import (
@@ -964,14 +964,24 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
         cost_per_call = round(row["cost_usd"] / ok_calls, 6) if ok_calls else None
         cascade_only = None
         primary = by_model.get(decision.model)
-        if cascade is not None and ok_calls and primary is not None:
+        if (
+            cascade is not None
+            and ok_calls
+            and primary is not None
+            and resolve_price_key(cascade, external_rates=True) is not None
+        ):
+            cascade_spend = by_model[cascade]["cost_usd"] if cascade in by_model else 0.0
             cascade_only = round(
-                aggregate_cost_usd(
-                    model=cascade,
-                    input_tokens=primary["input_tokens"],
-                    output_tokens=primary["output_tokens"],
-                    cache_read_tokens=primary["cache_read_tokens"],
-                    cache_creation_tokens=primary["cache_creation_tokens"],
+                (
+                    aggregate_cost_usd(
+                        model=cascade,
+                        input_tokens=primary["ok_input_tokens"],
+                        output_tokens=primary["ok_output_tokens"],
+                        cache_read_tokens=primary["ok_cache_read_tokens"],
+                        cache_creation_tokens=primary["ok_cache_creation_tokens"],
+                        external_rates=True,
+                    )
+                    + cascade_spend
                 )
                 / ok_calls,
                 6,
