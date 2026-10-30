@@ -14,3 +14,8 @@
   Both switches are off
   by default and need Postgres. See the user docs *When your agent asks someone else's agent* and *When your agent
   hands work to another of your agents*.
+
+### Fixed
+- **A conversation that holds only an agent's own posts shows them.** The chat page showed the empty start page over
+  a conversation nobody had typed in yet, such as the owner's conversation that a decision brief or a scheduled run
+  posted into; it now shows the posts.

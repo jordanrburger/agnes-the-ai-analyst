@@ -533,6 +533,8 @@ class AgentExchangesPgRepository:
                         "UNION ALL SELECT c.id, c.delegated_from, c.origin, chain.depth + 1 FROM chat_sessions c "
                         "JOIN chain ON c.id = chain.delegated_from WHERE chain.depth < :max_depth) "
                         "SELECT 1 FROM chain WHERE chain.origin = :origin "
+                        "UNION ALL SELECT 1 FROM chain WHERE chain.depth >= :max_depth "
+                        "AND chain.delegated_from IS NOT NULL "
                         "UNION ALL SELECT 1 FROM chain JOIN agent_runs r ON r.session_id = chain.id "
                         "JOIN agent_task_runs tr ON tr.run_id = r.id JOIN agent_tasks t ON t.id = tr.task_id "
                         "WHERE t.subject_id LIKE 'agent-thread:%' LIMIT 1"

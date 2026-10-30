@@ -707,7 +707,9 @@ export const ChatPage = ({
   }, [lifecycle, queryClient, topicView])
   const started =
     session.state.items.some(
-      (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
+      (item) =>
+        item.kind === 'notice' ||
+        (item.kind === 'message' && (item.message.role === 'user' || chatId !== null)),
     ) ||
     !!session.topNotice ||
     session.state.turnInFlight ||
