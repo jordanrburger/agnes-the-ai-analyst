@@ -235,42 +235,6 @@ class TestRailOptIn:
         assert resp.status_code == 307
         assert resp.headers["location"] == "/library"
 
-    def test_agents_page_opens_builder_from_query(self, web_client, admin_cookie, monkeypatch):
-        """The builder is an in-page view, so the Library reaches it through
-        query params: `?new=1` (the "Build an agent" CTA) lands straight in the
-        builder on a fresh agent, and `?open=<id>` (the Library's agent cards)
-        opens that agent. Without this the page always rendered the LIST and
-        both deep links silently dead-ended one click short of the builder."""
-        resp = web_client.get("/agents/build", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert "routeFromQuery" in text
-        assert "params.get('open')" in text
-        assert "params.get('new')" in text
-        # Boot routes through the query BEFORE falling back to the list.
-        assert "if (!routeFromQuery()) renderList();" in text
-        # One-shot — the param is stripped so a reload can't mint a second agent.
-        assert "params.delete('new')" in text
-        # `?new=1` shares the create path with the "+ New agent" button rather
-        # than rendering an unsaved shell (the server owns the id).
-        assert "createAgent(null)" in text
-
-    def test_agent_builder_has_delete_action(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/agents/build", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
-        assert fn, "headActionsHtml not found"
-        existing = fn.group(1).rsplit("return headerStatusPill(a) +", 1)[-1]
-        assert existing.index("data-ag-build-menu") < existing.index("data-ag-save")
-        menu = re.search(r"function builderMenuActions\(a\) \{(.*?)\n  \}", text, re.DOTALL)
-        assert menu, "builderMenuActions not found"
-        assert "deleteAgent(a.id, { confirm: true })" in menu.group(1)
-        assert "ownership.kind !== 'default'" in menu.group(1)
-        assert "window.confirm(" in text
-        assert "if (isNewAgent) {" in text
-        assert "baseline = null; isNewAgent = false;" in text
-
     def test_agents_page_requires_auth(self, web_client, monkeypatch):
         resp = web_client.get("/agents", follow_redirects=False)
         assert resp.status_code in (302, 303, 307, 401, 403)
@@ -1686,9 +1650,3 @@ class TestSidebarShortcutsMenusAndCounts:
         assert "modalOpen()" in handler
         assert 'getElementById("new-chat")' in handler and "link.click()" in handler
         assert 'document.addEventListener("keydown", startNewChat);' in js
-
-
-
-
-
-

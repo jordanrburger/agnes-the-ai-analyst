@@ -1258,9 +1258,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #   - `_legacy`-suffixed templates are frozen byte-for-byte (repo
 #     convention) and stay grandfathered until the legacy page itself is
 #     retired, not "fixed" in place.
-#   - agents.html keeps exactly one `window.confirm(` on purpose —
-#     tests/test_ui_layout_theme.py asserts it is present on /agents — so it
-#     stays grandfathered here rather than converted.
 #   - A few entries (_app_scripts.html, admin_marketplaces.html,
 #     admin_tables.html, catalog_legacy.html) match only inside a `//` or
 #     `<!-- -->` comment that talks ABOUT confirm()/alert() rather than
@@ -1276,7 +1273,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "agents.html",
     "agents_legacy.html",
     "catalog_legacy.html",
     "data_app_detail_legacy.html",

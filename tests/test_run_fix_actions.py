@@ -12,13 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _builder_sections() -> set[str]:
-    page = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
-    m = re.search(r"collapsed = \{ ([^}]*) \};", page)
-    assert m, "the builder's section list moved"
-    own = set(re.findall(r"(\w+):", m.group(1)))
-    autonomy = (ROOT / "app" / "web" / "static" / "js" / "agents_autonomy.js").read_text(encoding="utf-8")
-    keys = re.search(r"var KEYS = \[([^\]]*)\]", autonomy)
-    assert keys
+    builder = ROOT / "web" / "src" / "features" / "agent-builder"
+    own = {
+        key
+        for source in builder.glob("*.tsx")
+        for key in re.findall(r"useSectionLink\('([\w-]+)'\)", source.read_text(encoding="utf-8"))
+    }
+    assert own, "the builder's sections no longer link through useSectionLink"
+    keys = re.search(r"AUTONOMY_KEYS = \[([^\]]*)\]", (builder / "autonomyModel.ts").read_text(encoding="utf-8"))
+    assert keys, "the autonomy section keys moved"
     return own | set(re.findall(r"'(\w+)'", keys.group(1)))
 
 

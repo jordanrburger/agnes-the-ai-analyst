@@ -1969,13 +1969,13 @@ captures that are not withdrawn, limited to the latest complete prompt
 version when the conversation has a complete capture. A node with nothing in the window is still listed, with zero counts
 and `null` rates.
 
-`GET taxonomy/findings?status=&kind=&level=&node_id=&limit=` lists Topic
+`GET taxonomy/findings?status=&kind=&level=&node_id=&agent_id=&limit=` lists Topic
 Findings newest first: Conversation Topics and Categories that the daily
 `session-topic-findings` job found with `low_success`,
 `recurring_missing_knowledge` or `repeated_teaching` (conditions and
 thresholds in [`docs/session-analysis.md`](session-analysis.md) → *Topic
 Findings*). `status` (`open`, `acted`, `dismissed`, `resolved`) and `kind`
-repeat; `level` is `topic` or `category`; `limit` is 1–1000 (default 200).
+repeat; `level` is `topic`, `category` or `agent`; `limit` is 1–1000 (default 200).
 The answer is `{availability, counts, findings}`: `availability`
 `{available, reason}` says whether the job runs (it needs
 `session_analysis.findings.enabled` and Conversation Topics), `counts`
@@ -1986,7 +1986,15 @@ node (`node_id`, `node_name`, `level`, `parent_id`, `node_status`), `kind`,
 the `metrics` it was judged on and `evidence` (up to ten sample
 conversation keys as `source/thread_id`, newest first), both frozen at
 detection,
-`proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. Because
+`proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. While the
+`agent_instruction_proposals` switch is on the list also holds agent
+findings (`kind` `agent_low_success`, `level` `agent`): `agent_id` and
+`agent_name` set, `node_id` null, and a `qualification`
+`{qualifies, rules: {across_topics, not_explained, many_people, editable},
+waiting_on, instructions, not_editable_reason, checked_at}` for an
+Instruction Proposal; `agent_id=` narrows to one agent, and `level=agent`
+to agent findings. While it is off they are left out of the list and
+`counts`, and dismissing one answers `404`. Because
 `evidence` names other people's conversations, the read is audited as
 `session_analysis.finding.list_view`; the MCP tool
 `admin_session_taxonomy` (`findings=true`) carries only node, kind, status
@@ -4467,12 +4475,13 @@ a private address, a document whose published `issuer` differs from the
 configured one, and a document whose `authorization_endpoint`,
 `token_endpoint` or `jwks_uri` is not `https://` on the issuer host. `PUT`/`DELETE` on the config and secret are guarded by the
 last-login-door rule (422 `last_login_door` when the operation would leave
-no usable sign-in method). Postgres app-state backend required (typed 501 on
+no usable sign-in method). `GET /test-result` returns the result of the test sign-in this browser session ran last (`/auth/sso/login?mode=test` stores it in the session and redirects to `/admin/sso/test-result`), 404 when it ran none. Postgres app-state backend required (typed 501 on
 DuckDB). With super admin mode on, `DELETE /api/admin/sso/identities/{user_id}` needs a super admin for every account. See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
 
 - /api/admin/sso/config
 - /api/admin/sso/client-secret
 - /api/admin/sso/test-config
+- /api/admin/sso/test-result
 - /api/admin/sso/identities
 - /api/admin/sso/identities/{user_id}
 
@@ -5315,6 +5324,19 @@ other bad field. Removals apply even when the change itself is out of date
 never gives a deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
+A change may carry `declined`: `{reason, by, at}`, sent beside status
+`resolved` when support declined the ticket rather than answering it.
+`reason` is markdown or `null`, `by` the decliner's display name (up to 300
+characters), `at` an ISO-8601 timestamp with an offset. The change must
+carry `issue_key`. Any other shape, or `declined` beside another status,
+refuses the change like any bad field; unknown keys inside it are ignored.
+With the `issue_triage` switch and an enabled rubric, the change applies its
+comments and fields, keeps the report open, hands it to the default
+responder, clears its key into `external_key_history` and releases the key
+(`docs/issue-reporting.md`, "When the support tracker declines a report").
+Otherwise the key is ignored and the change resolves the report as before.
+An instance older than the key ignores it the same way.
+
 A comment `body` may hold up to 65,536 characters, and a longer one refuses
 the batch with `400 invalid_payload` (or, with per-change results, that
 change). That is deliberately wider than the
@@ -5392,9 +5414,10 @@ and listed:
   nothing because the report would not take it (below). Each entry has
   `index`, the change's `issue_id`, its `issue_key` as received, trimmed
   (`null` when the change had none), `reason` and `linked_key`. `reason` is
-  `other_ticket` (the report is linked to the key in `linked_key`) or
+  `other_ticket` (the report is linked to the key in `linked_key`),
   `resolved_unlinked` (the report was resolved here while it had no key;
-  `linked_key` is `null`). Such a change is also counted in `stale` and
+  `linked_key` is `null`) or `released` (the key was released from the
+  report by a decline; `linked_key` is the report's current key, or `null`). Such a change is also counted in `stale` and
   leaves `ok` alone. Re-sending it changes nothing while the report stays as
   it is, so a sender should surface it to a person rather than retry, and
   treat an unknown `reason` the same way. For `other_ticket`, an unlink lets
@@ -5423,6 +5446,12 @@ clears the key so that the next filing or push links the report again. The
 same applies when the tracker changes a ticket's key (a project key rename,
 or a ticket moved to another project): its pushes are ignored until the
 report is unlinked, and the next push then links the new key.
+
+A change whose `issue_key` the report released (or, with no `issue_key`, for
+a report that released any key and has none now) applies nothing, removals
+included, and is counted `stale`, before any other check. Each is logged with
+the issue id and, with per-change results, listed in `ignored_changes` as
+`released`.
 
 A change for a report resolved here while it had no `external_key` applies
 nothing, removals included, and is counted `stale`: the report is not linked,

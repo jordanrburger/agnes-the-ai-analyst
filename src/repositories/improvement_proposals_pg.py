@@ -55,7 +55,7 @@ OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VE
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 STATEMENT_EDITED_AT_KEY = "statement_edited_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
-CHECK_VERDICT_REASONS = ("no_lift", "regression")
+CHECK_VERDICT_REASONS = ("no_lift", "regression", "checks_redrafted", "unproven")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
 _OPEN_SQL = "('drafted', 'evaluating', 'unverified', 'verified')"
@@ -966,7 +966,7 @@ class ImprovementProposalsPgRepository:
             (sa.or_(status.is_(None), proposals.c.status == STATUS_DRAFTED), "queued"),
             (status == STATUS_VERIFIED, "verified"),
             (status == "abandoned", "could_not_check"),
-            (reason == "no_lift", "no_gain"),
+            (reason.in_(("no_lift", "checks_redrafted", "unproven")), "no_gain"),
             (reason == "regression", "failed"),
             else_="could_not_check",
         )
@@ -1336,9 +1336,10 @@ class ImprovementProposalsPgRepository:
         proposal_id: str,
         *,
         statuses: Sequence[str] = (STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED),
+        conn: Connection | None = None,
     ) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(
+        with self._conn(conn) as c:
+            result = c.execute(
                 sa.update(self._proposals)
                 .where(
                     self._proposals.c.id == proposal_id,

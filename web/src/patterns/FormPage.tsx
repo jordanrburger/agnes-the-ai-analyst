@@ -7,6 +7,7 @@ import {
   Label,
   setServerFieldErrors,
   setSubmitError,
+  TextInput,
   useAppForm,
   type FileUploadRejection,
   type FileUploadRejectionCode,
@@ -214,12 +215,20 @@ function ReadonlyRow({
   name?: string
   autoComplete?: 'username'
 }) {
+  const credential = autoComplete && typeof value === 'string'
   return (
     <div className="form-page__readonly" role="group" aria-label={label}>
       <span className="form-page__readonly-label">{label}</span>
-      <div className="form-page__readonly-value">{value}</div>
-      {autoComplete && typeof value === 'string' && (
-        <input type="text" hidden readOnly name={name} value={value} autoComplete={autoComplete} />
+      {credential ? (
+        <TextInput
+          aria-label={label}
+          name={name}
+          value={value}
+          readOnly
+          autoComplete={autoComplete}
+        />
+      ) : (
+        <div className="form-page__readonly-value">{value}</div>
       )}
       {help && <p className="form-page__readonly-help">{help}</p>}
     </div>

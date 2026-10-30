@@ -660,38 +660,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/agents/build": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agents Page
-         * @description Agents — build a focused assistant out of the caller's own stack.
-         *
-         *     Two panes: a conversation that fills the configuration in
-         *     (``POST /api/agents/{id}/builder/turn``) and the configuration itself,
-         *     hand-editable throughout. Agents persist server-side in the ``agents``
-         *     registry behind ``/api/agents``.
-         *
-         *     The builder's ingredient lists are REAL and RBAC-scoped:
-         *     ``knowledge_sources_for`` resolves the caller's own data packages, memory
-         *     domains and artifact collections — the same list the builder assistant is
-         *     given as its candidate set, so it can never offer access the picker does
-         *     not — and capabilities hydrate client-side from
-         *     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).
-         */
-        get: operations["agents_page_agents_build_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/access-overview": {
         parameters: {
             query?: never;
@@ -8095,14 +8063,18 @@ export interface paths {
         };
         /**
          * List Findings
-         * @description Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.
+         * @description Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.
          *
          *     A daily job evaluates every active Topic and Category over a trailing
-         *     window and records at most one open finding per node and kind. A finding
-         *     resolves itself once its condition has stayed clear for a full window; it
-         *     never changes anything by itself. `evidence` names sample conversations
-         *     by key, so this read is audited. Answers `404` while the
-         *     `session_analysis_topic_findings` switch is off.
+         *     window and records at most one open finding per node and kind. While the
+         *     `agent_instruction_proposals` switch is on it also evaluates every named
+         *     agent against the rest of the instance on the same Topics, records at
+         *     most one open agent finding per agent, and keeps its `qualification` for
+         *     an Instruction Proposal current; while that switch is off agent findings
+         *     are left out. A finding resolves itself once its condition has stayed
+         *     clear for a full window; it never changes anything by itself. `evidence`
+         *     names sample conversations by key, so this read is audited. Answers
+         *     `404` while the `session_analysis_topic_findings` switch is off.
          */
         get: operations["list_findings_api_admin_session_analysis_taxonomy_findings_get"];
         put?: never;
@@ -8126,8 +8098,10 @@ export interface paths {
          * Dismiss Finding
          * @description Dismiss an open or acted-on finding.
          *
-         *     It stops flagging its node. The same node and kind are flagged again only
-         *     after the condition has stayed clear for a full window and then returns.
+         *     It stops flagging its node or agent. The same node or agent and kind are
+         *     flagged again only after the condition has stayed clear for a full window
+         *     and then returns. An agent finding answers `404` while the
+         *     `agent_instruction_proposals` switch is off.
          */
         post: operations["dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post"];
         delete?: never;
@@ -11697,6 +11671,27 @@ export interface paths {
          *     been validated as absolute https with no query or fragment.
          */
         post: operations["test_sso_config_api_admin_sso_test_config_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sso/test-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sso Test Result
+         * @description The result of the test sign-in this browser session ran last
+         *     (``/auth/sso/login?mode=test``); 404 when it ran none.
+         */
+        get: operations["get_sso_test_result_api_admin_sso_test_result_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -33523,12 +33518,13 @@ export interface paths {
         put?: never;
         /**
          * Send Magic Link Web
-         * @description Web form variant of ``/send-link`` — renders the 'check your email'
-         *     page instead of returning JSON. Mirrors ``password_login_web``'s
-         *     HTML-form sibling of the JSON ``/auth/password/login`` endpoint.
+         * @description Web form variant of ``/send-link``, posted by the ``/login/email``
+         *     page. A ``fetch`` that accepts JSON gets ``{"sent": ...}`` or
+         *     ``{"redirect": url}``; a plain form post is redirected to
+         *     ``/login/email?sent=1``, the page's own "check your email" state.
          *
-         *     Same anti-enumeration behavior as ``send_magic_link``: always renders
-         *     the sent-page, regardless of whether the account exists.
+         *     Same anti-enumeration behavior as ``send_magic_link``: always answers
+         *     "sent", regardless of whether the account exists.
          *
          *     ``next`` round-trips into the hidden field on ``login_magic_link.html``
          *     but does not yet thread through the magic-link token to the post-verify
@@ -37076,6 +37072,59 @@ export interface components {
             /** Suggestions */
             suggestions: string[];
         };
+        /** AgentFindingQualification */
+        AgentFindingQualification: {
+            /**
+             * Checked At
+             * Format: date-time
+             * @description When the daily job last checked the rules.
+             */
+            checked_at: string;
+            /**
+             * Instructions
+             * @description Where the agent's instructions live; `git` is applied by the repository's maintainers.
+             */
+            instructions: ("inline" | "artifact" | "git") | null;
+            /**
+             * Not Editable Reason
+             * @description Why the instructions cannot be edited: `default_agent`, `personal_agent_built_in`, `agent_missing` or `unknown_source`.
+             */
+            not_editable_reason: string | null;
+            /**
+             * Qualifies
+             * @description Every rule holds, so the finding may go to the instruction drafter.
+             */
+            qualifies: boolean;
+            rules: components["schemas"]["AgentFindingRules"];
+            /**
+             * Waiting On
+             * @description The proposals the finding waits for before it can qualify.
+             */
+            waiting_on: string[];
+        };
+        /** AgentFindingRules */
+        AgentFindingRules: {
+            /**
+             * Across Topics
+             * @description The agent's behavioural failures span at least two Conversation Topics.
+             */
+            across_topics: boolean;
+            /**
+             * Editable
+             * @description The agent's instructions are inline, an Instruction Artifact or a git file, and not a Personal agent's built-in rules.
+             */
+            editable: boolean;
+            /**
+             * Many People
+             * @description The failures come from at least three people, and no one person holds more than a third of them.
+             */
+            many_people: boolean;
+            /**
+             * Not Explained
+             * @description No open knowledge or skill proposal, and none decided within the window, rests on the same conversations or their Topics.
+             */
+            not_explained: boolean;
+        };
         /** AgentIndexCounts */
         AgentIndexCounts: {
             /**
@@ -38602,6 +38651,17 @@ export interface components {
             /** Service Account Id */
             service_account_id: string;
         };
+        /** ArtifactBackingAccount */
+        ArtifactBackingAccount: {
+            /** Audience Names */
+            audience_names?: string[];
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Unreadable Tables */
+            unreadable_tables?: string[] | null;
+        };
         /** ArtifactByShareResponse */
         ArtifactByShareResponse: {
             /** Head Version */
@@ -38616,6 +38676,13 @@ export interface components {
             title?: string | null;
             /** Url */
             url?: string | null;
+        };
+        /** ArtifactCadenceChoice */
+        ArtifactCadenceChoice: {
+            /** Label */
+            label: string;
+            /** Seconds */
+            seconds: number;
         };
         /** ArtifactCapabilities */
         ArtifactCapabilities: {
@@ -38640,6 +38707,20 @@ export interface components {
              * @description The caller may change who can open it (owner or admin).
              */
             share: boolean;
+        };
+        /** ArtifactChatAgentOption */
+        ArtifactChatAgentOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** ArtifactChatQuestionsLimits */
+        ArtifactChatQuestionsLimits: {
+            /** Max */
+            max: number;
+            /** Max Chars */
+            max_chars: number;
         };
         /** ArtifactChatState */
         ArtifactChatState: {
@@ -38956,6 +39037,25 @@ export interface components {
              * @description The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a writing style; a document type goes in content_system.
              */
             writing_style?: string | null;
+        };
+        /** ArtifactDataPanel */
+        ArtifactDataPanel: {
+            /** Backing Accounts */
+            backing_accounts?: components["schemas"]["ArtifactBackingAccount"][];
+            /** Cadence Choices */
+            cadence_choices?: components["schemas"]["ArtifactCadenceChoice"][];
+            /**
+             * Other Service Accounts
+             * @default 0
+             */
+            other_service_accounts: number;
+            /**
+             * Remote Tables Available
+             * @default false
+             */
+            remote_tables_available: boolean;
+            settings?: components["schemas"]["ArtifactDataSettings"] | null;
+            viewer_authors: components["schemas"]["ArtifactViewerAuthors"];
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
@@ -39975,9 +40075,28 @@ export interface components {
         ArtifactPageContext: {
             /** Ask Url */
             ask_url?: string | null;
+            /**
+             * Author Slides
+             * @description Editors only: slides the head version marks itself; 0 when it marks none.
+             */
+            author_slides?: number | null;
             /** Can Edit Summary */
             can_edit_summary: boolean;
+            /** Chat Agent Options */
+            chat_agent_options?: components["schemas"]["ArtifactChatAgentOption"][];
+            chat_questions_limits?: components["schemas"]["ArtifactChatQuestionsLimits"] | null;
+            /**
+             * Chat Switch
+             * @default false
+             */
+            chat_switch: boolean;
+            data_panel?: components["schemas"]["ArtifactDataPanel"] | null;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /**
+             * Fold Url
+             * @description Chat that folds a comment into a new version; Editors on a live artifact only.
+             */
+            fold_url?: string | null;
             /** Is Owner */
             is_owner: boolean;
             /** Is Page Admin */
@@ -39997,6 +40116,15 @@ export interface components {
             /** Public Links */
             public_links: boolean;
             reach: components["schemas"]["ArtifactReach"];
+            /** Reader Menu Items */
+            reader_menu_items?: components["schemas"]["ArtifactReaderMenuItem"][];
+            /**
+             * Remind Agent Ref
+             * @description Editors only: the reminder agent's slug.
+             */
+            remind_agent_ref?: string | null;
+            /** Shared Groups */
+            shared_groups?: components["schemas"]["ArtifactSharedGroup"][];
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -40158,6 +40286,21 @@ export interface components {
             /** Version Number */
             version_number?: number | null;
         };
+        /** ArtifactReaderMenuItem */
+        ArtifactReaderMenuItem: {
+            /** Checked */
+            checked: boolean;
+            /** Group */
+            group: string;
+            /** Group Label */
+            group_label: string;
+            /** Hint */
+            hint?: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+        };
         /** ArtifactReadsResponse */
         ArtifactReadsResponse: {
             /** Readers */
@@ -40198,6 +40341,22 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** ArtifactSharedGroup */
+        ArtifactSharedGroup: {
+            /** Id */
+            id: string;
+            /**
+             * Is Everyone
+             * @default false
+             */
+            is_everyone: boolean;
+            /** Level */
+            level: string;
+            /** Members */
+            members?: number | null;
+            /** Name */
+            name: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -40537,6 +40696,15 @@ export interface components {
             head_version?: number | null;
             /** May Publish */
             may_publish: boolean;
+        };
+        /** ArtifactViewerAuthors */
+        ArtifactViewerAuthors: {
+            /** Approved */
+            approved: boolean;
+            /** Group */
+            group: string;
+            /** Group Id */
+            group_id?: string | null;
         };
         /**
          * ArtifactWatch
@@ -41690,6 +41858,11 @@ export interface components {
         };
         /** BuilderSwitches */
         BuilderSwitches: {
+            /**
+             * Agent Panel
+             * @default false
+             */
+            agent_panel: boolean;
             /** Artifact Reach */
             artifact_reach: boolean;
             /** Inbound Triggers */
@@ -68260,6 +68433,57 @@ export interface components {
             /** Token Endpoint */
             token_endpoint?: string | null;
         };
+        /** SsoTestResult */
+        SsoTestResult: {
+            /** Allowed Domains */
+            allowed_domains?: string[];
+            /** Binding Account Email */
+            binding_account_email?: string | null;
+            /** Binding Outcome */
+            binding_outcome?: string | null;
+            /** Binding Refusal */
+            binding_refusal?: string | null;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
+             * Domain
+             * @default
+             */
+            domain: string;
+            /**
+             * Domain Allowed
+             * @default false
+             */
+            domain_allowed: boolean;
+            /**
+             * Email
+             * @default
+             */
+            email: string;
+            /** Error */
+            error?: string | null;
+            /** Preset */
+            preset: string;
+            /** Preset Label */
+            preset_label: string;
+            /**
+             * Realm
+             * @default
+             */
+            realm: string;
+            /** Realm Claim */
+            realm_claim: string;
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
+            /** Subject Claim */
+            subject_claim: string;
+        };
         /** StackItem */
         StackItem: {
             /** Color */
@@ -70530,6 +70754,13 @@ export interface components {
         /** TopicFinding */
         TopicFinding: {
             /**
+             * Agent Id
+             * @description The agent an agent finding is about; null on a Topic Finding.
+             */
+            agent_id: string | null;
+            /** Agent Name */
+            agent_name: string | null;
+            /**
              * Detected At
              * Format: date-time
              */
@@ -70547,7 +70778,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "low_success" | "recurring_missing_knowledge" | "repeated_teaching";
+            kind: "low_success" | "recurring_missing_knowledge" | "repeated_teaching" | "agent_low_success";
             /** Level */
             level: string;
             /**
@@ -70557,8 +70788,11 @@ export interface components {
             metrics: {
                 [key: string]: number | null;
             };
-            /** Node Id */
-            node_id: string;
+            /**
+             * Node Id
+             * @description The Conversation Topic or Category; null on an agent finding.
+             */
+            node_id: string | null;
             /** Node Name */
             node_name: string | null;
             /** Node Status */
@@ -70567,6 +70801,8 @@ export interface components {
             parent_id: string | null;
             /** Proposal Id */
             proposal_id: string | null;
+            /** @description On an agent finding, whether it qualifies for an Instruction Proposal, rechecked by each daily run while it is open. Null on a Topic Finding. */
+            qualification: components["schemas"]["AgentFindingQualification"] | null;
             /**
              * Status
              * @enum {string}
@@ -75179,37 +75415,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    agents_page_agents_build_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -92583,11 +92788,13 @@ export interface operations {
                 /** @description Only findings in these statuses. */
                 status?: ("open" | "acted" | "dismissed" | "resolved")[] | null;
                 /** @description Only findings of these kinds. */
-                kind?: ("low_success" | "recurring_missing_knowledge" | "repeated_teaching")[] | null;
+                kind?: ("low_success" | "recurring_missing_knowledge" | "repeated_teaching" | "agent_low_success")[] | null;
                 /** @description Only findings on Topics, or on Categories. */
-                level?: ("topic" | "category") | null;
+                level?: ("topic" | "category" | "agent") | null;
                 /** @description Only findings on this node. */
                 node_id?: string | null;
+                /** @description Only findings about this agent. */
+                agent_id?: string | null;
                 limit?: number;
             };
             header?: {
@@ -97498,6 +97705,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SsoTestConfigResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sso_test_result_api_admin_sso_test_result_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoTestResult"];
                 };
             };
             /** @description Not authenticated */

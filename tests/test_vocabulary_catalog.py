@@ -141,7 +141,6 @@ def test_catalog_shape(catalog):
 _JINJA_FILES = {
     "app/web/templates/_app_rail.html",
     "app/web/templates/chat.html",
-    "app/web/templates/agents.html",
 }
 
 

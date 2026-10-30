@@ -51,11 +51,26 @@ class IssueResponderMove(Base):
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     actor_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    actor_name: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
     __table_args__ = (Index("idx_issue_responder_moves_issue", "issue_id", "created_at"),)
+
+
+class IssueReleasedKey(Base):
+    __tablename__ = "issue_released_keys"
+
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), primary_key=True)
+    external_key: Mapped[str] = mapped_column(String, primary_key=True)
+    cause: Mapped[str] = mapped_column(String, nullable=False)
+    move_id: Mapped[str] = mapped_column(
+        String, ForeignKey("issue_responder_moves.id", ondelete="CASCADE"), nullable=False
+    )
+    released_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (CheckConstraint("cause IN ('decline', 'withdraw')", name="ck_issue_released_keys_cause"),)
 
 
 class IssueTriageRubric(Base):

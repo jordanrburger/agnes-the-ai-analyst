@@ -57,6 +57,8 @@ interface MapData {
   onSelect?: (id: string | null) => void
 }
 
+const MAX_ZOOM = 4
+
 export interface KnowledgeMapProps extends MapData {
   title?: ReactNode
   meta?: ReactNode
@@ -584,6 +586,7 @@ function MapCanvas({
             <ForceGraph2D
               ref={graph}
               graphData={shown}
+              maxZoom={MAX_ZOOM}
               width={width}
               height={shownHeight}
               backgroundColor="rgba(0,0,0,0)"

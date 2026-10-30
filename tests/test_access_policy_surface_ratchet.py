@@ -369,6 +369,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "message names the successor only to a caller who can read it; it returns table ids and the admin's "
         "note and reads or returns no row, column or value"
     ),
+    "app/worker/kinds_memory_checks.py::_catalog": (
+        "narrows the table ids memory-check drafting may name to the ones the check runner account is granted, "
+        "by comparing registry ids against that account's grants; it returns ids only and reads or returns no "
+        "row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(

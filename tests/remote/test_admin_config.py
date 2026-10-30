@@ -359,6 +359,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_settle_unproven": SweptFlag(
+        ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -397,6 +400,10 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "agent_instruction_proposals": SweptFlag(
+        ("features", "agent_instruction_proposals"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings"),
     ),
     "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
     "session_analysis_hierarchy": SweptFlag(

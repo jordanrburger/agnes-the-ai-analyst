@@ -2209,106 +2209,6 @@ def _is_default_agent(agent_id: str) -> bool:
     return bool(opened and opened.get("is_default"))
 
 
-# Entry points: "My agents" in the user dropdown
-# (`app/web/templates/_app_rail.html`) plus a Cmd/Ctrl-K palette entry — a
-# per-user resource list, so deliberately not primary nav and not the admin
-# mega-menu (instance-level agent authoring is Studio's /admin/studio/agent).
-# Both links are guarded by `tests/test_web_nav_agents.py`; don't drop them.
-# Kept as a comment rather than a docstring: FastAPI copies docstrings into the
-# OpenAPI description, and internal nav notes don't belong in the public schema.
-@router.get(f"{LEGACY_MIRROR_PREFIX}/agents/build", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/agents/build", response_class=HTMLResponse)
-async def agents_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Agents — build a focused assistant out of the caller's own stack.
-
-    Two panes: a conversation that fills the configuration in
-    (``POST /api/agents/{id}/builder/turn``) and the configuration itself,
-    hand-editable throughout. Agents persist server-side in the ``agents``
-    registry behind ``/api/agents``.
-
-    The builder's ingredient lists are REAL and RBAC-scoped:
-    ``knowledge_sources_for`` resolves the caller's own data packages, memory
-    domains and artifact collections — the same list the builder assistant is
-    given as its candidate set, so it can never offer access the picker does
-    not — and capabilities hydrate client-side from
-    ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins)."""
-    if not get_agent_profiles_enabled():
-        return _feature_off_page(request, user, "agent_profiles") or RedirectResponse("/", status_code=302)
-
-    open_id = request.query_params.get("open")
-    builder_only = request.url.path in ("/agents/build", f"{LEGACY_MIRROR_PREFIX}/agents/build")
-    if builder_only and open_id:
-        if await run_in_threadpool(_is_default_agent, open_id):
-            return RedirectResponse("/chat", status_code=307)
-
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-    from app.services.agent_ingredients import knowledge_sources_for
-
-    knowledge_sources = knowledge_sources_for(user)
-    # The same predicate `require_agent_runtime_principal` answers 403
-    # `chat_access_denied` with (`app/api/agent_runtime.py`) — `can_access`,
-    # not the rail's stricter `has_explicit_grant` — so the page warns exactly
-    # the people the runtime would refuse, and no one else.
-    # "Enabled" is not "running": startup can leave `chat_config.enabled` true
-    # while `chat_manager` is None after a provider/secret/runtime failure, and
-    # every chat call then answers 503 `chat_disabled` (`app/api/chat.py::
-    # _get_manager`). But the manager is only expected HERE when this process
-    # holds the gateway role: in a role-split deployment the API replicas serve
-    # this page while the reverse proxy sends `/api/chat/*` to the gateway
-    # (deploy/caddy/Caddyfile.mtier), so an absent local manager there means
-    # "chat lives elsewhere", not "chat is down". Same split `app/main.py`
-    # applies when it decides whether to start the manager at all.
-    from app.api.chat import chat_is_available
-
-    chat_enabled = chat_is_available(request.app)
-    can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
-
-    # The builder's Triggers section warns when the public fire route is off:
-    # no API reports the flag (the management routes work either way), and
-    # without the warning an owner would hand a sender a URL that 404s.
-    from app.chat.tool_runtime import tools_runtime_available
-    from app.instance_config import get_agent_inbound_triggers_enabled
-    from app.services.agent_activity import attention_by_agent
-    from app.services.agent_builder_page import (
-        agent_template_prefill,
-        attached_knowledge_names,
-        daily_spend_limit,
-        wallet_spending,
-    )
-
-    ctx = _build_context(
-        request,
-        user=user,
-        knowledge_sources=knowledge_sources,
-        chat_enabled=chat_enabled,
-        can_chat_here=can_chat_here,
-        active_tab="agents",
-        inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
-        tools_runtime=tools_runtime_available(),
-        # Which cards to mark "N schedules need you" — the rail badge's number,
-        # split by agent (decision D2 of the scheduled-agents UX plan: the
-        # badge lands here, so this page has to show where the problem is).
-        agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
-        daily_spend_limit=daily_spend_limit(request.app, user.get("email") or ""),
-        wallet_spending=wallet_spending(user["id"]),
-        voice_state=_voice_page_state(),
-        builder_only=builder_only,
-        template_prefill=await run_in_threadpool(agent_template_prefill, request.query_params.get("template"), user),
-        attached_knowledge_names=await run_in_threadpool(
-            attached_knowledge_names, user["id"], {str(k.get("id")) for k in knowledge_sources}
-        ),
-        report_actions_enabled=_report_actions_enabled(),
-        standing_instructions_enabled=_standing_instructions_enabled(),
-        agent_artifact_reach=_agent_artifact_reach_enabled(),
-        instruction_history_enabled=_instruction_history_enabled(),
-    )
-    return templates.TemplateResponse(request, "agents.html", ctx)
-
-
 def _instruction_history_enabled() -> bool:
     from app.switches import switch_value
 
@@ -3746,17 +3646,14 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
 
 def _feature_off_page(request: Request, user: dict | None, guard: str) -> Response | None:
     from app.web.feature_off import feature_off, off_payload
-    from app.web.spa import support_parts
+    from app.web.spa import render_state_shell
 
     off = feature_off(guard, user, request.url.path) if look_next(request) else None
     if off is None:
         return None
-    ctx = _chrome_ctx(request, user)
-    ctx.update(
-        off=off_payload(off, user, request.url.path),
-        ask_href=next((part["href"] for part in support_parts() if part["href"]), None),
-    )
-    return templates.TemplateResponse(request, "feature_off.html", ctx, status_code=404)
+    payload = off_payload(off, user, request.url.path)
+    chrome = "admin" if request.url.path.startswith("/admin") else "app"
+    return render_state_shell(request, user, str(payload["name"]), chrome=chrome, off_page=payload)
 
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
@@ -9321,7 +9218,7 @@ async def _catch_all_404(request: Request, full_path: str):
     the toolbar bails out of injection when ``matched_route(request)`` is None
     (the case on truly unrouted paths). The actual rendering is delegated to
     ``app.main._html_auth_redirect_handler`` via the raised ``HTTPException``,
-    which routes API paths to JSON and HTML paths to the ``error.html``
-    template.
+    which routes API paths to JSON and HTML paths to the SPA
+    error page.
     """
     raise HTTPException(status_code=404, detail="Page not found")
