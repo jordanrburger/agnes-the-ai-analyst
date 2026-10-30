@@ -571,7 +571,9 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
 
 
 def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
-    if user is None or not _artifacts_enabled():
+    from app.instance_config import artifacts_config
+
+    if user is None or not artifacts_config().get("enabled"):
         return None
     from app.web.router import artifact_ask_redirect, artifact_ask_target
 
