@@ -8,13 +8,13 @@ agnes admin skill delete <name>     — remove a contributed skill
 from __future__ import annotations
 
 import json
-import sys
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post
+from cli.lib.user_input import read_user_text_or_stdin
 
 admin_skills_app = typer.Typer(help="Contributed skills management")
 
@@ -70,15 +70,11 @@ def skill_contribute(
     group: str = typer.Option("Admin", "--group", "-g", help="Grant group (default: Admin)"),
 ) -> None:
     """Publish a SKILL.md into the Agnes Contributed marketplace."""
-    if file == "-":
-        skill_md = sys.stdin.read()
-    else:
-        try:
-            with open(file, encoding="utf-8") as f:
-                skill_md = f.read()
-        except OSError as e:
-            typer.echo(f"Cannot read file: {e}", err=True)
-            raise typer.Exit(1)
+    try:
+        skill_md = read_user_text_or_stdin(file)
+    except OSError as e:
+        typer.echo(f"Cannot read file: {e}", err=True)
+        raise typer.Exit(1)
 
     resp = api_post(
         "/api/admin/contributed-skills",

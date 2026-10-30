@@ -155,3 +155,11 @@ export function sinceWord(input: MomentInput, now: Date = new Date()): string {
   if (days > -7) return weekday(at)
   return shortDate(at, now)
 }
+
+export function localTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  } catch {
+    return ''
+  }
+}

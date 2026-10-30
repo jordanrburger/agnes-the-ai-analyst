@@ -144,11 +144,13 @@ def test_status_table_groups_pages_by_state():
             {"path": "/b", "route": {"spa": True}, "status": {"state": "flipped"}},
             {"path": "/a", "route": {"spa": False}, "status": {"state": "jinja"}},
             {"path": "/c", "route": {"spa": False}, "status": {"state": "blocked", "pr": 7, "blocked": "Why?"}},
+            {"path": "/d", "route": {"spa": False}, "status": {"state": "server"}},
             {"path": "/untracked", "gate": {}},
         ]
     )
     rows = [line for line in table.splitlines() if line.startswith("| `")]
-    assert [row.split("`")[1] for row in rows] == ["/c", "/a", "/b"]
+    assert [row.split("`")[1] for row in rows] == ["/c", "/a", "/b", "/d"]
     assert "#7" in rows[0] and "Why?" in rows[0]
     assert "/untracked" not in table
     assert "flipped: 1" in table
+    assert "server: 1" in table

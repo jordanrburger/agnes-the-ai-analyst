@@ -72,8 +72,8 @@ def _push_env(monkeypatch, workspace, files=(), other=()):
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
     write_policy(workspace, enabled=True, recorded_by="test")
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
-    monkeypatch.setattr("cli.commands.push._other_client_candidates", lambda *a, **k: (list(other), []))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.other_client_candidates", lambda *a, **k: (list(other), []))
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: (_ for _ in ()).throw(RuntimeError("no probe")))
     monkeypatch.setattr("cli.commands.push.api_post", lambda *a, **k: _Resp())
 

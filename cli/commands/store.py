@@ -15,6 +15,7 @@ from pathlib import Path
 
 import typer
 
+from cli.lib.user_input import read_user_text
 from cli.v2_client import (
     V2ClientError,
     api_delete,
@@ -94,7 +95,7 @@ def publish_markdown(
     payload: dict = {
         "type": type,
         "name": name,
-        "skill_md": skill_md.read_text(encoding="utf-8"),
+        "skill_md": read_user_text(skill_md),
     }
     if description:
         payload["description"] = description
@@ -173,7 +174,7 @@ def edit_markdown(
         raise typer.Exit(1)
     payload: dict = {
         "name": name or current.get("name") or "",
-        "skill_md": skill_md.read_text(encoding="utf-8"),
+        "skill_md": read_user_text(skill_md),
     }
     if description:
         payload["description"] = description

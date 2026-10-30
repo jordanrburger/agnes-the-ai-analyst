@@ -19,7 +19,14 @@ SNAPSHOT = "snapshot"
 DAILY = "daily"
 LIST = "list"
 
-INSTANCE_TABLES = ("instance_version", "instance_health")
+INSTANCE_TABLES = (
+    "instance_version",
+    "instance_health",
+    "memory_impact",
+    "memory_impact_nodes",
+    "change_events_daily",
+    "change_events_recent",
+)
 
 
 def table_kind(primary_key: Sequence[str]) -> str:

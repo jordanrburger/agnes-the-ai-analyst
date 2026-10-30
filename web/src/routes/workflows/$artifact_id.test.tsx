@@ -128,11 +128,32 @@ describe('Workflow detail', () => {
     const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
     await within(dialog).findByText('Support Desk comments reach #support-alerts')
     expect(confirm).toBeDisabled()
-    expect(within(dialog).getByText('Compared with active version 1')).toBeInTheDocument()
-    expect(within(dialog).getByText('notify: changed')).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('checkbox'))
-    expect(confirm).toBeDisabled()
+    expect(
+      within(dialog).getByText('What changes compared with the active version 1'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Changed step: Notify')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText(
+        /Runs of version 1 that are still going stop at their next step/,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Scheduled runs (every 3 hours, counted from activation) will use this version.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/webhook/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/will no longer start runs/)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Where data goes (required)')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Tick each item to confirm. Activate stays off until all are ticked.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Why are you activating it? (required)')).toBeInTheDocument()
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Ship it  ' } })
+    expect(confirm).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('checkbox'))
     await waitFor(() => expect(confirm).toBeEnabled())
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
     expect(asked.some((url) => url.searchParams.get('version') === '2')).toBe(true)
@@ -248,6 +269,69 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Back' } })
     expect(within(dialog).getByRole('button', { name: 'Return to version 1' })).toBeDisabled()
+  })
+
+  it('says so when the version to activate cannot be loaded to list what changes', async () => {
+    renderAt(`${PAGE}?tab=definition`, {
+      [`GET /api/workflows/${WF_ID}`]: (req) =>
+        new URL(req.url).searchParams.get('version') === '1'
+          ? json({ detail: { error: 'boom', message: 'x' } }, 500)
+          : json({ ...SHOW, active_version: 2, active_activation_id: 'a-2' }),
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({ ...READINESS_RED, current_activation_id: 'a-2' }),
+    })
+    const trigger = await screen.findByRole('button', { name: 'Actions for version 1' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Activate this version' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      await within(dialog).findByText('Could not load version 1 to list what changes.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox')).toBeEnabled()
+  })
+
+  describe.each([
+    ['the dialog first, then the version in the Definition tab', true],
+    ['the version in the Definition tab first, then the dialog', false],
+  ])('%s', (_name, dialogFirst) => {
+    it('shows the version and lists what changes without a crash', async () => {
+      renderAt(`${PAGE}?tab=definition`, {
+        [`GET /api/workflows/${WF_ID}`]: () =>
+          json({ ...SHOW, active_version: 2, active_activation_id: 'a-2' }),
+        [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+          json({ ...READINESS_RED, current_activation_id: 'a-2' }),
+      })
+      const openMenu = async (item: string) => {
+        const trigger = await screen.findByRole('button', { name: 'Actions for version 1' })
+        trigger.focus()
+        fireEvent.keyDown(trigger, { key: 'Enter' })
+        fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+      }
+      const listsChanges = async () => {
+        const dialog = await screen.findByRole('dialog')
+        expect(
+          await within(dialog).findByText(/Runs of version 2 that are still going stop/),
+        ).toBeInTheDocument()
+        expect(within(dialog).queryByText(/Could not load version/)).not.toBeInTheDocument()
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      }
+      const showsVersion = async () => {
+        await openMenu('Show this version')
+        expect(await screen.findByLabelText('Definition of version 1')).toBeInTheDocument()
+      }
+      await screen.findByRole('button', { name: 'Actions for version 1' })
+      if (dialogFirst) {
+        await openMenu('Activate this version')
+        await listsChanges()
+        await showsVersion()
+      } else {
+        await showsVersion()
+        await openMenu('Activate this version')
+        await listsChanges()
+      }
+    })
   })
 
   it('keeps confirm disabled and shows the error when the target version cannot be checked', async () => {
@@ -849,6 +933,22 @@ describe('Workflow detail', () => {
     down = true
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     await waitFor(() => expect(screen.queryByText('Ready to activate')).toBeNull())
+  })
+
+  it('heads the readiness tab by the readiness state', async () => {
+    renderAt(`${PAGE}?tab=readiness`, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({
+          ...READINESS_RED,
+          readiness_state: 'active_ok',
+          to_confirm_count: 0,
+          blocking_count: 0,
+        }),
+    })
+    const scope = await screen.findByText(/connections were not checked live/)
+    const banner = scope.closest<HTMLElement>('.note')!
+    expect(within(banner).getByText('Active')).toBeInTheDocument()
+    expect(screen.queryByText('Ready to activate')).toBeNull()
   })
 
   it('keeps a plain diagram when the runs cannot be loaded', async () => {

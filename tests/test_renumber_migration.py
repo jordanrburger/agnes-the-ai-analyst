@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from scripts.dev.renumber_migration import main
+from scripts.dev.renumber_migration import conflicts_beyond_renumber, main
 
 REVISION = '''"""{slug}
 
@@ -203,3 +203,31 @@ def test_a_repair_follows_the_pushed_copy_and_is_withheld_when_its_lineage_chang
     assert not (repo / "migrations/renumbered/0005_child.json").exists()
     out = capsys.readouterr().out
     assert "0004_edited" in out and "0005_child" in out
+
+
+def test_merge_refuses_a_conflict_outside_migrations_head_and_renumbers_one_that_only_touches_it(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "notes.md").write_text("base\n", encoding="utf-8")
+    _commit(repo, "notes")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    _commit(repo, "mine")
+    _git(repo, "checkout", "-q", "-b", "edits-notes", "feature")
+    (repo / "notes.md").write_text("feature\n", encoding="utf-8")
+    _commit(repo, "feature notes")
+    _git(repo, "checkout", "-q", "main")
+    _add_revision(repo, "0003_theirs", "0002_tables")
+    (repo / "notes.md").write_text("main\n", encoding="utf-8")
+    _commit(repo, "theirs")
+
+    assert conflicts_beyond_renumber(repo, "edits-notes", "main") == ["notes.md"]
+    _git(repo, "checkout", "-q", "edits-notes")
+    assert main(["--base", "main", "--merge", "--repo", str(repo)]) == 1
+    assert _git(repo, "status", "--porcelain").stdout == ""
+
+    assert conflicts_beyond_renumber(repo, "feature", "main") == []
+    _git(repo, "checkout", "-q", "feature")
+    assert main(["--base", "main", "--merge", "--repo", str(repo)]) == 0
+    assert _read(repo, "migrations/HEAD") == "0004_mine\n"
+    assert 'down_revision: str | None = "0003_theirs"' in _read(repo, "migrations/versions/0004_mine.py")
+    assert _git(repo, "diff", "--name-only", "--diff-filter=U").stdout == ""

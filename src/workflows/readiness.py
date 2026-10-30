@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any, Literal
+from urllib.parse import quote
 
 from src.service_accounts import is_person
 from src.workflows import contracts as contract_registry
@@ -31,6 +32,7 @@ MAX_NESTED_READINESS_DEPTH = 3
 
 CheckStatus = Literal["ok", "red", "unknown"]
 CheckKind = Literal["local", "probe"]
+ReadinessState = Literal["needs_attention", "active_ok", "ready_to_activate"]
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,11 @@ class Check:
     def public(
         self, *, admin: bool = False, owner: bool = False, manage: bool = True, settings: bool = True
     ) -> dict[str, Any]:
+        projection = (
+            self.fix.project(admin=admin, owner=owner, manage=manage, settings=settings)
+            if self.fix
+            else fixes.EMPTY_PROJECTION
+        )
         return {
             "code": self.code,
             "status": self.status,
@@ -53,11 +60,8 @@ class Check:
             "message": self.message,
             "path": self.path,
             "subject": self.subject,
-            **(
-                self.fix.project(admin=admin, owner=owner, manage=manage, settings=settings)
-                if self.fix
-                else fixes.EMPTY_PROJECTION
-            ),
+            **projection,
+            "fix_url": fixes.absolute_url(projection["fix_link"]),
         }
 
 
@@ -79,6 +83,7 @@ class ReadinessReport:
     blocking_count: int = 0
     to_confirm_count: int = 0
     probe_scope: Literal["local", "recent", "live"] = "local"
+    readiness_state: ReadinessState = "needs_attention"
     owner_user_id: str | None = field(default=None, repr=False)
     active_snapshot: dict[str, Any] | None = field(default=None, repr=False)
 
@@ -91,6 +96,7 @@ class ReadinessReport:
             "version_number": self.version_number,
             "digest": self.digest,
             "ready": self.ready,
+            "readiness_state": self.readiness_state,
             "authority_epoch": self.authority_epoch,
             "current_activation_id": self.current_activation_id,
             "changes": self.changes,
@@ -157,11 +163,46 @@ def _resolved_pair(definition: dict[str, Any], pair: dict[str, Any]) -> dict[str
     return out
 
 
-def _describe_pair(pair: dict[str, Any]) -> str:
+_SOURCE_WORDS = {
+    "linear_project": "Data from the Linear project",
+    "agnes_table": "Data from the table",
+    "collection": "Data from the collection",
+    "web": "Content from the web page",
+    "email_reply": "Email replies from",
+}
+
+_DESTINATION_WORDS = {
+    "linear_issue": ("in the Linear issue", "Anyone who can see that issue could read the shared data."),
+    "slack_channel": ("in the Slack channel", "Anyone who can read that channel could see the shared data."),
+    "jira_project": ("in the Jira project", "Anyone who can see that project could read the shared data."),
+    "artifact": ("in the artifact", "Anyone who can open that artifact could read the shared data."),
+    "email": ("by email to", "That recipient would receive the shared data."),
+    "phone": ("in a phone call to", "Whoever answers that call could hear the shared data."),
+}
+
+
+_DISCLOSURE_PREFIXES = {
+    "disclosure_blocked": "this pair is not supported, so it is blocked: ",
+    "disclosure_acknowledged": "the owner acknowledged this: ",
+    "disclosure_unacknowledged": "the owner has to acknowledge this: ",
+}
+
+
+def disclosure_message(code: str, text: str) -> str:
+    return _DISCLOSURE_PREFIXES[code] + text
+
+
+def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -> str:
     source, destination = pair["source"], pair["destination"]
-    seen = f"{source['kind']} {source.get('value') or '(unspecified)'}"
-    target = f"{destination['kind']} {destination.get('value') or '(unspecified)'}"
-    return f"{target} may see {seen}"
+    seen_value = source.get("value") or "(unspecified)"
+    target_value = destination.get("value") or "(unspecified)"
+    if destination_title:
+        target_value = f"\u201c{destination_title}\u201d ({target_value})"
+    lead = _SOURCE_WORDS.get(source["kind"])
+    where = _DESTINATION_WORDS.get(destination["kind"])
+    if lead is None or where is None:
+        return f"{destination['kind']} {target_value} may see {source['kind']} {seen_value}"
+    return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
 
 
 def _sandbox_config() -> Any | None:
@@ -231,6 +272,7 @@ def readiness(
     report.probe_scope = _probe_scope(report, run, probe)
     report.to_confirm_count = sum(1 for c in run.checks if c.code == "disclosure_unacknowledged")
     report.blocking_count = sum(1 for c in run.checks if c.status != "ok" and c.code != "disclosure_unacknowledged")
+    report.readiness_state = _readiness_state(report)
     report.duration_ms = int((time.perf_counter() - started) * 1000)
     if _depth == 0:
         logger.info(
@@ -245,6 +287,30 @@ def readiness(
             report.duration_ms,
         )
     return report
+
+
+def _readiness_state(report: ReadinessReport) -> ReadinessState:
+    if report.blocking_count > 0 or report.digest is None or not report.checks:
+        return "needs_attention"
+    active = report.active_snapshot
+    if (
+        active is not None
+        and report.current_activation_id == active["id"]
+        and report.version_number == int(active["version_number"])
+        and report.digest == active["definition_digest"]
+        and report.authority_epoch is not None
+        and int(active["authority_epoch"]) == report.authority_epoch
+        and active.get("owner_user_id") == report.owner_user_id
+    ):
+        recorded = {
+            item["pair_id"]
+            for item in active.get("acknowledgements") or []
+            if isinstance(item, dict) and item.get("pair_id")
+        }
+        required = {pair["pair_id"] for pair in report.disclosure["acknowledgements_required"]}
+        if required <= recorded:
+            return "active_ok"
+    return "ready_to_activate"
 
 
 def _probe_scope(report: ReadinessReport, run: _Run, probe: bool) -> Literal["local", "recent", "live"]:
@@ -333,6 +399,8 @@ def _evaluate(
     if loans:
         report.pins["borrowed_agents"] = loans
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents, owner)
+    if validated.valid:
+        _redo_budget_checks(run, definition, report.execution_snapshot["agents"])
     if rework_enabled():
         report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
     if probe:
@@ -390,7 +458,7 @@ def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str,
     from decimal import Decimal, InvalidOperation
 
     from app.agent_execution_policy import get_execution_policy
-    from src.workflows.agent_steps import DEFAULT_BOUND_USD
+    from src.workflows.agent_steps import step_reservation_bound
     from src.workflows.profiles import compose_step_profile
 
     raw_cap = (definition.get("budget") or {}).get("usd")
@@ -409,11 +477,7 @@ def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str,
         if data is None:
             continue
         profile = compose_step_profile(data["profile"], body.get("profile")) or {}
-        candidates = []
-        for value in (profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd")):
-            if value is not None:
-                candidates.append(Decimal(str(value)))
-        bound = min([*candidates, ceiling]) if candidates else min(DEFAULT_BOUND_USD, ceiling)
+        bound = step_reservation_bound(profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd"), ceiling)
         if bound > cap:
             run.red(
                 "step_budget_exceeds_run",
@@ -421,6 +485,140 @@ def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str,
                 f"could not start: raise budget.usd or set a lower budget.usd on the step",
                 path=f"do.{step_name}.budget",
                 subject=step_name,
+            )
+
+
+def _agent_bounds(definition: dict[str, Any], snapshot: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    from decimal import Decimal, InvalidOperation
+
+    from app.agent_execution_policy import get_execution_policy
+    from src.workflows.agent_steps import step_reservation_bound
+
+    try:
+        ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
+    except (InvalidOperation, ValueError):
+        return {}
+    bounds: dict[str, Any] = {}
+    for name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        resolved = snapshot.get(name)
+        if resolved is None:
+            continue
+        profile = resolved.get("profile") or {}
+        try:
+            bounds[name] = step_reservation_bound(
+                profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd"), ceiling
+            )
+        except (InvalidOperation, ValueError):
+            continue
+    return bounds
+
+
+def _has_approval(item: Any) -> bool:
+    from src.workflows.approval_policy import parse_policy
+
+    return any(
+        isinstance(body, dict) and bool(parse_policy(body.get("approval"))) for _, body in view.iter_steps([item])
+    )
+
+
+def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found: list[tuple[str, dict, Any]]) -> Any:
+    for item in steps:
+        if not isinstance(item, dict):
+            continue
+        for name, body in item.items():
+            if not isinstance(body, dict):
+                continue
+            if isinstance(body.get("rework"), dict):
+                found.append((name, body["rework"], prefix))
+            if "agent" in body:
+                prefix = None if prefix is None or name not in bounds else prefix + bounds[name]
+            if isinstance(body.get("do"), list):
+                prefix = _rework_blocks(body["do"], bounds, prefix, found)
+            for case in body.get("switch") or []:
+                if not isinstance(case, dict):
+                    continue
+                for key in ("do", "default"):
+                    if isinstance(case.get(key), list):
+                        _rework_blocks(case[key], bounds, prefix, found)
+            for branch_name, branch in (body.get("fork") or {}).items():
+                if isinstance(branch, dict):
+                    _rework_blocks([{branch_name: branch}], bounds, prefix, found)
+    return prefix
+
+
+class _RoundScan:
+    def __init__(self, bounds: dict[str, Any]) -> None:
+        self.bounds = bounds
+        self.total: Any = 0
+        self.first: str | None = None
+        self.stopped = False
+        self.unresolved = False
+
+    def walk(self, steps: list[Any]) -> None:
+        for item in steps:
+            if self.stopped:
+                return
+            if not isinstance(item, dict):
+                continue
+            for name, body in item.items():
+                if self.stopped:
+                    return
+                if not isinstance(body, dict):
+                    continue
+                if "agent" in body:
+                    if name not in self.bounds:
+                        self.unresolved = True
+                        self.stopped = True
+                        return
+                    self.first = self.first or name
+                    self.total += self.bounds[name]
+                    if _has_approval({name: {k: v for k, v in body.items() if k != "do"}}):
+                        self.stopped = True
+                        return
+                    continue
+                if isinstance(body.get("do"), list):
+                    self.walk(body["do"])
+                    continue
+                if _has_approval({name: body}):
+                    self.stopped = True
+                    return
+
+
+def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[str, dict[str, Any]]) -> None:
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        cap = Decimal(str((definition.get("budget") or {}).get("usd")))
+    except (InvalidOperation, ValueError):
+        return
+    bounds = _agent_bounds(definition, snapshot)
+    blocks: list[tuple[str, dict, Any]] = []
+    _rework_blocks(list(definition.get("do") or []), bounds, Decimal(0), blocks)
+    for block_name, block, prefix in blocks:
+        if prefix is None:
+            continue
+        scan = _RoundScan(bounds)
+        scan.walk(block.get("do") or [])
+        if scan.unresolved or scan.first is None:
+            continue
+        first_agent = scan.first
+        needed = prefix + scan.total + bounds[first_agent]
+        if needed > cap:
+            run.red(
+                "budget_redo_unfundable",
+                f"If you send the text back, the workflow cannot afford to rewrite it: each {first_agent} sets aside "
+                f"{bounds[first_agent]} USD and the budget is {cap} USD. The check counts the steps before the "
+                f"rework block, the first round and one more run of {first_agent}; it needs at least {needed} USD "
+                f"and ignores max_repeats and retries",
+                path=f"do.{block_name}.rework",
+                subject=first_agent,
+                fix=fixes.designer_fix(
+                    f"give step {first_agent} its own budget (for example budget: {{usd: 0.5}}) or raise the "
+                    f"workflow budget to at least {needed} USD",
+                    workflow_id=run.artifact_id,
+                ),
             )
 
 
@@ -919,6 +1117,87 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
     return sources
 
 
+def _reactivate_fix(artifact_id: str, version: int | None, text: str, others: str) -> fixes.Fix:
+    link = f"/workflows/{quote(artifact_id, safe='')}?activate={version}" if version is not None else None
+    return fixes.Fix(text=text, actor="owner", link=link, owner_only=True, others_text=others)
+
+
+def _rebind_fix(artifact_id: str, provider: str) -> fixes.Fix:
+    what = f"point the {provider} binding at an existing connection, then activate this version again"
+    return fixes.Fix(
+        text=f"In the workflow designer, {what}. This blocked run keeps its old connection and ends as replaced",
+        actor="owner",
+        link=fixes.DESIGNER.format(wf=quote(artifact_id, safe="")),
+        designer=True,
+        manage_ask_text=fixes.ask_owner_to_change(what),
+    )
+
+
+def pinned_connection_problems(
+    artifact_id: str, definition: dict[str, Any], owner: str, activation: dict[str, Any]
+) -> list[Check]:
+    run = _Run(artifact_id, datetime.now(UTC))
+    pins = activation.get("pins") or {}
+    version = activation.get("version_number")
+    pinned = pins.get("connections") or {}
+    lent: dict[str, list[dict[str, Any]]] = {}
+    for consent in pins.get("consents") or []:
+        lent.setdefault(rights.norm_connection(consent["connection"]), []).append(consent)
+    for provider in sorted({rights.norm_connection(name) for name in view.owner_connections(definition)}):
+        if provider not in pinned:
+            run.red(
+                "connection_not_pinned",
+                f"this version was activated without a {provider} connection",
+                subject=provider,
+                fix=_reactivate_fix(
+                    artifact_id,
+                    version,
+                    f"Activate this version again to pin the {provider} connection",
+                    f"The owner has to activate this version again to pin the {provider} connection",
+                ),
+            )
+    for provider, source_id in sorted(pinned.items()):
+        steps = fixes.steps_for_provider(definition, provider)
+        for consent in lent.get(provider) or [None]:
+            subject = consent["person_user_id"] if consent else owner
+            result = rights.source_rights(subject, source_id, provider)
+            if result.ok:
+                continue
+            if result.code == "connection_unknown":
+                if any(
+                    c.code == "connection_pin_gone" and c.message.startswith(f"the {provider} ") for c in run.checks
+                ):
+                    continue
+                bound = isinstance(((definition.get("bindings") or {}).get(provider) or {}).get("connection"), str)
+                run.red(
+                    "connection_pin_gone",
+                    f"the {provider} connection this version was activated with no longer exists",
+                    subject=provider,
+                    fix=_rebind_fix(artifact_id, provider)
+                    if bound
+                    else _reactivate_fix(
+                        artifact_id,
+                        version,
+                        f"Set up a {provider} connection, then activate this version again. "
+                        "This blocked run keeps its old connection and ends as replaced; start a new run afterwards",
+                        f"The owner has to set up a {provider} connection and activate this version again",
+                    ),
+                )
+                continue
+            _connection_red(
+                run,
+                result,
+                provider,
+                fixes.steps_for_provider(definition, provider, _lender_covers(consent["operations"]))
+                if consent
+                else steps,
+                owner_id=owner,
+                subject=person_name(subject) if consent else provider,
+                person_label=person_name(subject) if consent else None,
+            )
+    return run.checks
+
+
 def _parse_expiry(value: Any) -> datetime | None:
     if not value:
         return None
@@ -1402,14 +1681,18 @@ def _disclosure_checks(
     blocked = [shaped(pair) for pair in disclosure["blocked"]]
     report.disclosure = {"acknowledgements_required": required, "blocked": blocked}
     for pair in blocked:
-        run.red("disclosure_blocked", f"{pair['text']}: this pair is not supported, so it is blocked")
+        run.red("disclosure_blocked", disclosure_message("disclosure_blocked", pair["text"]), subject=pair["pair_id"])
     for pair in required:
         if pair["pair_id"] in acknowledged:
-            run.ok("disclosure_acknowledged", f"the owner acknowledged that {pair['text']}", subject=pair["pair_id"])
+            run.ok(
+                "disclosure_acknowledged",
+                disclosure_message("disclosure_acknowledged", pair["text"]),
+                subject=pair["pair_id"],
+            )
         else:
             run.red(
                 "disclosure_unacknowledged",
-                f"the owner has to acknowledge that {pair['text']}",
+                disclosure_message("disclosure_unacknowledged", pair["text"]),
                 subject=pair["pair_id"],
                 fix=fixes.Fix(text="Confirm this in the activation dialog", actor="owner"),
             )

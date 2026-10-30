@@ -9,6 +9,130 @@ const SectionTabSchema = z.object({
   chain: z.boolean().optional(),
 })
 
+const NavEntrySchema = z.object({
+  label: z.string(),
+  href: z.string(),
+  match: z.array(z.string()),
+  gloss: z.string().nullable().optional(),
+})
+
+export const NavSchema = z.object({
+  home: z.string(),
+  style: z.string(),
+  brand: z.object({
+    name: z.string(),
+    short: z.string(),
+    instance: z.string(),
+    logo: z.string().nullable(),
+    logo_mark: z.string().nullable(),
+    orb: z.string(),
+  }),
+  user: z.object({
+    name: z.string(),
+    email: z.string(),
+    picture: z.string().nullable(),
+    admin: z.boolean(),
+    admin_paused: z.boolean(),
+  }),
+  can: z.record(z.string(), z.boolean()),
+  bell: z.object({
+    needs_you: z.number(),
+    needs_you_new: z.boolean(),
+    updates_unread: z.boolean(),
+    label: z.string(),
+  }),
+  agent_attention: z.number(),
+  memory_review: z.object({ ready: z.number() }).nullable().optional(),
+  setup: z
+    .object({
+      done: z.number(),
+      remaining: z.number(),
+      steps: z.array(
+        z.object({ label: z.string(), href: z.string(), done: z.boolean(), failed: z.boolean() }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  journey: z
+    .object({ steps: z.array(z.string()), done: z.number().nullable() })
+    .nullable()
+    .optional(),
+  holders: z
+    .array(
+      z.object({
+        label: z.string(),
+        href: z.string(),
+        icon: z.string(),
+        match: z.array(z.string()),
+      }),
+    )
+    .optional(),
+  footer: z
+    .object({ copyright: z.string().nullable(), privacy_url: z.string().nullable() })
+    .optional(),
+  logout: z.string(),
+  admin: z
+    .object({
+      home: z.object({ label: z.string(), href: z.string() }),
+      sections: z.array(
+        z.object({
+          key: z.string(),
+          label: z.string(),
+          icon: z.string(),
+          href: z.string().nullable(),
+          divider_before: z.string().nullable().optional(),
+          match: z.array(z.string()),
+          tabs: z.array(NavEntrySchema),
+          items: z.array(NavEntrySchema),
+        }),
+      ),
+      docs: z.array(z.object({ label: z.string(), href: z.string() })),
+      attention: z.record(z.string(), z.number()),
+      hints: z.record(z.string(), z.string()),
+    })
+    .nullable(),
+})
+
+export type Nav = z.infer<typeof NavSchema>
+
+const FeatureOffSchema = z.object({
+  name: z.string(),
+  what: z.string(),
+  setting_href: z.string().nullable(),
+})
+
+const PageErrorSchema = z.object({
+  code: z.number(),
+  title: z.string(),
+  explain: z.string(),
+  tone: z.enum(['gone', 'locked', 'broken', 'wait']),
+  reason: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('not_shared'), object_kind: z.string(), name: z.string() }),
+      z.object({ kind: z.literal('bridge'), href: z.string(), name: z.string() }),
+      z.object({ kind: z.literal('view_as_self') }),
+      z.object({ kind: z.literal('view_as'), target_email: z.string() }),
+      z.object({ kind: z.literal('admin_elevation_paused') }),
+    ])
+    .nullable(),
+  request_id: z.string().nullable(),
+  debug: z
+    .object({ path: z.string(), message: z.string(), traceback: z.string().nullable() })
+    .nullable(),
+})
+
+export const FlagsSchema = z.object({
+  guards: z.record(z.string(), z.boolean()),
+  not_found: z.array(z.string()),
+  access: z.record(z.string(), z.boolean()),
+  off: z.record(z.string(), FeatureOffSchema).optional(),
+  off_paths: z.record(z.string(), z.object({ name: z.string(), what: z.string() })).optional(),
+})
+
+export type Flags = z.infer<typeof FlagsSchema>
+export type FeatureOffInfo = z.infer<typeof FeatureOffSchema>
+export type PageError = z.infer<typeof PageErrorSchema>
+
 export const BootstrapSchema = z.object({
   user: z.object({
     id: z.string().nullable(),
@@ -30,6 +154,10 @@ export const BootstrapSchema = z.object({
     z.object({
       path: z.string(),
       spa: z.boolean(),
+      chrome: z.enum(['admin', 'app', 'bare']).optional(),
+      title: z.string().optional(),
+      sheet: z.boolean().optional(),
+      full_width: z.boolean().optional(),
       // On a parameterized entry only: the literal paths the server answers ahead of it.
       literal_siblings: z.array(z.string()).optional(),
       // Only on an entry that opted in (`"section_tabs": true` in
@@ -38,8 +166,13 @@ export const BootstrapSchema = z.object({
       detail_back: z.object({ href: z.string(), label: z.string() }).optional(),
       stylesheets: z.array(z.string()).optional(),
       app_screen: z.boolean().optional(),
+      guard: z.string().optional(),
+      access: z.string().optional(),
+      entity: z.string().optional(),
+      redirect: z.string().optional(),
     }),
   ),
+  flags: FlagsSchema.optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
@@ -48,7 +181,7 @@ export const BootstrapSchema = z.object({
         .object({
           enabled: z.boolean(),
           configured: z.boolean(),
-          max_document_chars: z.number().optional(),
+          max_document_chars: z.number().nullish(),
         })
         .optional(),
       edit_prompt: z.string().optional(),
@@ -91,15 +224,15 @@ export const BootstrapSchema = z.object({
   quiet_telemetry: z.boolean().optional(),
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
-  feature_off: z
-    .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
-    .optional(),
+  feature_off: FeatureOffSchema.optional(),
+  error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
     .object({
       plugins_destination: z.boolean(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
+      named_browse_destinations: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
@@ -113,6 +246,9 @@ export const BootstrapSchema = z.object({
       auto_noted: z.array(z.object({ id: z.string(), content: z.string() })),
     })
     .optional(),
+  client_navigation: z.boolean().optional(),
+  not_found: z.boolean().optional(),
+  nav: NavSchema.optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>
@@ -135,12 +271,13 @@ export function detailBackFor(
   return routeEntryFor(bootstrap, path)?.detail_back
 }
 
-function routeEntryFor(bootstrap: Bootstrap, path: string) {
+export function routeEntryFor(bootstrap: Bootstrap, path: string) {
+  const matching = (r: Bootstrap['routes'][number]) =>
+    matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path)
   return (
     bootstrap.routes.find((r) => r.path === path) ??
-    bootstrap.routes.find(
-      (r) => matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
-    )
+    bootstrap.routes.find((r) => matching(r) && !r.path.endsWith('/$')) ??
+    bootstrap.routes.find(matching)
   )
 }
 

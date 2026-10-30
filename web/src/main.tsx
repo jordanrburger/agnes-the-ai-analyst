@@ -10,6 +10,20 @@ import { ToastHost } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
 
+const PRELOAD_RELOAD_KEY = 'agnes:preload-reload'
+
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const last = Number(sessionStorage.getItem(PRELOAD_RELOAD_KEY) ?? 0)
+    if (Date.now() - last < 30_000) return
+    sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()))
+  } catch {
+    return
+  }
+  event.preventDefault()
+  window.location.reload()
+})
+
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
 const queryClient = createQueryClient()

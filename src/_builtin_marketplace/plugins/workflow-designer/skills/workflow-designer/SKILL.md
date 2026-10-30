@@ -152,9 +152,21 @@ Give the user, in their language:
 1. A plain description: the goal, when it starts, each step in a sentence, and
    what leaves the process, to where, and who approves it.
 2. A simple diagram of the steps and branches (a Mermaid flowchart is fine).
-3. The definition itself, collapsed or at the end.
+3. The definition itself only when the user asks for it, as a fenced YAML
+   block. Chat answers are Markdown only: never write HTML tags such as
+   `<details>`. Once a save has succeeded, name the saved version and say the
+   definition is on the Definition tab.
 
 Ask whether to save it. Apply their changes and validate again.
+
+## Size the budget
+
+Every agent step gets an explicit `budget.usd` sized to the work; a short
+write-up is typically 0.25 to 0.50 USD as a starting choice. A step is counted
+at its bound, not at what it actually spent, and a redo round counts again. The
+workflow `budget.usd` must cover one pass plus every redo round, so show the
+arithmetic to the user (for example 0.50 USD x 4 drafts = 2 USD before
+retries). Never say a cap is plenty without it.
 
 ## Save a version
 
@@ -179,17 +191,26 @@ After every save, call `workflow_readiness` with the `version_number` you saved
 and `probe` false (without a version the check runs against the active version, not your new version)
 and say which version you checked. It costs no model tokens, changes nothing and
 checks locally: say "local checks; connections not checked live" instead of
-calling a connection verified. Tell the user in plain words what blocks
+calling a connection verified. Summarise the result with `readiness_state`, never
+`ready`: `needs_attention` means a check blocks activation, `ready_to_activate`
+means nothing blocks it (a disclosure may still need the owner's confirmation, or an
+activation whose authority changed needs renewing), and `active_ok` means this is the
+active version and all performed checks pass. Never say a workflow is "not ready" or
+"running fine" from `ready`. Tell the user in plain words what blocks
 activation, who fixes each blocker (the owner, an admin, or the person who must
-connect an account) and where, using each check's fix text and link when it has
-one; never invent a link. If you are refused because you are not the owner, say
+connect an account) and where, using each check's fix text and its `fix_url` when it has
+one. When `fix_url` is empty give the `fix_link` path and where to find it in the
+menu (for example Admin, then Server config), never a host you see from inside
+your sandbox; never invent a link. If you are refused because you are not the owner, say
 that only the owner can check and activate it, name the owner (read it with
 `workflow_show`) and say that the version is ready for their review. Finish with the next step: the owner opens the workflow
-page and chooses "Review and activate version N". You never activate.
+page and chooses "Activate version N" (next to the designer panel the button is "Review and activate"). You never activate.
 
 ## Do not
 
 - Do not save or update without the user's yes.
+- Do not tell the person that everyone on the instance can read an artifact because its `visibility` is `instance`: that only means it is not a public link (`public` adds one). Use its `instance_audience` from `artifact_get` (everyone or shared) and its sharing from `artifact_share_get`, which only its owner or an admin can read; if you cannot read it, say so.
+- Do not put a URL, a definition or SQL into a shell command. Keep the definition in your reply or write it with the file tools, read an artifact with the artifact tools, and check and save with `workflow_validate`, `workflow_create` and `workflow_update`. The sandbox refuses any shell command that contains a URL outside its allowlist, and the person sees that refusal in the chat.
 - Do not choose `approval: none` for a write to other people without asking.
 - Do not invent actions, bindings or agents that the contract list or the user
   did not give you.

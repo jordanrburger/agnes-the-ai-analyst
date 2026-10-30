@@ -18,6 +18,7 @@ UNPINNED_BY_DESIGN = {
     ("tests/e2e/demo/Dockerfile.demo", "${DEMO_BASE_IMAGE}"),
     ("tests/e2e/demo/Dockerfile.demo", "wheel"),
     ("tests/e2e/demo/Dockerfile.sandbox-coding", "agnes-chat-sandbox:latest"),
+    ("app/initial_workspace_default/docker-sandbox/Dockerfile.scout", "${BASE_IMAGE}"),
 }
 
 

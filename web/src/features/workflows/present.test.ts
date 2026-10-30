@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
 import {
   canResume,
   consentRequestsFor,
   countSteps,
   fieldOriginFacts,
   originText,
+  scheduleText,
   summarizeSteps,
+  triggerText,
   workflowState,
 } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
@@ -307,5 +310,147 @@ describe('originText', () => {
         { field: 'description', sent: false, truncated: false, sources: [{ kind: 'fixed' }] },
       ]),
     ).toEqual([{ label: 'Description', value: 'Not sent: it was left empty' }])
+  })
+})
+
+describe.each([
+  [{ form: { fields: [] } }, 'Starts when someone fills in its form'],
+  [{ webhook: true }, 'Starts when its webhook is called'],
+  [{ manual: true }, 'Starts when someone runs it'],
+])('triggerText %j', (trigger, expected) => {
+  it('names how the workflow starts', () => {
+    expect(triggerText({ trigger } as never)).toBe(expected)
+  })
+})
+
+describe.each([
+  ['every 15m', 'every 15 minutes (counted from activation)'],
+  ['every 1h', 'every hour (counted from activation)'],
+  ['every 3h', 'every 3 hours (counted from activation)'],
+  ['every 24h', 'every day (counted from activation)'],
+  ['every 168h', 'every week (counted from activation)'],
+  ['every 1m', 'every 1m'],
+  ['every 14m', 'every 14m'],
+  ['every 1 H', 'every 1 H'],
+  ['every  3h', 'every  3h'],
+  ['every 8784h', 'every 8784 hours (counted from activation)'],
+  ['every 8785h', 'every 8785h'],
+  ['CRON 0 7 * * 1', 'CRON 0 7 * * 1'],
+  ['cron  0 7 * * 1', 'cron  0 7 * * 1'],
+  ['cron 0 7 30 * *', 'on the schedule 0 7 30 * * (UTC)'],
+  ['cron */60 * * * *', 'every hour'],
+  ['cron */1 * * * *', 'every minute'],
+  ['cron 0 7 * * *', 'every day at 07:00 UTC'],
+  ['cron 30 9 * * 1', 'every Monday at 09:30 UTC'],
+  ['cron 0 0 * * 0', 'every Sunday at 00:00 UTC'],
+  ['cron 0 8 * * 1-5', 'every weekday (Mon-Fri) at 08:00 UTC'],
+  ['cron 0 6 15 * *', 'on day 15 of every month at 06:00 UTC'],
+  ['cron */15 * * * *', 'every 15 minutes'],
+  ['cron 20 * * * *', 'every hour at minute 20'],
+  ['cron */40 * * * *', 'on the schedule */40 * * * * (UTC)'],
+  ['cron */0 * * * *', 'on the schedule */0 * * * * (UTC)'],
+  ['cron 0 7 * * 7', 'on the schedule 0 7 * * 7 (UTC)'],
+  ['cron 0 7 * * MON', 'on the schedule 0 7 * * MON (UTC)'],
+  ['cron 0 7 * * 1,3', 'on the schedule 0 7 * * 1,3 (UTC)'],
+  ['cron 60 7 * * *', 'on the schedule 60 7 * * * (UTC)'],
+  ['cron 0 24 * * *', 'on the schedule 0 24 * * * (UTC)'],
+  ['cron 0 7 29 * *', 'on the schedule 0 7 29 * * (UTC)'],
+  ['cron 0 7 31 * *', 'on the schedule 0 7 31 * * (UTC)'],
+  ['cron 0 7 1 * 1', 'on the schedule 0 7 1 * 1 (UTC)'],
+  ['cron 0 7 * 6 *', 'on the schedule 0 7 * 6 * (UTC)'],
+  ['cron 0 7 * *', 'cron 0 7 * *'],
+])('scheduleText %s', (schedule, expected) => {
+  it('says the schedule in words or keeps it raw', () => {
+    expect(scheduleText(schedule)).toBe(expected)
+  })
+})
+
+describe('triggerText for schedules', () => {
+  it('starts the line with Runs', () => {
+    expect(triggerText({ trigger: { schedule: 'cron 0 7 * * 1' } } as never)).toBe(
+      'Runs every Monday at 07:00 UTC',
+    )
+    expect(triggerText({ trigger: { schedule: 'every 15m' } } as never)).toBe(
+      'Runs every 15 minutes (counted from activation)',
+    )
+  })
+
+  it('names the target version schedule in the activation consequence', () => {
+    const lines = activationConsequences(null, { trigger: { schedule: 'cron 0 7 * * 1' } }, null)
+    expect(lines).toContain('Scheduled runs (every Monday at 07:00 UTC) will use this version.')
+  })
+})
+
+describe.each([
+  [{ name: 'post_to_linear', change: 'added' }, 'New step: Post to Linear'],
+  [{ name: 'notify-slack', change: 'removed' }, 'Removed step: Notify Slack'],
+  [{ name: 'file_jira_ticket', change: 'changed' }, 'Changed step: File Jira ticket'],
+  [{ name: 'x', change: 'moved' }, 'X: moved'],
+  [{ name: 'send_gmail', change: 'added' }, 'New step: Send Gmail'],
+])('stepChangeText %j', (item, expected) => {
+  it('says what happened to the step in plain words', () => {
+    expect(stepChangeText(item)).toBe(expected)
+  })
+})
+
+describe('otherChangesText', () => {
+  it('names the settings as the page does', () => {
+    expect(otherChangesText(['trigger', 'max_budget'])).toBe(
+      'Other settings changed: Start, Max budget',
+    )
+  })
+})
+
+const SCHEDULED = { trigger: { schedule: 'every 3h' } }
+const HOOKED = { trigger: { webhook: true } }
+const MANUAL = { trigger: { manual: true } }
+
+describe.each([
+  [
+    'nothing active, schedule',
+    null,
+    SCHEDULED,
+    null,
+    [/Scheduled runs \(every 3 hours, counted from activation\) will use this version/],
+    [/Runs of version/],
+  ],
+  [
+    'nothing active, webhook',
+    null,
+    HOOKED,
+    null,
+    [/webhook is turned on in Settings/],
+    [/Runs of version/],
+  ],
+  ['nothing active, form', null, { trigger: { form: {} } }, null, [], [/./]],
+  [
+    'active webhook to scheduled',
+    2,
+    SCHEDULED,
+    HOOKED,
+    [/Runs of version 2/, /webhook will no longer start/, /Scheduled runs \(/],
+    [/schedule of version/],
+  ],
+  [
+    'active schedule to manual',
+    2,
+    MANUAL,
+    SCHEDULED,
+    [/Runs of version 2/, /schedule of version 2 will no longer/],
+    [/webhook/, /Scheduled runs \(/],
+  ],
+  [
+    'active schedule kept',
+    2,
+    SCHEDULED,
+    SCHEDULED,
+    [/Runs of version 2/, /Scheduled runs \(/],
+    [/no longer start/],
+  ],
+])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
+  it('lists only what applies', () => {
+    const lines = activationConsequences(active, target, was)
+    for (const pattern of present) expect(lines.some((line) => pattern.test(line))).toBe(true)
+    for (const pattern of absent) expect(lines.some((line) => pattern.test(line))).toBe(false)
   })
 })

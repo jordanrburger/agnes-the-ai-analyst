@@ -42,6 +42,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import Match, compile_path
 
+from app.api_paths import API_PATH_PREFIXES
 from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
@@ -51,11 +52,9 @@ from app.auth.dependencies import (
     is_local_dev_mode,
     require_session_token,
 )
-from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
 from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
-from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_agent_profiles_enabled,
@@ -73,6 +72,7 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_named_browse_destinations_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
@@ -80,14 +80,14 @@ from app.instance_config import (
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
-from app.web.feature_off import feature_off, off_payload
+from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
+from app.web.rail_model import client_navigation_enabled, rail_model
 from app.web.router import (
     _artifacts_enabled,
     _artifacts_nav_enabled,
     _build_context,
-    _chat_pin_to_home_enabled,
     _company_decisions_available,
     _data_apps_nav_enabled,
     _detail_back,
@@ -97,9 +97,6 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
-    _voice_enabled,
-    _voice_page_state,
-    _web_journey_metrics_enabled,
     _workflows_available,
     access_view_target,
     instance_initialized,
@@ -320,6 +317,17 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+
+
+def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.web.router import _is_default_agent
+
+    open_id = request.query_params.get("open")
+    return "/chat" if open_id and _is_default_agent(open_id) else None
+
+
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
     if user is None:
         return None
@@ -421,7 +429,25 @@ def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
             params["source"] = selected.removeprefix("mcp_source:")
         params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
         return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
-    return "/marketplace"
+    return "/marketplace" + (f"?{request.url.query}" if request.url.query else "")
+
+
+def _marketplace_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    query = request.query_params
+    mine = query.get("tab") == "my"
+    if get_named_browse_destinations_enabled():
+        if mine:
+            return "/marketplace?stack=in_stack"
+        view = _PLUGIN_TABS.get(query.get("section") or "")
+        if view is None:
+            return None
+        params = {"view": view, **{key: value for key, value in query.items() if key not in ("section", "view")}}
+        return "/marketplace?" + urlencode(params)
+    if get_plugins_destination_enabled():
+        return "/plugins?avail=Added%2CAlways+on" if mine else "/plugins"
+    return "/library?scope=mine" if mine else "/library?scope=available"
 
 
 def _named_destination_redirect(library_band: str) -> Callable[[Request, dict[str, Any] | None], str | None]:
@@ -555,9 +581,12 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "password_setup": _password_setup_redirect,
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
+    "skill_builder": _skill_builder_redirect,
+    "agent_builder": _agent_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
+    "marketplace_named": _marketplace_named_redirect,
     "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
     "memory_named": _named_destination_redirect("/library?section=memory_domain"),
@@ -568,6 +597,13 @@ _SHELL_TEMPLATES: Final = {
     "app": "spa_shell.html",
     "bare": "spa_shell_bare.html",
 }
+_SHELL_EXCLUDED_PREFIXES: Final = (
+    *API_PATH_PREFIXES,
+    "/static/",
+    "/apps/",
+    "/data-apps.git/",
+    "/_pub/",
+)
 _SUPPORT_LINK_SCHEMES: Final = frozenset({"http", "https", "mailto"})
 _SUPPORT_BLOCK_TAGS: Final = frozenset({"br", "p", "div", "li", "ul", "ol", "tr", "td", "h1", "h2", "h3", "h4"})
 
@@ -691,6 +727,14 @@ def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> 
     return artifact is not None and effective_level(user, artifact) is not None
 
 
+def _artifact_exists(artifact_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
 def _working_copy_exists(working_copy_id: str, user: dict[str, Any]) -> bool:
     from app.artifacts.access import human_id
     from src.repositories import artifact_working_copies_repo
@@ -703,6 +747,61 @@ def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
+
+
+def _collection_readable(slug: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.auth.read_scope import read_scope_for_request
+    from app.web.router import readable_collection_by_slug
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            readable_collection_by_slug(slug, user, conn, read_scope_for_request(user))
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
+def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.router import _resolve_library_file
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            _resolve_library_file(params["slug"], params["file_id"], user, conn)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
+def _memory_domain_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().get_by_slug(slug) is not None
+
+
+def _memory_domain_denied(slug: str, user: dict[str, Any]) -> str | None:
+    from contextlib import contextmanager
+
+    from app.auth.access import can_access
+    from app.auth.dependencies import _get_db
+    from app.resource_types import ResourceType
+    from src.repositories import memory_domains_repo
+
+    domain = memory_domains_repo().get_by_slug(slug)
+    if domain is None:
+        return None
+    with contextmanager(_get_db)() as conn:
+        allowed = can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
+    return None if allowed else f"not_shared:memory domain:{slug}"
 
 
 def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
@@ -742,6 +841,33 @@ def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
     with contextmanager(_get_db)() as conn:
         _, allowed = table_parent_packages_and_access(table_id, user, conn)
         return None if allowed else table_not_shared_detail(table_id, user, conn)
+
+
+def _store_entity_visible(entity_id: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.store import _enforce_visibility
+    from app.auth.dependencies import _get_db
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(entity_id)
+    if entity is None:
+        return False
+    with contextmanager(_get_db)() as conn:
+        _enforce_visibility(entity, user, conn)
+    return True
+
+
+def _store_entity_inner_visible(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    return _store_entity_visible(params["entity_id"], user)
+
+
+def _curated_plugin_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from src.marketplace_filter import plugin_hidden_on_this_instance
+    from src.repositories import marketplace_plugins_repo
+
+    row = marketplace_plugins_repo().get(params["marketplace_id"], params["plugin_name"])
+    return row is not None and not plugin_hidden_on_this_instance(row)
 
 
 def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
@@ -900,6 +1026,12 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return wallet_repo().get_purchase(purchase_id) is not None
     except RequiresPostgresBackend:
         return False
+
+
+def _studio_domain_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.web.studio import get_domain
+
+    return get_domain(slug) is not None
 
 
 def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
@@ -1067,6 +1199,7 @@ def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
 
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
+    "studio_domain": EntityLookup(exists=_studio_domain_exists, not_found="unknown studio domain"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
@@ -1074,6 +1207,17 @@ ENTITIES: dict[str, EntityLookup] = {
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
+    "store_entity": EntityLookup(exists=_store_entity_visible, not_found="entity_not_found"),
+    "store_entity_inner": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="entity_not_found",
+        exists_params=_store_entity_inner_visible,
+    ),
+    "curated_plugin": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="plugin_not_found",
+        exists_params=_curated_plugin_exists,
+    ),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "user": EntityLookup(exists=_user_exists, not_found="User not found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
@@ -1108,12 +1252,22 @@ ENTITIES: dict[str, EntityLookup] = {
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
+    "collection_by_slug": EntityLookup(exists=_collection_readable, not_found="collection_not_found"),
+    "collection_file": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="file_not_found",
+        exists_params=_collection_file_readable,
+    ),
+    "memory_domain_by_slug": EntityLookup(
+        exists=_memory_domain_slug_exists, not_found="memory_domain_not_found", denied=_memory_domain_denied
+    ),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
     "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
+    "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
     "artifact_action": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
     ),
@@ -1438,7 +1592,6 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 ISLAND_ENTRIES: Final = frozenset(
     {
         "src/islands/deck-preview/main.tsx",
-        "src/islands/agent-conversation/main.tsx",
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
         "src/islands/agent-avatar/main.ts",
@@ -1518,8 +1671,16 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
     )
 
 
-def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
+def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: bool = False) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
+    if layout:
+        entry["chrome"] = route.chrome
+        if route.title:
+            entry["title"] = route.title
+        if route.sheet:
+            entry["sheet"] = True
+        if route.full_width:
+            entry["full_width"] = True
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
     if route.section_tabs:
@@ -1533,7 +1694,36 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
     if route.app_screen:
         entry["app_screen"] = True
+    for key in ("guard", "access", "entity", "redirect"):
+        if getattr(route, key):
+            entry[key] = getattr(route, key)
     return entry
+
+
+def _flag(name: str, check: Callable[[], bool]) -> bool:
+    try:
+        return bool(check())
+    except Exception:
+        log.exception("bootstrap flag %s failed", name)
+        return False
+
+
+def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[str, Any]:
+    guards = {name: _flag(name, check) for name, check in GUARDS.items()}
+    guards.update(
+        {
+            name: request is not None and _flag(name, lambda check=check: check(request, user))
+            for name, check in REQUEST_GUARDS.items()
+        }
+    )
+    access = {
+        name: isinstance(user, dict) and _flag(name, lambda check=check: check(user)) for name, check in ACCESS.items()
+    }
+    flags: dict[str, Any] = {"guards": guards, "not_found": sorted(NOT_FOUND_GUARDS), "access": access}
+    if look_next(request):
+        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name, user))}
+        flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    return flags
 
 
 def _safe_support_link(href: str | None) -> str | None:
@@ -1605,10 +1795,13 @@ def build_bootstrap(
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
-    chat_return: Mapping[str, str] | None = None,
     request: Request | None = None,
+    nav: Mapping[str, Any] | None = None,
     off_page: Mapping[str, Any] | None = None,
+    error_page: Mapping[str, Any] | None = None,
+    not_found: bool = False,
 ) -> dict[str, Any]:
+    raw_user = user
     user = user or {}
     uid = user.get("id")
     bootstrap: dict[str, Any] = {
@@ -1628,38 +1821,26 @@ def build_bootstrap(
             **_instance_logo(),
         },
         "route": route.path,
-        "routes": [_route_entry(r, siblings or {}) for r in routes],
+        "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
+        "flags": client_flags(request, raw_user),
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "named_browse_destinations": get_named_browse_destinations_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
+    if nav is not None:
+        bootstrap["client_navigation"] = True
+        bootstrap["nav"] = dict(nav)
     if off_page:
         bootstrap["feature_off"] = dict(off_page)
-    if chat_return:
-        bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
-    if uid is not None and route.path.startswith("/settings/"):
-        bootstrap["settings"] = _settings_flags(request, user)
-    if route.guard in ("artifacts", "artifact_web_editor", "chat"):
-        bootstrap["artifacts"] = _artifact_settings()
-    if route.path == "/dashboard":
-        bootstrap["home"] = _home_features()
-    if route.path == "/me/personal-agent" and conversations_enabled():
-        bootstrap["agent_conversations"] = True
-    if route.path == "/me/personal-agent" and _standing_instructions_enabled():
-        bootstrap["standing_instructions"] = True
-    if route.guard == "chat" and _web_journey_metrics_enabled():
-        bootstrap["web_journey_metrics"] = True
-    if route.guard == "chat" and uid is not None:
-        bootstrap["user_memory"] = _chat_user_memory(user)
-    if route.guard == "chat":
-        bootstrap["chat_media_upload"] = _chat_media_upload()
-        if uid is not None and _chat_pin_to_home_enabled() and not _is_view_as(user):
-            bootstrap["chat_pin_to_home"] = True
-        bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
+    if error_page:
+        bootstrap["error"] = dict(error_page)
+    if not_found:
+        bootstrap["not_found"] = True
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1670,10 +1851,6 @@ def build_bootstrap(
         bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
-    if route.path.startswith("/admin/improvement") and uid is not None:
-        bootstrap["memory_review"] = _memory_review_roles(user)
-    if route.guard == "password_change" and uid is not None:
-        bootstrap["password"] = {"has_password": has_password(str(uid))}
     if request is not None and _framed(request):
         bootstrap["framed"] = True
     return bootstrap
@@ -1846,6 +2023,8 @@ def render_shell(
     route: SpaRoute,
     routes: list[SpaRoute],
     off_page: Mapping[str, Any] | None = None,
+    error_page: Mapping[str, Any] | None = None,
+    not_found: bool = False,
 ) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
@@ -1857,11 +2036,17 @@ def render_shell(
     dev_server = dev_server_from_env()
     siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
+    react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
+    one_document = react_chrome and ctx.get("nav_style") != "topbar"
+    chrome = "app" if one_document and route.chrome == "admin" else route.chrome
+    nav = rail_model(ctx, admin_attention=True) if react_chrome else None
     ctx.update(
+        spa_react_chrome=react_chrome,
+        spa_admin_styles=one_document,
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_sheet=route.sheet,
-        spa_full_width=route.full_width,
+        spa_full_width=route.full_width or chrome != route.chrome,
         spa_app_screen=route.app_screen,
         spa_bootstrap_json=bootstrap_json(
             build_bootstrap(
@@ -1871,23 +2056,47 @@ def render_shell(
                 routes,
                 siblings,
                 can_chat=bool(ctx.get("can_chat")),
-                chat_return=ctx.get("chat_return"),
                 request=request,
                 off_page=off_page,
+                error_page=error_page,
+                nav=nav,
+                not_found=not_found,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("") if serving_from_dev or off_page else page_skeleton(route.path),
+        spa_skeleton=Markup("")
+        if serving_from_dev or off_page or not_found or error_page
+        else page_skeleton(route.path),
         spa_tokens_css=Markup(brand_tokens_css()),
+        spa_page_error=error_page["code"] if error_page else None,
     )
-    response = templates.TemplateResponse(
-        request, _SHELL_TEMPLATES[route.chrome], ctx, status_code=404 if off_page else 200
-    )
+    status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
+    response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
     _set_web_csrf_cookie(response, request, token)
     if route.private:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def render_state_shell(
+    request: Request,
+    user: dict | None,
+    title: str,
+    chrome: str = "app",
+    off_page: Mapping[str, Any] | None = None,
+    error_page: Mapping[str, Any] | None = None,
+) -> Response:
+    route = SpaRoute(
+        path=request.url.path,
+        spa=True,
+        title=title,
+        chrome="bare" if user is None else chrome,
+        admin=False,
+        legacy=False,
+        private=True,
+    )
+    return render_shell(request, user, route, SPA_ROUTES, off_page=off_page, error_page=error_page)
 
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
@@ -2038,6 +2247,37 @@ def anchor_literal_routes(app: FastAPI) -> None:
         if twin is not None and not _serves_its_own_shell(routes[twin]):
             routes.remove(route)
             routes.insert(twin, route)
+
+
+async def spa_catch_all(request: Request, full_path: str, user: dict | None = Depends(get_optional_user)) -> Response:
+    path = request.url.path
+    if (
+        request.scope.get("agnes_artifacts_host")
+        or path.startswith(_SHELL_EXCLUDED_PREFIXES)
+        or "text/html" not in request.headers.get("accept", "")
+        or not client_navigation_enabled()
+    ):
+        raise HTTPException(status_code=404, detail="Page not found")
+    if user is None:
+        target = path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+    route = SpaRoute(path=path, spa=False, title="Page not found", chrome="app", sheet=True)
+    return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES, not_found=True))
+
+
+def install_shell_catch_all(app: FastAPI) -> None:
+    app.add_api_route(
+        "/{full_path:path}",
+        spa_catch_all,
+        methods=["GET"],
+        response_class=HTMLResponse,
+        include_in_schema=False,
+        name="spa:*",
+    )
+    routes = app.router.routes
+    route = routes.pop()
+    at = next((i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"), len(routes))
+    routes.insert(at, route)
 
 
 def build_spa_router(routes: list[SpaRoute]) -> APIRouter:

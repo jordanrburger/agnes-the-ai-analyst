@@ -59,6 +59,58 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of"],
     },
+    "memory_impact": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "window_days",
+            "basis",
+            "attributed_conversations",
+            "attributed_succeeded",
+            "unattributed_conversations",
+            "unattributed_succeeded",
+            "proposals_created",
+            "proposals_decided",
+            "proposals_applied",
+            "proposals_checked",
+            "proposals_verified",
+            "items_delivered",
+        ],
+        "primaryKey": ["instance", "as_of", "window_days"],
+    },
+    "change_events_daily": {
+        "columns": ["instance", "captured_at", "day", "change_kind", "actor_class", "n", "distinct_actors"],
+        "primaryKey": ["instance", "day", "change_kind", "actor_class"],
+    },
+    "change_events_recent": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "id",
+            "created_at",
+            "change_kind",
+            "action",
+            "actor_class",
+            "target_id",
+        ],
+        "primaryKey": ["instance", "id"],
+    },
+    "memory_impact_nodes": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "window_days",
+            "node_level",
+            "node_id",
+            "attributed",
+            "attributed_succeeded",
+            "unattributed",
+            "unattributed_succeeded",
+        ],
+        "primaryKey": ["instance", "as_of", "window_days", "node_level", "node_id"],
+    },
 }
 
 
@@ -167,6 +219,13 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     summary_header, summary = env.storage.of("import", "users_summary")[0]["csv"]
     assert dict(zip(summary_header, summary, strict=True))["as_of"] in {today_before.isoformat(), today_after.isoformat()}
     assert env.storage.of("import", "users_summary")[0]["host"] == "import.stack.keboola.com"
+
+    assert env.storage.order("memory_impact") == ["describe", "import"]
+    impact_header, impact = env.storage.of("import", "memory_impact")[0]["csv"]
+    impact_row = dict(zip(impact_header, impact, strict=True))
+    assert impact_row["window_days"] == "30" and impact_row["basis"] == "all_conversations"
+    assert impact_row["attributed_conversations"] == "0" and impact_row["items_delivered"] == "0"
+    assert env.storage.order("memory_impact_nodes") == ["describe"]
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "ok" and status["tables"]["actions_daily"]["status"] == "ok"
@@ -285,7 +344,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 1
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 5
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -294,6 +353,65 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
     assert failed["last_success_at"] == first
     assert status["tables"]["users_summary"]["status"] == "ok"
     assert status["tables"]["users_summary"]["last_success_at"] != first
+
+
+def test_every_change_event_action_is_a_cataloged_audit_action():
+    from src.audit_events import CATALOG, DYNAMIC_ACTION_PREFIXES
+    from src.ops_export.change_events import CHANGE_KINDS
+
+    unknown = [a for a in CHANGE_KINDS if a not in CATALOG and not a.startswith(DYNAMIC_ACTION_PREFIXES)]
+    assert unknown == []
+
+
+def test_change_events_split_actors_and_link_proposal_decisions(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export import change_events
+    from src.repositories import users_repo
+
+    users_repo().create(id="ext1", email="ext@elsewhere.example", name="Ext")
+    users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Svc")
+    monkeypatch.setattr("app.instance_config.get_allowed_domains", lambda: ["test.com"])
+    events = [
+        ("a1", "analyst1", "instance_config.update", None, "success"),
+        ("a2", "ext1", "memory.proposal_decide", "improvement_proposal:prop-1", "success"),
+        ("a3", None, "corporate_memory.reject", None, "success"),
+        ("a4", "analyst1", "instance_config.update", None, "error"),
+        ("a5", "analyst1", "chat.tool_call", None, "success"),
+        ("a6", "ghost", "instance_config.update", None, "success"),
+        ("a7", "svc1", "agent.update", None, "success"),
+        ("bad id", "analyst1", "agent.create", None, "success"),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM audit_log"))
+        for event_id, user_id, action, resource, result in events:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, user_id, action, resource, result) "
+                    "VALUES (:id, :user_id, :action, :resource, :result)"
+                ),
+                {"id": event_id, "user_id": user_id, "action": action, "resource": resource, "result": result},
+            )
+
+    daily = change_events.read_rows("change_events_daily")
+    recent = change_events.read_rows("change_events_recent")
+
+    assert {(r["change_kind"], r["actor_class"], r["n"], r["distinct_actors"]) for r in daily} == {
+        ("configuration", "own", 1, 1),
+        ("configuration", "unknown", 1, 0),
+        ("memory_review", "outside", 1, 1),
+        ("memory_review", "service", 1, 0),
+        ("agent", "service", 1, 0),
+        ("agent", "own", 1, 1),
+    }
+    assert {r["id"]: (r["actor_class"], r["target_id"]) for r in recent} == {
+        "a1": ("own", None),
+        "a2": ("outside", "prop-1"),
+        "a3": ("service", None),
+        "a6": ("unknown", None),
+        "a7": ("service", None),
+    }
 
 
 def test_the_destination_is_fixed_once_provisioned(env):

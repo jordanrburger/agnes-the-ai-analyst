@@ -67,6 +67,36 @@ class Fix:
         }
 
 
+def public_origin() -> str:
+    from urllib.parse import urlsplit
+
+    from app.instance_config import get_public_url
+
+    try:
+        raw = get_public_url().strip()
+        parts = urlsplit(raw)
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    if port is not None and not 1 <= port <= 65535:
+        return ""
+    if parts.path not in ("", "/") or parts.query or parts.fragment or parts.username or parts.password:
+        return ""
+    return raw.rstrip("/")
+
+
+def absolute_url(link: str | None) -> str:
+    if not link or not link.startswith("/") or link.startswith("//"):
+        return ""
+    origin = public_origin()
+    return f"{origin}{link}" if origin else ""
+
+
 EMPTY_PROJECTION: dict[str, Any] = {"fix_text": None, "fix_link": None, "fix_actor": None, "steps": []}
 
 
@@ -262,6 +292,9 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "definition_changed": _designer("save the definition again as a new version"),
     "definition_invalid": _designer("fix the problem named above"),
     "contract_drift": _designer("review the step against the action's current contract and save a new version"),
+    "budget_redo_unfundable": _designer(
+        "give the step its own budget (for example budget: {usd: 0.5}) or raise the workflow budget"
+    ),
     "step_budget_exceeds_run": _designer("lower the step budgets or raise the workflow budget"),
     "data_sql_invalid": _designer("correct the SQL"),
     "data_table_access": _designer("query only tables the owner may read"),
@@ -340,6 +373,8 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "nested_missing": _designer("name a workflow that exists"),
     "nested_other_owner": _designer("nest only your own workflows"),
     "nested_cycle": _designer("remove the cycle or flatten the nesting"),
+    "connection_not_pinned": Rule("Activate this version again to pin the connection", "owner"),
+    "connection_pin_gone": Rule("Set up a connection, then activate this version again", "owner"),
     "nested_not_active": Rule("Activate the nested workflow at the pinned version first", "owner"),
     "nested_not_ready": Rule("Fix the nested workflow named above first", "owner"),
     "probe_limit": _designer("split the workflow so it uses fewer connections"),

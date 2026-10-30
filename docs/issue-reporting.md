@@ -565,11 +565,40 @@ off, so a report left waiting when triage was switched off is still released
 and sent. A rubric that is off saves even when its
 coordinators group has no active members, so it can always be switched off.
 
+**When the support tracker declines a report.** Support can hand a report
+back instead of answering it: the tracker's push then carries `declined`
+(the reason, who declined, when) beside status `resolved`. With the switch
+and the rubric on, Agnes applies the push's public replies, keeps the report
+open instead of resolving it, assigns it to the default responder as a
+`decline` move (reason: the decline reason, or `no reason given`; the
+decliner's name in `actor_name`, since they are not a person on this
+instance), clears the tracker link with the key kept in
+`external_key_history`, and **releases the key**, all in one transaction.
+The report is then held from the tracker like any report assigned to a
+group, so neither send path files it again, and its queued and later
+replies stay queued: the reply queue only sends for a report with a key.
+Every later push naming that key applies nothing and is listed as ignored
+with reason `released`. The decline counts only while the report is the
+support tracker's: one already assigned elsewhere takes the push's replies
+and fields but keeps its status.
+With the switch or the rubric off, `declined` is ignored and the report
+resolves as before. The reporter sees the report open again with support's
+replies and no tracker key; the decline reason is staff-only, kept on the
+move.
+
+A released key lives in `issue_released_keys` (report, key, cause
+`decline` or `withdraw`, the move that released it, when), so a withdraw
+reuses it. A report with a released key is held from the tracker whatever
+its responder, so even an assignment back to the support tracker files
+nothing, and a filing answer that lands after the decline does not link it
+again: nothing deletes the row yet, and a relink that sends the report back
+to support must delete it first.
+
 The triage state and every assignment (with its reason, who made it and
-when) live in tables of their own, `issue_triage` and
-`issue_responder_moves`, never on the report: the reporter's analyst agent
+when) live in tables of their own, `issue_triage`,
+`issue_responder_moves` and `issue_released_keys`, never on the report: the reporter's analyst agent
 reads `agnes_issues` with every column, and a reporter's SQL cannot reach
-either table.
+any of them.
 
 ## MCP tools
 

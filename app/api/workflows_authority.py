@@ -39,6 +39,11 @@ class WorkflowCheckOut(BaseModel):
         default=None,
         description="An internal Agnes path where it can be done; only given to someone who may open that page.",
     )
+    fix_url: str = Field(
+        default="",
+        description="fix_link as an absolute URL on this instance's public address; empty when the link is hidden "
+        "from the caller or the public address is not configured.",
+    )
     fix_actor: str | None = Field(
         default=None, description="Who has to act: owner, admin, operator, person:<name> or none."
     )
@@ -62,6 +67,14 @@ class WorkflowReadinessOut(BaseModel):
     version_number: int | None = None
     digest: str | None = None
     ready: bool
+    readiness_state: Literal["needs_attention", "active_ok", "ready_to_activate"] = Field(
+        description=(
+            "needs_attention: a check blocks activation. active_ok: this is the active version, "
+            "its authority is current, and all performed readiness checks pass with every disclosure already "
+            "acknowledged at activation. ready_to_activate: nothing blocks activating this version (disclosures "
+            "may still need confirming, or the activation needs renewing). Use this, not ready, to summarise."
+        )
+    )
     authority_epoch: int | None = None
     current_activation_id: str | None = None
     changes: WorkflowChangesOut | None = None
@@ -260,14 +273,60 @@ def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
     }
 
 
-def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None) -> HTTPException:
+TITLE_CAP = 80
+
+
+def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
+    from copy import deepcopy
+
+    from src.repositories import artifacts_repo
+    from src.workflows.readiness import _describe_pair, disclosure_message
+
+    disclosure = deepcopy(public.get("disclosure") or {})
+    pairs = [
+        pair
+        for key in ("acknowledgements_required", "blocked")
+        for pair in disclosure.get(key, [])
+        if pair.get("destination", {}).get("kind") == "artifact" and pair.get("destination", {}).get("value")
+    ]
+    if not pairs:
+        return public
+    repo = artifacts_repo()
+    retitled: dict[str, str] = {}
+    for pair in pairs:
+        artifact = repo.get(str(pair["destination"]["value"]))
+        if artifact is None or effective_level(user, artifact) is None:
+            continue
+        title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP]
+        if not title:
+            continue
+        pair["text"] = _describe_pair(pair, title)
+        retitled[pair["pair_id"]] = pair["text"]
+    if not retitled:
+        return public
+    checks = [
+        {**check, "message": disclosure_message(check["code"], retitled[check["subject"]])}
+        if check.get("code") in _DISCLOSURE_CODES and check.get("subject") in retitled
+        else check
+        for check in public["checks"]
+    ]
+    return {**public, "disclosure": disclosure, "checks": checks}
+
+
+_DISCLOSURE_CODES = frozenset({"disclosure_blocked", "disclosure_unacknowledged"})
+
+
+def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None, user: Any = None) -> HTTPException:
     if isinstance(exc, activation_rules.NotReady):
+        readiness_out = exc.report.public(**(viewer or {}))
+        if user is not None:
+            readiness_out = _with_artifact_titles(readiness_out, user)
         return HTTPException(
             status_code=422,
             detail={
                 "error": "not_ready",
                 "message": exc.message,
-                "readiness": exc.report.public(**(viewer or {})),
+                "readiness": readiness_out,
             },
         )
     status = next((code for kind, code in _STATUS.items() if isinstance(exc, kind)), None)
@@ -314,6 +373,7 @@ def _reduced_readiness(report: dict) -> dict:
         "version_number": report["version_number"],
         "digest": None,
         "ready": report["ready"],
+        "readiness_state": report["readiness_state"],
         "authority_epoch": report["authority_epoch"],
         "current_activation_id": None,
         "changes": None,
@@ -327,6 +387,7 @@ def _reduced_readiness(report: dict) -> dict:
                 "subject": None,
                 "fix_text": None,
                 "fix_link": None,
+                "fix_url": "",
                 "fix_actor": None,
                 "steps": [],
             }
@@ -363,7 +424,7 @@ def get_readiness(
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
     ).public(**_viewer(user, artifact_id))
-    return _reduced_readiness(report) if reduced else report
+    return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
 
 
 @router.post("/{artifact_id}/activation", response_model=WorkflowActivationOut)
@@ -443,7 +504,7 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
         artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
             return HTTPException(status_code=404, detail={"error": "not_found"})
-    return _http(exc, viewer=_viewer(user, artifact_id))
+    return _http(exc, viewer=_viewer(user, artifact_id), user=user)
 
 
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)

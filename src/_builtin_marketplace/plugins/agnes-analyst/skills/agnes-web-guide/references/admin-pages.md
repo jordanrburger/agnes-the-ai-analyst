@@ -122,8 +122,10 @@ who receives it:
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
-    for a full window. `agnes admin session-analysis findings list|dismiss`
-    does the same from the CLI.
+    for a full window. With `agent_instruction_proposals` also on, it lists
+    named agents with low success on the same Topics too, each with whether it
+    qualifies for an Instruction Proposal. `agnes admin session-analysis
+    findings list|dismiss` does the same from the CLI.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 

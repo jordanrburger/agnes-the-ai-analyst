@@ -1300,7 +1300,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #     guard exists to catch.
 _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "_app_scripts.html",
-    "admin_data_sources.html",
     # `admin_marketplaces.html` came off this list when the three-position
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
@@ -1311,7 +1310,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "data_app_detail_legacy.html",
     "library_detail_legacy.html",
     "me_connections_legacy.html",
-    "skills.html",
 }
 
 
@@ -1345,26 +1343,6 @@ def test_no_native_dialog_calls_in_templates() -> None:
     )
 
 
-def _native_dialog_check_text(name: str, path: "Path") -> str:
-    """The text this guard checks a grandfathered template against.
-
-    Almost always just the template's own content — except
-    ``admin_data_sources.html``, most of whose inline JS (including its
-    pre-existing native-dialog debt) moved into extracted static files
-    (perf follow-up, 2026-09-03; see ``tests/_admin_data_sources_source.py``).
-    Checking the template alone would read as "converted" and silently drop
-    the allowlist entry while the SAME native calls still live in the
-    extracted files, unaudited by ``test_no_native_dialog_calls_in_templates``
-    (which only walks ``_all_html()``) — exactly the masked-regression this
-    guard exists to prevent.
-    """
-    if name == "admin_data_sources.html":
-        from tests._admin_data_sources_source import read_admin_data_sources_source
-
-        return read_admin_data_sources_source()
-    return path.read_text(encoding="utf-8")
-
-
 def test_native_dialog_allowlist_has_no_stale_entries() -> None:
     """Every allowlist entry must still exist AND still carry a native call.
     A file deleted by a concurrent change is tolerated (skipped, not
@@ -1377,7 +1355,7 @@ def test_native_dialog_allowlist_has_no_stale_entries() -> None:
         path = TEMPLATES / name
         if not path.exists():
             continue
-        if not _native_dialog_offenders(_native_dialog_check_text(name, path)):
+        if not _native_dialog_offenders(path.read_text(encoding="utf-8")):
             stale.append(name)
     assert not stale, (
         f"stale _NATIVE_DIALOG_ALLOWLIST entr(ies) — no native dialog call left, drop from the allowlist: {stale}"

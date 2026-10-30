@@ -8,6 +8,10 @@
    tokens yet, so gaps/padding below are literal pixels, matching the rest
    of the codebase. */
 
+.timestamp-tooltip[data-state='closed'] {
+  display: none;
+}
+
 .page-action-menu {
   max-width: 360px;
 }
@@ -542,6 +546,37 @@ tr.is-checked:hover,
 }
 
 .page-header--plain .page-header__back:hover {
+  color: var(--ds-primary);
+  text-decoration: underline;
+}
+
+.page-header--plain .page-header__trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-muted);
+}
+
+.page-header--plain .page-header__trail .page-header__back {
+  margin-bottom: 0;
+}
+
+.page-header--plain .page-header__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-header--plain .page-header__crumb a {
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+
+.page-header--plain .page-header__crumb a:hover {
   color: var(--ds-primary);
   text-decoration: underline;
 }
@@ -5830,6 +5865,12 @@ button.resource-chip:active {
   font-size: var(--fs-15, 15px);
 }
 
+.builder-section__note {
+  font-size: var(--fs-12-5, 12.5px);
+  font-weight: var(--fw-400, 400);
+  color: var(--ds-text-muted);
+}
+
 .builder-section__number {
   display: grid;
   flex-shrink: 0;
@@ -10552,6 +10593,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .tag-chip__toggle {
   height: auto;
-  min-width: 0;
   padding: 0;
+}
+
+.tag-chip {
+  min-width: min(1.75rem, 30%);
+  flex-shrink: 100;
+}
+
+.tag-chip--active {
+  flex-shrink: 1;
 }

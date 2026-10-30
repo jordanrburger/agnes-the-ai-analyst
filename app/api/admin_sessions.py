@@ -37,6 +37,7 @@ from app.api.admin_sessions_models import (
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from app.auth.super_admin import require_transcript_access
+from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from services.session_pipeline.lib import parse_jsonl_text
 from services.session_processors.usage import turn_surface
 from services.session_processors.usage_lib import PROCESSOR_SURFACE, iter_message_usage
@@ -85,6 +86,67 @@ router = APIRouter(prefix="/api/admin/sessions", tags=["admin-sessions"])
 
 def _window_since(since_minutes: int) -> datetime:
     return datetime.now(UTC) - timedelta(minutes=since_minutes)
+
+
+MAX_LIST_OFFSET = 50000
+
+MAX_WINDOW_MINUTES = 525600
+
+_SORT_KINDS = {
+    "started_at": "time",
+    "uploaded_at": "time",
+    "ended_at": "time",
+    "tool_calls": "int",
+    "tool_errors": "int",
+    "active_seconds": "int",
+    "total_tokens": "int",
+    "username": "text",
+    "primary_model": "text",
+}
+
+
+def _encode_list_cursor(sort_col: str, direction: str, anchor: str, since: datetime, key: tuple) -> str:
+    value, session_file = key
+    if isinstance(value, datetime):
+        value = value.isoformat()
+    return encode_key_cursor(
+        [sort_col, direction, anchor, since.isoformat(), json.dumps(value), json.dumps(session_file)]
+    )
+
+
+def _cursor_text(value: Any) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise TypeError("malformed cursor")
+    return value
+
+
+def _cursor_value(kind: str, value: Any) -> Any:
+    if value is None:
+        return None
+    if kind == "time":
+        return datetime.fromisoformat(_cursor_text(value))
+    if kind == "int" and type(value) is int and -(2**63) <= value < 2**63:
+        return value
+    if kind == "text":
+        return _cursor_text(value)
+    raise ValueError("malformed cursor")
+
+
+def _decode_list_cursor(cursor: str, sort_col: str, direction: str, anchor: str) -> tuple[datetime, tuple]:
+    try:
+        key = decode_key_cursor(cursor, parts=6)
+        if key is None:
+            raise ValueError("no cursor")
+        cursor_sort, cursor_direction, cursor_anchor, since, value, session_file = key
+        if (cursor_sort, cursor_direction, cursor_anchor) != (sort_col, direction, anchor):
+            raise ValueError("cursor from another listing")
+        window_start = max(datetime.fromisoformat(since), _window_since(MAX_WINDOW_MINUTES))
+        return window_start, (
+            _cursor_value(_SORT_KINDS[sort_col], json.loads(value)),
+            _cursor_text(json.loads(session_file)),
+        )
+    except (RecursionError, TypeError, ValueError):
+        raise_invalid_cursor()
 
 
 _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
@@ -653,10 +715,43 @@ def list_sessions(
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0, le=50000),
+    offset: int = Query(
+        default=0,
+        ge=0,
+        le=MAX_LIST_OFFSET,
+        description=f"Rows to skip. Capped at {MAX_LIST_OFFSET}: past it `next_offset` is null and "
+        "`next_cursor` is the way on.",
+    ),
+    cursor: str | None = Query(
+        default=None,
+        description="Resume after the last row of a previous page: pass that page's `next_cursor`, "
+        "with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps "
+        "one window and does not shift as new sessions arrive. Not combined with `offset`.",
+    ),
     _user: dict = Depends(require_transcript_access),
 ):
-    since = _window_since(since_minutes)
+    """One page of sessions across all users.
+
+    Page with `next_cursor` to walk a whole window: each page resumes after
+    the previous page's last row (the sort value, then the session file), so
+    a session is returned once however many arrive during the walk. A
+    session whose sort value changes mid-walk (a reprocessed `tool_calls`,
+    `total_tokens`, `ended_at` or `active_seconds`) can move across the
+    cursor; `started_at` and `uploaded_at` do not change. `offset` and
+    `next_offset` still work up to an offset of 50000.
+    """
+    if cursor and offset:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_query", "message": "Pass cursor or offset, not both."},
+        )
+    sort_col, _, sort_dir = sort.partition(":")
+    sort_col = sort_col if sort_col in _SORT_KINDS else "started_at"
+    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+    if cursor:
+        since, after = _decode_list_cursor(cursor, sort_col, direction, anchor)
+    else:
+        since, after = _window_since(since_minutes), None
     # anchor=uploaded (default) windows on ARRIVAL, so late queue catch-ups
     # stay visible in recent windows; anchor=started restores the old view.
     filters = {
@@ -672,17 +767,15 @@ def list_sessions(
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
     annotations = _annotation_store()
     filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
-    sort_col, _, sort_dir = sort.partition(":")
-    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
-
     repo = usage_repo()
     total = repo.sessions_count(filters)
-    rows = repo.sessions_list(
+    rows, next_key = repo.sessions_page(
         filters,
         sort_col=sort_col,
         direction=direction,
         limit=limit,
         offset=offset,
+        after=after,
     )
     out = _decorate_rows(rows, repo)
     verdict_read_failed = _attach_verdicts(store, out)
@@ -695,7 +788,8 @@ def list_sessions(
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
-        "next_offset": offset + limit if (offset + limit) < (total or 0) else None,
+        "next_offset": offset + limit if next_key and not cursor and offset + limit <= MAX_LIST_OFFSET else None,
+        "next_cursor": _encode_list_cursor(sort_col, direction, anchor, since, next_key) if next_key else None,
     }
 
 

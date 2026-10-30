@@ -453,7 +453,7 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "title", "name")
+                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "section", "title", "name")
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -464,6 +464,16 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
     elif isinstance(payload.get("text"), str) and payload["text"]:
         protected["text"] = fence_untrusted(payload["text"])
     return protected
+
+
+def fence_knowledge_text(text: str) -> str:
+    from src.artifacts.agent_access import fence_untrusted
+
+    return f"{KNOWLEDGE_CONTENT_NOTICE}\n{fence_untrusted(text)}"
+
+
+def mark_knowledge_json(payload: dict) -> dict:
+    return {**payload, "untrusted": True, "notice": KNOWLEDGE_CONTENT_NOTICE}
 
 
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
@@ -1014,7 +1024,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
-    "agent_schedule_propose": "Propose A Recurring Run For The Owner",
+    "agent_schedule_propose": "Propose A Schedule Change For The Owner To Apply",
+    "agent_schedule_list": "List This Agent's Schedules And Proposals",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
