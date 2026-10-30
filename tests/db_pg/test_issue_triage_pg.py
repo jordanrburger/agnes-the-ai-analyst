@@ -544,3 +544,11 @@ def test_a_malformed_decline_refuses_its_change(env, declined, status, key):
     assert body["applied"] == 0
     assert [r["index"] for r in body["rejected_changes"]] == [0]
     assert repo().get(row["id"])["status"] == "open"
+
+
+def test_a_filing_answer_arriving_after_a_decline_does_not_link_the_report_again(env):
+    row = _sent_to_tracker(env)
+    _push(env, _change(row["id"], "SUP-1", T0, declined=DECLINED))
+
+    assert repo().mark_external_filed(row["id"], external_key="SUP-1") is False
+    assert repo().get(row["id"])["external_key"] is None

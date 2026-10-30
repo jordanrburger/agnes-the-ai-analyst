@@ -1850,6 +1850,7 @@ class IssueReportsPgRepository:
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
                         " WHERE id = :id AND external_error IS NULL "
+                        "   AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = issue_reports.id) "
                         "   AND ((external_key IS NULL AND status <> 'resolved') "
                         "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),
@@ -2196,7 +2197,6 @@ class IssueReportsPgRepository:
 
     @classmethod
     def _detach(cls, conn: Any, issue_id: str, *, history_key: str | None = None) -> int:
-        # Built from a class constant, never from caller input.
         assignments = ", ".join(
             f"{column} = DEFAULT" for column in cls._EXTERNAL_COLUMNS if column != "external_key_history"
         )
@@ -2208,24 +2208,11 @@ class IssueReportsPgRepository:
         conn.execute(
             sa.text(
                 f"UPDATE issue_reports SET {assignments}, {history}, external_attempts = 0, "
-                # The removed ids are the old ticket's: the next ticket
-                # numbers its own files and must not inherit them.
                 "removed_attachment_ids = NULL, "
                 "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
             ),
             {"id": issue_id, "key": history_key},
         )
-        # **Release the report's COMMENTS from their own stamps too.**
-        # The operator is here because the link was wrong, and the send
-        # failures recorded against this thread were recorded through
-        # that same wrong link — a tracker that answered 404 for the
-        # report answered 404 for every reply on it. Leaving those
-        # stamped would release the report and leave its conversation
-        # stranded, with no route out but SQL.
-        #
-        # Only the failure stamp. `external_comment_id` stays, here as
-        # in `_EXTERNAL_COLUMNS`: it is the echo guard, and clearing it
-        # would re-send comments the tracker already holds.
         released_comments = int(
             conn.execute(
                 sa.text(
@@ -2237,16 +2224,6 @@ class IssueReportsPgRepository:
             ).rowcount
             or 0
         )
-        # **And their FILES, fully re-armed** — the stamp AND the tracker
-        # id. A file refused with `unknown_issue` was refused through the
-        # same wrong link, and a file that DID cross holds an id belonging
-        # to the old ticket: kept, the re-filed comment would name it and
-        # the new ticket would drop it. Cleared, the file is sent again to
-        # whichever ticket the report files as next, and the receiver's
-        # `idem:cattach` (per ticket since intake #24) mints a fresh id
-        # there rather than replaying the old one. Only on comments still
-        # unsent — a file whose comment has gone can never be drawn into
-        # it, so re-arming it would only ship an orphan.
         conn.execute(
             sa.text(
                 "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
@@ -2254,16 +2231,10 @@ class IssueReportsPgRepository:
                 "  FROM issue_comments c "
                 " WHERE c.id = u.comment_id AND u.issue_id = :id "
                 "   AND c.external_comment_id IS NULL"
-                # A removed file has no bytes to re-send, and clearing
-                # the id support's removal matched would make that
-                # removal read as the uploader's own.
                 "   AND u.removed_at IS NULL"
             ),
             {"id": issue_id},
         )
-        # The backoff is reset with the rest: a report whose attempts
-        # pushed `next_attempt_at` hours out would otherwise be released
-        # into a queue that will not look at it until then.
         return released_comments
 
     def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:

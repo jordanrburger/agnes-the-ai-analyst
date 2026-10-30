@@ -590,7 +590,8 @@ A released key lives in `issue_released_keys` (report, key, cause
 `decline` or `withdraw`, the move that released it, when), so a withdraw
 reuses it. A report with a released key is held from the tracker whatever
 its responder, so even an assignment back to the support tracker files
-nothing: nothing deletes the row yet, and a relink that sends the report back
+nothing, and a filing answer that lands after the decline does not link it
+again: nothing deletes the row yet, and a relink that sends the report back
 to support must delete it first.
 
 The triage state and every assignment (with its reason, who made it and
