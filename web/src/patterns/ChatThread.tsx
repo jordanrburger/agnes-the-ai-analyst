@@ -1,3 +1,4 @@
+import { ThinkingIndicator } from '@keboola/design'
 import {
   ArrowRight,
   ChevronDown,
@@ -8,6 +9,8 @@ import {
 } from '@keboola/design/icons'
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
+import { useLookNext } from './look'
+import { ThinkingOrb, type ThinkingMoment } from './motion'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import './ChatThread.css'
 
@@ -44,6 +47,25 @@ export function ChatAnswerActions({ time, children }: { time?: ReactNode; childr
     <div className="chat-answer-actions">
       {time && <span className="chat-answer-actions__time">{time}</span>}
       {children}
+    </div>
+  )
+}
+
+export function ChatThinking({
+  label,
+  moment = 'thinking',
+}: {
+  label: string
+  moment?: ThinkingMoment
+}) {
+  const next = useLookNext()
+  if (!next) return <ThinkingIndicator label={label} />
+  return (
+    <div className="chat-thinking">
+      <ThinkingOrb moment={moment} size={20} label={label} />
+      <span className="chat-thinking__label" aria-hidden>
+        {label}
+      </span>
     </div>
   )
 }

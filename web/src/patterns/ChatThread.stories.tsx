@@ -17,6 +17,7 @@ import {
   ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
+  ChatThinking,
   ChatThreadHeader,
 } from './ChatThread'
 
@@ -180,5 +181,16 @@ export const Process: Story = {
     <ChatProcess>
       <span>2 steps</span>
     </ChatProcess>
+  ),
+}
+
+export const Thinking: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      <ChatThinking label="Getting the agent ready…" moment="connecting" />
+      <ChatThinking label="Thinking…" />
+      <ChatThinking label="Querying data…" moment="searching" />
+    </div>
   ),
 }

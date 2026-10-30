@@ -462,6 +462,7 @@ export {
   ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
+  ChatThinking,
   ChatThreadHeader,
   chatColumn,
   type ChatFileCardItem,

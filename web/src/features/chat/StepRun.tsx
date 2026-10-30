@@ -1,6 +1,7 @@
 import { InlineStepGroup, Link } from '@keboola/design'
 import { useState } from 'react'
 import type { ToolPart } from './model'
+import { useLookNext } from '../../patterns'
 import { StepRow } from './StepRow'
 import { runFooter, runLabel, runVariant } from './steps'
 import { notConnectedTarget } from './toolText'
@@ -19,6 +20,8 @@ export const StepRun = ({
   const now = useNow(running)
   const [expanded, setExpanded] = useState(false)
   const label = runLabel(parts, live, now, recovered)
+  const variant = runVariant(parts, live, recovered)
+  const next = useLookNext()
   const connects = parts
     .map((p) => notConnectedTarget(p.result))
     .filter(
@@ -34,7 +37,8 @@ export const StepRun = ({
     <div className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1">
       <InlineStepGroup
         label={label}
-        variant={runVariant(parts, live, recovered)}
+        variant={variant}
+        statusMark={next && !live && variant !== 'error' ? false : undefined}
         isExpanded={expanded}
         onToggle={() => setExpanded((open) => !open)}
         surface="var(--ds-surface)"
