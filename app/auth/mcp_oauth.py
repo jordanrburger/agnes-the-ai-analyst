@@ -737,12 +737,12 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from src.repositories import oauth_clients_repo
 
         repo = oauth_clients_repo()
-        if isinstance(token, AccessToken):
+        if token.subject:
+            repo.revoke_client_grant(token.client_id, token.subject)
+        elif isinstance(token, AccessToken):
             repo.revoke_access_token(token.token)
         else:
             repo.revoke_refresh_token(token.token)
-        if token.subject:
-            repo.revoke_client_grant(token.client_id, token.subject)
 
 
 # ---------------------------------------------------------------------------

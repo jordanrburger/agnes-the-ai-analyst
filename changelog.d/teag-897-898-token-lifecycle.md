@@ -6,5 +6,7 @@
   to 8 hours (TEAG-897, TEAG-712).
 - **`agnes auth logout` after `agnes auth login --password` now ends the
   credential on the server.** The password login saves a 30-day personal
-  access token instead of the session credential, which nothing could revoke,
-  so logging out revokes it (TEAG-898).
+  access token instead of the session credential, which logout could not
+  revoke on its own, so logging out now revokes it. Creating further tokens
+  from the CLI then points you to the web page, as after a browser sign-in
+  (TEAG-898).
