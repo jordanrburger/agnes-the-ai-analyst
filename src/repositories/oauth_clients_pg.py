@@ -13,6 +13,8 @@ from typing import Any, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.sql_ident import quote_ident
+
 
 def _hash(value: str) -> str:
     """sha256 of an OAuth auth code / access / refresh token — only the digest
@@ -33,7 +35,7 @@ def _upsert_token(
     conn.execute(
         sa.text(
             f"""
-            INSERT INTO {table}
+            INSERT INTO {quote_ident(table)}
                 (token, client_id, scopes, expires_at, subject, resource, created_at)
             VALUES (:token, :client_id, :scopes, :expires_at, :subject, :resource, :created_at)
             ON CONFLICT (token) DO UPDATE SET
@@ -310,6 +312,26 @@ class OAuthClientsPgRepository:
             )
         return True
 
+    def save_token_pair(
+        self,
+        client_id: str,
+        subject: str,
+        scopes: list[str],
+        resource: str | None,
+        access_token: str,
+        access_expires_at: int,
+        refresh_token: str,
+        refresh_expires_at: int,
+    ) -> None:
+        with self._engine.begin() as conn:
+            _lock_grant(conn, client_id, subject)
+            _upsert_token(
+                conn, "oauth_access_tokens", access_token, client_id, scopes, access_expires_at, subject, resource
+            )
+            _upsert_token(
+                conn, "oauth_refresh_tokens", refresh_token, client_id, scopes, refresh_expires_at, subject, resource
+            )
+
     def revoke_client_grant(self, client_id: str, subject: str) -> None:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
@@ -317,7 +339,7 @@ class OAuthClientsPgRepository:
             for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
                 conn.execute(
                     sa.text(
-                        f"UPDATE {table} SET revoked_at = :now "
+                        f"UPDATE {quote_ident(table)} SET revoked_at = :now "
                         "WHERE client_id = :c AND subject = :s AND revoked_at IS NULL"
                     ),
                     {"now": now, "c": client_id, "s": subject},

@@ -575,24 +575,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             extra_claims={"scope": "mcp-oauth"},
         )
 
-        oauth_clients_repo().save_access_token(
-            token=access_jwt,
-            client_id=client.client_id,
-            scopes=list(authorization_code.scopes),
-            expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
-            subject=subject,
-            resource=authorization_code.resource,
-        )
-
-        # Mint a refresh token so clients can renew without re-authorizing.
         refresh_token_str = secrets.token_urlsafe(48)
-        oauth_clients_repo().save_refresh_token(
-            token=refresh_token_str,
+        await run_in_threadpool(
+            oauth_clients_repo().save_token_pair,
             client_id=client.client_id,
-            scopes=list(authorization_code.scopes),
             subject=subject,
-            expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
+            scopes=list(authorization_code.scopes),
             resource=authorization_code.resource,
+            access_token=access_jwt,
+            access_expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
+            refresh_token=refresh_token_str,
+            refresh_expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
         )
 
         return OAuthToken(

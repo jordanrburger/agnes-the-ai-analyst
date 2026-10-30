@@ -17,6 +17,8 @@ from typing import Any, Optional
 
 import duckdb
 
+from src.sql_ident import quote_ident
+
 
 def _hash(value: str) -> str:
     """sha256 of an OAuth authorization code / access / refresh token.
@@ -262,6 +264,31 @@ class OAuthClientsRepository:
                 raise
         return True
 
+    def save_token_pair(
+        self,
+        client_id: str,
+        subject: str,
+        scopes: list[str],
+        resource: str | None,
+        access_token: str,
+        access_expires_at: int,
+        refresh_token: str,
+        refresh_expires_at: int,
+    ) -> None:
+        with _GRANT_LOCK:
+            self.conn.execute("BEGIN TRANSACTION")
+            try:
+                self._upsert_token(
+                    "oauth_access_tokens", access_token, client_id, scopes, access_expires_at, subject, resource
+                )
+                self._upsert_token(
+                    "oauth_refresh_tokens", refresh_token, client_id, scopes, refresh_expires_at, subject, resource
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+
     def revoke_client_grant(self, client_id: str, subject: str) -> None:
         now = datetime.now(timezone.utc)
         with _GRANT_LOCK:
@@ -269,7 +296,7 @@ class OAuthClientsRepository:
             try:
                 for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
                     self.conn.execute(
-                        f"UPDATE {table} SET revoked_at = ? WHERE client_id = ? AND subject = ? AND revoked_at IS NULL",
+                        f"UPDATE {quote_ident(table)} SET revoked_at = ? WHERE client_id = ? AND subject = ? AND revoked_at IS NULL",
                         [now, client_id, subject],
                     )
                 self.conn.execute("COMMIT")
@@ -289,7 +316,7 @@ class OAuthClientsRepository:
     ) -> None:
         self.conn.execute(
             f"""
-            INSERT INTO {table}
+            INSERT INTO {quote_ident(table)}
                 (token, client_id, scopes, expires_at, subject, resource, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (token) DO UPDATE SET

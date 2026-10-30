@@ -298,3 +298,21 @@ def test_rotate_refresh_token_after_grant_revocation_mints_nothing(repo):
     assert _rotate(repo, "ref-old", "late") is False
     assert repo.get_refresh_token("ref-late") is None
     assert repo.get_access_token("acc-late") is None
+
+
+def test_save_token_pair_stores_both_tokens_of_one_grant(repo):
+    expires = int(time.time()) + 3600
+    repo.save_token_pair(
+        client_id="c1",
+        subject="u1",
+        scopes=["read"],
+        resource="https://mcp.example/",
+        access_token="acc-pair",
+        access_expires_at=expires,
+        refresh_token="ref-pair",
+        refresh_expires_at=expires,
+    )
+    access = repo.get_access_token("acc-pair")
+    refresh = repo.get_refresh_token("ref-pair")
+    assert (access["client_id"], access["subject"], access["resource"]) == ("c1", "u1", "https://mcp.example/")
+    assert (refresh["client_id"], refresh["subject"], refresh["resource"]) == ("c1", "u1", "https://mcp.example/")
