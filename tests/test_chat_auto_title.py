@@ -1241,7 +1241,7 @@ def test_generate_title_sync_vertex_builds_vertex_client(monkeypatch):
     assert out == "Weekly revenue"
     assert captured["ctor"]["project_id"] == "proj-1"
     assert captured["ctor"]["region"] == "europe-west1"
-    assert captured["model"] == "claude-haiku-4-5@20251001"
+    assert captured["model"] == "claude-haiku-5-5"
     # Same framed request as the first-party path (TCRD-290), and the same
     # absence of sampling knobs the SDK no longer accepts.
     assert "temperature" not in captured

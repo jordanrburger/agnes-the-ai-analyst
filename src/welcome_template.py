@@ -275,9 +275,9 @@ def compute_default_agent_prompt(
 
         ca_pem: str | None = None
         try:
-            from app.web.router import _read_agnes_ca_pem
+            from app.web.tls_trust import read_agnes_ca_pem
 
-            ca_pem = _read_agnes_ca_pem()
+            ca_pem = read_agnes_ca_pem()
         except Exception:
             pass
 

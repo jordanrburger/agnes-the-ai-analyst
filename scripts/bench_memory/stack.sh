@@ -8,7 +8,7 @@ SANDBOX_COMMIT="759ee77"
 AGNES_PORT=8765
 PG_PORT=5435
 NET=agnes-bench-kaisbx
-SIDE_MODEL="claude-haiku-4-5"
+SIDE_MODEL="claude-haiku-5-5"
 
 usage() {
   echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout> --engine-model <model id>"

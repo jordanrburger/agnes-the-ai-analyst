@@ -141,7 +141,7 @@ function TelegramControl({ profile, api }: { profile: Profile; api: MeProfileApi
       </span>
     )
   return (
-    <div>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       <ol>
         <li>
           Message <code>/start</code> to <strong>@{profile.telegram.bot_username}</strong> on

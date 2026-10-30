@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-_FALLBACK_MODEL = "claude-haiku-4-5-20251001"
+_FALLBACK_MODEL = "claude-haiku-5-5"
 _EXT_MEDIA = {
     "png": "image/png",
     "jpg": "image/jpeg",
@@ -99,6 +99,7 @@ def transcribe_image(path: str, *, ext: str) -> VisionResult:
             resp = client.messages.create(
                 model=model,
                 max_tokens=4096,
+                thinking={"type": "disabled"},
                 messages=[
                     {
                         "role": "user",
