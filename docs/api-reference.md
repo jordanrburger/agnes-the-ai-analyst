@@ -1632,10 +1632,12 @@ window, use `GET /export`.
 - /api/admin/telemetry/kpis
 - /api/admin/telemetry/llm-calls
 - /api/admin/telemetry/llm-cost
+- /api/admin/telemetry/llm-routes
 - /api/admin/telemetry/next-actions
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess
+- /api/admin/telemetry/shadow-runs
 - /api/admin/telemetry/summary
 - /api/admin/telemetry/web-journeys
 
@@ -1646,6 +1648,19 @@ window, use `GET /export`.
   three are admin-only, Postgres-backed only (typed `501
   requires_postgres_backend` on the frozen DuckDB app-state backend), and
   mirrored by `agnes admin telemetry llm-cost|llm-calls|feedback`.
+
+  `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` (default `7d`)
+  shows, per workload and purpose, the model each LLM call routes to, why
+  (`source`), the optional `cascade_model`, and the calls, cost, format
+  failures and largest prompt measured in the window. A row carries
+  `warnings` for a configured route that looks wrong: `unseen_purpose`,
+  `unknown_model`, `context_window`, `cascade_without_route`,
+  `tier_unset_on_gateway` and `claude_only_non_claude`. `model` and `source` are what the routing
+  config resolves to, while `observed_models` is what the ledger recorded,
+  which can differ where a feature still uses its own model setting.
+  Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while
+  the `llm_model_routing` switch is off, mirrored by
+  `agnes admin telemetry llm-routes`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
   the read side of client-measured web-chat journey timings (#2951 phase 1,
@@ -4919,6 +4934,9 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/{issue_id}/comments
 - /api/issues/{issue_id}/comments/{comment_id}/uploads
 - /api/issues/mine
+- /api/issues/assigned
+- /api/issues/{issue_id}/resolve
+- /api/issues/{issue_id}/reassign
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
@@ -5143,6 +5161,21 @@ exist, `409 coordinators_empty` when the group behind the default responder
 has no active members. Both answer `404` while the `issue_triage` switch is
 off. CLI: `agnes admin issue rubric show|set`. No MCP tool: the rubric decides
 which reports leave the instance. See `docs/issue-reporting.md` (Triage).
+
+`GET /api/issues/assigned` (a member of a responder group) lists the reports
+assigned to the caller's responder groups, as `/api/issues/mine` does the
+caller's own; `403 not_a_responder` for anyone in none. `POST
+/api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
+rules, and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
+responder with `{to, reason, version}`, answering `{number, version,
+responder}` or `409 changed_meanwhile` for a stale `version`. A responder of
+the report, and an admin, also gets its staff-only `triage` block on `GET
+/api/issues/{issue_id}`. All answer `404` while the `issue_responders`
+switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
+`agnes issue resolve`, `agnes issue reassign`. MCP (HTTP server only, like
+the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
+`issue_reassign`. See `docs/issue-reporting.md` (Responder
+queues).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships

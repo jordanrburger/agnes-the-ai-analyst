@@ -388,6 +388,139 @@ def llm_cost(
         typer.echo(f"  note: {note}")
 
 
+@app.command("llm-routes", rich_help_panel=_SECTION_USAGE)
+def llm_routes(
+    window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Show which model each LLM workload and purpose routes to.
+
+    One row per workload/purpose seen in the window or configured in
+    `ai.routes`: the model, why it was chosen, calls, cost, format failures
+    and any warnings about the route.
+    """
+    if window not in ("1d", "7d", "30d", "all"):
+        typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/llm-routes", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404:
+        typer.echo("[err] llm-routes needs the llm_model_routing switch on", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "llm-routes")
+    data = resp.json()
+
+    if json_out:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    state = "on" if data.get("enabled") else "off"
+    typer.echo(f"LLM routes — window {data.get('window', window)}, model routing {state}")
+    tiers = data.get("tiers") or {}
+    if tiers:
+        typer.echo("  tiers: " + ", ".join(f"{name}={model}" for name, model in tiers.items()))
+    routes = data.get("routes") or []
+    if not routes:
+        typer.echo("  (no LLM calls recorded and no routes configured)")
+        return
+    typer.echo("")
+    typer.echo(f"  {'route':<38} {'model':<61} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8}  warnings")
+    for r in routes:
+        key = r["workload"] + (f"/{r['purpose']}" if r.get("purpose") else "")
+        model = r["model"] + (f" -> {r['cascade_model']}" if r.get("cascade_model") else "")
+        observed = r.get("observed_models") or []
+        if observed and observed != [r["model"]]:
+            model += f" (used: {', '.join(observed)})"
+        typer.echo(
+            f"  {key[:37]:<38} {model[:60]:<61} {str(r.get('source', ''))[:29]:<30} "
+            f"{r.get('calls', 0):>6} ${r.get('cost_usd', 0):>9.4f} {r.get('format_failures', 0):>8}  "
+            f"{', '.join(r.get('warnings') or []) or '-'}"
+        )
+
+
+def _share_text(value: object) -> str:
+    return f"{value:.0%}" if isinstance(value, (int, float)) else "n/a"
+
+
+def _usd_text(value: object) -> str:
+    return f"${value:.4f}" if isinstance(value, (int, float)) else "n/a"
+
+
+def _seconds_text(value: object) -> str:
+    return f"{value:.1f}s" if isinstance(value, (int, float)) else "n/a"
+
+
+@app.command("shadow-runs", rich_help_panel=_SECTION_USAGE)
+def shadow_runs(
+    window: str = typer.Option("30d", "--window", help="1d|7d|30d|all"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Show how shadow runs on other models compared with the real agent runs.
+
+    Per model setup (the shadow model and the reviewer model it used) and
+    real-run length in model calls: runs, judged runs, the
+    share the judge found as good as the real answer, how often the real or
+    the shadow answer was better, the average cost and wall time of the real
+    run against the shadow run (judge excluded), and the share of answers a
+    review sent back for a revision.
+
+    Shadow runs are recorded on the server and never pulled locally, so there
+    is no --scope. Needs the llm_model_routing switch and a Postgres-backed
+    instance.
+    """
+    if window not in ("1d", "7d", "30d", "all"):
+        typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/shadow-runs", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404:
+        typer.echo("[err] shadow runs are off on this server (the llm_model_routing switch)", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "shadow-runs")
+    data = resp.json()
+
+    if json_out:
+        typer.echo(json.dumps({**data, "source": "server"}, indent=2, default=str))
+        return
+
+    t = data.get("totals") or {}
+    typer.echo(
+        f"Shadow runs — window {data.get('window', window)}: {t.get('runs', 0)} runs, {t.get('judged', 0)} judged, "
+        f"{_share_text(t.get('agree_share'))} as good, {_usd_text(t.get('spent_usd'))} spent"
+    )
+    groups = data.get("groups") or []
+    if groups:
+        typer.echo("")
+        typer.echo(
+            f"  {'setup':<30} {'reviewer':<16} {'calls':>5} {'runs':>5} {'judged':>6} {'as good':>7} "
+            f"{'real+':>5} {'shadow+':>7} {'real $':>9} {'shadow $':>9} {'real':>7} {'shadow':>7} {'revised':>7}"
+        )
+        for g in groups:
+            typer.echo(
+                f"  {str(g.get('arm') or '-')[:29]:<30} {str(g.get('reviewer_model') or '-')[:15]:<16} "
+                f"{g.get('real_model_calls', ''):>5} {g.get('runs', 0):>5} "
+                f"{g.get('judged', 0):>6} {_share_text(g.get('agree_share')):>7} {g.get('real_better', 0):>5} "
+                f"{g.get('shadow_better', 0):>7} {_usd_text(g.get('real_usd')):>9} "
+                f"{_usd_text(g.get('shadow_usd')):>9} {_seconds_text(g.get('real_s')):>7} "
+                f"{_seconds_text(g.get('shadow_s')):>7} {_share_text(g.get('revised_share')):>7}"
+            )
+    for note in data.get("notes") or []:
+        typer.echo("")
+        typer.echo(f"  note: {note}")
+    typer.echo("")
+    typer.echo("source: server")
+
+
 @app.command("web-journeys", rich_help_panel=_SECTION_USAGE)
 def web_journeys(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d"),

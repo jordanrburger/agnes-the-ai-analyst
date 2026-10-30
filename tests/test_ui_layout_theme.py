@@ -1333,37 +1333,6 @@ class TestResourceColourTokens:
         assert "--ds-kind-memory: #523410;" in globals_, "default memory hue changed"
 
 
-class TestDetailPageTemplateIsShared:
-    """Every resource detail page is the SAME template, not nine lookalikes.
-
-    The point of `macros/_detail.html` is that a reader meets one page shape
-    on a data package, a plugin, a skill, an agent, a file, a collection and a
-    memory domain — same header, same container language, same rail, same
-    place for every shared concept. Two things drift without a guard:
-
-      1. a page keeps hand-writing its own header (the marketplace pages did
-         exactly this, for the sake of four hydration hooks, and lost the
-         type badge, the rail and the overflow menu in the process), and
-      2. a page opts out of the panels container language, so it renders
-         borderless sections beside another page's panels.
-
-    (Wave 0, 2026-08 legacy retirement, deleted the frozen pre-redesign
-    ``*_legacy.html`` copies this class used to guard against leaking onto a
-    default instance — there is only this template now.)
-    """
-
-    def test_shared_concepts_use_one_component_each(self):
-        """Sharing, versions, the admin ladder and 'what is inside this' are
-        defined once in the scaffold. A page that re-specifies one of them
-        locally is how two surfaces come to disagree about the same fact."""
-        scaffold = open("app/web/templates/macros/_detail.html").read()
-        for macro in (
-            "macro visibility_chip(",
-            "macro side_sharing(",
-        ):
-            assert macro in scaffold, f"the shared scaffold is missing `{macro}`"
-
-
 class TestRedesignedPageContracts:
     """The redesigned surfaces the topnav/classic chrome used to keep a
     parity twin for (Wave 0, 2026-08 legacy retirement, deleted that twin —

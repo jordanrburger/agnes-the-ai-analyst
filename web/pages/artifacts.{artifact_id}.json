@@ -9,80 +9,12 @@
     "chrome": "app",
     "guard": "artifacts",
     "admin": false,
-    "entity": "artifact"
+    "entity": "artifact",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      "#pd-stickybar",
-      ".detail-type",
-      ".detail-hero__desc",
-      ".detail-hero__owner",
-      ".detail-hero__meta",
-      ".page-header__subtitle",
-      ".page-header__actions button[aria-haspopup=\"menu\"]",
-      "#pd-copy-caret",
-      ".detail-hero__actions a[data-access-jump]",
-      ".detail-aside .detail-side:not(#pd-reach)",
-      ".detail-side__title",
-      ".detail-page__aside .detail-page__open-head",
-      "[role=\"group\"][aria-label=\"All sections\"]",
-      ".detail-section__toggle",
-      ".pattern-section__toggle",
-      ".pattern-section__meta",
-      "#pd-access-panel",
-      "#pd-access .pattern-section__body",
-      "#pd-tags .pd-form-row",
-      "#pd-tags .pattern-section__body ul",
-      "#pd-versions table",
-      "#pd-decision-suggest-version",
-      "#pd-decisions [role=\"combobox\"]",
-      "#pd-comments-section .pd-comments__filter",
-      "#pd-comments-section [role=\"radiogroup\"]",
-      "#pd-connections",
-      "#pd-connections-section .pattern-section__body",
-      "#pd-menu-items",
-      "#pd-menu-items-show-all",
-      "#pd-readers label:has([id^=\"menu:\"])",
-      "#pd-presentation",
-      "#presentation",
-      "#pd-reader-menu",
-      "#reader_menu"
-    ],
-    "seed": "artifact",
-    "reason": "Approved differences (Václav, TEAG-1040). Layout: the twin's sticky bar duplicates the header, its paper rail (type label, facts, owner, sharing) and ⋯ placement fold into one React layout; the hero's description, owner and meta items are one React subtitle line; 'More links to copy' and the header 'Share' jump live in React's ⋯ menu. Section toggles: the twin names each toggle by its title and status run together, React's SectionCard names it by the title and shows the meta beside it (pattern as shipped, as on /admin/studio/{domain}); the meta words were compared by hand and match. The aside title is uppercased by CSS on the twin. Expand all / Collapse all are text buttons on the twin and icon buttons in React. People & access: a read-only summary plus the shared ShareDialog (option A), not the inline panel. My labels: TagsEditor as shipped, not a bare text input. Version history: IndexBody as shipped with D28 Timestamp. Comments: the status select and its counts line are FilterTabs with counts (D22). Knowledge map: the shared KnowledgeMap pattern. For readers: one toggle per menu shortcut and no 'Show all'; the Presentation and Suggest-from selects are the design-system Select and the menu checkbox a design-system Switch, while their labels and hints are still compared."
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/artifacts/{artifact_id}",
-    "flipped": "2026-10-30",
-    "heads": {
-      "jinja": [
-        "app/web/templates/artifact_detail.html",
-        "app/web/templates/_artifact_reach.html",
-        "app/web/templates/_artifact_watch_form.html",
-        "app/web/templates/_aw_auth_header_fields.html",
-        "app/web/templates/_webhook_guide.html",
-        "app/web/static/css/artifact_context.css",
-        "app/web/static/css/artifact_decisions.css",
-        "app/web/static/css/artifact_watch.css",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/artifacts/when.js",
-        "app/web/static/js/artifact_connections.js",
-        "app/web/static/js/artifact_context.js",
-        "app/web/static/js/artifact_copy_menu.js",
-        "app/web/static/js/artifact_decisions.js",
-        "app/web/static/js/artifact_links.js",
-        "app/web/static/js/artifact_watch.js",
-        "app/web/static/js/artifacts.js",
-        "app/web/static/js/detail_sections.js",
-        "app/web/static/js/issue_markdown.js"
-      ],
-      "react": [
-        "web/src/routes/artifacts/$artifact_id/index.tsx",
-        "web/src/features/artifact-detail/"
-      ]
-    },
-    "shared": []
+    "masks": [],
+    "seed": "artifact"
   }
 }

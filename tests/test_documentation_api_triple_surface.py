@@ -460,6 +460,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
     "/api/admin/issues/{issue_id}/unlink-external": ("admin issue unlink", "issue_unlink_external"),
+    "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
+    "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
+    "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -3456,6 +3459,10 @@ _EXEMPT: dict[str, str] = {
         "llm-cost`. No MCP tool: an agent has no business reading every "
         "user's spend."
     ),
+    "/api/admin/telemetry/llm-routes": (
+        "admin telemetry, as llm-cost above. CLI surface `agnes admin "
+        "telemetry llm-routes`. No MCP tool."
+    ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
         "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
@@ -3465,6 +3472,11 @@ _EXEMPT: dict[str, str] = {
         "admin-only chat feedback queue read, same reasoning as llm-cost "
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
+    ),
+    "/api/admin/telemetry/shadow-runs": (
+        "admin-only read of how shadow runs on other models compared with the real agent runs, same reasoning as "
+        "llm-cost above. CLI surface `agnes admin telemetry shadow-runs`. No MCP tool: an agent has no business "
+        "reading every agent's run comparisons and spend."
     ),
     "/api/admin/telemetry/web-journeys": (
         "admin-only web-chat journey timing telemetry read (#2951 phase 1), "

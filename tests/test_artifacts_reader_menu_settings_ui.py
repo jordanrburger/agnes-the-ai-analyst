@@ -66,20 +66,21 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
 @pytest.fixture
 def web_client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
     app = seeded_app["client"].app
+    service_dep, require_read_dep = artifacts._service, artifacts._require_read
 
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     monkeypatch.setattr(artifacts, "_service", lambda: fake_service)
     monkeypatch.setattr(artifacts, "_require_read", _fake_require_level(fake_repo, "read"))
 
-    app.dependency_overrides[artifacts._service] = lambda: fake_service
-    app.dependency_overrides[artifacts._require_read] = _fake_require_level(fake_repo, "read")
+    app.dependency_overrides[service_dep] = lambda: fake_service
+    app.dependency_overrides[require_read_dep] = _fake_require_level(fake_repo, "read")
     app.dependency_overrides[artifacts._require_manage] = _fake_require_level(fake_repo, "manage")
     app.dependency_overrides[artifacts._require_owner] = _fake_require_level(fake_repo, "owner")
 
     yield seeded_app["client"]
 
-    app.dependency_overrides.pop(artifacts._service, None)
-    app.dependency_overrides.pop(artifacts._require_read, None)
+    app.dependency_overrides.pop(service_dep, None)
+    app.dependency_overrides.pop(require_read_dep, None)
     app.dependency_overrides.pop(artifacts._require_manage, None)
     app.dependency_overrides.pop(artifacts._require_owner, None)
 
@@ -89,8 +90,14 @@ def owner_headers(seeded_app) -> dict:
     return {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
 
 
-def _readers_panel(html: str) -> str:
-    return html.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+def _page_context(web_client, pub: dict, headers: dict) -> dict:
+    r = web_client.get(f"/api/artifacts/{pub['id']}/page-context", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _items(web_client, pub: dict, headers: dict) -> dict[str, dict]:
+    return {item["key"]: item for item in _page_context(web_client, pub, headers)["reader_menu_items"]}
 
 
 # ---------------------------------------------------------------------------
@@ -106,15 +113,9 @@ def test_reader_menu_item_meta_covers_every_item():
         assert label.strip()
 
 
-def test_intro_note_mentions_choosing_shortcuts(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "Intro doc")
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
-    assert "which of its shortcuts you choose to show" in readers
-
-
 def test_labels_match_the_reader_menu_grouping(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Labels doc")
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
+    labels = {item["label"] for item in _items(web_client, pub, owner_headers).values()}
     for expected in (
         "Copy link",
         "Comment",
@@ -124,103 +125,39 @@ def test_labels_match_the_reader_menu_grouping(web_client, owner_headers, fake_s
         "Copy for an AI assistant",
         "About artifacts",
     ):
-        assert expected in readers
+        assert expected in labels
     # Brand-aware, default brand "Agnes" — see `_reader_menu_item_label`.
-    assert "Ask Agnes / Agnes chat" in readers
+    assert "Ask Agnes / Agnes chat" in labels
 
 
 def test_hidden_items_render_unchecked_others_checked(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Partial hidden doc")
     fake_service.repo.update_settings(pub["id"], reader_menu_hidden=["comment", "present"])
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
-    hidden_block = readers.split('data-menu-item="comment"', 1)[0].rsplit("<input", 1)[1]
-    assert "checked" not in hidden_block
-    shown_block = readers.split('data-menu-item="copy_link"', 1)[0].rsplit("<input", 1)[1]
-    assert "checked" in shown_block
+    items = _items(web_client, pub, owner_headers)
+    assert items["comment"]["checked"] is False
+    assert items["copy_link"]["checked"] is True
 
 
 def test_present_hint_when_presentation_is_off(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Off deck")
     fake_service.repo.update_settings(pub["id"], presentation="off")
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
-    present_block = readers.split('data-menu-item="present"', 1)[1].split("</div>", 1)[0]
-    assert "Unavailable: presentation is off" in present_block
+    assert _items(web_client, pub, owner_headers)["present"]["hint"] == "Unavailable: presentation is off"
 
 
 def test_present_hint_absent_when_presentation_is_on(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Available deck")
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
-    present_block = readers.split('data-menu-item="present"', 1)[1].split("</div>", 1)[0]
-    assert "Unavailable: presentation is off" not in present_block
+    assert _items(web_client, pub, owner_headers)["present"]["hint"] != "Unavailable: presentation is off"
 
 
 def test_comment_and_chat_hints(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Hints doc")
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
-    comment_block = readers.split('data-menu-item="comment"', 1)[1].split("</div>", 1)[0]
-    assert "Shown to readers who may comment" in comment_block
-    chat_block = readers.split('data-menu-item="chat"', 1)[1].split("</div>", 1)[0]
-    assert "Ask Agnes when it is on for this document, otherwise Open in Agnes chat" in chat_block
-
-
-def test_fieldset_disabled_when_document_menu_off(web_client, owner_headers, fake_service):
-    pub = fake_service.create(
-        actor={"id": "analyst1"},
-        title="Menu off doc",
-        content={"markdown": "# Hi"},
-        visibility="instance",
-        instance_audience="everyone",
-        reader_menu=False,
-        password=None,
-        design_system_ref=None,
-    )
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
-    fieldset_tag = readers.split("<fieldset", 1)[1].split(">", 1)[0]
-    assert "disabled" in fieldset_tag
-
-
-def test_fieldset_enabled_when_document_menu_on(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "Menu on doc")
-    readers = _readers_panel(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
-    fieldset_tag = readers.split("<fieldset", 1)[1].split(">", 1)[0]
-    assert "disabled" not in fieldset_tag
-
-
-def test_status_line_notes_hidden_shortcut_count(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "Status doc")
-    fake_service.repo.update_settings(pub["id"], reader_menu_hidden=["comment"])
-    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
-    status = text.split('id="pd-readers"', 1)[1].split("data-section-status", 1)[1]
-    assert "1 shortcut hidden" in status
-
-
-def test_status_line_notes_menu_off(web_client, owner_headers, fake_service):
-    pub = fake_service.create(
-        actor={"id": "analyst1"},
-        title="Menu off status doc",
-        content={"markdown": "# Hi"},
-        visibility="instance",
-        instance_audience="everyone",
-        reader_menu=False,
-        password=None,
-        design_system_ref=None,
-    )
-    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
-    status = text.split('id="pd-readers"', 1)[1].split("data-section-status", 1)[1]
-    assert "menu off" in status
+    items = _items(web_client, pub, owner_headers)
+    assert "Shown to readers who may comment" in items["comment"]["hint"]
+    assert "Ask Agnes when it is on for this document, otherwise Open in Agnes chat" in items["chat"]["hint"]
 
 
 def test_viewer_never_sees_the_menu_shortcuts_fieldset(web_client, fake_service, seeded_app):
     """Manage-only, same gate as the rest of For readers."""
     pub = _make_pub(fake_service, "Reader-only doc")
     viewer_headers = {"Authorization": f"Bearer {seeded_app['viewer_token']}"}
-    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text
-    assert 'id="pd-menu-items"' not in text
-
-
-def test_save_readers_js_show_all_button_checks_every_item():
-    from pathlib import Path
-
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    section = js[js.index('const showAllBtn = $("pd-menu-items-show-all")') : js.index('$("pd-save-readers")')]
-    assert "box.checked = true" in section
+    assert not _page_context(web_client, pub, viewer_headers).get("reader_menu_items")

@@ -148,6 +148,12 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
     ),
     "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
+    "usage.llm_routes": AuditEvent(
+        "usage.llm_routes", "read", "An admin read which model each LLM workload and purpose routes to."
+    ),
+    "usage.shadow_runs": AuditEvent(
+        "usage.shadow_runs", "read", "An admin read how shadow runs compared with the real agent runs."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
@@ -3327,7 +3333,10 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The uploader deleted a file on their own issue comment before it reached the support tracker",
     ),
-    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin, or a responder of it, resolved an issue"),
+    "issue.reassigned": AuditEvent(
+        "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
+    ),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",
         "mutation",
@@ -3366,6 +3375,9 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
     ),
     "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    "issue.responder_queue_read": AuditEvent(
+        "issue.responder_queue_read", "read", "A responder read the issue reports assigned to their groups"
+    ),
     "issue.file_link_download": AuditEvent(
         "issue.file_link_download",
         "read",

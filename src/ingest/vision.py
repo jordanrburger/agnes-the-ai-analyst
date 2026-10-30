@@ -31,8 +31,10 @@ def image_transcription_enabled() -> bool:
 
 def _model() -> str:
     from connectors.llm.factory import resolve_model_tier
+    from connectors.llm.routing import route_model
 
-    return resolve_model_tier(os.environ.get("AGNES_VISION_MODEL", "").strip() or _FALLBACK_MODEL)
+    legacy = resolve_model_tier(os.environ.get("AGNES_VISION_MODEL", "").strip() or _FALLBACK_MODEL)
+    return route_model("vision", "image_caption", legacy_model=legacy)
 
 
 def vision_available() -> bool:

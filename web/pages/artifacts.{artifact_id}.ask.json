@@ -10,29 +10,12 @@
     "guard": "artifacts",
     "admin": false,
     "entity": "artifact_ask",
-    "redirect": "artifact_ask"
+    "redirect": "artifact_ask",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".ask-back",
-      ".page-header__back"
-    ],
-    "seed": "artifact-ask",
-    "reason": "Header chrome: the twin draws its back link with a literal ← in the text, while React's PageHeader back link draws the arrow as an icon; both point at the same artifact page, and the refusal's own Back to the artifact button is still compared."
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/artifacts/{artifact_id}/ask",
-    "flipped": "2026-10-30",
-    "heads": {
-      "jinja": [
-        "app/web/templates/artifact_ask.html"
-      ],
-      "react": [
-        "web/src/routes/artifacts/$artifact_id/ask.tsx",
-        "web/src/features/artifact-ask/"
-      ]
-    },
-    "shared": []
+    "masks": [],
+    "seed": "artifact-ask"
   }
 }

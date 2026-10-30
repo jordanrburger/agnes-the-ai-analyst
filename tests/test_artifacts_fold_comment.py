@@ -69,8 +69,10 @@ def _code_only(text: str) -> str:
 # ── the template: who gets the door ─────────────────────────────────────────
 
 
-def _comments_root(text: str) -> str:
-    return text.split('id="pd-comments"', 1)[1].split(">", 1)[0]
+def _fold_url(web_client, pub: dict, headers: dict) -> str | None:
+    r = web_client.get(f"/api/artifacts/{pub['id']}/page-context", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["fold_url"]
 
 
 @pytest.fixture
@@ -80,23 +82,20 @@ def may_chat(monkeypatch):
 
 def test_a_reader_gets_no_fold_door(web_client, viewer_headers, fake_service, may_chat):  # noqa: F811
     pub = _make_pub(fake_service, "Fold doc")
-    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text
-    assert "data-fold-url" not in _comments_root(text)
+    assert _fold_url(web_client, pub, viewer_headers) is None
 
 
 def test_no_door_without_a_chat_to_open(web_client, owner_headers, fake_service, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: False)
     pub = _make_pub(fake_service, "Fold doc")
-    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
-    assert "data-fold-url" not in _comments_root(text)
+    assert _fold_url(web_client, pub, owner_headers) is None
 
 
 @pytest.mark.parametrize("status", ["final", "trashed"])
 def test_no_door_on_final_or_trashed(web_client, owner_headers, fake_service, may_chat, status):  # noqa: F811
     pub = _make_pub(fake_service, "Fold doc")
     fake_service.repo.update_settings(pub["id"], status=status)
-    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
-    assert "data-fold-url" not in _comments_root(text)
+    assert _fold_url(web_client, pub, owner_headers) is None
 
 
 # ── the comments panel: which rows get the button ───────────────────────────

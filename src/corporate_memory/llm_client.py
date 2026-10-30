@@ -4,11 +4,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMTimeoutError
 from src.session_analysis.llm_model import extractor_model
+
+if TYPE_CHECKING:
+    from connectors.llm.routing import RouteDecision
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +43,6 @@ def ai_block() -> dict | None:
     return ai if isinstance(ai, dict) and ai else None
 
 
-def _with_model(ai: dict | None, model: str) -> dict | None:
-    return {**ai, "model": model} if ai and model else ai
-
-
 def _provider(ai: dict | None) -> str | None:
     from connectors.llm.factory import configured_provider
 
@@ -58,11 +57,46 @@ def _session_analysis_model() -> str:
 
 def _build(ai: dict | None, model: str | None) -> StructuredExtractor:
     from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm.factory import provider_settings
 
-    return create_extractor_from_env_or_config(_with_model(ai, model or ""), model=model or None)
+    settings = provider_settings(ai)
+    return create_extractor_from_env_or_config(
+        {**settings, "model": model} if settings and model else settings, model=model or None
+    )
 
 
 def build_default_model_extractor(
+    ai: dict | None,
+    *,
+    pinned: str,
+    default_model: str,
+    fallback_model: str,
+    owner: str,
+    setting: str,
+    workload: str,
+    purpose: str | None = None,
+) -> StructuredExtractor:
+    from connectors.llm.routing import LabelledExtractor, RouteDecision
+
+    decision = _decide(ai, pinned, workload, purpose)
+    if decision.source == "agent_pin" or decision.source.startswith("route:"):
+        from connectors.llm import create_routed_extractor
+
+        return create_routed_extractor(workload, purpose=purpose, legacy_model=pinned, ai_config=ai or {})
+    inner = _default_model_extractor(
+        ai, pinned=pinned, default_model=default_model, fallback_model=fallback_model, owner=owner, setting=setting
+    )
+    label = RouteDecision(extractor_model(inner) or decision.model, None, "legacy")
+    return LabelledExtractor(inner, label, workload, purpose)
+
+
+def _decide(ai: dict | None, pinned: str, workload: str, purpose: str | None) -> RouteDecision:
+    from connectors.llm.routing import resolve_route, routing_enabled
+
+    return resolve_route(workload, purpose, ai_config=ai, legacy_model=pinned, enabled=routing_enabled())
+
+
+def _default_model_extractor(
     ai: dict | None, *, pinned: str, default_model: str, fallback_model: str, owner: str, setting: str
 ) -> StructuredExtractor:
     if pinned:
@@ -73,17 +107,86 @@ def build_default_model_extractor(
     return DefaultModelExtractor(primary, lambda: _build(ai, fallback_model), owner=owner, setting=setting)
 
 
+MEMORY_WORKLOAD = "corporate_memory"
+
+
+def _has_purpose_routes(ai: dict | None, workload: str) -> bool:
+    prefix = f"{workload}/"
+    for name in ("routes", "cascades"):
+        section = (ai or {}).get(name)
+        if isinstance(section, dict) and any(str(key).startswith(prefix) for key in section):
+            return True
+    return False
+
+
 def build_memory_extractor() -> StructuredExtractor:
+    from connectors.llm.factory import provider_settings
+    from connectors.llm.routing import routing_enabled
+
     ai = ai_block()
     pinned = configured_memory_model()
-    return build_default_model_extractor(
-        ai,
-        pinned=pinned,
-        default_model=MEMORY_DEFAULT_MODEL,
-        fallback_model=_session_analysis_model() if ai else "",
-        owner="corporate memory",
-        setting="corporate_memory_v2.model",
-    )
+    fallback_model = _session_analysis_model() if provider_settings(ai) else ""
+
+    def build(purpose: str | None) -> StructuredExtractor:
+        return build_default_model_extractor(
+            ai,
+            pinned=pinned,
+            default_model=MEMORY_DEFAULT_MODEL,
+            fallback_model=fallback_model,
+            owner="corporate memory",
+            setting="corporate_memory_v2.model",
+            workload=MEMORY_WORKLOAD,
+            purpose=purpose,
+        )
+
+    if routing_enabled() and _has_purpose_routes(ai, MEMORY_WORKLOAD):
+        return PurposeRoutedExtractor(build, lambda purpose: _decide(ai, pinned, MEMORY_WORKLOAD, purpose))
+    return build(None)
+
+
+class PurposeRoutedExtractor:
+    def __init__(
+        self,
+        build: Callable[[str | None], StructuredExtractor],
+        decide: Callable[[str | None], RouteDecision],
+    ) -> None:
+        self._build = build
+        self._decide = decide
+        self._lock = threading.Lock()
+        self._default = build(None)
+        self._default_decision = decide(None)
+        self._by_purpose: dict[str | None, StructuredExtractor] = {None: self._default}
+        self._local = threading.local()
+
+    def _for(self, purpose: str | None) -> StructuredExtractor:
+        with self._lock:
+            extractor = self._by_purpose.get(purpose)
+            if extractor is None:
+                routed = self._decide(purpose) != self._default_decision
+                extractor = self._build(purpose) if routed else self._default
+                self._by_purpose[purpose] = extractor
+        self._local.last = extractor
+        return extractor
+
+    def _last(self) -> StructuredExtractor:
+        return getattr(self._local, "last", self._default)
+
+    @property
+    def last_usage(self) -> Any:
+        return getattr(self._last(), "last_usage", None)
+
+    @property
+    def _model(self) -> str:
+        return extractor_model(self._last())
+
+    @property
+    def model(self) -> str:
+        return extractor_model(self._last())
+
+    def extract_json(self, *args: Any, **kwargs: Any) -> dict:
+        from src.observability.llm_context import current_llm_context
+
+        return self._for(current_llm_context().purpose).extract_json(*args, **kwargs)
 
 
 class DefaultModelExtractor:

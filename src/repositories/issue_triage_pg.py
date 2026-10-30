@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -8,14 +9,22 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.issue_responders import ResponderScope
 from src.issue_triage import (
     MOVE_DECLINE,
     MOVE_FAILED,
+    MOVE_REASSIGN,
     MOVE_TRIAGE,
     MOVE_UNSURE,
     REASON_WITHHELD,
+    REFUSED_CHANGED,
+    REFUSED_NOT_TRIAGED,
+    REFUSED_RESOLVED,
+    REFUSED_SAME,
+    REFUSED_WITHDRAW,
     Decline,
     InitialTriage,
+    ReassignRefused,
     Responder,
 )
 from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
@@ -86,7 +95,7 @@ def record_decline(
                ON CONFLICT (issue_id) DO UPDATE SET
                  state = 'decided', responder_id = EXCLUDED.responder_id,
                  responder_kind = EXCLUDED.responder_kind, confidence = NULL,
-                 set_at = current_timestamp, set_by = NULL"""
+                 set_at = current_timestamp, set_by = NULL, version = issue_triage.version + 1"""
         ),
         {"id": issue_id, "responder_id": responder.id, "responder_kind": responder.kind},
     )
@@ -235,6 +244,26 @@ class IssueTriagePgRepository:
                 is not None
             )
 
+    def reopen_items_closed_while_off(self, *, kind: str, resolution: str) -> int:
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """UPDATE notifications n
+                              SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, read_at = NULL,
+                                  created_at = now()
+                             FROM issue_triage t
+                             JOIN issue_reports r ON r.id = t.issue_id
+                            WHERE n.kind = :kind AND n.resolved_at IS NOT NULL AND n.resolution = :resolution
+                              AND n.target_id = t.issue_id
+                              AND n.event_key = :kind || ':' || t.issue_id || ':' || t.version
+                              AND t.responder_kind = 'group' AND r.status <> 'resolved'"""
+                    ),
+                    {"kind": kind, "resolution": resolution},
+                ).rowcount
+                or 0
+            )
+
     def list_moves(self, issue_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
@@ -328,42 +357,120 @@ class IssueTriagePgRepository:
         actor_id: str | None,
         move: str,
         from_states: tuple[str, ...],
-    ) -> bool:
+    ) -> int | None:
         with self._engine.begin() as conn:
-            current = (
+            current = _lock_triage(conn, issue_id)
+            if current is None or current["state"] not in from_states:
+                return None
+            return _set_responder(
+                conn,
+                issue_id,
+                current,
+                state=state,
+                responder=responder,
+                confidence=confidence,
+                reason=reason,
+                actor_id=actor_id,
+                move=move,
+            )
+
+    def reassign(self, issue_id: str, *, responder: Responder, reason: str, actor_id: str, version: int) -> int:
+        with self._engine.begin() as conn:
+            report = (
                 conn.execute(
-                    sa.text("SELECT state, responder_id FROM issue_triage WHERE issue_id = :id FOR UPDATE"),
+                    sa.text("SELECT status, external_key FROM issue_reports WHERE id = :id FOR NO KEY UPDATE"),
                     {"id": issue_id},
                 )
                 .mappings()
                 .first()
             )
-            if current is None or current["state"] not in from_states:
-                return False
-            conn.execute(
-                sa.text(
-                    """UPDATE issue_triage
-                          SET state = :state, responder_id = :responder_id, responder_kind = :responder_kind,
-                              confidence = :confidence, set_at = current_timestamp, set_by = :actor
-                        WHERE issue_id = :id"""
-                ),
-                {
-                    "id": issue_id,
-                    "state": state,
-                    "responder_id": responder.id,
-                    "responder_kind": responder.kind,
-                    "confidence": confidence,
-                    "actor": actor_id,
-                },
-            )
-            _insert_move(
+            current = _lock_triage(conn, issue_id) if report is not None else None
+            if report is None or current is None or current["state"] == "waiting":
+                raise ReassignRefused(REFUSED_NOT_TRIAGED)
+            if current["version"] != version:
+                raise ReassignRefused(REFUSED_CHANGED)
+            if report["status"] == "resolved":
+                raise ReassignRefused(REFUSED_RESOLVED)
+            if current["responder_id"] == responder.id:
+                raise ReassignRefused(REFUSED_SAME)
+            if report["external_key"] and responder.kind != "support_tracker":
+                raise ReassignRefused(REFUSED_WITHDRAW)
+            return _set_responder(
                 conn,
                 issue_id,
-                move=move,
-                from_responder_id=current["responder_id"],
+                current,
+                state="decided",
                 responder=responder,
-                confidence=confidence,
+                confidence=None,
                 reason=reason,
                 actor_id=actor_id,
+                move=MOVE_REASSIGN,
             )
-        return True
+
+
+def _lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
+    row = (
+        conn.execute(
+            sa.text("SELECT state, responder_id, version FROM issue_triage WHERE issue_id = :id FOR UPDATE"),
+            {"id": issue_id},
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row else None
+
+
+def _set_responder(
+    conn: Connection,
+    issue_id: str,
+    current: Mapping[str, Any],
+    *,
+    state: str,
+    responder: Responder,
+    confidence: float | None,
+    reason: str | None,
+    actor_id: str | None,
+    move: str,
+) -> int:
+    version = int(current["version"]) + 1
+    conn.execute(
+        sa.text(
+            """UPDATE issue_triage
+                  SET state = :state, responder_id = :responder_id, responder_kind = :responder_kind,
+                      confidence = :confidence, set_at = current_timestamp, set_by = :actor, version = :version
+                WHERE issue_id = :id"""
+        ),
+        {
+            "id": issue_id,
+            "state": state,
+            "responder_id": responder.id,
+            "responder_kind": responder.kind,
+            "confidence": confidence,
+            "actor": actor_id,
+            "version": version,
+        },
+    )
+    _insert_move(
+        conn,
+        issue_id,
+        move=move,
+        from_responder_id=current["responder_id"],
+        responder=responder,
+        confidence=confidence,
+        reason=reason,
+        actor_id=actor_id,
+    )
+    return version
+
+
+def responder_scope_sql(scope: ResponderScope) -> tuple[str, dict[str, Any]]:
+    where = (
+        "EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id AND t.responder_kind = 'group' "
+        "AND (t.responder_id = ANY(:scope_ids)"
+        + (" OR NOT (t.responder_id = ANY(:scope_rubric_ids))" if scope.takes_unknown else "")
+        + "))"
+    )
+    params: dict[str, Any] = {"scope_ids": sorted(scope.responder_ids)}
+    if scope.takes_unknown:
+        params["scope_rubric_ids"] = sorted(scope.rubric_ids)
+    return where, params

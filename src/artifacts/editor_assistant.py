@@ -90,15 +90,18 @@ _DATA_DESTINATION = re.compile(r"\]\(\s*<?\s*data:|^\s*\[[^\]]*\]:\s*<?\s*data:"
 
 def _extractor(model: str | None = None) -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    if model and isinstance(ai_config, dict) and ai_config:
-        ai_config = {**ai_config, "model": model}
-    return create_extractor_from_env_or_config(ai_config, model=model or None)
+    return create_routed_extractor(
+        "artifacts",
+        purpose=PURPOSE,
+        legacy_model=model,
+        ai_config=ai_config if isinstance(ai_config, dict) else {},
+    )
 
 
 def _fence(text: str) -> str:
@@ -308,7 +311,10 @@ def _model_client() -> tuple[Any, str]:
             "no server-side model is configured",
             hint="an admin sets one in the AI settings",
         ) from exc
-    return extractor, str(override or getattr(extractor, "_model", None) or "")
+    model = getattr(extractor, "_model", None)
+    if str(getattr(getattr(extractor, "decision", None), "source", "")).startswith("route:"):
+        return extractor, str(model or override or "")
+    return extractor, str(override or model or "")
 
 
 def rejection(exc: ProposalRejected, detail: dict, model: str) -> ProposalRejected:
