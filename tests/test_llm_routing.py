@@ -125,6 +125,22 @@ def test_routed_extractor_switch_off_matches_overlay():
 
 
 
+def test_routed_extractor_switch_on_builds_the_cascade():
+    ai = {
+        "provider": "anthropic",
+        "api_key": "sk-ant-x",
+        "routes": {"session_analysis": "light"},
+        "cascades": {"session_analysis": "heavy"},
+    }
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        routed = create_routed_extractor("session_analysis", legacy_model="claude-sonnet-5", ai_config=ai)
+    assert isinstance(routed, LabelledExtractor)
+    cascade = routed._inner
+    assert isinstance(cascade, CascadeExtractor)
+    assert (cascade._primary._model, cascade._secondary._model) == (MODEL_TIERS["haiku"], MODEL_TIERS["opus"])
+    assert routed.decision.source == "route:session_analysis"
+
+
 def test_routed_extractor_keeps_a_missing_model_unset():
     ai = {"provider": "google", "api_key": "x"}
     with (
