@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 STORE_PAGE = 500
 
 
-def _marketplace_skills() -> list[ExistingSkill]:
+def _marketplace_skills() -> tuple[list[ExistingSkill], bool]:
     from app.utils import get_marketplaces_dir
     from src.marketplace_filter import _contained_plugin_dir, _resolve_raw
     from src.repositories import marketplace_plugins_repo
@@ -45,10 +45,10 @@ def _marketplace_skills() -> list[ExistingSkill]:
             )
     if unreadable:
         logger.warning("skill catalog: %d SKILL.md files unreadable", len(unreadable))
-    return out
+    return out, not unreadable
 
 
-def _store_skills() -> list[ExistingSkill]:
+def _store_skills() -> tuple[list[ExistingSkill], bool]:
     from src.repositories import store_entities_repo
 
     repo = store_entities_repo()
@@ -68,7 +68,7 @@ def _store_skills() -> list[ExistingSkill]:
             )
         skip += len(rows)
         if not rows or skip >= total:
-            return out
+            return out, True
 
 
 def existing_skills() -> tuple[list[ExistingSkill], bool]:
@@ -76,10 +76,13 @@ def existing_skills() -> tuple[list[ExistingSkill], bool]:
     complete = True
     for source in (_marketplace_skills, _store_skills):
         try:
-            out += source()
+            skills, listed = source()
         except Exception:
             complete = False
             logger.warning("skill catalog: %s failed to list", source.__name__, exc_info=True)
+            continue
+        out += skills
+        complete = complete and listed
     return out, complete
 
 

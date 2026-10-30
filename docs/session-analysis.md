@@ -1670,7 +1670,8 @@ is Postgres-only.
   the draft is called.
   An update names its target: a marketplace's id and the repository path
   of its `SKILL.md`, or a Store item id. When the marketplace or the Store
-  could not be listed, the proposal says so (`overlap_checked=false`).
+  could not be listed in full, including a marketplace `SKILL.md` that could
+  not be read, the proposal says so (`overlap_checked=false`).
 - **What the draft may contain.** No conversation content, personal data or
   customer names. The model is told so, and that instruction is the only
   guard against a name. Mechanically, email addresses and phone numbers are
@@ -1775,6 +1776,11 @@ Surfaces: `GET /api/memory/proposals?target_kind=skill`, `GET` and `PATCH
 /api/admin/session-analysis/taxonomy/findings`, `agnes admin memory
 proposals list --target skill` and `show`, and `agnes admin session-analysis
 findings list`. No MCP tool reads skill proposals or a finding's routing.
+While the switch is off every one of them hides skill proposals: the list
+answers `404 skill_proposals_disabled`, a skill proposal's detail and
+decision answer `404 proposal_not_found`, and Topic Findings leave out
+`routing` and a skill proposal's `proposal_id`. Drafts made while it was on
+are kept and come back when it is turned on again.
 
 ### Impact per node
 

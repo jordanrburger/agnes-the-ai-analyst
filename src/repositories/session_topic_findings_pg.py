@@ -488,6 +488,7 @@ class SessionTopicFindingsPgRepository:
             "WITH k AS (SELECT * FROM unnest(CAST(:sources AS text[]), CAST(:threads AS text[])) AS x(source, thread_id)) "
             "SELECT f.task_label, f.task_summary, f.improvement_suggestion, f.failure_type FROM k "
             "JOIN session_facets f ON f.source = k.source AND f.thread_id = k.thread_id "
+            f"WHERE {not_private_sql('f')} "
             "ORDER BY f.conversation_end DESC, f.source, f.thread_id"
         )
         params = {"sources": [p[0] for p in pairs], "threads": [p[1] for p in pairs]}
@@ -500,6 +501,7 @@ class SessionTopicFindingsPgRepository:
             "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
             "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE AND f.task_succeeded "
             "AND f.conversation_end >= :since AND f.conversation_end < :until "
+            f"AND {not_private_sql('p')} "
             "ORDER BY f.conversation_end DESC, f.source, f.thread_id LIMIT :limit"
         )
         params = {"node_id": node_id, "since": since, "until": until, "limit": limit}
@@ -514,6 +516,7 @@ class SessionTopicFindingsPgRepository:
             "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE "
             "AND f.conversation_end >= :since AND f.conversation_end < :until "
             f"AND {CURRENT_SIGNAL_SQL} AND ms.signal_kind = :kind AND coalesce(ms.statement, '') <> '' "
+            f"AND {not_private_sql('p')} "
             "GROUP BY ms.statement ORDER BY max(f.conversation_end) DESC, ms.statement LIMIT :limit"
         )
         params = {"node_id": node_id, "since": since, "until": until, "limit": limit, "kind": KNOWLEDGE_MISSING_KIND}

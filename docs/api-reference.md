@@ -9565,7 +9565,8 @@ was never evaluated. `POST /api/memory/proposals/{proposal_id}/evaluations`
 (no body) puts an `unverified` or `verified` proposal back in the queue and
 answers `202 {proposal_id, status: "drafted"}`; the next check tick (within
 ten minutes) evaluates it again, past the limit the automatic retries keep.
-Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
+A skill proposal can be put back only while `session_analysis_skill_apply` is
+on. Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
 `404 proposal_not_found`, and a curator outside the proposal's domains
 `403 not_a_curator`. The request is audited as
 `memory_check.evaluation_requested`.
@@ -9681,6 +9682,9 @@ refused it; nothing is created). `groups` on any other approval is `422
 groups_not_applicable`. `skill.applied` then carries `{destination:
 "store" | "marketplace_manual", entity_id, version, groups, groups_failed,
 marketplace_id, plugin, path, store_review}`, with `store_review` read live from the Store.
+While `session_analysis_skill_proposals` is off the list answers
+`404 skill_proposals_disabled` and a skill proposal's `GET` and `PATCH`
+answer `404 proposal_not_found`.
 
 Each source gap's summary carries `gap_kind`: `fix` when it describes something
 someone must correct in the data or documents, `knowledge` when it states lasting

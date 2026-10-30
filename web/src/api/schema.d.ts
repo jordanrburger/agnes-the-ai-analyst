@@ -24398,7 +24398,8 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only. `action`
+         *     they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only, and answers
+         *     `404 skill_proposals_disabled` while the `session_analysis_skill_proposals` switch is off. `action`
          *     narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
          *     any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
          *     `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
@@ -24466,7 +24467,8 @@ export interface paths {
          *     any check run, `409 skill_check_failed` when a check got
          *     worse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409
          *     skill_target_pending` while the Store skill it updates has a version under review, and `422
-         *     skill_groups_required` for a new skill without `groups`.
+         *     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
+         *     proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -24512,7 +24514,8 @@ export interface paths {
         put?: never;
         /**
          * Request Memory Proposal Evaluation
-         * @description Queue an unverified or verified memory proposal so the next check tick evaluates it again.
+         * @description Queue an unverified or verified memory proposal, or a skill proposal while skill checks and apply are on, so
+         *     the next check tick evaluates it again.
          */
         post: operations["request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post"];
         delete?: never;
@@ -67796,7 +67799,7 @@ export interface components {
             node_id: string;
             /**
              * Overlap Checked
-             * @description False when the marketplace or the Store could not be listed, so an overlapping skill may exist.
+             * @description False when the marketplace or the Store could not be listed in full (a marketplace SKILL.md that could not be read counts), so an overlapping skill may exist.
              */
             overlap_checked: boolean;
             /**
@@ -71095,7 +71098,7 @@ export interface components {
             proposal_id: string | null;
             /** @description On an agent finding, whether it qualifies for an Instruction Proposal, rechecked by each daily run while it is open. Null on a Topic Finding. */
             qualification: components["schemas"]["AgentFindingQualification"] | null;
-            /** @description For a low-success Topic Finding: whether the drafter sent it to a skill or left it with memory, and why. Absent until the drafter has read it, and always for a Category. */
+            /** @description For a low-success Topic Finding: whether the drafter sent it to a skill or left it with memory, and why. Absent until the drafter has read it, always for a Category, and while the `session_analysis_skill_proposals` switch is off, when a skill proposal's `proposal_id` is left out too. */
             routing?: components["schemas"]["TopicFindingRouting"] | null;
             /**
              * Status

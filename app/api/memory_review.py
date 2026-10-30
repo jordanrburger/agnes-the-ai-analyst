@@ -262,14 +262,17 @@ class SkillAppliedOut(BaseModel):
 class SkillProposalOut(BaseModel):
     name: str
     description: str
-    body: str = Field(description="The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.")
+    body: str = Field(
+        description="The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML."
+    )
     target: SkillProposalTargetOut
     finding_id: str = Field(description="The Topic Finding the draft answers.")
     node_id: str
     topic_name: str
     routing_reason: str = Field(description="Why the drafter judged the finding's failures procedural.")
     overlap_checked: bool = Field(
-        description="False when the marketplace or the Store could not be listed, so an overlapping skill may exist."
+        description="False when the marketplace or the Store could not be listed in full (a marketplace SKILL.md that "
+        "could not be read counts), so an overlapping skill may exist."
     )
     applied: SkillAppliedOut | None = Field(None, description="Where an approved skill went. Absent until approved.")
 
@@ -1009,9 +1012,8 @@ def _skill(row: dict[str, Any]) -> dict[str, Any]:
         "name": str(skill.get("name") or row["subject"]),
         "description": str(skill.get("description") or ""),
         "body": str(skill.get("body") or ""),
-        "target": {key: target.get(key) for key in SkillProposalTargetOut.model_fields} | {
-            "kind": "update" if target.get("kind") == "update" else "new"
-        },
+        "target": {key: target.get(key) for key in SkillProposalTargetOut.model_fields}
+        | {"kind": "update" if target.get("kind") == "update" else "new"},
         "finding_id": str(payload.get("finding_id") or ""),
         "node_id": str(payload.get("node_id") or ""),
         "topic_name": str(payload.get("topic_name") or ""),
@@ -1072,6 +1074,12 @@ def _findings_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("session_analysis_topic_findings"))
+
+
+def _skill_proposals_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("session_analysis_skill_proposals"))
 
 
 def _proposal_topics(proposal_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -1523,7 +1531,7 @@ def _review_error(exc: ReviewError) -> HTTPException:
 
 def _proposal_or_404(proposal_id: str) -> dict[str, Any]:
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
-    if row is None:
+    if row is None or (row["target_kind"] == TARGET_KIND_SKILL and not _skill_proposals_on()):
         raise HTTPException(status_code=404, detail={"error": "proposal_not_found"})
     return row
 
@@ -1664,7 +1672,8 @@ def list_memory_proposals(
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-    they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only. `action`
+    they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only, and answers
+    `404 skill_proposals_disabled` while the `session_analysis_skill_proposals` switch is off. `action`
     narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
     any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
     `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
@@ -1679,6 +1688,8 @@ def list_memory_proposals(
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
     if target_kind != "memory" and reviewer.curated is not None and not owner_list:
         raise _forbidden()
+    if target_kind == TARGET_KIND_SKILL and not _skill_proposals_on():
+        raise HTTPException(status_code=404, detail={"error": "skill_proposals_disabled"})
     scope = {
         "target_kind": target_kind,
         "domain_ids": None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
@@ -1787,9 +1798,11 @@ def decide_memory_proposal(
     any check run, `409 skill_check_failed` when a check got
     worse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409
     skill_target_pending` while the Store skill it updates has a version under review, and `422
-    skill_groups_required` for a new skill without `groups`.
+    skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
+    proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
     """
-    if body.decision == "approve" and _proposal_or_404(proposal_id).get("target_kind") == TARGET_KIND_SKILL:
+    row = _proposal_or_404(proposal_id)
+    if body.decision == "approve" and row.get("target_kind") == TARGET_KIND_SKILL:
         return _approve_skill(proposal_id, body, reviewer, request, background_tasks)
     if body.groups:
         raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
@@ -2320,12 +2333,15 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
 def request_memory_proposal_evaluation(
     proposal_id: str, reviewer: _Reviewer = Depends(_reviewer)
 ) -> MemoryEvaluationQueuedOut:
-    """Queue an unverified or verified memory proposal so the next check tick evaluates it again."""
+    """Queue an unverified or verified memory proposal, or a skill proposal while skill checks and apply are on, so
+    the next check tick evaluates it again."""
+    from src.session_analysis.skill_checks import checked_target_kinds
+
     row = _proposal_or_404(proposal_id)
     if not reviewer.sees_proposal(row):
         raise _forbidden()
     requeued = row["status"] in REEVALUABLE_STATUSES and improvement_proposals_repo().requeue_for_evaluation(
-        proposal_id, statuses=REEVALUABLE_STATUSES
+        proposal_id, statuses=REEVALUABLE_STATUSES, target_kinds=checked_target_kinds()
     )
     if not requeued:
         raise HTTPException(status_code=409, detail={"error": "proposal_not_reevaluable"})
