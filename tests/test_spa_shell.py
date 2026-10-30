@@ -1061,6 +1061,35 @@ def test_shell_bootstrap_carries_the_rail_only_behind_client_navigation(
         assert data["nav"]["can"]["can_chat"] is True
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
+    spa.install_shell_catch_all(client.app)
+    monkeypatch.setattr(spa, "SPA_ROUTES", list(ROUTES))
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: on)
+    monkeypatch.setattr(
+        spa, "_build_context", lambda request, user=None, **extra: {"user": user, "session": {"user": user}}
+    )
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: PLAIN_USER
+    html = {"accept": "text/html"}
+    assert client.get("/admin/widgets").text.startswith("APP|") is on
+    r = client.get("/no/such/page", headers=html)
+    assert r.status_code == 404
+    assert r.text.startswith("APP|Page not found|") is on
+    assert ('"not_found":true' in r.text) is on
+    assert not client.get("/api/no-such", headers=html).text.startswith("APP|")
+    assert not client.get("/static/x.css", headers=html).text.startswith("APP|")
+    assert not client.get("/_pub/no-such", headers=html).text.startswith("APP|")
+    assert not client.get("/no/such/page").text.startswith("APP|")
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: None
+    r = client.get("/no/such?x=1", headers=html, follow_redirects=False)
+    assert (r.status_code, r.headers.get("location")) == (
+        (302, "/login?next=%2Fno%2Fsuch%3Fx%3D1") if on else (404, None)
+    )
+
+
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
     r = shell_app.get("/admin/gated", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/"

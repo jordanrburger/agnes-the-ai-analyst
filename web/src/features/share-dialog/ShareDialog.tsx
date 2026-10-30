@@ -78,6 +78,7 @@ export interface ShareDialogProps {
   onDeclinesSeen: () => void
   onMarkedReady?: () => void
   extra?: ReactNode
+  extraDirty?: boolean
 }
 
 export function ShareDialog({
@@ -88,6 +89,7 @@ export function ShareDialog({
   onDeclinesSeen,
   onMarkedReady,
   extra,
+  extraDirty = false,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -154,7 +156,7 @@ export function ShareDialog({
 
   const requestClose = () => {
     if (busy) return
-    if (summary?.dirty) setConfirmDiscard(true)
+    if (summary?.dirty || extraDirty) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -322,13 +324,13 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (summary?.dirty) {
+            if (summary?.dirty || extraDirty) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (summary?.dirty) {
+            if (summary?.dirty || extraDirty) {
               e.preventDefault()
               requestClose()
             }

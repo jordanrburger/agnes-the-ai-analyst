@@ -342,9 +342,10 @@ class TestUnauthenticatedHtmlRedirects:
         resp = web_client.post(
             "/auth/email/send-link/web",
             data={"email": "someone@example.com"},
+            headers={"Accept": "application/json"},
         )
         assert resp.status_code == 200
-        assert f"The link expires in {MAGIC_LINK_EXPIRY // 60} minutes." in resp.text
+        assert resp.json()["sent"]["expires_minutes"] == MAGIC_LINK_EXPIRY // 60
 
     def test_google_login_stashes_safe_next_in_session(self, web_client, monkeypatch):
         """google_login() must stash the sanitized next_path in the session.

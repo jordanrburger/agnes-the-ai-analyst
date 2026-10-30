@@ -141,7 +141,7 @@ export async function extractStructure(
           // instance keeps its whole URL, so `/docs` and `https://example.com/docs` differ.
           const url = new URL(href, window.location.href)
           return url.origin === window.location.origin
-            ? url.pathname + url.search + url.hash
+            ? url.pathname.replace(/^\/_legacy(?=\/)/, '') + url.search + url.hash
             : url.href
         } catch {
           return href

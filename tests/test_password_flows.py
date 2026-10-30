@@ -136,14 +136,11 @@ class TestResetRequest:
 
     def test_empty_email_reasks_instead_of_lying(self, app_client, fresh_db):
         """Empty submission: nothing could have been sent, so 'Check your
-        email' would be false. Re-render the request form and ask for the
-        address — an empty email reveals nothing, so anti-enumeration does
-        not apply here."""
+        email' would be false. Ask for the address instead — an empty email
+        reveals nothing, so anti-enumeration does not apply here."""
         resp = app_client.post("/auth/password/reset", data={"email": ""})
-        assert resp.status_code == 200
-        assert "Check your email" not in resp.text
-        assert 'name="email"' in resp.text
-        assert 'action="/auth/password/reset"' in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Enter your email address."
 
 
 # ---- POST /auth/password/reset/confirm ----
@@ -186,7 +183,7 @@ class TestResetConfirm:
                 "confirm_password": "abcdefgh",
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "Invalid or expired" in resp.text
 
     def test_expired_token_rejected(self, app_client, fresh_db):
@@ -200,7 +197,7 @@ class TestResetConfirm:
                 "confirm_password": "abcdefgh",
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "expired" in resp.text.lower()
 
     def test_password_mismatch(self, app_client, fresh_db):
@@ -214,7 +211,7 @@ class TestResetConfirm:
                 "confirm_password": "another1",
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "do not match" in resp.text
 
     def test_password_too_short(self, app_client, fresh_db):
@@ -228,7 +225,7 @@ class TestResetConfirm:
                 "confirm_password": "short",
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "at least 8" in resp.text
 
     def test_concurrent_reset_only_one_wins(self, app_client, fresh_db):
@@ -274,10 +271,8 @@ class TestResetConfirm:
             for f in as_completed(futures):
                 f.result()
 
-        # Exactly one 302 (winner — redirected to login) and one 200
-        # (loser — got the reset form back with the standard error).
         redirects = [r for r in results if r[0] == 302]
-        rejects = [r for r in results if r[0] == 200]
+        rejects = [r for r in results if r[0] == 400]
         assert len(redirects) == 1, f"Expected exactly 1 winner, got {len(redirects)} (results: {results})"
         assert len(rejects) == 1, f"Expected exactly 1 loser, got {len(rejects)} (results: {results})"
         assert "Invalid or expired" in rejects[0][1]
@@ -432,7 +427,7 @@ class TestSetupConfirm:
                 f.result()
 
         redirects = [r for r in results if r[0] == 302]
-        rejects = [r for r in results if r[0] == 200]
+        rejects = [r for r in results if r[0] == 400]
         assert len(redirects) == 1, results
         assert len(rejects) == 1, results
         assert "Invalid or expired" in rejects[0][1]
@@ -485,7 +480,7 @@ class TestSetupConfirm:
         }
         assert app_client.post("/auth/password/setup/confirm", data=payload).status_code == 302
         second = app_client.post("/auth/password/setup/confirm", data=payload)
-        assert second.status_code == 200
+        assert second.status_code == 400
         assert "Invalid or expired" in second.text
 
     def test_expired_setup_token(self, app_client, fresh_db):
@@ -501,7 +496,7 @@ class TestSetupConfirm:
                 "confirm_password": "abcdefgh",
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "expired" in resp.text.lower()
 
     def test_wrong_token(self, app_client, fresh_db):
@@ -515,7 +510,7 @@ class TestSetupConfirm:
                 "confirm_password": "abcdefgh",
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "Invalid" in resp.text
 
 
@@ -981,5 +976,5 @@ class TestADeactivatedIdentityShadowsEveryVariant:
             },
             follow_redirects=False,
         )
-        assert r.status_code == 200, r.text
+        assert r.status_code == 400, r.text
         assert "Invalid or expired reset link" in r.text, r.text[:400]
