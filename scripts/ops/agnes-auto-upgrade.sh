@@ -1049,6 +1049,10 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
 else
     ROLE_SPLIT=0
     DRIFT_REF_SERVICE=app
+    _services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    if ! grep -qx app <<<"$_services" && grep -qx worker <<<"$_services"; then
+        DRIFT_REF_SERVICE=worker
+    fi
 fi
 
 TAG_ID=$(docker images --no-trunc --format '{{.ID}}' "$IMAGE" | head -1)

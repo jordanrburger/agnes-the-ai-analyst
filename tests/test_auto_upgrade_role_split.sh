@@ -1038,4 +1038,26 @@ grep -qF -- "--force-recreate caddy" "$transcript" \
 echo "OK: S — a caddy serving the host Caddyfile is left alone"
 rm -rf "$tmp"
 
+
+run_scenario T
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=api \
+    FAKE_TAG_ID=sha256:sameimage000 \
+    FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "T: a no-drift tick must exit 0 (got $rc)"
+grep -qF "docker compose ps -q worker" "$transcript" \
+    || fail "T: without an app service the drift reference must be 'worker'"
+grep -qF "docker compose ps -q app" "$transcript" \
+    && fail "T: an app service the compose config does not define must not be the drift reference"
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "T: nothing may be recreated when the worker already runs the tagged image"
+echo "OK: T — a role split with one api service and no app compares the worker, so a quiet tick stays quiet"
+rm -rf "$tmp"
+
 echo "OK"
