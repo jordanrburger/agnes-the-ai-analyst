@@ -1,0 +1,2 @@
+### Added
+- **A workflow test run now shows what it would have sent.** The step of a test run that would have written shows "Planned in this test": where the action would have gone and the fields it would have sent, with a reminder that nothing was sent and that live runs still check permissions, approvals and duplicate sends. A planned action over 256 KB is not kept; its size and hash are shown instead. Older test runs look as before.

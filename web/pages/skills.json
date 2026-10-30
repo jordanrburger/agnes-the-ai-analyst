@@ -1,7 +1,15 @@
 {
   "path": "/skills",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Builder",
+    "chrome": "app",
+    "admin": false,
+    "redirect": "skill_builder",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

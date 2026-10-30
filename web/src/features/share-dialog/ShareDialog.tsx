@@ -17,7 +17,6 @@ import {
   desiredGroupIds,
   friendlySaveError,
   groupName,
-  LEVELS,
   needsMarkReady,
   needsSharingSave,
   newModel,
@@ -79,6 +78,7 @@ export interface ShareDialogProps {
   onDeclinesSeen: () => void
   onMarkedReady?: () => void
   extra?: ReactNode
+  extraDirty?: boolean
 }
 
 export function ShareDialog({
@@ -89,6 +89,7 @@ export function ShareDialog({
   onDeclinesSeen,
   onMarkedReady,
   extra,
+  extraDirty = false,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -155,7 +156,7 @@ export function ShareDialog({
 
   const requestClose = () => {
     if (busy) return
-    if (summary?.dirty) setConfirmDiscard(true)
+    if (summary?.dirty || extraDirty) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -210,13 +211,14 @@ export function ShareDialog({
       return
     }
     const ids = desiredGroupIds(model)
-    const levels = model.artifact
-      ? Object.fromEntries(
-          ids
-            .filter((g) => (model.levels[g] || 'read') !== 'read')
-            .map((g) => [g, model.levels[g] ?? 'read']),
-        )
-      : undefined
+    const levels =
+      model.levelOptions.length > 0
+        ? Object.fromEntries(
+            ids
+              .filter((g) => (model.levels[g] || 'read') !== 'read')
+              .map((g) => [g, model.levels[g] ?? 'read']),
+          )
+        : undefined
     setBusy(true)
     setError(null)
     setNotReady(false)
@@ -322,13 +324,13 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (summary?.dirty) {
+            if (summary?.dirty || extraDirty) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (summary?.dirty) {
+            if (summary?.dirty || extraDirty) {
               e.preventDefault()
               requestClose()
             }
@@ -462,6 +464,7 @@ export function ShareDialog({
                     <ShareRow
                       key={`${r.kind}:${r.id}`}
                       row={r}
+                      levelOptions={model.levelOptions}
                       onAct={(a) => act(a, r)}
                       onLevel={(level) => {
                         focusAfter.current = null
@@ -572,10 +575,12 @@ export function ShareDialog({
 
 function ShareRow({
   row: r,
+  levelOptions,
   onAct,
   onLevel,
 }: {
   row: Row
+  levelOptions: readonly (readonly [string, string])[]
   onAct: (a: Act) => void
   onLevel: (level: string) => void
 }) {
@@ -634,7 +639,7 @@ function ShareRow({
         {r.level && (
           <Select
             aria-label={`Access for ${r.name}`}
-            items={LEVELS.map(([value, label]) => ({ value, label }))}
+            items={levelOptions.map(([value, label]) => ({ value, label }))}
             value={r.level}
             onValueChange={(v) => v && onLevel(v)}
           />

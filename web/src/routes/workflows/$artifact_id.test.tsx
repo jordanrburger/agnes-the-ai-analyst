@@ -138,7 +138,9 @@ describe('Workflow detail', () => {
       ),
     ).toBeInTheDocument()
     expect(
-      within(dialog).getByText('Future scheduled runs will use this version.'),
+      within(dialog).getByText(
+        'Scheduled runs (every 3 hours, counted from activation) will use this version.',
+      ),
     ).toBeInTheDocument()
     expect(within(dialog).queryByText(/webhook/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/will no longer start runs/)).not.toBeInTheDocument()

@@ -197,7 +197,13 @@ compute anything, so this step pays off quickly.
   to register where your semantic model comes from: a git repository, a
   pasted document, or a data-source connection's own native models. Each
   source syncs on its own schedule. A model imported from a source is
-  read-only in {{ brand }}; change it at the source.
+  read-only in {{ brand }}; change it at the source. When a sync meets a
+  document that fails validation, it prunes nothing: the stored models and
+  their data package links and grants stay as they were, the sync result
+  and `agnes admin semantic source sync` say "nothing pruned" with the
+  reason, and every admin gets a Needs you item in the Inbox that resolves
+  itself after the next sync without problems. A model you removed at the
+  source stays until then.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed.
@@ -1095,6 +1101,9 @@ or unassigned.
   `--source telemetry`, narrow the page to one origin. A merged session
   ("Uploaded + telemetry") appears under the telemetry filter, not the
   upload one.
+- `agnes admin sessions list` ends with the next page's `--cursor`. Pass it
+  with the same options to read on through the whole window, however many
+  sessions it holds; `--offset` stops at 50,000.
 - Deleting a telemetry session, through retention or by deleting the
   account, removes it from these overviews together with its tags, note
   and review state. When retention removes the telemetry of a merged
@@ -1329,6 +1338,14 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   findings list` lists them with sample conversations; its `--node` takes a
   shortened node id only while **Show the Conversation Taxonomy on the page**
   is turned on, and a full node id either way.
+  With **Flag agents that need attention** also turned on, the same tab lists
+  named agents whose conversations succeed much less often than everyone
+  else's on the same Topics, and says whether each one is ready for a change
+  to the agent's instructions: its failures span several Topics, come from at
+  least three people with no one person behind more than a third of them,
+  no knowledge or skill proposal on the same conversations is still waiting,
+  and its instructions can be edited. Private conversations are never
+  counted. Nothing is changed yet; `--level agent` lists only these.
 
 ### Hide weak search results
 

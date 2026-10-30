@@ -830,6 +830,17 @@ class AgentRunsPgRepository:
             ).first()
         return str(row[0]) if row else None
 
+    def live_run_id_for_session(self, session_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    f"SELECT id FROM agent_runs WHERE session_id = :sid AND status NOT IN ({_TERMINAL_SQL}) "
+                    "ORDER BY started_at DESC, id DESC LIMIT 1"
+                ),
+                {"sid": session_id},
+            ).first()
+        return str(row[0]) if row else None
+
     def attach_job(self, id: str, job_id: str) -> bool:
         """Bind a run to the job that will execute it; False if none bound.
 

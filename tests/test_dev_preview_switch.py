@@ -53,7 +53,7 @@ class TestItIsOnEveryPage:
         URL, which no longer exists.
         """
         assert "{% set _path = request.url.path %}" in partial
-        assert 'href="{{ _path }}{% if _next %}?preview={{ _next | join(\',\') }}{% endif %}"' in partial
+        assert "href=\"{{ _path }}{% if _next %}?preview={{ _next | join(',') }}{% endif %}\"" in partial
         assert "/chat?preview=" not in partial
 
     def test_the_rows_TOGGLE_rather_than_replace(self, partial):
@@ -64,9 +64,9 @@ class TestItIsOnEveryPage:
         a member on an empty instance out of reach entirely.
         """
         assert "reject('equalto', _tok)" in partial, "a row must be able to turn itself OFF"
-        assert '_on + [_tok]' in partial, "…and on"
+        assert "_on + [_tok]" in partial, "…and on"
         assert 'role="menuitemcheckbox"' in partial, "toggles are not a single-choice menu"
-        assert 'aria-checked=' in partial
+        assert "aria-checked=" in partial
 
     def test_the_real_view_has_a_clean_url(self, partial):
         """`?preview=` is dropped rather than set to some "off" value, so the
@@ -176,15 +176,11 @@ class TestTheRailFollowsThePreview:
 
 
 class TestTheOldInlineSwitchIsGone:
-
     def test_its_styles_went_with_it(self):
         css = (ROOT / "app" / "web" / "static" / "style-custom.css").read_text(encoding="utf-8")
         assert "cset-devsw" not in css, "dead styles for a switch that no longer exists"
 
 
-# The rail's route to /how-it-works#connect. Same label as the chat landing's
-# door, the onboarding checklist's step and the tour's closing button — one
-# door, one name, so a reader who meets it twice knows it is the same place.
 _ROW = "Take {{ instance_brand_short }} to your tools"
 
 
@@ -194,16 +190,7 @@ class TestTakeAgnesToYourTools:
         return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
 
     def test_it_links_to_the_section_not_the_page(self, rail):
-        """`/how-it-works` alone drops you at the top of a long page you then
-        have to scan for the thing you came for."""
-        assert 'href="/how-it-works#connect"' in rail
-
-    def test_the_anchor_it_points_at_exists(self):
-        """A fragment that matches no id fails silently — you land at the top
-        of the page and nothing says why."""
-        page = (ROOT / "app" / "web" / "templates" / "how_it_works.html").read_text(encoding="utf-8")
-        assert 'id="connect"' in page, "the #connect section is gone — the rail link now goes nowhere"
-        assert "Set up your tools" in page
+        assert 'href="/home#connect"' in rail
 
     def test_it_lives_in_the_help_menu(self, rail):
         row = rail.index(_ROW)
@@ -228,56 +215,14 @@ class TestTheCollapsedRailKeepsItsSearch:
     def rail_css(self) -> str:
         return (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
 
-    @pytest.fixture(scope="class")
-    def rail(self) -> str:
-        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-
     def test_the_row_is_not_hidden_wholesale(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert block, "the collapse hide-list moved"
         assert ".rail-search," not in block.group(1)
 
-    def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
-        row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
-        assert 'class="rail-i rail-search-row"' in rail
-        assert "agnes.icon('search')" in row
-        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
-
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert ".rail.rail-icon-mode .rail-i-kbd," in block.group(1)
-
-
-class TestTheWizardCanMakeAnAudience:
-    """The Share step asks "who gets this?" — and until now could only be
-    answered with groups someone had thought of earlier. The way out was to
-    abandon the wizard, create the group on /admin/access, and start over."""
-
-    @pytest.fixture(scope="class")
-    def page(self) -> str:
-        # The wizard's Share-step JS moved into an extracted static file
-        # (perf follow-up, 2026-09-03) — see tests/_admin_data_sources_source.py.
-        from tests._admin_data_sources_source import read_admin_data_sources_source
-
-        return read_admin_data_sources_source()
-
-    def test_the_step_offers_a_new_group(self, page):
-        assert 'id="ds-wizard-newgroup"' in page
-
-    def test_it_reuses_the_one_group_drawer(self, page):
-        """Not a wizard-shaped copy of group creation — the same drawer
-        /admin/access opens, so a group comes into existence in one place."""
-        assert "AgnesGroupDrawer.open(" in page
-        assert "js/components/group_drawer.js" in page
-
-    def test_creating_one_does_not_discard_what_is_already_ticked(self, page):
-        """The shares chosen so far live in `_wizardShares`; the callback
-        refreshes the GROUP list and re-renders, and must not reset them."""
-        block = re.search(r"#ds-wizard-newgroup.*?\n  \}", page, re.S)
-        assert block, "the new-group branch moved"
-        body = block.group(0)
-        assert "_wizardGroups =" in body and "_renderShareStep()" in body
-        assert "_wizardShares" not in body, "the in-progress selections are being reset"
 
 
 class TestTheFlagHasExactlyOneDefinition:

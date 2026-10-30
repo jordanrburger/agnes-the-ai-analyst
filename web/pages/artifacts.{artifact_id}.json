@@ -1,0 +1,51 @@
+{
+  "path": "/artifacts/{artifact_id}",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Artifact",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "entity": "artifact"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "artifact",
+    "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Unblocked together with /artifacts."
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/artifact_detail.html",
+        "app/web/templates/_artifact_reach.html",
+        "app/web/templates/_artifact_watch_form.html",
+        "app/web/templates/_aw_auth_header_fields.html",
+        "app/web/templates/_webhook_guide.html",
+        "app/web/static/css/artifact_context.css",
+        "app/web/static/css/artifact_decisions.css",
+        "app/web/static/css/artifact_watch.css",
+        "app/web/static/css/drawer.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/artifacts/when.js",
+        "app/web/static/js/artifact_connections.js",
+        "app/web/static/js/artifact_context.js",
+        "app/web/static/js/artifact_copy_menu.js",
+        "app/web/static/js/artifact_decisions.js",
+        "app/web/static/js/artifact_links.js",
+        "app/web/static/js/artifact_watch.js",
+        "app/web/static/js/artifacts.js",
+        "app/web/static/js/detail_sections.js",
+        "app/web/static/js/issue_markdown.js"
+      ],
+      "react": [
+        "web/src/routes/artifacts/$artifact_id/index.tsx",
+        "web/src/features/artifact-detail/"
+      ]
+    },
+    "shared": []
+  }
+}

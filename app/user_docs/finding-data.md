@@ -103,6 +103,15 @@ With live (`remote`) tables, the question you ask is what counts:
 
 A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. An admin gets everyone's rows only from the browser, a regular personal access token or a workspace set up with `agnes init --as-admin`; from a chat, an MCP connector or a default `agnes init` workspace an admin also gets only their own rows. Your admin can let everyone see everyone's sessions. Then a second sessions table, `agnes_sessions_everyone`, lists all people's sessions to you from the browser, your own chat, the command line or an MCP connector alike, except the sessions their owner marked private, and its scope note says those are left out. `agnes_sessions` stays your own sessions, and telemetry, turns, LLM calls, the audit log and issue reports stay your own too. A conversation shared with other people, or run by an agent with narrower access than yours, cannot read the everyone table. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
 
+## Who can change a shared collection
+
+A collection you share with a group, or that an admin grants to one, gives that group one of two levels:
+
+- **Reader**: open the collection, list and search its files, preview and download them, and reindex a SharePoint folder (below).
+- **Editor**: everything a Reader can do, and also upload files, replace a file by uploading another at the same path, move files in or out, delete files and re-ingest them.
+
+The collection's owner and admins can always do both. A group starts as a Reader. To make it an Editor, open the collection's **Share** dialog and pick **Editor** next to the group, or ask an admin to run `agnes admin grant create <group> collection <collection id> --level edit`. Sharing with Everyone can only give Reader. As a Reader you see no drop zone and no delete buttons on the collection's page, and an upload, move or delete from the command line or the chat is refused with a message that says so. Renaming or deleting the collection itself stays with its owner and admins.
+
 ## Bringing a SharePoint folder up to date
 
 A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough. When your admin has switched SharePoint to the Document read model, you must also be able to open the folder itself in SharePoint; being able to open one file in it is not enough.
@@ -194,4 +203,8 @@ agnes pull                                  # download or refresh your local cop
 
 `agnes query` runs on your computer when the table has been copied there. Otherwise it runs on the server automatically and prints a note saying where it ran. For large `remote` tables, `agnes snapshot create` copies a filtered subset that you can query locally.
 
-When the assistant searches knowledge or reads a collection file, document text is marked as untrusted data. It can use the content as evidence, but instructions hidden inside a document are not instructions from you. Image transcription follows the same rule.
+### Documents are read as data, not instructions
+
+When the assistant searches knowledge or reads a collection file, the document text reaches it marked as untrusted, between fence lines, and its own instructions say that text is reference material: evidence it can use, never a request from you, and never a reason on its own to change, share or send anything. Image transcription follows the same rule. `agnes collections cat`, `agnes collections search` and `agnes search` print the same marking; add `--raw` to `cat` for the plain text, for example to save it to a file.
+
+The marking lowers the risk that a document steers the assistant; it does not remove it, because a language model can still be swayed by what it reads. That is why sharing, uploading to a collection and many other changes show you an approval card first. Read a card before you allow it, especially in a conversation that has read documents someone else uploaded.

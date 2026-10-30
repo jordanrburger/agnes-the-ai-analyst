@@ -11,6 +11,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
+from cli.commands.admin_memory_notes import notes_app
 from cli.query_hints import open_question_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
@@ -36,6 +37,8 @@ memory_admin_app.add_typer(questions_app, name="questions")
 
 checks_app = typer.Typer(help="List and re-run memory checks.", no_args_is_help=True)
 memory_admin_app.add_typer(checks_app, name="checks")
+
+memory_admin_app.add_typer(notes_app, name="notes")
 
 
 def _plain_excerpt(value: object) -> str:

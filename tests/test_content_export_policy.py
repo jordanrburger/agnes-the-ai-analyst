@@ -36,8 +36,8 @@ def _push_env(monkeypatch, workspace, sessions=("s1",)):
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
-    monkeypatch.setattr("cli.commands.push._other_client_candidates", lambda *a, **k: ([], []))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.other_client_candidates", lambda *a, **k: ([], []))
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _Resp())
     posts: list[str] = []
 
