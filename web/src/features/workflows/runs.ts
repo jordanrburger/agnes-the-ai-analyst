@@ -259,9 +259,11 @@ export function startedBy(
 
 export function money(value: string): string {
   const amount = Number(value)
-  if (amount >= 1 || amount === 0) return `$${amount.toFixed(2)}`
+  if (!Number.isFinite(amount)) return `$${value}`
+  if (amount <= 0 || amount >= 1) return `$${amount.toFixed(2)}`
   const precise = amount.toFixed(4).replace(/0+$/, '')
-  return `$${precise.split('.')[1].length < 2 ? amount.toFixed(2) : precise}`
+  const decimals = precise.split('.')[1] ?? ''
+  return `$${decimals.length < 2 ? amount.toFixed(2) : precise}`
 }
 
 const RESERVED_NOTE = 'includes money set aside'

@@ -11,5 +11,8 @@ describe('money', () => {
     expect(money('0')).toBe('$0.00')
     expect(money('1')).toBe('$1.00')
     expect(money('13')).toBe('$13.00')
+    expect(money('-0.2')).toBe('$-0.20')
+    expect(money('NaN')).toBe('$NaN')
+    expect(money('0.99995')).toBe('$1.00')
   })
 })
