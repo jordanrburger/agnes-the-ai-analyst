@@ -4301,20 +4301,6 @@ def register_foundation_tools(
                     denied[key] = detail[key]
         return denied
 
-    def _slack_result(status: int | None, data: dict) -> dict:
-        if status == 200:
-            return data
-        detail = data.get("detail") if isinstance(data, dict) else None
-        if isinstance(detail, dict):
-            denied: dict[str, Any] = {"status": "denied", "reason": detail.get("code") or f"http_{status}"}
-            for key, value in detail.items():
-                if key not in ("code", "status", "reason"):
-                    denied[key] = value
-            if detail.get("reason"):
-                denied["detail"] = detail["reason"]
-            return denied
-        return {"status": "denied", "reason": data.get("error") or f"http_{status}"}
-    @tool(read_only=True)
     @tool(read_only=True)
     async def my_settings_get() -> dict:
         """Read the setup of the agent you are running as: its instructions, tone, priorities, schedules (in the person's time zone and in UTC), the connections it uses and whose account each runs with, the owner's standing instructions, and whether a previous version exists for `my_settings_undo`. Free and read-only. Works only inside a live session of the agent's owner.

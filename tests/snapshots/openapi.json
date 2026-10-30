@@ -1,6 +1,21 @@
 {
   "components": {
     "schemas": {
+      "AboutBody": {
+        "properties": {
+          "about": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "About",
+            "type": "string"
+          }
+        },
+        "required": [
+          "about"
+        ],
+        "title": "AboutBody",
+        "type": "object"
+      },
       "AccessCallBody": {
         "properties": {
           "access_id": {
@@ -5542,6 +5557,12 @@
           "ownership": {
             "$ref": "#/components/schemas/AgentIndexOwnership"
           },
+          "personal_agent": {
+            "default": false,
+            "description": "The agent is its owner's Chief of Staff: the one personal agent bound to them.",
+            "title": "Personal Agent",
+            "type": "boolean"
+          },
           "role": {
             "anyOf": [
               {
@@ -7970,6 +7991,19 @@
             "default": false,
             "title": "Pending Review",
             "type": "boolean"
+          },
+          "presets": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Built-in templates only: the connections (by catalogue slug), connection mode and schedules (clock times in the owner's time zone) that creating an agent from it applies in one step.",
+            "title": "Presets"
           },
           "review_blocked": {
             "default": false,
@@ -27116,6 +27150,58 @@
         "title": "CheckResult",
         "type": "object"
       },
+      "ChiefOfStaffOut": {
+        "properties": {
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The About section you wrote; it opens its instructions in every conversation.",
+            "title": "About"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ChiefOfStaffOut",
+        "type": "object"
+      },
       "Citation": {
         "description": "What the citation panel shows for one ``sources`` claim: ``missing`` and ``ambiguous`` are answers, not errors.",
         "properties": {
@@ -31692,6 +31778,17 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "question": {
             "anyOf": [
@@ -74161,6 +74258,354 @@
         "title": "OverviewTableMode",
         "type": "object"
       },
+      "OwnRunBody": {
+        "properties": {
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          }
+        },
+        "title": "OwnRunBody",
+        "type": "object"
+      },
+      "OwnRunOut": {
+        "additionalProperties": true,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule_id": {
+            "title": "Schedule Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule_id",
+          "name",
+          "created",
+          "message"
+        ],
+        "title": "OwnRunOut",
+        "type": "object"
+      },
+      "OwnScheduleBody": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "schedule",
+          "prompt"
+        ],
+        "title": "OwnScheduleBody",
+        "type": "object"
+      },
+      "OwnScheduleItem": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule_local": {
+            "title": "Schedule Local",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule_local",
+          "prompt"
+        ],
+        "title": "OwnScheduleItem",
+        "type": "object"
+      },
+      "OwnScheduleListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "timezone"
+        ],
+        "title": "OwnScheduleListOut",
+        "type": "object"
+      },
+      "OwnScheduleOut": {
+        "additionalProperties": true,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_local": {
+            "title": "Schedule Local",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "schedule",
+          "schedule_local",
+          "timezone",
+          "created"
+        ],
+        "title": "OwnScheduleOut",
+        "type": "object"
+      },
+      "OwnSettingsOut": {
+        "additionalProperties": true,
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed"
+          },
+          "connections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "person_connections": {
+            "additionalProperties": true,
+            "title": "Person Connections",
+            "type": "object"
+          },
+          "previous_version": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version"
+          },
+          "priorities": {
+            "title": "Priorities",
+            "type": "string"
+          },
+          "restored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored"
+          },
+          "schedules": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Schedules",
+            "type": "array"
+          },
+          "standing_instructions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Standing Instructions",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "tone": {
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "instructions",
+          "tone",
+          "priorities",
+          "timezone",
+          "schedules",
+          "connections",
+          "person_connections",
+          "standing_instructions"
+        ],
+        "title": "OwnSettingsOut",
+        "type": "object"
+      },
+      "OwnSettingsPatch": {
+        "properties": {
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "priorities": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priorities"
+          },
+          "schedules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OwnScheduleItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedules"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          }
+        },
+        "title": "OwnSettingsPatch",
+        "type": "object"
+      },
       "OwnerAssignment": {
         "properties": {
           "assigned_at": {
@@ -84009,6 +84454,77 @@
         "title": "RubricView",
         "type": "object"
       },
+      "RuleAddedOut": {
+        "properties": {
+          "action": {
+            "const": "add",
+            "title": "Action",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          },
+          "shared_outdated": {
+            "title": "Shared Outdated",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "revision_id",
+          "source",
+          "shared",
+          "shared_outdated",
+          "created_at",
+          "updated_at",
+          "action"
+        ],
+        "title": "RuleAddedOut",
+        "type": "object"
+      },
+      "RuleBody": {
+        "properties": {
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "RuleBody",
+        "type": "object"
+      },
       "RuleCreate": {
         "properties": {
           "replaces": {
@@ -84098,6 +84614,27 @@
           "state"
         ],
         "title": "RuleItem",
+        "type": "object"
+      },
+      "RuleListOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/InstructionOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "data"
+        ],
+        "title": "RuleListOut",
         "type": "object"
       },
       "RunBudgetOut": {
@@ -102074,6 +102611,17 @@
             "title": "Next Attempt At",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "result_message_id": {
             "anyOf": [
               {
@@ -111644,6 +112192,75 @@
           "active_calls"
         ],
         "title": "VoiceUsage",
+        "type": "object"
+      },
+      "WaitTaskBody": {
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Note",
+            "type": "string"
+          },
+          "until": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "until"
+        ],
+        "title": "WaitTaskBody",
+        "type": "object"
+      },
+      "WaitTaskOut": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "until": {
+            "title": "Until",
+            "type": "string"
+          },
+          "until_local": {
+            "title": "Until Local",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "state",
+          "until",
+          "until_local",
+          "timezone",
+          "note",
+          "replayed",
+          "message"
+        ],
+        "title": "WaitTaskOut",
         "type": "object"
       },
       "WaitingFindingOut": {
@@ -204357,6 +204974,72 @@
         ]
       }
     },
+    "/api/v1/agent-tasks/wait": {
+      "post": {
+        "description": "Pause the task this run holds until a later time, from inside a running unattended agent session. `until` is an ISO time (a naive one is read in the owner's time zone), a relative value (`2h`, `30m`, `3d`, `in 2 hours`), a clock time (`16:00`, `today 16:00`, `tomorrow 09:00`) or a weekday (`monday 09:00`); it must lie in the future and within `autonomous_agent.task_wait_max_days` (default 30). `note` is kept for the run that continues the task and shown to it as data. The task goes back to `queued` with `next_attempt_at = until`, the owner's topic gets a short line saying when the agent continues, and this run yields: every further tool and model call of the run is refused. `409 wait_requires_task` without a held task, `409 task_already_delivered` after a delivery or a question, `409 task_not_running`, `403 agent_paused`, `422 until_required|until_invalid|until_in_past|until_too_far`. A repeat from the same run returns the same receipt with `replayed: true`.",
+        "operationId": "wait_agent_task_api_v1_agent_tasks_wait_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaitTaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitTaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wait Agent Task",
+        "tags": [
+          "agent-tasks"
+        ]
+      }
+    },
     "/api/v1/agent-tasks/{task_id}/cancel": {
       "post": {
         "description": "Cancel a task that is not finished. In one transaction the task is marked cancelled and the run working on it is flagged for cancellation; the run is then signalled and stopped, and the task is never retried. Cancelling a finished task is harmless and returns it. The agent's owner or an admin only; anyone else gets `404 task_not_found`.",
@@ -213002,6 +213685,384 @@
         ]
       }
     },
+    "/api/v1/me/chief-of-staff": {
+      "get": {
+        "description": "Your Chief of Staff: the personal agent bound to you, which works for you with your own context, connections and memory. Agnes makes it the first time it is asked for, or upgrades your artifact agent into it. Run it like any agent with its `slug` (`POST /api/v1/agents/{slug}/responses`, `/conversation`, `/sessions`). `404 chief_of_staff_disabled` when the `chief_of_staff` switch is off, `409 chief_of_staff_not_available` for a service account or a person outside the personal agent audience.",
+        "operationId": "get_my_chief_of_staff_api_v1_me_chief_of_staff_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChiefOfStaffOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Chief Of Staff",
+        "tags": [
+          "chief-of-staff"
+        ]
+      }
+    },
+    "/api/v1/me/chief-of-staff/about": {
+      "put": {
+        "description": "Replace the About section of your Chief of Staff with what you approved: who you are, how you work, your projects and the people around you, as short Markdown. It opens its instructions in every conversation; the rest of its instructions stays as it is. `agnes cos about` and the `/chief-of-staff-import` command in Claude Code use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`).",
+        "operationId": "set_my_chief_of_staff_about_api_v1_me_chief_of_staff_about_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AboutBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChiefOfStaffOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set My Chief Of Staff About",
+        "tags": [
+          "chief-of-staff"
+        ]
+      }
+    },
+    "/api/v1/me/chief-of-staff/memories": {
+      "get": {
+        "description": "The memory notebook of your Chief of Staff, as `GET /api/v1/agents/{id}/memories` gives it, readable with your own token from the CLI. `status` filters by `active`, `pending` or `archived`.",
+        "operationId": "list_my_chief_of_staff_memories_api_v1_me_chief_of_staff_memories_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Chief Of Staff Memories",
+        "tags": [
+          "chief-of-staff"
+        ]
+      },
+      "post": {
+        "description": "Add a note you approved to the memory notebook of your Chief of Staff, with your own token; it is active at once. `agnes cos remember` and the `/chief-of-staff-import` command in Claude Code use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`); `400 empty_content`, `413 memory_too_large`.",
+        "operationId": "add_my_chief_of_staff_memory_api_v1_me_chief_of_staff_memories_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add My Chief Of Staff Memory",
+        "tags": [
+          "chief-of-staff"
+        ]
+      }
+    },
+    "/api/v1/me/chief-of-staff/rules": {
+      "get": {
+        "description": "Your standing instructions for your Chief of Staff: the rules it keeps in every conversation, as `GET /api/v1/agents/{id}/standing-instructions` lists them, readable with the token `agnes auth login` stores. `409 standing_instructions_disabled` when that feature is off.",
+        "operationId": "list_my_chief_of_staff_rules_api_v1_me_chief_of_staff_rules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Chief Of Staff Rules",
+        "tags": [
+          "chief-of-staff"
+        ]
+      },
+      "post": {
+        "description": "Add a standing instruction for your Chief of Staff in your own words (\"never nudge my manager\"), as `POST /api/v1/agents/{id}/standing-instructions` does, with the token `agnes auth login` stores. `agnes cos rule` and the `/chief-of-staff-import` command use it. `409 too_many_instructions`, `409 instructions_too_long`, `409 standing_instructions_disabled`.",
+        "operationId": "add_my_chief_of_staff_rule_api_v1_me_chief_of_staff_rules_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleAddedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add My Chief Of Staff Rule",
+        "tags": [
+          "chief-of-staff"
+        ]
+      }
+    },
     "/api/v1/me/push-devices": {
       "get": {
         "description": "The caller's active push devices.",
@@ -213207,6 +214268,444 @@
         "summary": "Remove Push Device",
         "tags": [
           "push-devices"
+        ]
+      }
+    },
+    "/api/v1/own-schedules": {
+      "get": {
+        "description": "The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`).",
+        "operationId": "list_own_schedules_api_v1_own_schedules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnScheduleListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Own Schedules",
+        "tags": [
+          "agent-schedules"
+        ]
+      }
+    },
+    "/api/v1/own-schedules/{name}": {
+      "delete": {
+        "description": "Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`).",
+        "operationId": "delete_own_schedule_api_v1_own_schedules__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Own Schedule",
+        "tags": [
+          "agent-schedules"
+        ]
+      },
+      "put": {
+        "description": "Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`).",
+        "operationId": "set_own_schedule_api_v1_own_schedules__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnScheduleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnScheduleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Own Schedule",
+        "tags": [
+          "agent-schedules"
+        ]
+      }
+    },
+    "/api/v1/own-schedules/{name}/runs": {
+      "post": {
+        "description": "Start unattended work of the agent the calling session belongs to, now. With `goal`, the routine `name` is created paused (or a paused one gets the goal as its prompt) and runs once at once, like Run now and as the owner; without `goal`, an existing routine of that name runs as it is. The run then works on its own: it holds a task (`task_continue`), waits (`task_wait`) and delivers to the owner's conversation. Only from a live chat of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_run_inside_unattended_run`). `409 own_run_name_taken` when `goal` names a routine that runs on its own cadence, `409 run_in_progress` while that routine's last run is still going, `404 schedule_not_found`, `400 invalid_name|invalid_prompt|schedule_limit`, `404 autonomous_agent_disabled` while the switch is off.",
+        "operationId": "run_own_schedule_api_v1_own_schedules__name__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnRunBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Own Schedule",
+        "tags": [
+          "agent-schedules"
+        ]
+      }
+    },
+    "/api/v1/own-settings": {
+      "get": {
+        "description": "The setup of the agent the calling session belongs to, for the agent itself: instructions, tone, priorities, schedules (stored UTC cadence plus `schedule_local` in the owner's time zone), connections with the account each runs with (`mode`), the owner's standing instructions and whether a `previous_version` exists for undo. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`); `404 agent_self_setup_disabled` while the switch is off.",
+        "operationId": "get_own_settings_api_v1_own_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Own Settings",
+        "tags": [
+          "agent-self-setup"
+        ]
+      },
+      "patch": {
+        "description": "Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`).",
+        "operationId": "patch_own_settings_api_v1_own_settings_patch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Own Settings",
+        "tags": [
+          "agent-self-setup"
+        ]
+      }
+    },
+    "/api/v1/own-settings/undo": {
+      "post": {
+        "description": "Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`).",
+        "operationId": "undo_own_settings_api_v1_own_settings_undo_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Own Settings",
+        "tags": [
+          "agent-self-setup"
         ]
       }
     },
