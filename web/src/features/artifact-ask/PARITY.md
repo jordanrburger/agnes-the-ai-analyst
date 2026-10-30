@@ -17,7 +17,7 @@ dropped). Tick `[x]` when the React head covers the row; a deliberate difference
 - [x] "← Back to the artifact" link to `back_url` (React: `PageHeader` back link; decided: the arrow is the header's icon)
 - [x] Heading "Ask {brand}" and the artifact title beside it (React: header title and subtitle)
 - [x] "Ask {brand} is not enabled for this artifact." (React: `StateView` title)
-- [x] "An Editor turns it on in the artifact's *Ask {brand}* panel once the instance offers it."
+- [x] "An Editor turns it on in the artifact's _Ask {brand}_ panel once the instance offers it."
 - [x] Primary "Back to the artifact" → `back_url`: `/artifacts/{id}` with a level of one's own, else the reader link, else `/artifacts` — `artifact_ask_refusal` (shared; React reads it from `GET /api/artifacts/{ref}/ask-context`)
 - [x] Secondary "Discuss in {brand}" → `/chat?artifact=<share id>` only when the caller may start a chat — `artifact_ask_refusal` (shared)
 - [x] Page CSS `.ask-*` inline styles (n/a: D17, the React head uses `PageHeader` and `StateView`)
