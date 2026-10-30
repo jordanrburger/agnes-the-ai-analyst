@@ -193,7 +193,11 @@ export function CompareView({
   const [from, setFrom] = useState(pair.from)
   const [to, setTo] = useState(pair.to)
   const [tab, setTab] = useState<'side' | 'source'>('side')
-  const [count, setCount] = useState<number | null>(null)
+  const [counts, setCounts] = useState<{ left: number | null; right: number | null }>({
+    left: null,
+    right: null,
+  })
+  const root = useRef<HTMLElement | null>(null)
   const a = Math.min(from, to)
   const b = Math.max(from, to)
   const same = a === b
@@ -227,8 +231,11 @@ export function CompareView({
     right: null,
   })
   useEffect(() => {
-    setCount(null)
+    setCounts({ left: null, right: null })
   }, [a, b])
+  useEffect(() => {
+    root.current?.focus()
+  }, [])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) onClose()
@@ -242,8 +249,14 @@ export function CompareView({
       const data = event.data as { type?: string; ratio?: number; count?: number } | null
       const { left, right } = frames.current
       if (!data) return
-      if (data.type === 'agnes-embed-diff-count' && right && event.source === right.contentWindow) {
-        setCount(Number(data.count) || 0)
+      if (data.type === 'agnes-embed-diff-count') {
+        const side =
+          right && event.source === right.contentWindow
+            ? 'right'
+            : left && event.source === left.contentWindow
+              ? 'left'
+              : null
+        if (side) setCounts((c) => ({ ...c, [side]: Number(data.count) || 0 }))
         return
       }
       if (data.type !== 'agnes-embed-scroll') return
@@ -261,8 +274,11 @@ export function CompareView({
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [tab])
-  const step = (dir: 1 | -1) =>
-    frames.current.right?.contentWindow?.postMessage({ type: 'agnes-embed-diff-step', dir }, '*')
+  const count = counts.left === null || counts.right === null ? null : counts.left + counts.right
+  const step = (dir: 1 | -1) => {
+    const side = (counts.right ?? 0) > 0 ? 'right' : 'left'
+    frames.current[side]?.contentWindow?.postMessage({ type: 'agnes-embed-diff-step', dir }, '*')
+  }
   const items = [...ctx.versions]
     .sort((x, y) => y.number - x.number)
     .map((v) => ({ value: String(v.number), label: `Version ${v.number}` }))
@@ -277,9 +293,11 @@ export function CompareView({
     | undefined
   return (
     <section
+      ref={root}
+      tabIndex={-1}
       aria-label="Compare versions"
       className="tw:flex tw:flex-col"
-      style={{ height: '100%', minHeight: 0 }}
+      style={{ height: '100%', minHeight: 0, outline: 'none' }}
     >
       <div
         className="tw:flex tw:flex-wrap tw:items-center tw:gap-3"

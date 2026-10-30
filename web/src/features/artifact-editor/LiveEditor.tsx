@@ -767,6 +767,7 @@ export function LiveEditor({
         onPublish={() => void withSettled('publish')}
         onDownload={() => downloadMarkdown(titleRef.current, read().markdown)}
         onDiscard={() => setDialog('discard')}
+        canDiscard={(revision > 1 || status.state !== 'saved') && publishedRevision !== revision}
         localBackup={localBackup}
       />
       {editor && (

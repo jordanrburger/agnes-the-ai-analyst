@@ -1,4 +1,4 @@
-/* The "what changed" highlight of the compare modal's side-by-side preview.
+/* The "what changed" highlight of a side-by-side version comparison.
  *
  * WHERE THIS RUNS. Appended by the reader host to a version EMBED
  * (/p/{s}/v/{n}/embed?vs={other}) after the last byte of the author's HTML,
@@ -11,7 +11,8 @@
  * #agnes-embed-diff, the texts of THIS version's blocks that the other one
  * does not have. This script finds those blocks in the rendered page and
  * tints them: green on the newer side, red on the older. A small pill
- * bottom-right counts them and steps between them.
+ * bottom-right counts them and steps between them; with ?pill=0 the page
+ * that frames it shows the count and steps instead, over postMessage.
  *
  * normalize() MUST stay identical to src/artifacts/visual_diff.py::normalize,
  * and the block tag list to BLOCK_TAGS there: the server computes the keys,
@@ -140,9 +141,7 @@
     if (!window.parent || window.parent === window) return;
     try {
       window.parent.postMessage({ type: "agnes-embed-diff-count", count: state.marked.length }, "*");
-    } catch (e) {
-      /* never throw into the author's page */
-    }
+    } catch (e) {}
   }
 
   function renderPill() {
@@ -226,7 +225,8 @@
     );
     window.addEventListener("message", function (e) {
       if (e.source === window.parent && e.data && e.data.type === "agnes-embed-diff-step") {
-        focusAt(state.index + (e.data.dir === -1 ? -1 : 1));
+        if (e.data.dir === -1) focusAt(state.index < 0 ? state.marked.length - 1 : state.index - 1);
+        else focusAt(state.index + 1);
         return;
       }
       if (e.source !== window.parent || !e.data || e.data.type !== "agnes-embed-scroll-to") return;

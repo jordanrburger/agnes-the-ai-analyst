@@ -119,13 +119,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
-    for (const name of [
-      'Copy link',
-      'More links',
-      'Watch…',
-      'Rename…',
-      'Link and password',
-    ]) {
+    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Link and password']) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
     await user.hover(screen.getByRole('menuitem', { name: 'More links' }))
@@ -377,6 +371,25 @@ describe('artifact viewer', () => {
       mount('read', editor(null, 'read'))
       await screen.findByRole('heading', { name: 'Q3 revenue review' })
       expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
+    })
+
+    it('discards the caller’s unpublished changes from the note', async () => {
+      let deleted = ''
+      handlers.set('GET /api/artifacts/working-copies', () =>
+        json({ data: [{ id: 'wc9', artifact_id: ID, revision: 3 }], has_more: false }),
+      )
+      handlers.set('DELETE /api/artifacts/working-copies/wc9', (req) => {
+        deleted = new URL(req.url).searchParams.get('expected_revision') ?? 'none'
+        return new Response(null, { status: 204 })
+      })
+      const user = userEvent.setup()
+      mount(
+        'manage',
+        editor({ state: 'edit', route: 'editor', draft_saved_at: new Date().toISOString() }),
+      )
+      await user.click(await screen.findByRole('button', { name: 'Discard…' }))
+      await user.click(await screen.findByRole('button', { name: 'Discard' }))
+      await waitFor(() => expect(deleted).toBe('3'))
     })
 
     it('says unpublished changes wait, offers Continue editing in the bar and Discard in the note', async () => {

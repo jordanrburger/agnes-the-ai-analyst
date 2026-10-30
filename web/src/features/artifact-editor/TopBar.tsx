@@ -44,6 +44,7 @@ export function TopBar({
   onPublish,
   onDownload,
   onDiscard,
+  canDiscard = true,
   localBackup,
 }: {
   title: string
@@ -62,6 +63,7 @@ export function TopBar({
   onPublish: () => void
   onDownload: () => void
   onDiscard: () => void
+  canDiscard?: boolean
   localBackup: boolean
 }) {
   const narrow = useNarrow('(max-width: 767px)')
@@ -79,7 +81,7 @@ export function TopBar({
         ]
       : []),
     { label: 'Download as Markdown', onSelect: onDownload, separator: narrow },
-    ...(narrow
+    ...(narrow && canDiscard
       ? [
           {
             label: 'Discard unpublished changes…',
@@ -160,7 +162,7 @@ export function TopBar({
       primaryAction={
         <>
           {narrow && actions}
-          {!narrow && !(publishedAs !== null && status.state === 'saved') && (
+          {!narrow && canDiscard && (
             <Button
               type="button"
               size="small"

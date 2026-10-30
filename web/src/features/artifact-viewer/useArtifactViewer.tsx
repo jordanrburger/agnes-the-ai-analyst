@@ -38,6 +38,7 @@ import {
 } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
+import { clearLocal, recordKey } from '../artifact-editor/localStore'
 
 function storage(): Storage | null {
   try {
@@ -128,7 +129,7 @@ export function useArtifactViewer(
   enabled = true,
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
-  const narrow = useNarrow()
+  const narrow = useNarrow('(max-width: 767px)')
   const queryClient = useQueryClient()
   const artifact = useQuery({
     queryKey: VIEWER_KEYS.artifact(id),
@@ -292,6 +293,7 @@ export function useArtifactViewer(
     meta: { errorShownInline: true },
     onSuccess: async (run) => {
       setDialog(null)
+      if (run.kind === 'trash') setComparing(null)
       if (run.kind === 'purge') {
         toast.success(run.done)
         window.location.assign('/artifacts')
@@ -314,16 +316,19 @@ export function useArtifactViewer(
       call: async () => {
         const editor = editorApi(api)
         let cursor: string | undefined
-        for (let page = 0; page < 20; page++) {
+        let found = false
+        for (let page = 0; page < 20 && !found; page++) {
           const mine = await editor.mine(cursor)
           const copy = mine.data.find((c) => c.artifact_id === id)
           if (copy) {
-            await editor.remove(copy.id)
-            break
-          }
-          if (!mine.has_more || !mine.next_cursor) break
-          cursor = mine.next_cursor
+            await editor.remove(copy.id, copy.revision)
+            if (bootstrap.user.id)
+              await clearLocal(recordKey(String(bootstrap.user.id), copy.id)).catch(() => undefined)
+            found = true
+          } else if (!mine.has_more || !mine.next_cursor) break
+          else cursor = mine.next_cursor
         }
+        if (!found) throw new Error('There were no unpublished changes left to discard.')
         await queryClient.invalidateQueries({ queryKey: EDITOR_KEYS.mine })
       },
       done: 'Unpublished changes discarded',
@@ -454,7 +459,10 @@ export function useArtifactViewer(
     head,
     showing,
     versions: versions.data ?? [],
-    onView: (n: number) => setPicked(n === head ? null : n),
+    onView: (n: number) => {
+      setPicked(n === head ? null : n)
+      setComparing(null)
+    },
     onCompare: (from: number, to: number) => setComparing({ from, to }),
   }
   const allPanels: ViewerPanel[] = [
@@ -540,6 +548,7 @@ export function useArtifactViewer(
             onPick={(n) => {
               setPicked(n === head ? null : n)
               setHighlight(false)
+              setComparing(null)
             }}
             onCompare={(from, to) => setComparing({ from, to })}
           />
@@ -591,7 +600,7 @@ export function useArtifactViewer(
         brand,
         narrow,
         present:
-          head !== null && a.presentation !== 'off' && !hides.has('present')
+          !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')
             ? () => setPresenting(true)
             : undefined,
         edit: a.viewer?.edit
