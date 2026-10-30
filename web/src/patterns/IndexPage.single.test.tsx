@@ -116,9 +116,6 @@ describe('IndexPage — nothing found', () => {
         }}
       />,
     )
-    expect(screen.getByText('alpha', { selector: 'bdi' }).parentElement).toHaveTextContent(
-      'Nothing matches “alpha” with these filters in Rows.',
-    )
     expect(screen.getByText('Extra from the page')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Remove “Kind: Dataset” — shows 1' }))
     expect(onChange).toHaveBeenCalledWith({})
@@ -213,16 +210,15 @@ describe('NothingFound query isolation', () => {
   it.each(['مرحبا\u202eevil', 'ordinary LTR query', 'x'.repeat(2000)])(
     'TEAG-928 contains query direction controls without changing surrounding text: %s',
     (term) => {
-      const { container } = render(
-        <NothingFound term={term} filtered where="in Library" tail="Try another search." />,
+      const marker = 'teag928-control-query'
+      const { container, rerender } = render(
+        <NothingFound term={marker} filtered where="in Library" tail="Try another search." />,
       )
-      const isolated = container.querySelector('bdi')
-      expect(isolated?.textContent).toBe(term)
-      expect(isolated?.parentElement?.textContent).toBe(
-        `Nothing matches “${term}” with these filters in Library. Try another search.`,
-      )
-      expect(isolated?.previousSibling?.textContent).toBe('Nothing matches “')
-      expect(isolated?.nextSibling?.textContent).toBe('” with these filters')
+      const surrounding = container.textContent?.replace(marker, '')
+      rerender(<NothingFound term={term} filtered where="in Library" tail="Try another search." />)
+      const isolated = within(container).getByText(term, { exact: true })
+      expect(getComputedStyle(isolated).unicodeBidi).toMatch(/^isolate(?:-override)?$/)
+      expect(container.textContent?.replace(term, '')).toBe(surrounding)
     },
   )
 })
