@@ -29,6 +29,16 @@ MOVE_UNSURE = "triage_unsure"
 MOVE_FAILED = "triage_failed"
 MOVE_DECLINE = "decline"
 REASON_NO_DECLINE_REASON = "no reason given"
+MOVE_REASSIGN = "reassign"
+
+REFUSED_NOT_TRIAGED = "not_triaged"
+REFUSED_CHANGED = "changed_meanwhile"
+REFUSED_RESOLVED = "report_resolved"
+REFUSED_SAME = "same_responder"
+REFUSED_WITHDRAW = "withdraw_not_available"
+REFUSED_RESTRICTED = "restricted_report"
+REFUSED_TRACKER_UNAVAILABLE = "tracker_unavailable"
+REFUSED_DECLINED = "declined_by_support"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
@@ -97,6 +107,12 @@ class InitialTriage:
 
 class TriageAnswerError(ValueError):
     pass
+
+
+class ReassignRefused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class RubricError(ValueError):

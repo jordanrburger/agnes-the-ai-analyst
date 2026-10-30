@@ -3327,7 +3327,10 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The uploader deleted a file on their own issue comment before it reached the support tracker",
     ),
-    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin, or a responder of it, resolved an issue"),
+    "issue.reassigned": AuditEvent(
+        "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
+    ),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",
         "mutation",
@@ -3366,6 +3369,9 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
     ),
     "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    "issue.responder_queue_read": AuditEvent(
+        "issue.responder_queue_read", "read", "A responder read the issue reports assigned to their groups"
+    ),
     "issue.file_link_download": AuditEvent(
         "issue.file_link_download",
         "read",
