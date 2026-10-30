@@ -1,7 +1,7 @@
 """llm_calls.error_reason: a closed-vocabulary reason for each failed call, exported on ops_llm_errors_recent
 
-Revision ID: 0444_llm_calls_error_reason
-Revises: 0443_agent_run_shadows
+Revision ID: 0445_llm_calls_error_reason
+Revises: 0444_issue_triage_version
 Create Date: 2026-10-30
 """
 
@@ -14,8 +14,8 @@ import sqlalchemy as sa
 from alembic import op
 from alembic.script import ScriptDirectory
 
-revision: str = "0444_llm_calls_error_reason"
-down_revision: str | Sequence[str] | None = "0443_agent_run_shadows"
+revision: str = "0445_llm_calls_error_reason"
+down_revision: str | Sequence[str] | None = "0444_issue_triage_version"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

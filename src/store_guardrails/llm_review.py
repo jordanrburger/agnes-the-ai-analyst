@@ -22,11 +22,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from connectors.llm import routing
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMError,
 )
-from connectors.llm.factory import MODEL_TIERS, create_vertex_extractor, vertex_config_or_none
+from connectors.llm.factory import MODEL_TIERS, _load_ai_config_or_none, create_vertex_extractor, vertex_config_or_none
+from src.llm_pricing import known_model, resolve_price
 from src.observability import llm_context
 
 from .content_check import component_descriptions
@@ -99,6 +101,11 @@ def review_bundle(
         description=description,
         large=large,
     )
+    enabled = routing.routing_enabled()
+    ai_config = _load_ai_config_or_none()
+    first_model = routing.resolve_route(
+        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
+    ).model
     review = partial(
         _review_once,
         user_payload,
@@ -106,16 +113,37 @@ def review_bundle(
         large=large,
         api_key=api_key,
         label=f"{type_}/{name}@{version}",
+        review_model=first_model,
     )
-    verdict = review(model=model, purpose="llm_review")
+    verdict = review(model=first_model, purpose="llm_review")
     if not large or verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
         return verdict
-    second_model = second_opinion_model(model)
+    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
     second = review(model=second_model, purpose="llm_review_second_opinion")
     first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
     if second.get("error"):
         return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
-    return {**second, "review_model": model, "first_opinion": first_opinion}
+    return {**second, "review_model": first_model, "first_opinion": first_opinion}
+
+
+def _second_review_model(first_model: str, legacy_model: str, ai_config: dict | None, *, enabled: bool) -> str:
+    fallback = second_opinion_model(legacy_model)
+    if not enabled:
+        return fallback
+    escalated = routing.next_tier_model(first_model, ai_config, enabled=True)
+    if (
+        escalated
+        and known_model(escalated)
+        and known_model(first_model)
+        and resolve_price(escalated).input_per_mtok >= resolve_price(first_model).input_per_mtok
+    ):
+        return escalated
+    candidates = [m for m in (escalated, fallback, first_model) if m]
+    priced = [(m, resolve_price(m).input_per_mtok) for m in candidates if known_model(m)]
+    if not priced:
+        return fallback
+    top = max(price for _, price in priced)
+    return next(m for m, price in priced if price == top)
 
 
 def reused_verdict(
@@ -153,6 +181,7 @@ def _review_once(
     model: str,
     purpose: str,
     label: str,
+    review_model: str | None = None,
 ) -> dict[str, Any]:
     try:
         # Constructed inside the error boundary: the SDK import is deferred
@@ -246,7 +275,7 @@ def _review_once(
     if large:
         verdict["coverage"] = coverage
         verdict["review_rules"] = REVIEW_RULES_GATES
-        verdict["review_model"] = model
+        verdict["review_model"] = review_model or model
         verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
 

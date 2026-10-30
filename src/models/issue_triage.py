@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +28,7 @@ class IssueTriage(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     set_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
 
     __table_args__ = (
         CheckConstraint("state IN ('waiting', 'decided', 'skipped', 'failed')", name="ck_issue_triage_state"),
@@ -36,6 +37,7 @@ class IssueTriage(Base):
             name="ck_issue_triage_responder",
         ),
         Index("idx_issue_triage_waiting", "set_at", postgresql_where=text("state = 'waiting'")),
+        Index("idx_issue_triage_responder", "responder_id"),
     )
 
 

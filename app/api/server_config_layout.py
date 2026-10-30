@@ -2344,6 +2344,15 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.issue_responders": {
+        "label": "Responder queues for issue reports",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
+        "to their group on My reports, and can reassign them. Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",
@@ -3590,13 +3599,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.llm_model_routing_enabled": {
-        "label": "Measure cheaper models on agent runs",
+        "label": "Route AI calls by task",
         "area": "ai",
-        "group": "Agent run review",
+        "group": "AI provider",
         "tier": "advanced",
-        "help": "Lets Agnes repeat a sample of agent runs that only read data in the background on other models and "
-        "compare the answers (shadow runs), once a sample rate and a daily budget are set. Nothing is shown to "
-        "people. Off by default.",
+        "help": "Lets each AI call take its model from the routes and tiers you set, so light tasks can use a "
+        "cheaper model and hard ones a stronger one. Also lets Agnes repeat a sample of agent runs that only read "
+        "data in the background on other models and compare the answers (shadow runs), once a sample rate and a "
+        "daily budget are set; nothing is shown to people. Off by default.",
         "control": "toggle",
     },
     "agent_review.reviewer_model": {
@@ -3677,6 +3687,30 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
+    },
+    "ai.tiers": {
+        "label": "Model tiers",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "The model behind each tier: light, standard and heavy. An unset tier keeps "
+        "today's default. Used while Route AI calls by task is on.",
+    },
+    "ai.routes": {
+        "label": "Model routes",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Which tier or model each kind of AI work uses. Key a workload, or "
+        "workload/purpose; the value is a tier or a model id. Used while Route AI calls by task is on.",
+    },
+    "ai.cascades": {
+        "label": "Model cascades",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "For a route key, the tier or model that reruns a call once when its "
+        "structured answer fails a check. A cascade needs a route under the same key in Model routes.",
     },
     "auth.providers": {
         "label": "How people sign in",

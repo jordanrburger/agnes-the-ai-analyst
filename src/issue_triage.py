@@ -29,6 +29,16 @@ MOVE_UNSURE = "triage_unsure"
 MOVE_FAILED = "triage_failed"
 MOVE_DECLINE = "decline"
 REASON_NO_DECLINE_REASON = "no reason given"
+MOVE_REASSIGN = "reassign"
+
+REFUSED_NOT_TRIAGED = "not_triaged"
+REFUSED_CHANGED = "changed_meanwhile"
+REFUSED_RESOLVED = "report_resolved"
+REFUSED_SAME = "same_responder"
+REFUSED_WITHDRAW = "withdraw_not_available"
+REFUSED_RESTRICTED = "restricted_report"
+REFUSED_TRACKER_UNAVAILABLE = "tracker_unavailable"
+REFUSED_DECLINED = "declined_by_support"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
@@ -97,6 +107,12 @@ class InitialTriage:
 
 class TriageAnswerError(ValueError):
     pass
+
+
+class ReassignRefused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class RubricError(ValueError):
@@ -320,13 +336,14 @@ _extractor_lock = threading.Lock()
 def triage_extractor() -> Any:
     from app.instance_config import get_value
     from connectors.llm.factory import page_ai_key
+    from connectors.llm.routing import routing_enabled
     from connectors.llm.runtime import runtime_enabled
     from src.corporate_memory.llm_client import ai_block, build_default_model_extractor
 
     ai = ai_block()
     pinned = str(get_value("issue_triage", "model", default="") or "").strip()
     vault_key = hashlib.sha256(page_ai_key().encode()).hexdigest()
-    key = json.dumps([ai, pinned, vault_key, runtime_enabled()], sort_keys=True, default=str)
+    key = json.dumps([ai, pinned, vault_key, runtime_enabled(), routing_enabled()], sort_keys=True, default=str)
     global _extractor_cache
     with _extractor_lock:
         if _extractor_cache is None or _extractor_cache[0] != key:
@@ -339,6 +356,8 @@ def triage_extractor() -> Any:
                     fallback_model="",
                     owner="issue triage",
                     setting="issue_triage.model",
+                    workload="issue_triage",
+                    purpose="issue_triage",
                 ),
             )
         return _extractor_cache[1]
