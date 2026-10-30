@@ -160,8 +160,9 @@ export function useAgentBuilderShell(
   const scrolledFor = useRef<string | null>(null)
   const scrollSection = search.schedule || search.newSchedule ? null : linkedSection(search.section)
   useEffect(() => {
-    if (!readyId || !scrollSection || scrolledFor.current === readyId) return
-    scrolledFor.current = readyId
+    const scrollKey = `${readyId}:${scrollSection}`
+    if (!readyId || !scrollSection || scrolledFor.current === scrollKey) return
+    scrolledFor.current = scrollKey
     let moved = false
     const mark = () => {
       moved = true
@@ -275,6 +276,14 @@ export function useAgentBuilderShell(
         !!search.tool ||
         (!!linked && !isCoreSection(linked))
   const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
+  const [seenLink, setSeenLink] = useState(linked)
+  if (seenLink !== linked) {
+    setSeenLink(linked)
+    if (linked) {
+      setOpenSections((was) => ({ ...was, [linked]: true }))
+      if (!isCoreSection(linked)) setMoreChoice({ id: agentId, open: true })
+    }
+  }
   moreOpenNow.current = moreOpen
   useEffect(() => {
     if (!scrollTo) return

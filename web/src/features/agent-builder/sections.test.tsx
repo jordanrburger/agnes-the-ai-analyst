@@ -13,6 +13,7 @@ import { createApiClient } from '../../api/client'
 import { ChannelsSection } from './ChannelsSection'
 import { IdentitySection } from './IdentitySection'
 import { newAgent } from './model'
+import { SectionLinkContext } from './sectionLink'
 import { InstructionHistorySection } from './InstructionHistorySection'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -68,6 +69,20 @@ describe('IdentitySection', () => {
     expect(screen.getByRole('radiogroup', { name: 'Tone' })).toHaveAccessibleDescription(
       'How the agent speaks.',
     )
+  })
+})
+
+describe('section links', () => {
+  it('a link to another section on the same page opens it and closes Identity', () => {
+    const identity = (linked: string | null) => (
+      <SectionLinkContext.Provider value={linked}>
+        <IdentitySection number={1} agent={newAgent()} readOnly={false} onEdit={() => undefined} />
+      </SectionLinkContext.Provider>
+    )
+    const { rerender } = render(identity(null))
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeVisible()
+    rerender(identity('schedules'))
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
   })
 })
 
