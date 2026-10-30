@@ -264,7 +264,7 @@ def collab_promote(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Promote an Agnes conversation, or a Claude Code or Codex session, into a Collaborative Session.
+    """Promote a conversation or a coding-agent session into a Collaborative Session.
 
     Give --conversation for an Agnes conversation or --session for a Claude Code or Codex session on this machine
     (`--session current` inside one); with neither the main session starts empty. The source stays as it is; the
@@ -455,7 +455,9 @@ def collab_guard_rails(
 
 @collab_app.command("options", rich_help_panel=_SECTION_GUARD_RAILS)
 def collab_options(as_json: bool = typer.Option(False, "--json")) -> None:
-    """Show what you could lend: your connections with their read-only tools, your data and your Store skills."""
+    """Show what you could lend: connections, data and Store skills.
+
+    Connections are listed with their read-only tools."""
 
     def render(body: dict) -> None:
         for c in body.get("connections") or []:
@@ -476,7 +478,9 @@ def collab_scope(
     lend_skills: bool = typer.Option(False, "--lend-skills", help="Lend your Store skills"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Replace what you lend to a Collaborative Session; nothing you leave out is lent. Applies from the next use."""
+    """Replace what you lend to a Collaborative Session.
+
+    Nothing you leave out is lent. Applies from the next use."""
     path = f"{_session_path(session_id)}/guard-rails/me"
     current = api_get_json(path)
     _mutate(
@@ -495,7 +499,7 @@ def collab_uses(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """List every use the session made of your lent harness, newest first, with the guard-rail decision."""
+    """List every use of your lent harness, newest first, with its decision."""
 
     def render(body: dict) -> None:
         rows = body.get("data") or []

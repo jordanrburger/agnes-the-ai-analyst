@@ -11230,6 +11230,50 @@ Covered by the path list:
 - /api/admin/chat-channels
 - /api/admin/chat-channels/{channel_id}
 - /api/admin/chat-channels/{channel_id}/archive
+
+### `/api/v1/collaborative-sessions` and contributed channels — Collaborative Sessions
+
+Behind the switch `channel_shared_context` (default off, Postgres only; `501 requires_postgres_backend` on a DuckDB app-state instance). A contributed channel (`context_mode: contributed`) lets each member bring their own items (`/chat-channels/{channel_id}/contributions*`, `/context*`), each running as its contributor and checked at every use. A Collaborative Session is a contributed channel made by promoting a conversation (`POST /api/v1/collaborative-sessions`); invited people accept (`…/invitations/{invitation_id}/accept`, `409 invitation_not_pending` with `current_status` when it was already answered, also when two accepts race) and lend the read-only part of their harness they pick (`scope`; `GET /api/v1/me/harness-options` lists what they could lend). A lent harness never carries memory notes, standing instructions or the Personal Knowledge Repository. Every use of a lent harness is decided before it runs: fixed rules refuse any change and any tool named for deleting, granting, sending or administering, then the decision function reads the lender's guard rails on the instance's own model; when it cannot answer, only a read inside the lent scope goes ahead. `GET …/harness-uses` is the lender's list of every use with its decision and reason. The `/api/v1/channel-seat/*` routes answer only the channel's agent (a seat token). Detail per route is in the OpenAPI descriptions; user guide: `app/user_docs/collaborative-sessions.md`.
+
+Covered by the path list:
+
+- /api/v1/channel-seat/collab/artifact
+- /api/v1/channel-seat/collab/changes
+- /api/v1/channel-seat/collab/events
+- /api/v1/channel-seat/collab/member-sessions/{user_id}
+- /api/v1/channel-seat/collab/message-session
+- /api/v1/channel-seat/collab/post-to-main
+- /api/v1/channel-seat/collab/requests
+- /api/v1/channel-seat/collab/requests/{request_id}/done
+- /api/v1/channel-seat/context
+- /api/v1/channel-seat/context/{contribution_id}
+- /api/v1/channel-seat/context/{contribution_id}/call
+- /api/v1/chat-channels/{channel_id}/context
+- /api/v1/chat-channels/{channel_id}/context-blocks
+- /api/v1/chat-channels/{channel_id}/context-blocks/{kind}/{ref_id}
+- /api/v1/chat-channels/{channel_id}/context-policy
+- /api/v1/chat-channels/{channel_id}/contribution-options
+- /api/v1/chat-channels/{channel_id}/contributions
+- /api/v1/chat-channels/{channel_id}/contributions/batch
+- /api/v1/chat-channels/{channel_id}/contributions/copy
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/approve
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/guard-rails
+- /api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/reject
+- /api/v1/collaborative-sessions
+- /api/v1/collaborative-sessions/{session_id}
+- /api/v1/collaborative-sessions/{session_id}/guard-rail-questions
+- /api/v1/collaborative-sessions/{session_id}/guard-rail-questions/{question_id}/answer
+- /api/v1/collaborative-sessions/{session_id}/guard-rails/me
+- /api/v1/collaborative-sessions/{session_id}/harness-uses
+- /api/v1/collaborative-sessions/{session_id}/invitations
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept
+- /api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/decline
+- /api/v1/me/guard-rails
+- /api/v1/me/guard-rails/suggest
+- /api/v1/me/guard-rails/{rail_id}
+- /api/v1/me/harness-options
 ### `/api/v1/agents/{agent_id}/instruction-revisions` — Instruction history
 
 Every change to an agent's own instructions (the `system_prompt` the builder calls *Instructions*) records an Instruction Revision in the same transaction: an edit in the builder, through `PUT /api/v1/agents/{agent_id}` or the CLI, a new agent, a template preview, a Personal agent's built-in rules, and a restore. A save that leaves the text as it was records nothing. The first revision of each agent was copied from its text when the history began (`source: import`). Revisions are never deleted. Postgres only (`501 requires_postgres_backend` on a DuckDB app-state instance); recorded whether or not the `agent_instruction_history` switch is on, which opens these routes (`409 agent_instruction_history_disabled` while off). The agent's owner reads and restores. An admin reads any agent they reach and restores only the system agents they may manage (`403 agent_not_owned` otherwise). Anyone else, including a person the agent is shared with, gets `404 agent_not_found`.

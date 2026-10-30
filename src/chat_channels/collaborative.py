@@ -609,6 +609,11 @@ def _invitation_for(invitation_id: str, user: dict, *, session_id: str) -> tuple
     return invitation, channel
 
 
+def _current_status(invitation: dict) -> str:
+    fresh = _repo().get_invitation(invitation["id"])
+    return str((fresh or invitation)["status"])
+
+
 def accept(
     invitation_id: str,
     user: dict,
@@ -634,7 +639,7 @@ def accept(
         raise CollaborativeError(422, "member_lacks_chat")
     _require_room_for_harness(channel, user)
     if _repo().answer_invitation(invitation_id, status=INVITATION_ACCEPTED) is None:
-        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=_current_status(invitation))
     channels = _channels()
     try:
         channels.add_member(
@@ -684,7 +689,7 @@ def decline(invitation_id: str, user: dict, *, session_id: str) -> dict:
         raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
     answered = _repo().answer_invitation(invitation_id, status=INVITATION_DECLINED)
     if answered is None:
-        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=_current_status(invitation))
     return answered
 
 

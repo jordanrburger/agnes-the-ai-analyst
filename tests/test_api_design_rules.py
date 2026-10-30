@@ -188,6 +188,8 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # on a sub-resource (mirrors the allowlisted marketplace /sync action).
         "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/disable",
         "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/enable",
+        "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/approve",
+        "/api/v1/chat-channels/{channel_id}/contributions/{contribution_id}/reject",
     }
 )
 

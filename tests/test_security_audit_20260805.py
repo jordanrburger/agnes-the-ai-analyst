@@ -430,6 +430,10 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'app/chat/channel_turns\.py:\d+:.*\[(Collaborative Session|Team channel) "\{channel_name\}"\]',
+        "channel turn prompt header: the channel's display name quoted for the agent to read, not a SQL identifier",
+    ),
+    (
         r'src/artifacts/diagram_svg\.py:\d+:.*f\' \{key\}="\{_escape_attribute\(value\)\}"\'',
         "diagram SVG serializer: an allowlisted XML attribute name with its escaped value, not a SQL identifier",
     ),

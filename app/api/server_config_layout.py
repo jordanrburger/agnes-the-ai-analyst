@@ -4621,6 +4621,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
+    "chat_channels.guard_rail_classifier_model": {
+        "label": "Model that checks guard rails in Collaborative Sessions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The model the instance's provider uses to decide each use of a lent harness against its lender's guard rails: a tier (haiku, sonnet, opus) or a model id. Empty means the instance's configured model.",
+    },
     "features.channel_shared_context_enabled": {
         "label": "Let people share their own context in channels and sessions",
         "area": "server",

@@ -271,7 +271,6 @@ __all__ = [
     "chat_channel_repo",
     "chat_channel_contributions_repo",
     "collaborative_sessions_repo",
-    "google_chat_reply_watches_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",

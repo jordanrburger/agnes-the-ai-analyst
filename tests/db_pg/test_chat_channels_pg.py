@@ -1156,7 +1156,6 @@ def test_the_rail_groups_channels_by_agent_and_unread_follows_read_marks(world):
             "blocked": False,
             "sealed": False,
             "mentioned": False,
-            "agent_channel": False,
             "kind": None,
         }
     ]

@@ -1070,7 +1070,6 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
         redact_response,
     )
     from connectors.mcp.client import call_tool_async
-    from src.agent_vault import scrub_desk_result
     from src.audit_helpers import log_safe
 
     tool = next(
@@ -1113,7 +1112,6 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     except Exception as exc:
         logger.warning("contributed tool %s failed", tool.get("tool_id"), exc_info=True)
         raise ContributionError(502, "contribution_tool_failed", tool=tool_name, detail=type(exc).__name__) from exc
-    result = await asyncio.to_thread(scrub_desk_result, source, result)
     text, _data = redact_response(
         text=result.text,
         data=result.data,
