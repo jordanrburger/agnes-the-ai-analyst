@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.instance_config import get_memory_config
+from app.switches import switch_value
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.company_decisions.memory_conflicts import file_for_proposal
@@ -36,6 +37,8 @@ from src.corporate_memory.check_scoring import (
     ArmResult,
     Verdict,
     both_arms_failed,
+    cannot_verify,
+    futile_verdict,
     required_attempts,
     run_verdict,
     score_evaluation,
@@ -91,6 +94,7 @@ _NO_SANDBOX = "no_sandbox"
 _BUDGET = "budget_exhausted"
 _DECIDED = "decided"
 _DEADLINE = "deadline"
+_FUTILE = "futile"
 _POSITION_FAILED = "position_failed"
 _STOP_PRECEDENCE = (_LOST, _DECIDED, _BUDGET, _ERROR, _DEADLINE)
 
@@ -569,6 +573,7 @@ def _close(
     runs: Mapping[tuple[str, str], dict],
     *,
     positions_failed: bool = False,
+    futile: bool = False,
 ) -> str:
     repo = memory_checks_repo()
     roles = {(check["id"], arm): role for check, role, _, arm in plan}
@@ -583,7 +588,7 @@ def _close(
         total += cost
         repo.close_run(
             run["id"],
-            verdict=run_verdict(passes, len(counted), 0),
+            verdict=run_verdict(passes, len(counted), 0) if counted or not futile else None,
             passes=passes,
             attempts=len(counted),
             detail={"errors": _run_errors(attempts)},
@@ -596,7 +601,11 @@ def _close(
         )
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
     revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
-    verdict = score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
+    verdict = (
+        futile_verdict(results, margin=float(evaluation["margin"]), revised=revised)
+        if futile
+        else score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
+    )
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)
@@ -760,6 +769,23 @@ def _scorable(evaluation: Mapping, runs: Mapping[tuple[str, str], dict]) -> bool
     )
 
 
+def _counted_result(run: Mapping, check_id: str, role: str, arm: str, expected: int) -> ArmResult:
+    attempts = memory_checks_repo().attempts_for_run(run["id"], reader=MemoryReader.organisation())
+    counted = [a for a in attempts if a["status"] in RESULT_STATUSES]
+    return ArmResult(check_id, role, arm, sum(1 for a in counted if a["status"] == "passed"), len(counted), 0, expected)
+
+
+def _futility(evaluation: Mapping, plan: Sequence[Step], runs: Mapping[tuple[str, str], dict]) -> str | None:
+    roles = {(check["id"], arm): role for check, role, _, arm in plan}
+    expected = int(evaluation["runs_per_arm"])
+    results = [
+        _counted_result(run, check_id, ROLE_PROPOSAL, arm, expected)
+        for (check_id, arm), run in runs.items()
+        if roles[(check_id, arm)] == ROLE_PROPOSAL
+    ]
+    return _FUTILE if cannot_verify(results, margin=float(evaluation["margin"])) else None
+
+
 def _execute(
     evaluation: Mapping,
     proposal_id: str,
@@ -773,20 +799,24 @@ def _execute(
     owner: str,
     budget: CheckBudget,
 ) -> str:
+    early_stop = bool(switch_value("memory_check_early_stop"))
     reasons = _run_positions(
         plan,
         runs,
         proposal_id,
         executor=executor,
         judge=judge,
-        gate=lambda: _gate(evaluation, proposal_id, config, deadline, owner),
+        gate=lambda: _gate(evaluation, proposal_id, config, deadline, owner)
+        or (_futility(evaluation, plan, runs) if early_stop else None),
         parallel=_parallel_attempts(config),
         budget=budget,
         tolerated_failures=_tolerated_failures(int(evaluation["runs_per_arm"])),
     )
-    reason = next((r for r in _STOP_PRECEDENCE if r in reasons), None)
+    reason = next((r for r in (*_STOP_PRECEDENCE, _FUTILE) if r in reasons), None)
     if reason in (_LOST, _DEADLINE):
         return PAUSED
+    if reason == _FUTILE:
+        return _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons, futile=True)
     if reason == _DECIDED:
         return _abandon(evaluation)
     if reason == _BUDGET:

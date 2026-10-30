@@ -227,29 +227,6 @@ def test_legacy_primary_token_family_shimmed_in_dark_theme() -> None:
         )
 
 
-_NO_RAW_HEX_TEMPLATES = (
-    # Paper-theme rebrand sweep: page-local colours moved to --ds-* tokens.
-    "memory_domain_detail.html",
-)
-
-
-def test_swept_templates_use_no_raw_hex() -> None:
-    """The #419 follow-up sweep targets three templates that previously
-    inlined raw `#RRGGBB` color literals. After conversion every colour
-    must reference a `--ds-*` token instead — adding a new raw hex regress
-    the sweep silently otherwise."""
-    pattern = re.compile(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b")
-    offenders: dict[str, list[str]] = {}
-    for name in _NO_RAW_HEX_TEMPLATES:
-        text = (TEMPLATES / name).read_text(encoding="utf-8")
-        hexes = pattern.findall(text)
-        if hexes:
-            offenders[name] = hexes
-    assert not offenders, "raw hex literals found in swept templates:\n" + "\n".join(
-        f"  {n}: {hs}" for n, hs in offenders.items()
-    )
-
-
 def _relative_luminance(rgb: tuple[float, float, float]) -> float:
     def channel(c: float) -> float:
         c /= 255

@@ -251,7 +251,9 @@ elsewhere on Adoption, the digest and the `/home` status frame still count by
 session start. `USAGE_PROCESSOR_VERSION` 16
 re-reads every uploaded session once after the upgrade and fills the counts
 in; a telemetry session gets them on its next projection, or every one at once
-with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`.
+with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`, which
+re-projects them in the background below every live job on the worker's light
+lane (the script's docstring has its progress, stop and timing).
 A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations

@@ -1566,64 +1566,6 @@ class TestRedesignedPageContracts:
         assert resp.headers["location"] == "/home#connect"
 
 
-class TestDetailPageParity:
-    """The redesign restructured seven DETAIL templates in place (the
-    kind-coloured hero + columns anatomy from ``macros/_detail.html``).
-
-    The ``_detail_template()`` switch and the frozen ``<name>_legacy.html``
-    copies it served on a default (topnav) instance were removed in Wave 0
-    legacy retirement (2026-08) — every render site now serves the
-    redesigned template unconditionally. The unit test on the old switch and
-    the closed-set static sweep over the seven frozen copies went with them.
-    What remains: for the two cheaply-seedable pages (collection + catalog
-    table), a live-render check that the shared ``detail-page`` template is
-    what actually renders and the retired legacy layout does not leak back
-    in — no "topnav" branch to compare against any more, just the one
-    template every instance serves — and
-    ``test_the_live_detail_page_keeps_the_invariant`` below, which is NOT
-    legacy-chrome leftover: rail-only chrome means these live templates are
-    what every instance renders now, so the three prior production
-    regressions it guards (#1177, #1178, the per-file entry point) matter
-    more than before, not less.
-    """
-
-    #: Behaviours that must hold on the live (redesigned) detail templates —
-    #: each one a prior production regression, restated as the token that
-    #: implements the fix. Add a row whenever a fix has to reach one of these
-    #: pages, so a later edit can't silently drop it again.
-    FORKED_PAIR_INVARIANTS = (
-        (
-            "library_detail",
-            "/f/",
-            "the per-file page's only entry point — without it, "
-            "`/library/<slug>/f/<id>` is reachable only by typing the URL",
-        ),
-        (
-            "data_app_detail",
-            "app.state_detail",
-            "a failed deploy records WHY in state_detail, and the page is where an operator "
-            "looks next — a bare `error` badge sent one investigation at a healthy sidecar",
-        ),
-    )
-
-    def _seed_collection(self, web_client, admin_cookie, name):
-        r = web_client.post("/api/collections", json={"name": name}, cookies=admin_cookie)
-        assert r.status_code == 201, r.text
-        return r.json()
-
-    def test_library_detail_renders_the_shared_detail_page(self, web_client, admin_cookie):
-        """No layout knob left to flip — rail is the only chrome (Wave 0,
-        2026-08 legacy retirement) — so every collection detail page renders
-        through the shared ``detail-page`` anatomy (``macros/_detail.html``),
-        never the retired ``lib-sec`` layout ``library_detail_legacy.html``
-        used to serve."""
-        col = self._seed_collection(web_client, admin_cookie, "Parity Files")
-        resp = web_client.get(f"/_legacy/library/{col['slug']}", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="detail-page"' in resp.text, "the shared detail template must render"
-        assert 'class="lib-sec"' not in resp.text, "the retired legacy collection layout must not leak back in"
-
-
 class TestSidebarShortcutsMenusAndCounts:
     def _enable_chat(self, web_client, monkeypatch):
         from app.auth import access

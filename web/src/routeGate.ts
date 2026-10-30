@@ -40,6 +40,16 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     get: (api, p) =>
       api.GET('/api/artifacts/{artifact_id}', path({ artifact_id: p.artifact_id ?? '' })),
   },
+  artifact_ask: {
+    get: (api, p, search) =>
+      api.GET('/api/artifacts/{artifact_id}/ask-context', {
+        params: {
+          path: { artifact_id: p.artifact_id ?? '' },
+          query: { v: search.get('v') ?? undefined },
+        },
+      }),
+    searchKeys: ['v'],
+  },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
   },
