@@ -582,7 +582,8 @@ child issues: Urgent for regressions and blockers,
 High for security, Medium for other majors, Low for the rest. Before filing,
 each finding is checked against the children of every other `QA` parent;
 a duplicate gets a comment with the new evidence instead, and findings with one
-root cause, or so close that one change fixes them, become one issue. The parent and its Urgent and High children are
+root cause, or so close that one change fixes them, become one issue. A run with
+no findings still creates (or adds its section to) the parent and says so. The parent and its Urgent and High children are
 filed during the run, the rest after triage, with `scripts/linear_issues.py`.
 Procedure and format: [`references/linear.md`](references/linear.md).
 

@@ -12,22 +12,26 @@ read the newest one before filing, and match it where it has moved on.
 
 ## The parent
 
-- Create it as soon as the first finding is confirmed, before the run ends, so
-  urgent findings can be worked while the run continues. Title
+- Create it at the start of the run, so urgent findings can be worked while
+  the run continues; a run with no findings keeps it and says so in the
+  description, because the release's rollout requires the parent linked. Title
   `Regression tests findings <YYYY-MM-DD>`, the day the run started in
   Europe/Prague (older epics have free-form titles; do not copy them). When a
   parent with that title already exists, a second run of the same day files
-  into it rather than creating another; labels `Bug` and `QA` (the `QA` label is how the next run finds it);
+  into it rather than creating another, and adds its own section to the
+  description (below); labels `Bug` and `QA` (the `QA` label is how the next run finds it);
   priority Urgent; the current cycle; project `Agnes Development`; assigned to
   the operator; state In Progress.
-- The description opens with the stage (pre-RC trial or RC) and names the
-  candidate (version or build, commit, image) and the baseline (version, commit), the release issue, a class table (count and
+- The description has one section per run: the stage (pre-RC trial or RC),
+  the candidate (version or build, commit, image) and the baseline (version, commit), the release issue, a class table (count and
   issue links per class), the clusters (one PR each) and the issues already
-  tracked elsewhere. Rewrite it as children land.
+  tracked elsewhere. Rewrite only the current run's section as children land;
+  a total line above the sections sums them.
 - Attach a `Prompt` document (`linear document create --issue <parent>`):
   copy the Prompt of the previous QA epic and change only the epic link and
   title, the candidate build and commit (`git log <commit>..origin/main`), and
-  what Urgent means for this release.
+  what Urgent means for this release. A second run of the same day adds its
+  build and commit to that Prompt instead of replacing them.
 
 ## Priority
 
@@ -136,6 +140,6 @@ fix; related issues; the evidence zip in Resources; and a pointer to the
 parent's Prompt. Labels: `Bug`, `Fix` and `Web app` for UI findings or
 `Platform` for the rest.
 
-Afterwards rewrite the parent's description with the final class table, the
-clusters and the duplicates, and put the parent's link next to the report
+Afterwards rewrite this run's section of the parent's description with the
+final class table, the clusters and the duplicates, update the total line, and put the parent's link next to the report
 link in the release issue.

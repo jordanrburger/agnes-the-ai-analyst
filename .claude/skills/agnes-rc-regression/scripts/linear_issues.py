@@ -330,7 +330,7 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
         [
             intro,
             "",
-            f"**One root cause, one PR.** {group['why']}",
+            f"**Grouped for one change.** {group['why']}",
             "",
             *sections,
             "## Evidence",
