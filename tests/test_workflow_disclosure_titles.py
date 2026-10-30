@@ -120,7 +120,7 @@ def test_ids_that_share_a_prefix_are_titled_separately(monkeypatch):
     )
     texts = [p["text"] for p in out["disclosure"]["acknowledgements_required"]]
     assert "in the artifact art-1. " in texts[0] and "One" not in texts[0]
-    assert 'in the artifact "Ten" (art-10).' in texts[1]
+    assert 'in the artifact “Ten” (art-10).' in texts[1]
 
 
 def test_a_restricted_agent_sees_a_title_only_inside_its_intersection(monkeypatch):
