@@ -2344,7 +2344,7 @@ describe('AgentsPage conversation messages', () => {
     const frame = (await screen.findByTitle(
       'Conversation with Partner deal-desk',
     )) as HTMLIFrameElement
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    await screen.findByRole('link', { name: /Pipeline digest/ })
     expect(scheduleCalls).toBe(0)
     expect(history.location.search).toContain('open=partner')
     expect(screen.getByTitle('Conversation with Partner deal-desk')).toBe(frame)
