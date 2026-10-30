@@ -23,16 +23,18 @@ async function saveReach(
 ) {
   const id = artifact.id
   const was = reachOf(artifact)
-  if (!requirePassword && artifact.has_password) await client.clearPassword(id)
+  const dropPassword = !requirePassword && Boolean(artifact.has_password)
   if (reach !== 'public') {
     await client.updateSettings(id, {
       instance_audience: reach === 'everyone' ? 'everyone' : 'shared',
     })
     if (was === 'public') await client.setVisibility(id, 'instance')
+    if (dropPassword) await client.clearPassword(id)
     return
   }
   if (was !== 'public' || password.trim())
     await client.setVisibility(id, 'public', password.trim() || undefined)
+  if (dropPassword) await client.clearPassword(id)
 }
 
 export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange }: LinkReachProps) {
