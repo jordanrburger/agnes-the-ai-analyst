@@ -80,14 +80,14 @@ def may_chat(monkeypatch):
 
 def test_a_reader_gets_no_fold_door(web_client, viewer_headers, fake_service, may_chat):  # noqa: F811
     pub = _make_pub(fake_service, "Fold doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text
     assert "data-fold-url" not in _comments_root(text)
 
 
 def test_no_door_without_a_chat_to_open(web_client, owner_headers, fake_service, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: False)
     pub = _make_pub(fake_service, "Fold doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert "data-fold-url" not in _comments_root(text)
 
 
@@ -95,7 +95,7 @@ def test_no_door_without_a_chat_to_open(web_client, owner_headers, fake_service,
 def test_no_door_on_final_or_trashed(web_client, owner_headers, fake_service, may_chat, status):  # noqa: F811
     pub = _make_pub(fake_service, "Fold doc")
     fake_service.repo.update_settings(pub["id"], status=status)
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert "data-fold-url" not in _comments_root(text)
 
 

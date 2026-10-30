@@ -141,13 +141,14 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
     from app.web.router import _artifact_shared_with, _summary_ai_available
 
     owner_label = _owner_label(pub)
+    shared_with = _artifact_shared_with(svc.repo, pub["id"])
     reach = reach_summary_for(
         pub,
         svc=svc,
         viewer_id=human_id(user),
         level=level,
         owner_label=owner_label,
-        shared_with=_artifact_shared_with(svc.repo, pub["id"]),
+        shared_with=shared_with,
         data_settings=_data_settings(svc, pub, level),
         people=_people(svc, pub["id"]),
     )
@@ -171,6 +172,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         if entry is None
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
         "reach": reach,
+        "shared_groups": _shared_groups(shared_with),
         **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
     }
 
@@ -193,4 +195,68 @@ def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bo
             {k: item[k] for k in ("key", "group", "group_label", "label", "hint", "checked")}
             for item in _reader_menu_items_context(decorated, brand)
         ],
+        "data_panel": _data_panel(svc, user, pub),
+    }
+
+
+def _shared_groups(shared_with: list[dict]) -> list[dict]:
+    from app.web.router import _group_member_count
+
+    rows = []
+    for row in shared_with:
+        members = None
+        if not row.get("is_everyone"):
+            try:
+                members = _group_member_count(row["id"])
+            except Exception:
+                members = None
+        rows.append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "level": row.get("level") or "read",
+                "is_everyone": bool(row.get("is_everyone")),
+                "members": members,
+            }
+        )
+    return rows
+
+
+def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
+    from app.auth.elevation import admin_reach
+    from app.web.router import (
+        _ARTIFACT_CADENCE_CHOICES,
+        _any_remote_table_registered,
+        _artifact_backing_accounts,
+        _artifact_unoffered_service_accounts,
+        _mark_unreadable_tables,
+    )
+    from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+
+    try:
+        settings = svc.data_settings(pub["id"])
+    except Exception:
+        settings = None
+    accounts = _artifact_backing_accounts()
+    _mark_unreadable_tables(accounts, svc, pub)
+    page_admin = admin_reach(user, rolling_out=True)
+    return {
+        "settings": settings,
+        "backing_accounts": [
+            {
+                "id": a["id"],
+                "label": a.get("name") or a.get("email") or a["id"],
+                "audience_names": a.get("audience_names") or [],
+                "unreadable_tables": a.get("unreadable_tables"),
+            }
+            for a in accounts
+        ],
+        "other_service_accounts": _artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
+        "remote_tables_available": _any_remote_table_registered(),
+        "viewer_authors": {
+            "approved": is_approved_author(human_id(user)),
+            "group": AUTHORS_GROUP,
+            "group_id": authors_group_id() if page_admin else None,
+        },
+        "cadence_choices": [{"seconds": s, "label": label} for s, label in _ARTIFACT_CADENCE_CHOICES],
     }

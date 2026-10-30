@@ -234,8 +234,8 @@ CATALOG: dict[str, AuditEvent] = {
     "session_analysis.finding.dismiss": AuditEvent(
         "session_analysis.finding.dismiss",
         "mutation",
-        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic or Category until its "
-        "condition has stayed clear for a full window and comes back.",
+        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic, Category or agent until "
+        "its condition has stayed clear for a full window and comes back.",
     ),
     "session_analysis.finding.list_view": AuditEvent(
         "session_analysis.finding.list_view",
@@ -1709,6 +1709,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.test_config": AuditEvent(
         "sso.test_config", "read", "An admin tested the SSO configuration's discovery document."
+    ),
+    "sso.test_result_read": AuditEvent(
+        "sso.test_result_read", "read", "An admin read the result of an SSO test sign-in."
     ),
     "sso.client_secret_set": AuditEvent("sso.client_secret_set", "mutation", "The SSO client secret was set."),
     "sso.config_update": AuditEvent("sso.config_update", "mutation", "The SSO configuration was updated."),

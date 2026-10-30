@@ -229,7 +229,7 @@ async function openAssistant() {
         : "The assistant could not be reached" +
           (status ? ` (the server answered ${status})` : "") +
           " — this is not about your permissions. Try again in a moment.") +
-        " You can still fill in the form below and create this yourself.\n",
+        " You can still fill in the form and create this yourself.\n",
     );
   }
 }

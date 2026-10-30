@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -248,6 +248,12 @@ async def send_magic_link(
     return {"message": "If this email is registered, you will receive a login link."}
 
 
+def _web_redirect(request: Request, url: str):
+    if "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"redirect": url})
+    return RedirectResponse(url=url, status_code=303)
+
+
 @router.post("/send-link/web")
 @_rate_limiter.shared_limit("5/minute", scope="magic_link_send")
 async def send_magic_link_web(
@@ -256,12 +262,13 @@ async def send_magic_link_web(
     next: str = Form(""),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Web form variant of ``/send-link`` — renders the 'check your email'
-    page instead of returning JSON. Mirrors ``password_login_web``'s
-    HTML-form sibling of the JSON ``/auth/password/login`` endpoint.
+    """Web form variant of ``/send-link``, posted by the ``/login/email``
+    page. A ``fetch`` that accepts JSON gets ``{"sent": ...}`` or
+    ``{"redirect": url}``; a plain form post is redirected to
+    ``/login/email?sent=1``, the page's own "check your email" state.
 
-    Same anti-enumeration behavior as ``send_magic_link``: always renders
-    the sent-page, regardless of whether the account exists.
+    Same anti-enumeration behavior as ``send_magic_link``: always answers
+    "sent", regardless of whether the account exists.
 
     ``next`` round-trips into the hidden field on ``login_magic_link.html``
     but does not yet thread through the magic-link token to the post-verify
@@ -269,7 +276,6 @@ async def send_magic_link_web(
     route (see ``verify_magic_link_get``).
     """
     from app.auth._common import safe_next_path
-    from app.web.router import _build_context, templates
 
     # Strip early so the rendered "we sent a link to <address>" copy shows the
     # cleaned address; the shared helper strips again, harmlessly.
@@ -278,10 +284,7 @@ async def send_magic_link_web(
         # Checked before the availability guard: a forced address belongs on
         # the sso door regardless of whether this one is even configured.
         target = safe_next_path(next, default="")
-        return RedirectResponse(
-            url="/auth/sso/login" + (f"?next={quote(target, safe='')}" if target else ""),
-            status_code=303,
-        )
+        return _web_redirect(request, "/auth/sso/login" + (f"?next={quote(target, safe='')}" if target else ""))
 
     # Mirror the GET page's availability guard (login_email_page): without a
     # mail transport the sent-page's "We sent a sign-in link" would be a lie —
@@ -291,7 +294,7 @@ async def send_magic_link_web(
     next_path = safe_next_path(next, default="")
     next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
     if not is_available():
-        return RedirectResponse(url=f"/login?error=email_not_configured{next_suffix}", status_code=303)
+        return _web_redirect(request, f"/login?error=email_not_configured{next_suffix}")
 
     # Offload the blocking SMTP send off the event loop — same Tier-1
     # rationale as the JSON /send-link variant.
@@ -307,25 +310,25 @@ async def send_magic_link_web(
         # Same trade as the JSON sibling: a configured-but-failing transport
         # must not render the "we sent a link" page. send_error is only set
         # for existing accounts, so unknown addresses keep the generic page.
-        return RedirectResponse(url=f"/login?error=email_send_failed{next_suffix}", status_code=303)
+        return _web_redirect(request, f"/login?error=email_send_failed{next_suffix}")
     if console_mode:
         logger.warning("=" * 60)
         logger.warning("Magic link for %s (LOCAL_DEV_MODE fallback):", email)
         logger.warning("    %s", link)
         logger.warning("=" * 60)
 
-    ctx = _build_context(
-        request,
-        email=email,
-        console_mode=console_mode,
-        magic_url=link if console_mode else None,
-        next_path=next_path,
-        # The sent-page expiry sentence renders from the real token TTL — a
-        # hand-copied number in the template drifted to "15 minutes" while
-        # the token lived an hour (Devin Review on PR #1288).
-        expires_minutes=MAGIC_LINK_EXPIRY // 60,
+    if "application/json" not in request.headers.get("accept", ""):
+        return RedirectResponse(url=f"/login/email?sent=1{next_suffix}", status_code=303)
+    return JSONResponse(
+        {
+            "sent": {
+                "email": email,
+                "console_mode": console_mode,
+                "magic_url": link if console_mode else None,
+                "expires_minutes": MAGIC_LINK_EXPIRY // 60,
+            }
+        }
     )
-    return templates.TemplateResponse(request, "login_magic_link_sent.html", ctx)
 
 
 def _consume_token(email: str, token: str) -> dict:

@@ -6,9 +6,10 @@ import { RunsSection } from './RunsSection'
 import type { SectionChrome } from './SectionLoadFailure'
 import { TriggersSection } from './TriggersSection'
 import { AUTONOMY_KEYS, type AutonomyKey } from './autonomyModel'
+import { sectionId } from './sectionLink'
 import type { Autonomy } from './useAutonomy'
 
-export const sectionId = (key: string) => `agent-builder-section-${key}`
+export { sectionId } from './sectionLink'
 
 export interface SectionOpenState {
   isOpen: (key: string) => boolean

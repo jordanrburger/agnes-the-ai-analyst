@@ -88,6 +88,11 @@ export function runNote(run: Pick<WorkflowRun, 'state'>): string | null {
   }
 }
 
+export function runRowNote(run: Pick<WorkflowRun, 'state'>): string | null {
+  if (run.state === 'failed') return 'Open the run to see why.'
+  return runNote(run)
+}
+
 export function modeLabel(run: Pick<WorkflowRun, 'mode'>): string {
   return run.mode === 'test' ? 'Test run' : 'Live run'
 }
@@ -253,7 +258,12 @@ export function startedBy(
 }
 
 export function money(value: string): string {
-  return `$${Number(value).toFixed(Number(value) < 1 ? 4 : 2)}`
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return `$${value}`
+  if (amount <= 0 || amount >= 1) return `$${amount.toFixed(2)}`
+  const precise = amount.toFixed(4).replace(/0+$/, '')
+  const decimals = precise.split('.')[1] ?? ''
+  return `$${decimals.length < 2 ? amount.toFixed(2) : precise}`
 }
 
 const RESERVED_NOTE = 'includes money set aside'

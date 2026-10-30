@@ -28,7 +28,7 @@ def _auth(token: str) -> dict:
 @pytest.mark.parametrize("domain", DOMAINS)
 def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
     c = seeded_app["client"]
-    resp = c.get(f"/admin/studio/{domain}", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get(f"/_legacy/admin/studio/{domain}", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     body = resp.text
     assert "isAdmin: false" in body
@@ -49,6 +49,12 @@ def test_requires_login(seeded_app, path):
     assert resp.status_code in (302, 307, 401, 403)
     if resp.status_code in (302, 307):
         assert "/login" in resp.headers.get("location", "")
+
+
+def test_studio_serves_the_spa_shell(seeded_app):
+    resp = seeded_app["client"].get("/admin/studio/mcp", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    assert 'id="agnes-spa"' in resp.text
 
 
 def test_studio_unknown_domain_404s(seeded_app):
@@ -94,7 +100,7 @@ def test_agent_domain_registered_as_direct_submit():
 
 def test_agent_studio_renders_publish_for_non_admin(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/admin/studio/agent", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/admin/studio/agent", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     body = resp.text
     assert "isAdmin: false" in body
@@ -105,7 +111,7 @@ def test_agent_studio_renders_publish_for_non_admin(seeded_app):
 
 def test_skill_studio_renders_publish_for_non_admin(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/admin/studio/skill", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/admin/studio/skill", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     body = resp.text
     assert "isAdmin: false" in body
@@ -139,7 +145,7 @@ def test_global_toast_is_announced_and_dismissable(seeded_app):
 
 def test_existing_domains_keep_suggestion_flow(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/admin/studio/data-package", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/admin/studio/data-package", headers=_auth(seeded_app["analyst_token"]))
     assert "submitDirect: false" in resp.text
     assert "Submit for approval" in resp.text
 
@@ -201,7 +207,7 @@ class TestStudioSelectFieldDropdown:
 
     def test_dropdown_js_module_is_loaded(self, seeded_app):
         resp = seeded_app["client"].get(
-            "/admin/studio/mcp",
+            "/_legacy/admin/studio/mcp",
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200
@@ -212,7 +218,7 @@ class TestStudioSelectFieldDropdown:
         field — no dropdown markup should appear on those pages."""
         for domain in ("data-package", "marketplace", "corporate-memory"):
             resp = seeded_app["client"].get(
-                f"/admin/studio/{domain}",
+                f"/_legacy/admin/studio/{domain}",
                 headers=_auth(seeded_app["admin_token"]),
             )
             assert resp.status_code == 200

@@ -20,9 +20,30 @@ export type DecisionDraft = components['schemas']['DecisionDraft']
 export type Outcome = DecisionCreate['outcome']
 export type SettingsUpdate = components['schemas']['SettingsUpdate']
 export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
+export type SharedGroup = components['schemas']['ArtifactSharedGroup']
 export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
+export type AccessRequestItem = components['schemas']['AccessRequestItem']
+export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
+export type Webhook = components['schemas']['ArtifactWebhook']
+export type WebhookCreate = components['schemas']['WebhookCreate']
+export type ArtifactWatch = components['schemas']['ArtifactWatch']
+export type DeliveryTestResult = components['schemas']['DeliveryTestResult']
+export type AuthHeader = components['schemas']['AuthHeaderIn']
+export type DataPanel = components['schemas']['ArtifactDataPanel']
+export type DataSettings = components['schemas']['ArtifactDataSettings']
+export type DataSettingsUpdate = components['schemas']['DataSettingsUpdate']
+export type DataManifest = components['schemas']['ArtifactDataResponse']
+export type DataQuery = components['schemas']['ArtifactDataQuery']
+export type CodeReview = components['schemas']['ArtifactCodeReview']
+export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
+export type ShareState = components['schemas']['ShareStateResponse']
+export type ShareTarget = components['schemas']['ShareTargetResponse']
+export type ShareUser = components['schemas']['ShareUser']
+export type PersonMatch = components['schemas']['ArtifactPersonMatch']
+
+const ACCESS_REQUEST_PAGE = 100
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -39,6 +60,14 @@ export const KEYS = {
     ['artifact-detail', id, 'comments', filter] as const,
   graph: (id: string) => ['artifact-detail', id, 'graph'] as const,
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
+  accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
+  reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
+  webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
+  data: (id: string) => ['artifact-detail', id, 'data'] as const,
+  share: (id: string) => ['artifact-detail', id, 'share'] as const,
+  shareGroups: ['artifact-detail', 'share-groups'] as const,
+  codeReview: (id: string) => ['artifact-detail', id, 'code-review'] as const,
+  watches: (id: string) => ['artifact-detail', id, 'watches'] as const,
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
@@ -70,6 +99,115 @@ export const artifactDetailApi = (api: ApiClient) => ({
         api.GET('/api/artifacts', { params: { query: { q, limit: 25, include_trashed: false } } }),
       )
     ).data,
+  accessRequests: async (id: string): Promise<AccessRequestItem[]> => {
+    const all: AccessRequestItem[] = []
+    for (let offset = 0; ; offset += ACCESS_REQUEST_PAGE) {
+      const page = (
+        await unwrap(
+          api.GET('/api/artifacts/access-requests', {
+            params: { query: { artifact_id: id, limit: ACCESS_REQUEST_PAGE, offset } },
+          }),
+        )
+      ).items
+      all.push(...page)
+      if (page.length < ACCESS_REQUEST_PAGE) return all
+    }
+  },
+  decideAccessRequest: (requestId: string, decision: 'approve' | 'decline') =>
+    unwrap(
+      api.POST('/api/artifacts/access-requests/{request_id}/decision', {
+        params: { path: { request_id: requestId } },
+        body: { decision },
+      }),
+    ),
+  reads: (id: string): Promise<ReadsResponse> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/reads', path(id))),
+  transferOwnership: (id: string, newOwner: string) =>
+    unwrap(
+      api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
+        ...path(id),
+        body: { new_owner_user_id: newOwner },
+      }),
+    ),
+  webhooks: async (id: string): Promise<Webhook[]> =>
+    (await unwrap(api.GET('/api/artifacts/{artifact_id}/webhooks', path(id)))).data,
+  createWebhook: (id: string, body: WebhookCreate): Promise<Webhook> =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/webhooks', { ...path(id), body })),
+  deleteWebhook: (id: string, webhookId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/webhooks/{webhook_id}', {
+        params: { path: { artifact_id: id, webhook_id: webhookId } },
+      }),
+    ),
+  testWebhook: (id: string, webhookId: string): Promise<DeliveryTestResult> =>
+    unwrap(
+      api.POST('/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test', {
+        params: { path: { artifact_id: id, webhook_id: webhookId } },
+      }),
+    ),
+  testWebhookUrl: (id: string, url: string, authHeader: AuthHeader | null) =>
+    unwrap(
+      api.POST('/api/artifacts/{artifact_id}/webhooks/test-url', {
+        ...path(id),
+        body: { url, auth_header: authHeader },
+      }),
+    ),
+  watches: async (id: string): Promise<ArtifactWatch[]> =>
+    (await unwrap(api.GET('/api/artifacts/{artifact_id}/watches', path(id)))).data,
+  unwatch: (id: string, watchId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
+        params: { path: { artifact_id: id, watch_id: watchId } },
+      }),
+    ),
+  testChannel: (channelId: string): Promise<DeliveryTestResult> =>
+    unwrap(
+      api.POST('/api/me/artifact-watch-channels/{channel_id}/test', {
+        params: { path: { channel_id: channelId } },
+      }),
+    ),
+  saveDataSettings: (id: string, body: DataSettingsUpdate): Promise<DataSettings> =>
+    unwrap(api.PUT('/api/artifacts/{artifact_id}/data-settings', { ...path(id), body })),
+  data: (id: string): Promise<DataManifest> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/data', path(id))),
+  refreshData: (id: string) =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/data/refresh', path(id))),
+  codeReview: (id: string): Promise<CodeReview> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/code-review', path(id))),
+  rerunCodeReview: (id: string): Promise<CodeReview> =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/code-review/rerun', { ...path(id), body: null })),
+  decideCodeReview: (id: string, body: CodeReviewDecision): Promise<CodeReview> =>
+    unwrap(api.POST('/api/admin/artifacts/{artifact_id}/code-review', { ...path(id), body })),
+  shareState: (id: string): Promise<ShareState> =>
+    unwrap(
+      api.GET('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+      }),
+    ),
+  shareGroups: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
+  setPeople: (id: string, users: ShareUser[]) =>
+    unwrap(
+      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body: { users, confirm_broad_share: false },
+      }),
+    ),
+  removeGroup: (id: string, groupId: string) =>
+    unwrap(
+      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body: { remove_group_ids: [groupId], confirm_broad_share: false },
+      }),
+    ),
+  searchPeople: async (q: string): Promise<PersonMatch[]> =>
+    (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q, limit: 10 } } }))).data,
+  setVisibility: (id: string, visibility: 'instance' | 'public', password?: string) =>
+    unwrap(
+      api.PUT('/api/artifacts/{artifact_id}/visibility', {
+        ...path(id),
+        body: password ? { visibility, password } : { visibility },
+      }),
+    ),
   updateSettings: (id: string, body: SettingsUpdate) =>
     unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body })),
   rename: (id: string, title: string) =>

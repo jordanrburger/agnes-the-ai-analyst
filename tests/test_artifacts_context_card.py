@@ -17,7 +17,7 @@ from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
 
 def test_knowledge_map_card_holds_the_map_and_the_list(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Context doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     head = _section_tag(text, "pd-connections-section")
     assert 'data-collapse-key="artifact-connections"' in head
     assert "is-collapsed" not in head
@@ -62,7 +62,7 @@ def test_link_changes_refresh_the_context_map():
 
 def test_header_copy_link_is_a_split_button_and_links_to_share_replaces_other_links(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Share doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-copy-caret"' in text and 'aria-haspopup="menu"' in text
     menu = text.split('id="pd-copy-menu"', 1)[1].split("</ul>", 1)[0]
     for label in ("reader", "review", "presentation", "raw"):
@@ -105,7 +105,7 @@ def test_stale_hover_highlight_is_cleared_when_the_panel_rebuilds():
 
 def test_pinned_header_copy_link_has_the_same_menu(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Pinned doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
     assert "pd-split__caret" in bar and 'aria-haspopup="menu"' in bar
     for label in ("reader", "review", "presentation", "raw"):
