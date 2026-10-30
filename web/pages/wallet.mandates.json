@@ -16,6 +16,7 @@
     "masks": [
       "time[datetime]"
     ],
+    "waitFor": "body:not(:has([data-state-kind=\"loading\"]))",
     "reason": "The \"As of\" stamp is the server's clock at the moment the API answered (the gate clock freezes only the browser), so two renders a second apart differ in it."
   }
 }

@@ -13,6 +13,7 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [],
+    "waitFor": "body:not(:has([data-state-kind=\"loading\"]))"
   }
 }
