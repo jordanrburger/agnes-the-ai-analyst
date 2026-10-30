@@ -254,6 +254,16 @@ def _sweep_stale(now: datetime, owner: str) -> int:
     return swept
 
 
+def _close_decided_waits() -> int:
+    closed = 0
+    for evaluation in memory_checks_repo().budget_waiting_evaluations(reader=MemoryReader.organisation()):
+        proposal = improvement_proposals_repo().get(evaluation["proposal_id"], reader=MemoryReader.organisation())
+        if proposal is None or proposal["status"] != STATUS_EVALUATING:
+            _abandon(evaluation)
+            closed += 1
+    return closed
+
+
 def _requeue_orphans(now: datetime) -> int:
     requeued = improvement_proposals_repo().requeue_orphaned_evaluations(updated_before=now - STALE_AFTER)
     for proposal_id in requeued:
@@ -953,7 +963,7 @@ def _tick(
         "failed": 0,
     }
     stats["costs_settled"] = _settle_costs(moment)
-    stats["stale"] = _sweep_stale(moment, owner)
+    stats["stale"] = _sweep_stale(moment, owner) + _close_decided_waits()
     stats["orphaned"] = _requeue_orphans(moment)
     if not _room_for_an_attempt(deadline):
         return stats

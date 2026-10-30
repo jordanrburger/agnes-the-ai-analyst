@@ -64,15 +64,12 @@ export const checkWaitText = (wait: CheckWait): string => {
   const place = `this proposal is number ${wait.position} in the queue`
   if (wait.budget_too_small)
     return `The daily check budget is smaller than one check, so no check can run until an admin raises it; ${place}.`
+  if (wait.runs_at && !wait.budget_spent)
+    return `These checks need more than what is left of today's check budget. They run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
   if (wait.runs_at)
     return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
   return `The checks run again on the next check run; ${place}.`
 }
-
-export const budgetWaitText = (wait: CheckWait): string =>
-  wait.runs_at
-    ? `Waiting for room in today's check budget. The checks run after it resets (${dayAndClock(wait.runs_at)}).`
-    : "Waiting for room in today's check budget."
 
 const plain = (kind: Exclude<CheckKind, 'decided_without'>, detail?: string): CheckState => ({
   kind,
@@ -100,7 +97,7 @@ export const checkState = (subject: CheckSubject): CheckState => {
   const evaluation = subject.evaluation
   if (subject.target_kind !== 'memory') return plain('not_checked')
   if (subject.status === 'evaluating' || evaluation?.status === 'running')
-    return plain('checking', subject.check_wait ? budgetWaitText(subject.check_wait) : undefined)
+    return plain('checking', subject.check_wait ? checkWaitText(subject.check_wait) : undefined)
   const decidedWithout = DECIDED_WITHOUT[subject.status]
   if (decidedWithout && (!evaluation || evaluation.status === 'abandoned'))
     return {
