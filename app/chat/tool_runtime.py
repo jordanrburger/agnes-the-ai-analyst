@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -239,6 +240,7 @@ def memory_text(turn: ToolTurn) -> str:
 
 def execute(turn: ToolTurn) -> TurnOutcome:
     from app.chat.agent_profile import record_snapshot, tool_runtime_prompt
+    from app.chat.run_shadow import offer
     from app.chat.tool_runtime_turn import run_turn, turn_limits
 
     record_snapshot(turn.session_id, turn.agent, turn.caller_email)
@@ -247,7 +249,12 @@ def execute(turn: ToolTurn) -> TurnOutcome:
         instructions += memory_text(turn)
     except Exception:
         logger.warning("tool runtime: memory for session %s could not be delivered", turn.session_id, exc_info=True)
-    return run_turn(turn, limits=turn_limits(turn.agent), instructions=instructions)
+    limits = turn_limits(turn.agent)
+    started = time.monotonic()
+    outcome = run_turn(turn, limits=limits, instructions=instructions)
+    duration_ms = int((time.monotonic() - started) * 1000)
+    offer(turn, instructions=instructions, limits=limits, outcome=outcome, duration_ms=duration_ms)
+    return outcome
 
 
 def message_fields(outcome: TurnOutcome) -> dict[str, Any]:

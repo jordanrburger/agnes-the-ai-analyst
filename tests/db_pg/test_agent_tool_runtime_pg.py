@@ -193,3 +193,99 @@ def test_an_exhausted_monthly_budget_stops_the_run_before_any_model_call(env, mo
     assert requests == []
     run = _run(env, agent)
     assert (run["status"], run["end_reason"]) == ("failed", "budget_exhausted")
+
+
+class _Inline:
+    def submit(self, fn, *args):
+        fn(*args)
+
+
+def _shadow_on(monkeypatch, **shadow) -> None:
+    from app import instance_config, switches
+    from app.chat import run_shadow
+
+    settings = {"sample_rate": 1.0, "daily_budget_usd": 1.0, "arms": ["claude-haiku-5-5+review"], **shadow}
+    real_value = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: (
+            settings.get(keys[2], default)
+            if keys[:2] == ("agent_review", "shadow")
+            else real_value(*keys, default=default)
+        ),
+    )
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "llm_model_routing" else real_switch(name)
+    )
+    monkeypatch.setattr(run_shadow, "_pool", _Inline())
+
+
+def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never_delivered(env, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_run_shadows_repo, chat_message_repo, llm_calls_repo, llm_usage_repo
+
+    requests = install_runtime_client(
+        monkeypatch,
+        [
+            reply(tool("catalog", "t1")),
+            reply(text("There are three tables.")),
+            reply(tool("artifact_create", "s1", title="Tables")),
+            reply(tool("catalog", "s2")),
+            reply(text("There are two tables.")),
+            reply(tool("submit_review", "r1", verdict="revise", reasons="The catalog lists three tables.")),
+            reply(text("There are three tables.")),
+            reply(tool("submit_review", "r2", verdict="approve", reasons="Matches the catalog.")),
+            reply(tool("submit_comparison", "j1", same=True, differences="")),
+        ],
+    )
+    _shadow_on(monkeypatch)
+    agent = _agent(env)
+
+    answered = _ask(env, agent)
+
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["answer"] == "There are three tables."
+    session = answered.json()["session_id"]
+    assert len(requests) == 9
+    assert env.peer.calls == ["catalog", "catalog"]
+    messages = chat_message_repo().list_messages(session)
+    assert [m.role for m in messages] == ["user", "assistant"]
+    assert len(llm_usage_repo().list_for_session(session, limit=10)) == 2
+    (row,) = agent_run_shadows_repo().list_for_turn(messages[-1].turn_id)
+    assert (row["status"], row["arm"], row["reviewer_model"]) == (
+        "completed",
+        "claude-haiku-5-5+review",
+        "claude-opus-5-5",
+    )
+    assert (row["llm_calls"], row["tool_calls"], row["write_attempts"]) == (4, 1, 1)
+    assert (row["reviews"], row["revised"], row["judge_verdict"]) == (2, True, "same")
+    assert [v["verdict"] for v in row["review_verdicts"]] == ["revise", "approve"]
+    assert (row["real_llm_calls"], row["real_tool_calls"], row["answer"]) == (2, 1, "There are three tables.")
+    assert all(call["workload"] != "agent_review" for call in llm_calls_repo().list_calls(session_id=session))
+    since = datetime.now(UTC) - timedelta(hours=1)
+    for purpose in ("shadow_run", "shadow_review", "shadow_judge"):
+        spent = llm_calls_repo().cost_usd_since(
+            workload="agent_review", purposes=[purpose], since=since, subject_id=row["id"]
+        )
+        assert spent > 0, purpose
+
+
+def test_a_run_that_tried_a_write_is_never_repeated(env, monkeypatch):
+    from src.repositories import agent_run_shadows_repo, chat_message_repo
+
+    requests = install_runtime_client(
+        monkeypatch,
+        [reply(tool("artifact_create", "t1", title="Report", visibility="instance")), reply(text("I could not."))],
+    )
+    _shadow_on(monkeypatch)
+    agent = _agent(env)
+
+    answered = _ask(env, agent)
+
+    assert answered.status_code == 200, answered.text
+    assert len(requests) == 2
+    turn = chat_message_repo().list_messages(answered.json()["session_id"])[-1].turn_id
+    assert agent_run_shadows_repo().list_for_turn(turn) == []

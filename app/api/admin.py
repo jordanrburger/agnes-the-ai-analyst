@@ -1099,6 +1099,7 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
 
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
+    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
     from app.instance_config import (
         COMPANY_DECISIONS_BOUNDS,
         SESSION_ANALYSIS_CLUSTERING_BOUNDS,
@@ -1107,11 +1108,11 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
 
-    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
-
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("issue_triage", "confidence_threshold")] = (float, 0.0, 1.0)
+    rules[("agent_review", "shadow", "sample_rate")] = (float, 0.0, 1.0)
+    rules[("agent_review", "shadow", "daily_budget_usd")] = (float, 0.0, None)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
@@ -1167,6 +1168,34 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
             continue
         span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
         raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
+
+
+def _validate_agent_review_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("agent_review")
+    if not isinstance(patch, dict):
+        return
+    from app.chat.run_shadow import is_claude_model, parse_arm
+
+    raw_shadow = patch.get("shadow")
+    shadow: dict[str, Any] = raw_shadow if isinstance(raw_shadow, dict) else {}
+    for key, value in (
+        ("reviewer_model", patch.get("reviewer_model")),
+        ("shadow.judge_model", shadow.get("judge_model")),
+    ):
+        if value not in (None, "") and not (isinstance(value, str) and is_claude_model(value)):
+            raise HTTPException(status_code=422, detail=f"agent_review.{key} must be a Claude model id, got {value!r}")
+    arms = shadow.get("arms")
+    if arms is None:
+        return
+    bad = [arm for arm in arms if parse_arm(arm) is None] if isinstance(arms, list) else [arms]
+    if bad:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "agent_review.shadow.arms entries must be a Claude model id, optionally followed by +review or "
+                f"+review@<Claude model id>, got {bad[0]!r}"
+            ),
+        )
 
 
 def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -3227,6 +3256,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "workflows",
     "knowledge",
     "agents",
+    "agent_review",
     "personal_agent",
     "agent_conversations",
     "autonomous_agent",
@@ -3498,6 +3528,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "push": "live",
     "data_apps": "live",
     "agents": "live",
+    "agent_review": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
     "autonomous_agent": "live",
@@ -4852,6 +4883,65 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How long a Repository Writer Lease lasts without a renewal, in minutes; at most 1440. A lease "
                 "past it can be taken by another place. Read on every acquire and renew."
             ),
+        },
+    },
+    "agent_review": {
+        "reviewer_model": {
+            "kind": "string",
+            "default": "claude-opus-5-5",
+            "hint": (
+                "The model that reviews an agent run's answer before it is delivered (a run review), never the "
+                "agent's own model. A Claude model id. Used by the shadow runs' reviews while the "
+                "llm_model_routing switch is on. Read on every review."
+            ),
+        },
+        "shadow": {
+            "kind": "object",
+            "hint": (
+                "Shadow runs: a sample of finished agent runs on the tools runtime that only read data is repeated in "
+                "the background on other models and compared with the real answer by a judge model. Nothing is "
+                "delivered or shown to the run's user. Runs only while the llm_model_routing switch is on and both "
+                "the sample rate and the daily budget are above 0."
+            ),
+            "fields": {
+                "sample_rate": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": (
+                        "Share of eligible agent runs (0 to 1) that get a shadow run. 0 = none. Read on every run, "
+                        "and a shadow run in progress stops at its next model call when it is set to 0."
+                    ),
+                },
+                "daily_budget_usd": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": (
+                        "Most USD all shadow runs, their reviews and judges may spend in a UTC day, counted from "
+                        "the llm_calls ledger. 0 = none. Shadow runs already in progress may go over it by their "
+                        "own spend. Read before every model call."
+                    ),
+                },
+                "arms": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": ["claude-haiku-5-5+review", "claude-sonnet-5-5"],
+                    "hint": (
+                        "The model setups each sampled run is repeated with, one shadow run per entry: a Claude "
+                        "model id, optionally followed by +review (reviewed by reviewer_model) or "
+                        "+review@<model id> (reviewed by that model). An entry with the agent's own model and no "
+                        "review is skipped. Read on every run."
+                    ),
+                },
+                "judge_model": {
+                    "kind": "string",
+                    "default": "claude-opus-5-5",
+                    "hint": (
+                        "The Claude model that compares a shadow run's answer with the real one: first whether they "
+                        "give the same result, and when they differ, which one the evidence supports. Read on every "
+                        "comparison."
+                    ),
+                },
+            },
         },
     },
     "personal_agent": {
@@ -6829,6 +6919,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
                 "openai. Turn on only once every API process and worker runs a release that carries it."
+            ),
+        },
+        "llm_model_routing_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "llm_model_routing_enabled", False),
+            "hint": (
+                "Per-task model routing. ON lets a sample of agent runs on the tools runtime that only read data be "
+                "repeated in the background on other models and compared with the real answer (shadow runs), once "
+                "agent_review.shadow sets a sample rate and a daily budget. Nothing is delivered or shown to the "
+                "run's user. OFF, or ON with nothing set there, changes nothing. Needs the in-process LLM runtime."
             ),
         },
         "otlp_store_first": {
@@ -10095,6 +10195,7 @@ def update_server_config(
     # typo surfaces to the operator who made it.
     _validate_session_analysis_section(request.sections)
     _validate_bounded_numbers_in_patch(request.sections)
+    _validate_agent_review_section(request.sections)
     _validate_personal_agent_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of

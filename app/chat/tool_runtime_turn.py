@@ -71,6 +71,10 @@ class TurnOutcome:
     unattended_denials: int = 0
     unattended_denied_tool: str | None = None
     end_facts: dict[str, Any] = field(default_factory=dict)
+    final_text: str = ""
+    messages: list[Any] = field(default_factory=list)
+    tool_calls: int = 0
+    write_attempts: int = 0
 
 
 class TurnStopped(Exception):
@@ -95,6 +99,13 @@ class TurnStopped(Exception):
 
 def tool_label(name: str) -> str:
     return f"{TOOL_PREFIX}{name}"
+
+
+def unattended_refusal(name: str) -> str:
+    return (
+        f"{name} needs approval and nobody is present to give it, so it was not run. "
+        "The agent's owner can approve it for unattended runs in the agent's settings."
+    )
 
 
 def unattended_denials(parts: list[dict] | None) -> tuple[int, str | None]:
@@ -303,6 +314,9 @@ class TurnState:
     )
     model_response: str | None = None
     stop_reason: str | None = None
+    write_attempts: int = 0
+    final_text: str = ""
+    messages: list[Any] = field(default_factory=list)
 
     @property
     def agent_id(self) -> str:
@@ -366,6 +380,9 @@ class UnattendedGate(WrapperToolset[None]):
         state = self.state
         call_id = ctx.tool_call_id or ""
         started = time.monotonic()
+        read_only = bool((tool.tool_def.metadata or {}).get("read_only"))
+        if not read_only:
+            state.write_attempts += 1
         stop = await asyncio.to_thread(state.stop_now)
         if stop is not None:
             state.transcript.result(call_id, stop.message, True)
@@ -375,14 +392,11 @@ class UnattendedGate(WrapperToolset[None]):
             state.transcript.result(call_id, message, True)
             raise ToolFailed(message)
         state.tool_calls += 1
-        if not (tool.tool_def.metadata or {}).get("read_only"):
+        if not read_only:
             decision = await asyncio.to_thread(state.approval, name)
             state.transcript.approval(call_id, decision)
             if decision == "unattended":
-                message = (
-                    f"{name} needs approval and nobody is present to give it, so it was not run. "
-                    "The agent's owner can approve it for unattended runs in the agent's settings."
-                )
+                message = unattended_refusal(name)
                 state.transcript.result(call_id, message, True)
                 await asyncio.to_thread(state.audit_call, name, tool_args, started, False)
                 raise ToolFailed(message)
@@ -547,6 +561,10 @@ def _outcome(state: TurnState, model: str, **extra: Any) -> TurnOutcome:
         llm_duration_ms=state.llm_duration_ms,
         unattended_denials=denials,
         unattended_denied_tool=denied_tool,
+        final_text=state.final_text,
+        messages=state.messages,
+        tool_calls=state.tool_calls,
+        write_attempts=state.write_attempts,
         **extra,
     )
 
@@ -566,11 +584,13 @@ async def _run(turn: ToolTurn, state: TurnState, spec: ModelSpec, model: str, in
             toolsets=[toolset],
             capabilities=[RunGuard(state, spec=spec, model=model)],
         )
-        await agent.run(
+        result = await agent.run(
             turn.prompt,
             model_settings={"max_tokens": MAX_OUTPUT_TOKENS, "cache": True},
             timeout=remaining,
         )
+    state.messages = result.all_messages()
+    state.final_text = result.output or ""
 
 
 def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOutcome:
