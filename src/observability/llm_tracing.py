@@ -43,6 +43,7 @@ from typing import Any
 
 from src.observability import otel as _otel
 from src.observability.llm_context import current_llm_context
+from src.observability.llm_error_reason import describe_exception
 from src.observability.llm_ledger import record_call
 from src.observability.llm_record import build_record, usage_from_anthropic, usage_from_openai
 
@@ -197,11 +198,14 @@ def trace_generation(
     context = current_llm_context().merged(purpose=purpose, user_id=distinct_id, subject_id=subject_id)
     started = time.monotonic()
     error_type: str | None = None
+    http_status: int | None = None
+    error_reason: str | None = None
     span = _otel.start_generation_span(provider=provider, model=model, context=context)
     try:
         yield capture
     except BaseException as exc:
         error_type = getattr(exc, "recorded_type", None) or type(exc).__name__
+        http_status, error_reason = describe_exception(exc, error_type=error_type)
         raise
     finally:
         latency_ms = int((time.monotonic() - started) * 1000)
@@ -219,6 +223,8 @@ def trace_generation(
                 latency_ms=latency_ms,
                 status="error" if error_type else "ok",
                 error_type=error_type,
+                http_status=http_status,
+                error_reason=error_reason,
                 prompt_chars=capture.prompt_chars,
                 completion_chars=capture.completion_chars,
                 stop_reason=capture.stop_reason,
