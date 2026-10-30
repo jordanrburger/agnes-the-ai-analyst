@@ -182,7 +182,15 @@ def test_unknown_time_zone_is_refused(client):
     assert c.get("/api/me/home/day/meetings?tz=Mars/Olympus", headers=h).status_code == 422
 
 
-def test_tasks_follow_pages_and_ask_for_issue_keys(client, connected):
+LINEAR_ISSUE_FIELDS = set(
+    "id uuid title description projectMilestone priority estimate url gitBranchName createdAt updatedAt archivedAt "
+    "completedAt startedAt canceledAt dueDate slaStartedAt slaMediumRiskAt slaHighRiskAt slaBreachesAt slaType status "
+    "statusType labels triageIntel createdBy createdById assignee assigneeId delegate delegateId project projectId "
+    "parentId team teamId cycleId".split()
+)
+
+
+def test_tasks_follow_pages_and_ask_only_for_fields_linear_accepts(client, connected):
     c, h = client
     pages = [
         ToolCallResult(
@@ -195,7 +203,8 @@ def test_tasks_follow_pages_and_ask_for_issue_keys(client, connected):
         body = c.get("/api/me/home/day/tasks", headers=h).json()
     assert [i["id"] for i in body["items"]] == ["T-1", "T-2"]
     first, second = (args.args[1].arguments for args in call.await_args_list)
-    assert "identifier" in first["fields"] and "cursor" not in first and second["cursor"] == "c1"
+    assert set(first["fields"]) <= LINEAR_ISSUE_FIELDS and "id" in first["fields"]
+    assert "cursor" not in first and second["cursor"] == "c1"
 
 
 def test_no_time_zone_means_utc_explicitly(client, connected):

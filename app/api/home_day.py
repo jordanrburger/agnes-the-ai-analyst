@@ -137,7 +137,6 @@ def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
             "orderBy": "updatedAt",
             "fields": [
                 "id",
-                "identifier",
                 "title",
                 "description",
                 "url",
@@ -295,7 +294,7 @@ def parse_issues(data: Any) -> list[DayFeedItem]:
     issues.sort(key=lambda i: (i.get("dueDate") is None, i.get("dueDate") or "", _priority(i)))
     items = []
     for issue in issues[:MAX_ITEMS]:
-        ref = str(issue.get("identifier") or issue.get("id") or "")
+        ref = str(issue.get("id") or "")
         labels = _labels(issue)
         items.append(
             DayFeedItem(
