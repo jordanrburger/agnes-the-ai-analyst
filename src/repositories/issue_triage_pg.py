@@ -244,19 +244,25 @@ class IssueTriagePgRepository:
                 is not None
             )
 
-    def list_open_group_assignments(self, *, limit: int = 500) -> list[tuple[str, int]]:
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    """SELECT t.issue_id, t.version FROM issue_triage t
-                         JOIN issue_reports r ON r.id = t.issue_id
-                        WHERE t.responder_kind = 'group' AND r.status <> 'resolved'
-                        ORDER BY t.set_at DESC
-                        LIMIT :limit"""
-                ),
-                {"limit": limit},
-            ).all()
-        return [(str(issue_id), int(version)) for issue_id, version in rows]
+    def reopen_items_closed_while_off(self, *, kind: str, resolution: str) -> int:
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """UPDATE notifications n
+                              SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, read_at = NULL,
+                                  created_at = now()
+                             FROM issue_triage t
+                             JOIN issue_reports r ON r.id = t.issue_id
+                            WHERE n.kind = :kind AND n.resolved_at IS NOT NULL AND n.resolution = :resolution
+                              AND n.target_id = t.issue_id
+                              AND n.event_key = :kind || ':' || t.issue_id || ':' || t.version
+                              AND t.responder_kind = 'group' AND r.status <> 'resolved'"""
+                    ),
+                    {"kind": kind, "resolution": resolution},
+                ).rowcount
+                or 0
+            )
 
     def list_moves(self, issue_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
