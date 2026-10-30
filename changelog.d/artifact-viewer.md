@@ -12,9 +12,10 @@
   expand button; ← and → step through the list), and watching asks one question, "Tell me when this
   changes?", with the channel, agent, URL and timing under More options. A preview whose version content
   can't be read shows the cover and an Open button. With the switch off, the artifact page and the
-  Artifacts list behave as before. Readers see the shortcuts the author left on under For readers
-  (Present, Versions, Comments, Ask Agnes, copy links); editors always see all of them, and
-  presentation turned off hides Present for everyone. The versions list (`GET /api/artifacts/{id}/versions`, CLI, MCP)
+  Artifacts list behave as before. The author's For readers choices shape the published page's document
+  menu; in the viewer they only hide Present, the review link, Download Markdown and Copy for an AI
+  assistant for readers, never Comments, Versions, Copy link or Ask; presentation turned off hides Present
+  for everyone. The versions list (`GET /api/artifacts/{id}/versions`, CLI, MCP)
   now names each version's author in `author_name`, and `embed-codes` takes `purpose: "view"` for the
   viewer's frame, which carries live data and counts as a read.
   Where the web editor is also on (`artifact_web_editor`), an Editor gets a pencil in the bar: **Edit** opens the
@@ -40,3 +41,17 @@
   comment's highlight stays on later versions while its passage is still there; highlights have dark-mode
   colours. The ⋯ menu groups the extra copy links under "Copy another link" and the link and password actions
   under "Link and password". The version picker shows from the second version on, as "Version N".
+  The viewer's bar shows who can open the artifact (Private, the groups' names, Everyone, Public link). The
+  version menu ends with "Compare versions…", and the notes keep their Compare button when several show at once
+  (a note row in a list can now carry a second button). Ask uses the instance's name and asks about the
+  version on screen. ⋯ adds Open review page, Download Markdown, Check numbers (when the version has numbers to
+  check) and Copy for an AI assistant. Details shows the content and design system of the current version and a
+  Show map button for the knowledge map; links to `#pd-tags`, `#pd-related` and `#pd-connections-section`
+  open Details at that place, and `#pd-access` opens Share for the owner and Sharing in Settings for others.
+  Your private tags in Details are called My labels, and public tags say they are public. The published
+  page's Manage document opens the settings sheet and Mark as final opens Lifecycle at Status. For someone who
+  can't change settings, ⋯ says "Access and settings…" in the viewer and on Artifacts. Access requests show the
+  requester's email and when they asked. Without an AI model, "Write it for me" and "Suggest from comments"
+  stay visible, turned off, with the reason on hover. In the Inbox, an artifact
+  notification shows the artifact in the pane again with the switch on. `include=viewer` adds `viewer.numbers`,
+  `viewer.content_system`, `viewer.design_system` and `viewer.sharing`, and `/api/page-data/artifacts` carries `viewer`.

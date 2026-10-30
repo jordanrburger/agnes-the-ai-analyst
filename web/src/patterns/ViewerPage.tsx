@@ -19,7 +19,7 @@ export interface ViewerPanel {
 }
 
 export interface ViewerBar {
-  back: { href: string; label: string }
+  back?: { href: string; label: string }
   lead?: ReactNode
   title: string
   marks?: ReactNode

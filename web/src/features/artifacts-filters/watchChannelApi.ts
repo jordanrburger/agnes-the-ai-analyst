@@ -250,6 +250,8 @@ export function watchChannelApi(api: ApiClient) {
 
 export const QUICK_DIGEST = 15
 
+const BECOMES_DEFAULT = 'It also becomes your default for future watches.'
+
 export type QuickPlan =
   | { kind: 'channel'; channelId: string; summary: string }
   | { kind: 'new'; agentId: string | null; summary: string }
@@ -266,7 +268,7 @@ export function quickPlan(
     return {
       kind: 'channel',
       channelId: existing.id,
-      summary: `New versions and comments go to “${existing.name ?? 'your channel'}”: ${describeChannel(existing)}.`,
+      summary: `New versions and comments go to “${existing.name ?? 'your channel'}”: ${describeChannel(existing)}.${existing.id === defaultId ? '' : ` ${BECOMES_DEFAULT}`}`,
     }
   if (agentsFailed)
     return {
@@ -277,6 +279,6 @@ export function quickPlan(
   return {
     kind: 'new',
     agentId: agent?.id ?? null,
-    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}.`,
+    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}. ${agent ? BECOMES_DEFAULT : 'Agnes creates this agent and makes it your default for future watches.'}`,
   }
 }

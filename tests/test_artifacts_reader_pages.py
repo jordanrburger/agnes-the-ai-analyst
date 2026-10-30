@@ -1354,7 +1354,7 @@ def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
         artifact=pub, actor={"id": "owner", "level": "manage"}, level="manage", user={"id": "owner"}
     )
     tag = artifacts_reader._menu_tail(manager, _chat_request()).decode()
-    assert f'data-manage="{origin}/artifacts/pub_1"' in tag
+    assert f'data-manage="{origin}/artifacts/pub_1#pd-sheet"' in tag
 
     reader_only = ReaderContext(artifact=pub, actor={"id": "r", "level": "read"}, level="read", user={"id": "r"})
     assert "data-manage" not in artifacts_reader._menu_tail(reader_only, _chat_request()).decode()

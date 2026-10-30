@@ -36,11 +36,20 @@ export function Banners(input: BannerInput) {
     id: `request-${r.id}`,
     tone: 'warn',
     title: `${requester(r)} asked to open this`,
-    detail: r.message ? `“${r.message}”` : undefined,
+    detail:
+      [
+        r.requester?.email && r.requester.email !== requester(r) ? r.requester.email : null,
+        r.created_at ? relativeAgo(r.created_at) : null,
+        r.message ? `“${r.message}”` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || undefined,
     action: { label: 'Approve as Reader', onClick: () => input.onDecide(r.id, 'approve') },
     onDismiss: () => input.onDecide(r.id, 'decline'),
     dismissLabel: 'Decline',
   }))
+  const version = versionItem(input)
+  if (version) items.push(version)
   if (input.draftSavedAt) {
     items.push({
       id: 'draft',
@@ -49,61 +58,14 @@ export function Banners(input: BannerInput) {
       detail: `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them from the editor.`,
     })
   }
-  const extra: { older?: NoteAction; compare?: NoteAction } = {}
-  const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
-  if (viewingOld) {
-    items.push({
-      id: 'older',
-      tone: 'neutral',
-      title: `Viewing v${input.showing}${input.showingNote ? `: ${input.showingNote}` : ''}`,
-      action: { label: `Back to v${input.head}`, onClick: input.onBackToCurrent },
-    })
-    extra.older = {
-      label: `Compare with v${input.head}`,
-      onClick: () => input.showing !== null && input.onCompareOlder(input.showing),
-    }
-  } else if (input.changes && input.changes.items.length > 0) {
-    const lines = input.changes.items.map((i) => i.text).join(' · ')
-    const openComments = input.onOpenComments
-    const action: NoteAction | undefined = input.changes.compare
-      ? {
-          label: input.highlight ? 'Hide highlights' : 'Highlight changes',
-          onClick: () => input.onHighlight(!input.highlight),
-        }
-      : openComments
-        ? { label: 'Open comments', onClick: openComments }
-        : undefined
-    const pair = input.changes.compare
-    if (pair)
-      extra.compare = {
-        label: `Compare v${pair.from} → v${pair.to}`,
-        onClick: () => input.onCompare(pair.from, pair.to),
-      }
-    items.push({
-      id: 'changes',
-      tone: 'neutral',
-      title: input.changes.meta ?? input.changes.title,
-      detail: lines,
-      action,
-      onDismiss: input.onDismissChanges,
-      dismissLabel: 'Not now',
-    })
-  }
   if (items.length === 0) return null
   if (items.length === 1) {
     const only = items[0]!
-    const actions: NoteAction[] = only.action ? [only.action] : []
-    const request = only.id.startsWith('request-') && only.onDismiss
-    if (request) actions.push({ label: 'Decline', onClick: only.onDismiss! })
-    if (only.id === 'older' && extra.older) actions.push(extra.older)
-    if (only.id === 'changes' && extra.compare) actions.push(extra.compare)
-    if (
-      only.id === 'changes' &&
-      input.onOpenComments &&
-      input.changes?.compare &&
-      input.changes.items.some((i) => i.href.includes('comments'))
+    const request = only.id.startsWith('request-')
+    const actions: NoteAction[] = [only.action, only.secondary].filter(
+      (a): a is NoteAction => a !== undefined,
     )
-      actions.push({ label: 'Open comments', onClick: input.onOpenComments })
+    if (request && only.onDismiss) actions.push({ label: 'Decline', onClick: only.onDismiss })
     return (
       <Note
         tone={only.tone}
@@ -117,4 +79,47 @@ export function Banners(input: BannerInput) {
     )
   }
   return <Note items={byUrgency(items)} />
+}
+
+function versionItem(input: BannerInput): NoteItem | null {
+  const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
+  if (viewingOld) {
+    return {
+      id: 'older',
+      tone: 'neutral',
+      title: `Viewing v${input.showing}`,
+      detail: input.showingNote || `The current version is v${input.head}.`,
+      action: { label: `Back to v${input.head}`, onClick: input.onBackToCurrent },
+      secondary: {
+        label: `Compare with v${input.head}`,
+        onClick: () => input.showing !== null && input.onCompareOlder(input.showing),
+      },
+    }
+  }
+  const changes = input.changes
+  if (!changes || changes.items.length === 0) return null
+  const pair = changes.compare
+  const openComments = input.onOpenComments
+  return {
+    id: 'changes',
+    tone: 'neutral',
+    title: changes.meta ?? changes.title,
+    detail: changes.items.map((i) => i.text).join(' · '),
+    action: pair
+      ? {
+          label: input.highlight ? 'Hide highlights' : 'Highlight changes',
+          onClick: () => input.onHighlight(!input.highlight),
+        }
+      : openComments
+        ? { label: 'Open comments', onClick: openComments }
+        : undefined,
+    secondary: pair
+      ? {
+          label: `Compare v${pair.from} → v${pair.to}`,
+          onClick: () => input.onCompare(pair.from, pair.to),
+        }
+      : undefined,
+    onDismiss: input.onDismissChanges,
+    dismissLabel: 'Not now',
+  }
 }

@@ -33,7 +33,14 @@ import {
 } from './model'
 import { StateView } from '../../patterns/StateView'
 import { CopyValue } from '../../patterns/CopyValue'
-import { AccessPicker, LinkSection, OpenedBy, PersonRows } from './ArtifactAccess'
+import {
+  AccessPicker,
+  LinkSection,
+  OpenedBy,
+  PersonRows,
+  useGroupAudiences,
+  withAudience,
+} from './ArtifactAccess'
 import {
   addPerson,
   peopleChanged,
@@ -165,9 +172,13 @@ export function ShareDialog({
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
+  const audiences = useGroupAudiences(api, id, artifactMode)
   const rows = useMemo(
-    () => (model ? buildRows(model, (iso) => formatTimestamp(iso)) : []),
-    [model],
+    () =>
+      model
+        ? buildRows(model, (iso) => formatTimestamp(iso)).map((r) => withAudience(r, audiences))
+        : [],
+    [model, audiences],
   )
   const reachable = artifactMode && (people.length > 0 || reach !== 'groups')
   const rawSummary = model ? changeSummary(model) : null

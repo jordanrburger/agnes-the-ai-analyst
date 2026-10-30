@@ -8962,10 +8962,9 @@ async def artifacts_content_systems_alias(request: Request):
 
 
 def _content_system_viewer(user: dict) -> str:
-    from app.artifacts.access import human_id
-    from src.artifacts.service import ArtifactsService
+    from app.artifacts.system_refs import content_system_viewer
 
-    return ArtifactsService.content_system_viewer(user) or human_id(user)
+    return content_system_viewer(user)
 
 
 def _system_link(text: str, href: str | None) -> Markup:
@@ -8975,33 +8974,17 @@ def _system_link(text: str, href: str | None) -> Markup:
 
 
 def _head_content_system(ref: str | None, user: dict) -> Markup | None:
-    if not ref:
-        return None
-    from src.content_systems import resolve
+    from app.artifacts.system_refs import content_system_link
 
-    try:
-        found = resolve.resolve(ref, _content_system_viewer(user))
-    except resolve.ContentSystemError:
-        return _system_link(ref, None)
-    number = found.ref.rpartition("@")[2]
-    return _system_link(f"{found.title} v{number}", f"/artifacts/content-systems/{quote(found.ref, safe='/@')}")
+    found = content_system_link(ref, user)
+    return _system_link(*found) if found else None
 
 
 def _head_design_system(ref: str | None, state: str | None) -> Markup | None:
-    if not ref:
-        return None
-    from src.repositories import design_systems_repo
+    from app.artifacts.system_refs import design_system_link
 
-    ds_id, _, number = ref.partition("@")
-    if state == "unresolved" or not number.isdigit():
-        return _system_link(ref, None)
-    repo = design_systems_repo()
-    row = repo.get(ds_id)
-    if not row or repo.get_version(row["id"], int(number)) is None:
-        return _system_link(ref, None)
-    key = row.get("slug") or row["id"]
-    label = f"{row.get('name') or key} v{number}"
-    return _system_link(label, "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}))
+    found = design_system_link(ref, state)
+    return _system_link(*found) if found else None
 
 
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)

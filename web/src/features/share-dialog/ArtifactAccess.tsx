@@ -1,10 +1,12 @@
 import { Button, Combobox, Label, Select } from '@keboola/design'
 import { Search, User, Users } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { CopyValue } from '../../patterns/CopyValue'
 import { formatTimestamp } from '../../patterns/timeFormat'
+import { groupAudience } from '../artifact-detail/access'
+import { KEYS, artifactDetailApi } from '../artifact-detail/api'
 import {
   addPerson,
   reachChoices,
@@ -13,7 +15,7 @@ import {
   type Reach,
   type Reader,
 } from './artifactReach'
-import { LEVELS, type ShareGroup } from './model'
+import { LEVELS, type Row, type ShareGroup } from './model'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -300,4 +302,33 @@ export function OpenedBy({ api, artifactId }: { api: ApiClient; artifactId: stri
       )}
     </div>
   )
+}
+
+export function useGroupAudiences(
+  api: ApiClient,
+  artifactId: string,
+  enabled: boolean,
+): Map<string, string> {
+  const context = useQuery({
+    queryKey: KEYS.context(artifactId),
+    queryFn: () => artifactDetailApi(api).context(artifactId),
+    enabled,
+    retry: false,
+  })
+  const groups = context.data?.shared_groups
+  return useMemo(
+    () =>
+      new Map(
+        (groups ?? []).flatMap((g) => {
+          const audience = groupAudience(g)
+          return audience ? [[g.id, audience] as const] : []
+        }),
+      ),
+    [groups],
+  )
+}
+
+export function withAudience(row: Row, audiences: Map<string, string>): Row {
+  const audience = row.kind === 'granted' && !row.meta ? audiences.get(row.id) : undefined
+  return audience ? { ...row, meta: audience } : row
 }

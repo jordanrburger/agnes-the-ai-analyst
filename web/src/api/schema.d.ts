@@ -38814,6 +38814,20 @@ export interface components {
             /** Service Account Id */
             service_account_id: string;
         };
+        /** ArtifactBackingAccount */
+        ArtifactBackingAccount: {
+            /**
+             * Audience Names
+             * @default []
+             */
+            audience_names: string[];
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Unreadable Tables */
+            unreadable_tables?: string[] | null;
+        };
         /** ArtifactByShareResponse */
         ArtifactByShareResponse: {
             /** Head Version */
@@ -39193,7 +39207,7 @@ export interface components {
         /** ArtifactDataPanel */
         ArtifactDataPanel: {
             /** Backing Accounts */
-            backing_accounts?: components["schemas"]["app__api__artifacts_models__ArtifactBackingAccount__2"][];
+            backing_accounts?: components["schemas"]["ArtifactBackingAccount"][];
             /** Cadence Choices */
             cadence_choices?: components["schemas"]["ArtifactCadenceChoice"][];
             /**
@@ -40303,7 +40317,7 @@ export interface components {
             owner_label: string;
             /** Public Links */
             public_links: boolean;
-            reach: components["schemas"]["app__api__artifacts_models__ArtifactReach__2"];
+            reach: components["schemas"]["ArtifactReach"];
             /** Reader Menu Items */
             reader_menu_items?: components["schemas"]["ArtifactReaderMenuItem"][];
             /**
@@ -40393,6 +40407,29 @@ export interface components {
             verification?: components["schemas"]["ArtifactVerification"] | null;
             /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
+        };
+        /** ArtifactReach */
+        ArtifactReach: {
+            /** Checks */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachData"];
+            /** Ok */
+            ok?: boolean | null;
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachWho"];
+        };
+        /** ArtifactReachCheck */
+        ArtifactReachCheck: {
+            /** Text */
+            text: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "ok" | "warn" | "danger";
         };
         /** ArtifactReachData */
         ArtifactReachData: {
@@ -40532,7 +40569,7 @@ export interface components {
              * Backing Accounts
              * @default []
              */
-            backing_accounts: components["schemas"]["app__api__artifacts_models__ArtifactBackingAccount__1"][];
+            backing_accounts: components["schemas"]["ArtifactBackingAccount"][];
             /**
              * Cadence Choices
              * @default []
@@ -40559,7 +40596,7 @@ export interface components {
             other_service_accounts: number;
             /** Public Links */
             public_links: boolean;
-            reach: components["schemas"]["app__api__artifacts_models__ArtifactReach__1"];
+            reach: components["schemas"]["ArtifactSettingsReach"];
             /**
              * Reader Menu Items
              * @default []
@@ -40576,6 +40613,23 @@ export interface components {
              */
             remote_tables_available: boolean;
             viewer_authors?: components["schemas"]["ArtifactViewerAuthors"] | null;
+        };
+        /**
+         * ArtifactSettingsReach
+         * @description The "Who sees what" card, every sentence computed server-side.
+         */
+        ArtifactSettingsReach: {
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachText"];
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachText"];
         };
         /** ArtifactSharedGroup */
         ArtifactSharedGroup: {
@@ -40646,6 +40700,13 @@ export interface components {
             suggestion_token: string;
             /** Summary */
             summary?: string | null;
+        };
+        /** ArtifactSystemLink */
+        ArtifactSystemLink: {
+            /** Href */
+            href?: string | null;
+            /** Label */
+            label: string;
         };
         /** ArtifactTagCount */
         ArtifactTagCount: {
@@ -41049,6 +41110,10 @@ export interface components {
              * @default false
              */
             can_edit_summary: boolean;
+            /** @description The content system the current version was written with, when it names one. */
+            content_system?: components["schemas"]["ArtifactSystemLink"] | null;
+            /** @description The design system the current version was styled with, when it names one. */
+            design_system?: components["schemas"]["ArtifactSystemLink"] | null;
             /** @description How the caller edits it with the web editor switch on; null when they cannot edit it from the web. */
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /** Is Admin */
@@ -41070,8 +41135,34 @@ export interface components {
              * @description The caller's own tags on it; null when they cannot tag it (an agent, or trashed).
              */
             my_tags?: string[] | null;
+            /**
+             * Numbers
+             * @description The current version has numbers a reader can check on its Check numbers page.
+             * @default false
+             */
+            numbers: boolean;
             /** Owner Name */
             owner_name?: string | null;
+            /** @description Who can open it, for the bar's sharing mark; null when it could not be read. */
+            sharing?: components["schemas"]["ArtifactViewerSharing"] | null;
+        };
+        /** ArtifactViewerSharing */
+        ArtifactViewerSharing: {
+            /**
+             * Groups
+             * @default []
+             */
+            groups: string[];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "private" | "groups" | "everyone" | "public";
+            /**
+             * People
+             * @default 0
+             */
+            people: number;
         };
         /**
          * ArtifactWatch
@@ -74865,78 +74956,6 @@ export interface components {
             updated_at: string;
             /** Version Number */
             version_number?: number | null;
-        };
-        /** ArtifactBackingAccount */
-        app__api__artifacts_models__ArtifactBackingAccount__1: {
-            /**
-             * Audience Names
-             * @default []
-             */
-            audience_names: string[];
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Unreadable Tables */
-            unreadable_tables?: string[] | null;
-        };
-        /** ArtifactBackingAccount */
-        app__api__artifacts_models__ArtifactBackingAccount__2: {
-            /** Audience Names */
-            audience_names?: string[];
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Unreadable Tables */
-            unreadable_tables?: string[] | null;
-        };
-        /** ArtifactReachCheck */
-        app__api__artifacts_models__ArtifactReachCheck__1: {
-            /** Text */
-            text: string;
-            /** Tone */
-            tone: string;
-        };
-        /** ArtifactReachCheck */
-        app__api__artifacts_models__ArtifactReachCheck__2: {
-            /** Text */
-            text: string;
-            /**
-             * Tone
-             * @enum {string}
-             */
-            tone: "ok" | "warn" | "danger";
-        };
-        /**
-         * ArtifactReach
-         * @description The "Who sees what" card, every sentence computed server-side.
-         */
-        app__api__artifacts_models__ArtifactReach__1: {
-            /**
-             * Checks
-             * @default []
-             */
-            checks: components["schemas"]["app__api__artifacts_models__ArtifactReachCheck__1"][];
-            data: components["schemas"]["ArtifactReachText"];
-            /** Password Badge */
-            password_badge?: string | null;
-            /** Password Inert Note */
-            password_inert_note?: string | null;
-            who: components["schemas"]["ArtifactReachText"];
-        };
-        /** ArtifactReach */
-        app__api__artifacts_models__ArtifactReach__2: {
-            /** Checks */
-            checks: components["schemas"]["app__api__artifacts_models__ArtifactReachCheck__2"][];
-            data: components["schemas"]["ArtifactReachData"];
-            /** Ok */
-            ok?: boolean | null;
-            /** Password Badge */
-            password_badge?: string | null;
-            /** Password Inert Note */
-            password_inert_note?: string | null;
-            who: components["schemas"]["ArtifactReachWho"];
         };
         /** TemplateGetResponse */
         app__api__claude_md__TemplateGetResponse: {

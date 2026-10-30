@@ -71,14 +71,36 @@ const PANEL_HASHES: Record<string, string> = {
   'pd-tags': 'details',
   'pd-summary': 'details',
   'pd-related': 'details',
+  'pd-details': 'details',
+  'pd-connections-section': 'details',
+}
+
+const DETAIL_FOCUS: Record<string, string> = {
+  'pd-tags': 'pd-tags',
+  'pd-summary': 'pd-summary',
+  'pd-related': 'pd-related',
+  'pd-connections-section': 'pd-related',
+}
+
+function hashKey(hash: string): string {
+  const raw = hash.replace(/^#/, '')
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+function focusFor(hash: string): string | null {
+  return DETAIL_FOCUS[hashKey(hash)] ?? null
 }
 
 function panelFor(hash: string): string | null {
-  return PANEL_HASHES[decodeURIComponent(hash.replace(/^#/, ''))] ?? null
+  return PANEL_HASHES[hashKey(hash)] ?? null
 }
 
 function sheetTarget(hash: string): string | null {
-  const key = decodeURIComponent(hash.replace(/^#/, ''))
+  const key = hashKey(hash)
   return (SHEET_TARGETS as readonly string[]).includes(key) ? key : null
 }
 
@@ -139,17 +161,28 @@ export function useArtifactViewer(
   const [watching, setWatching] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
+  const [detailFocus, setDetailFocus] = useState<string | null>(() =>
+    focusFor(window.location.hash),
+  )
   useEffect(() => {
     const onHash = () => {
       const next = sheetTarget(window.location.hash)
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
+      setDetailFocus(focusFor(window.location.hash))
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   const [seen, setSeen] = useState<Seen | null | undefined>(undefined)
+  useEffect(() => {
+    if (!viewer || settings !== 'pd-access') return
+    if (at(viewer.level, 'owner')) {
+      setSettings(null)
+      if (!trashed) setSharing(true)
+    }
+  }, [viewer, settings, trashed])
 
   useEffect(() => {
     if (!data) return
@@ -432,6 +465,8 @@ export function useArtifactViewer(
                   viewer,
                   manage,
                   head,
+                  focus: detailFocus,
+                  onFocused: () => setDetailFocus(null),
                 }}
               />
             ),
@@ -439,11 +474,7 @@ export function useArtifactViewer(
         ]
       : []),
   ]
-  const panels = allPanels.filter(
-    (p) =>
-      !(p.value === 'comments' && hides.has('comment')) &&
-      !(p.value === 'versions' && hides.has('versions')),
-  )
+  const panels = allPanels
 
   const page: ArtifactViewerState['page'] = {
     query: artifact,
@@ -458,24 +489,34 @@ export function useArtifactViewer(
       title: a.title || 'Untitled artifact',
       marks: (
         <>
-          <Marks artifact={a} />
-          {!hides.has('versions') && (
-            <VersionChip
-              versions={versions.data ?? []}
-              head={head}
-              showing={showing}
-              fresh={!!changes && changes.items.length > 0}
-              onPick={(n) => {
-                setPicked(n === head ? null : n)
-                setHighlight(false)
-              }}
-            />
-          )}
+          <Marks
+            artifact={a}
+            publicLinks={bootstrap.artifacts?.public_links !== false}
+            instanceName={bootstrap.instance.name}
+          />
+          <VersionChip
+            versions={versions.data ?? []}
+            head={head}
+            showing={showing}
+            fresh={!!changes && changes.items.length > 0}
+            onPick={(n) => {
+              setPicked(n === head ? null : n)
+              setHighlight(false)
+            }}
+            onCompare={(from, to) => setComparing({ from, to })}
+          />
         </>
       ),
       secondaryAction:
-        a.viewer?.ask_url && !trashed && !hides.has('chat') ? (
-          <AskAgnesButton href={a.viewer.ask_url} label="Ask Agnes" />
+        a.viewer?.ask_url && !trashed ? (
+          <AskAgnesButton
+            href={
+              showing !== null && showing !== head
+                ? `${a.viewer.ask_url}?v=${showing}`
+                : a.viewer.ask_url
+            }
+            label={`Ask ${brand}`}
+          />
         ) : undefined,
       tools:
         trashed || !a.viewer?.edit ? undefined : (
@@ -487,14 +528,12 @@ export function useArtifactViewer(
             onReopen={reopenToEdit}
           />
         ),
-      panelEntry: hides.has('comment')
-        ? undefined
-        : {
-            tab: 'comments',
-            text: 'Comments',
-            icon: <MessageSquare aria-hidden size={14} />,
-            count: comments.counts?.open || undefined,
-          },
+      panelEntry: {
+        tab: 'comments',
+        text: 'Comments',
+        icon: <MessageSquare aria-hidden size={14} />,
+        count: comments.counts?.open || undefined,
+      },
       present:
         !trashed && head !== null && !!a.url && a.presentation !== 'off' && !hides.has('present'),
       primaryAction: trashed ? (
@@ -509,6 +548,7 @@ export function useArtifactViewer(
         </Button>
       ) : undefined,
       menu: viewerMenu(a, a.viewer, {
+        brand,
         edit: a.viewer?.edit
           ? a.viewer.edit.state === 'edit' &&
             a.viewer.edit.route === 'agnes' &&
@@ -542,7 +582,7 @@ export function useArtifactViewer(
         highlight={highlight}
         onHighlight={setHighlight}
         onDismissChanges={() => setChangesShut(true)}
-        onOpenComments={hides.has('comment') ? undefined : () => setPanel('comments')}
+        onOpenComments={() => setPanel('comments')}
         onCompare={(from, to) => setComparing({ from, to })}
         requests={requests.data ?? []}
         onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
@@ -662,7 +702,7 @@ export function useArtifactViewer(
           }}
         />
       )}
-      {settings && (
+      {settings && !(settings === 'pd-access' && !viewer) && (
         <SettingsSheet
           api={api}
           id={id}

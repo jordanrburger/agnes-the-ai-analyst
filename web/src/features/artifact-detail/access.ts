@@ -43,6 +43,18 @@ export const ROLE_ITEMS = LEVELS.map(([value, label]) => ({ value, label }))
 export const roleLabel = (level: string | null | undefined) =>
   LEVELS.find(([value]) => value === (level || 'read'))?.[1] ?? 'Reader'
 
+export const ROLE_LEGEND =
+  'Reader reads. Commenter reads and comments. Editor publishes new versions and changes settings.'
+
+export function groupAudience(group: {
+  is_everyone?: boolean | null
+  members?: number | null
+}): string | null {
+  if (group.is_everyone) return SHARING_LABEL.everyone
+  if (group.members == null) return null
+  return `${group.members} ${group.members === 1 ? 'member' : 'members'}`
+}
+
 export interface Person {
   email: string
   name: string

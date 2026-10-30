@@ -7,6 +7,8 @@ import {
   Select,
   TextInput,
   Textarea,
+  Tooltip,
+  TooltipProvider,
 } from '@keboola/design'
 import { ChevronDownIcon, SparklesIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -49,6 +51,23 @@ export interface DecisionsContext {
 }
 
 const NONE = 'none'
+
+export const AI_OFF_REASON = 'No AI model is set up. Ask an admin to add one in the AI settings.'
+
+export function AiOff({ label }: { label: string }) {
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={AI_OFF_REASON} triggerAsChild>
+        <span className="tw:inline-flex" tabIndex={0} aria-label={`${label}. ${AI_OFF_REASON}`}>
+          <Button variant="invisible" size="small" disabled tabIndex={-1}>
+            <SparklesIcon aria-hidden size={14} />
+            {label}
+          </Button>
+        </span>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
 
 const OUTCOMES: { value: Outcome; label: string }[] = [
   { value: 'accepted', label: 'Accepted' },
@@ -253,6 +272,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
               </DropdownMenu.Content>
             </DropdownMenu>
           )}
+          {!ctx.aiAvailable && ctx.versions.length > 0 && <AiOff label="Suggest from comments" />}
         </div>
       )}
       {drafts && (

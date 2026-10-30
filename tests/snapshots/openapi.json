@@ -9791,6 +9791,46 @@
         "title": "ArtifactAudienceResponse",
         "type": "object"
       },
+      "ArtifactBackingAccount": {
+        "properties": {
+          "audience_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Audience Names",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unreadable_tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreadable Tables"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ArtifactBackingAccount",
+        "type": "object"
+      },
       "ArtifactByShareResponse": {
         "properties": {
           "head_version": {
@@ -11086,7 +11126,7 @@
         "properties": {
           "backing_accounts": {
             "items": {
-              "$ref": "#/components/schemas/app__api__artifacts_models__ArtifactBackingAccount__2"
+              "$ref": "#/components/schemas/ArtifactBackingAccount"
             },
             "title": "Backing Accounts",
             "type": "array"
@@ -15539,7 +15579,7 @@
             "type": "boolean"
           },
           "reach": {
-            "$ref": "#/components/schemas/app__api__artifacts_models__ArtifactReach__2"
+            "$ref": "#/components/schemas/ArtifactReach"
           },
           "reader_menu_items": {
             "items": {
@@ -15850,6 +15890,86 @@
           "truncated"
         ],
         "title": "ArtifactQueryResult",
+        "type": "object"
+      },
+      "ArtifactReach": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReachCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ArtifactReachData"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "password_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Badge"
+          },
+          "password_inert_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Inert Note"
+          },
+          "who": {
+            "$ref": "#/components/schemas/ArtifactReachWho"
+          }
+        },
+        "required": [
+          "who",
+          "data",
+          "checks"
+        ],
+        "title": "ArtifactReach",
+        "type": "object"
+      },
+      "ArtifactReachCheck": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tone": {
+            "enum": [
+              "ok",
+              "warn",
+              "danger"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tone",
+          "text"
+        ],
+        "title": "ArtifactReachCheck",
         "type": "object"
       },
       "ArtifactReachData": {
@@ -16324,7 +16444,7 @@
           "backing_accounts": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/app__api__artifacts_models__ArtifactBackingAccount__1"
+              "$ref": "#/components/schemas/ArtifactBackingAccount"
             },
             "title": "Backing Accounts",
             "type": "array"
@@ -16368,7 +16488,7 @@
             "type": "boolean"
           },
           "reach": {
-            "$ref": "#/components/schemas/app__api__artifacts_models__ArtifactReach__1"
+            "$ref": "#/components/schemas/ArtifactSettingsReach"
           },
           "reader_menu_items": {
             "default": [],
@@ -16414,6 +16534,53 @@
           "chat_question_max_chars"
         ],
         "title": "ArtifactSettingsContext",
+        "type": "object"
+      },
+      "ArtifactSettingsReach": {
+        "description": "The \"Who sees what\" card, every sentence computed server-side.",
+        "properties": {
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReachCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          },
+          "password_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Badge"
+          },
+          "password_inert_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Inert Note"
+          },
+          "who": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          }
+        },
+        "required": [
+          "who",
+          "data"
+        ],
+        "title": "ArtifactSettingsReach",
         "type": "object"
       },
       "ArtifactSharedGroup": {
@@ -16650,6 +16817,30 @@
           "suggestion_token"
         ],
         "title": "ArtifactSummarySuggestion",
+        "type": "object"
+      },
+      "ArtifactSystemLink": {
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "ArtifactSystemLink",
         "type": "object"
       },
       "ArtifactTagCount": {
@@ -18485,6 +18676,28 @@
             "title": "Can Edit Summary",
             "type": "boolean"
           },
+          "content_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSystemLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system the current version was written with, when it names one."
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSystemLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The design system the current version was styled with, when it names one."
+          },
           "edit": {
             "anyOf": [
               {
@@ -18536,6 +18749,12 @@
             "description": "The caller's own tags on it; null when they cannot tag it (an agent, or trashed).",
             "title": "My Tags"
           },
+          "numbers": {
+            "default": false,
+            "description": "The current version has numbers a reader can check on its Check numbers page.",
+            "title": "Numbers",
+            "type": "boolean"
+          },
           "owner_name": {
             "anyOf": [
               {
@@ -18546,6 +18765,17 @@
               }
             ],
             "title": "Owner Name"
+          },
+          "sharing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerSharing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who can open it, for the bar's sharing mark; null when it could not be read."
           }
         },
         "required": [
@@ -18554,6 +18784,38 @@
           "may_start_chat"
         ],
         "title": "ArtifactViewerContext",
+        "type": "object"
+      },
+      "ArtifactViewerSharing": {
+        "properties": {
+          "groups": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "level": {
+            "enum": [
+              "private",
+              "groups",
+              "everyone",
+              "public"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "people": {
+            "default": 0,
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "ArtifactViewerSharing",
         "type": "object"
       },
       "ArtifactWatch": {
@@ -116865,230 +117127,6 @@
           "updated_at"
         ],
         "title": "DecisionOut",
-        "type": "object"
-      },
-      "app__api__artifacts_models__ArtifactBackingAccount__1": {
-        "properties": {
-          "audience_names": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Audience Names",
-            "type": "array"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "unreadable_tables": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unreadable Tables"
-          }
-        },
-        "required": [
-          "id",
-          "label"
-        ],
-        "title": "ArtifactBackingAccount",
-        "type": "object"
-      },
-      "app__api__artifacts_models__ArtifactBackingAccount__2": {
-        "properties": {
-          "audience_names": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Audience Names",
-            "type": "array"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "unreadable_tables": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unreadable Tables"
-          }
-        },
-        "required": [
-          "id",
-          "label"
-        ],
-        "title": "ArtifactBackingAccount",
-        "type": "object"
-      },
-      "app__api__artifacts_models__ArtifactReachCheck__1": {
-        "properties": {
-          "text": {
-            "title": "Text",
-            "type": "string"
-          },
-          "tone": {
-            "title": "Tone",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tone",
-          "text"
-        ],
-        "title": "ArtifactReachCheck",
-        "type": "object"
-      },
-      "app__api__artifacts_models__ArtifactReachCheck__2": {
-        "properties": {
-          "text": {
-            "title": "Text",
-            "type": "string"
-          },
-          "tone": {
-            "enum": [
-              "ok",
-              "warn",
-              "danger"
-            ],
-            "title": "Tone",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tone",
-          "text"
-        ],
-        "title": "ArtifactReachCheck",
-        "type": "object"
-      },
-      "app__api__artifacts_models__ArtifactReach__1": {
-        "description": "The \"Who sees what\" card, every sentence computed server-side.",
-        "properties": {
-          "checks": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/app__api__artifacts_models__ArtifactReachCheck__1"
-            },
-            "title": "Checks",
-            "type": "array"
-          },
-          "data": {
-            "$ref": "#/components/schemas/ArtifactReachText"
-          },
-          "password_badge": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password Badge"
-          },
-          "password_inert_note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password Inert Note"
-          },
-          "who": {
-            "$ref": "#/components/schemas/ArtifactReachText"
-          }
-        },
-        "required": [
-          "who",
-          "data"
-        ],
-        "title": "ArtifactReach",
-        "type": "object"
-      },
-      "app__api__artifacts_models__ArtifactReach__2": {
-        "properties": {
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/app__api__artifacts_models__ArtifactReachCheck__2"
-            },
-            "title": "Checks",
-            "type": "array"
-          },
-          "data": {
-            "$ref": "#/components/schemas/ArtifactReachData"
-          },
-          "ok": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ok"
-          },
-          "password_badge": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password Badge"
-          },
-          "password_inert_note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password Inert Note"
-          },
-          "who": {
-            "$ref": "#/components/schemas/ArtifactReachWho"
-          }
-        },
-        "required": [
-          "who",
-          "data",
-          "checks"
-        ],
-        "title": "ArtifactReach",
         "type": "object"
       },
       "app__api__claude_md__TemplateGetResponse": {

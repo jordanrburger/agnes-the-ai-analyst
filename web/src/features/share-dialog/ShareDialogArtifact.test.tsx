@@ -40,6 +40,12 @@ beforeEach(() => {
         audience: 'everyone',
         users: [{ user_id: 'u1', email: 'ann@example.com', name: 'Ann', level: 'read' }],
       })
+    if (req.method === 'GET' && pathname === '/api/artifacts/p1/page-context')
+      return json({
+        shared_groups: [
+          { id: 'g_fin', name: 'Finance', level: 'manage', is_everyone: false, members: 4 },
+        ],
+      })
     if (req.method === 'GET' && pathname === '/api/artifacts/p1/reads')
       return json({
         summary: { total: 2 },
@@ -93,6 +99,7 @@ describe('ShareDialog for an artifact', () => {
     expect(screen.getByLabelText('Add people or groups')).toBeInTheDocument()
     expect(screen.getByText('https://reader.example/p/x')).toBeInTheDocument()
     expect(await screen.findByText('Tom Berg')).toBeInTheDocument()
+    expect(await screen.findByText('4 members')).toBeInTheDocument()
   })
 
   it('saves a removed person and a narrower link in one Save', async () => {

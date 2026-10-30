@@ -1,11 +1,13 @@
 import { Button, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { SparklesIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
+  DialogShell,
   FactList,
+  KnowledgeMap,
   ListRow,
   OverflowMenu,
   ResourcePicker,
@@ -19,8 +21,17 @@ import {
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
+import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
+import {
+  MAP_GROUPS,
+  hasConnections,
+  mapLinks,
+  mapNodes,
+  nodeCaption,
+} from '../artifact-detail/knowledge'
 import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
+import { AiOff } from './DecisionsPanel'
 
 interface LinkRow {
   id: string
@@ -57,15 +68,32 @@ export interface DetailsContext {
   viewer: ViewerContext | null | undefined
   manage: boolean
   head: number | null
+  focus?: string | null
+  onFocused?: () => void
 }
 
 export function DetailsBody({ ctx }: { ctx: DetailsContext }) {
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!ctx.focus) return
+    const target = root.current?.querySelector<HTMLElement>(`#${ctx.focus}`)
+    if (!target) return
+    target.scrollIntoView({ block: 'start' })
+    target.querySelector<HTMLElement>('input, textarea, button')?.focus({ preventScroll: true })
+    ctx.onFocused?.()
+  }, [ctx.focus])
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6">
-      <Summary ctx={ctx} />
-      <Related ctx={ctx} />
+    <div ref={root} className="tw:flex tw:flex-col tw:gap-6">
+      <div id="pd-summary">
+        <Summary ctx={ctx} />
+      </div>
+      <div id="pd-related">
+        <Related ctx={ctx} />
+      </div>
       <About ctx={ctx} />
-      <Tags ctx={ctx} />
+      <div id="pd-tags">
+        <Tags ctx={ctx} />
+      </div>
     </div>
   )
 }
@@ -167,20 +195,23 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
             />
           </FormGroup>
           <FormGroup>
-            <Label htmlFor={keywordsId}>Keywords</Label>
+            <Label htmlFor={keywordsId}>Tags</Label>
             <TextInput
               id={keywordsId}
               placeholder="revenue, q3, board"
               value={keywords}
               onValueChange={setKeywords}
             />
-            <FormGroup.Help>Comma-separated, at most 20.</FormGroup.Help>
+            <FormGroup.Help>
+              Comma-separated, at most 20. Tags are public: everyone who can open it sees them and
+              can filter Artifacts by them.
+            </FormGroup.Help>
           </FormGroup>
           <div className="tw:flex tw:flex-wrap tw:gap-2">
             <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
               {save.isPending ? 'Saving…' : 'Save summary'}
             </Button>
-            {ctx.viewer?.ai_available && (
+            {ctx.viewer?.ai_available ? (
               <Button
                 variant="invisible"
                 size="small"
@@ -190,6 +221,8 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
                 <SparklesIcon aria-hidden size={14} />
                 {generate.isPending ? 'Writing…' : 'Write it for me'}
               </Button>
+            ) : (
+              <AiOff label="Write it for me" />
             )}
             <Button variant="invisible" size="small" onClick={() => setEditing(false)}>
               Cancel
@@ -212,6 +245,11 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
               ))}
             </div>
           )}
+          {(a.head_keywords?.length ?? 0) > 0 && (
+            <span className="tw:text-sm tw:text-muted-foreground">
+              Tags are public: everyone who can open it sees them.
+            </span>
+          )}
         </div>
       ) : null}
     </SidePanelSection>
@@ -226,6 +264,12 @@ function Related({ ctx }: { ctx: DetailsContext }) {
   const a = ctx.artifact
   const queryClient = useQueryClient()
   const [picking, setPicking] = useState(false)
+  const [mapping, setMapping] = useState(false)
+  const detailApi = artifactDetailApi(ctx.api)
+  const graph = useQuery({
+    queryKey: DETAIL_KEYS.graph(a.id),
+    queryFn: () => detailApi.graph(a.id),
+  })
   const key = ['artifact-viewer', a.id, 'links']
   const links = useQuery({
     queryKey: key,
@@ -299,13 +343,23 @@ function Related({ ctx }: { ctx: DetailsContext }) {
           : undefined
       }
       end={
-        canChange ? (
-          <Button variant="secondary" size="small" onClick={() => setPicking(true)}>
-            Add related
-          </Button>
+        canChange || (graph.data && hasConnections(graph.data)) ? (
+          <div className="tw:flex tw:gap-2">
+            {graph.data && hasConnections(graph.data) && (
+              <Button variant="invisible" size="small" onClick={() => setMapping(true)}>
+                Show map
+              </Button>
+            )}
+            {canChange && (
+              <Button variant="secondary" size="small" onClick={() => setPicking(true)}>
+                Add related
+              </Button>
+            )}
+          </div>
         ) : undefined
       }
     >
+      {mapping && graph.data && <MapDialog graph={graph.data} onClose={() => setMapping(false)} />}
       {links.isPending ? (
         <StateView state="loading" message="Loading links…" />
       ) : links.isError ? (
@@ -374,6 +428,60 @@ function Related({ ctx }: { ctx: DetailsContext }) {
   )
 }
 
+type Graph = Awaited<ReturnType<ReturnType<typeof artifactDetailApi>['graph']>>
+
+function MapDialog({ graph, onClose }: { graph: Graph; onClose: () => void }) {
+  const [selected, setSelected] = useState<string | null>(null)
+  const node = graph.nodes.find((n) => n.id === selected)
+  return (
+    <DialogShell
+      open
+      size="wide"
+      title="Knowledge map"
+      onDismiss={onClose}
+      actions={
+        <Button variant="invisible" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <div className="tw:flex tw:flex-col tw:gap-3">
+        <KnowledgeMap
+          bare
+          label="Knowledge map"
+          nodes={mapNodes(graph)}
+          links={mapLinks(graph)}
+          groups={MAP_GROUPS}
+          selectedId={selected}
+          onSelect={setSelected}
+        />
+        {node && !node.is_center && (
+          <div className="tw:flex tw:items-center tw:gap-2">
+            <span className="tw:text-muted-foreground">{nodeCaption(graph, node.id)}</span>
+            <span className="tw:font-semibold">{node.title}</span>
+            {node.type !== 'decision' && (
+              <AppLink href={`/artifacts/${encodeURIComponent(node.id)}`}>Open artifact →</AppLink>
+            )}
+          </div>
+        )}
+      </div>
+    </DialogShell>
+  )
+}
+
+function systemFact(
+  label: string,
+  link: { label: string; href?: string | null } | null | undefined,
+) {
+  if (!link) return []
+  return [
+    {
+      label,
+      value: link.href ? <AppLink href={link.href}>{link.label}</AppLink> : link.label,
+    },
+  ]
+}
+
 function About({ ctx }: { ctx: DetailsContext }) {
   const a = ctx.artifact
   return (
@@ -384,6 +492,8 @@ function About({ ctx }: { ctx: DetailsContext }) {
           { label: 'Owner', value: ctx.viewer?.owner_name ?? '—' },
           { label: 'Current version', value: ctx.head ? `v${ctx.head}` : '—' },
           { label: 'Your role', value: ROLE[ctx.viewer?.level ?? ''] ?? '—' },
+          ...systemFact('Content system', ctx.viewer?.content_system),
+          ...systemFact('Design system', ctx.viewer?.design_system),
           {
             label: 'Updated',
             value: <Timestamp value={a.updated_at ? String(a.updated_at) : null} />,
@@ -411,13 +521,13 @@ function Tags({ ctx }: { ctx: DetailsContext }) {
   })
   return (
     <SidePanelSection
-      title="Your tags"
+      title="My labels"
       description={
         mine == null
           ? a.status === 'trashed'
-            ? 'Tags can’t be changed while it is in the trash.'
-            : 'Tags aren’t available for this account.'
-          : 'Only you see your tags.'
+            ? 'Labels can’t be changed while it is in the trash.'
+            : 'Labels aren’t available for this account.'
+          : 'Only you see your labels.'
       }
     >
       {mine != null && (

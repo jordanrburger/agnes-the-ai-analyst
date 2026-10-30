@@ -4,6 +4,8 @@ import type { ApiClient } from '../../../api/client'
 import { AppLink, Note, SidePanelSection, StateView } from '../../../patterns'
 import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
+import type { SharedGroup } from '../../artifact-detail/api'
+import { ROLE_LEGEND, groupAudience, roleLabel } from '../../artifact-detail/access'
 import { SelectRow, SwitchRow, TextRow, useArtifactSave } from './autosave'
 import {
   hiddenKeys,
@@ -28,6 +30,7 @@ export function ReachSection({
   manage,
   trashed,
   isAdmin,
+  groups,
   onShare,
   onData,
 }: {
@@ -36,6 +39,7 @@ export function ReachSection({
   manage: boolean
   trashed: boolean
   isAdmin: boolean
+  groups?: SharedGroup[]
   onShare: () => void
   onData: () => void
 }) {
@@ -86,6 +90,21 @@ export function ReachSection({
           />
         )}
       </SettingGroup>
+      {!owner && groups && groups.length > 0 && (
+        <>
+          <SettingGroup title="Groups with access">
+            {groups.map((g) => (
+              <SettingRow
+                key={g.id}
+                label={g.name}
+                description={groupAudience(g) ?? undefined}
+                control={() => <span>{roleLabel(g.level)}</span>}
+              />
+            ))}
+          </SettingGroup>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{ROLE_LEGEND}</p>
+        </>
+      )}
       {r.checks
         .filter((c) => c.tone !== 'ok')
         .map((c) => (
@@ -114,6 +133,11 @@ export function CommentRulesSection({ api, id, a, editable }: SaveProps & { edit
             label="Who sees comments"
             description="Everyone, or each person only their own; Editors see all."
             control={() => <span>{visible ? 'Everyone' : 'Own only'}</span>}
+          />
+          <SettingRow
+            label="Readers can send answers from the page"
+            description="If the page has a form, readers confirm each answer and it's saved as a comment."
+            control={() => <span>{a.form_responses === true ? 'Yes' : 'No'}</span>}
           />
         </SettingGroup>
       </SidePanelSection>
@@ -280,7 +304,7 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
             label={
               hidden.length === 0 ? 'All items are shown' : `${hidden.length} hidden from readers`
             }
-            description="Hiding an item doesn’t block its link. Editors always see every item."
+            description="These shape the published page’s menu. Hiding an item doesn’t block its link, and editors always see every item. On this page, readers keep Comments, Versions, Copy link and Ask."
             control={() => (
               <div className="tw:flex tw:gap-2">
                 {hidden.length > 0 && (

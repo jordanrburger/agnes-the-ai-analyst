@@ -187,6 +187,17 @@ class ArtifactEditEntry(_Out):
     )
 
 
+class ArtifactSystemLink(_Out):
+    label: str
+    href: str | None = None
+
+
+class ArtifactViewerSharing(_Out):
+    level: Literal["private", "groups", "everyone", "public"]
+    groups: list[str] = []
+    people: int = 0
+
+
 class ArtifactViewerContext(_Out):
     """What the artifact viewer needs about the caller (``include=viewer``)."""
 
@@ -211,6 +222,18 @@ class ArtifactViewerContext(_Out):
         default=None,
         description="How the caller edits it with the web editor switch on; null when they cannot edit it from the web.",
     )
+    numbers: bool = Field(
+        default=False, description="The current version has numbers a reader can check on its Check numbers page."
+    )
+    sharing: ArtifactViewerSharing | None = Field(
+        default=None, description="Who can open it, for the bar's sharing mark; null when it could not be read."
+    )
+    content_system: ArtifactSystemLink | None = Field(
+        default=None, description="The content system the current version was written with, when it names one."
+    )
+    design_system: ArtifactSystemLink | None = Field(
+        default=None, description="The design system the current version was styled with, when it names one."
+    )
 
 
 class ArtifactReachText(_Out):
@@ -221,11 +244,11 @@ class ArtifactReachText(_Out):
 
 
 class ArtifactReachCheck(_Out):
-    tone: str
+    tone: Literal["ok", "warn", "danger"]
     text: str
 
 
-class ArtifactReach(_Out):
+class ArtifactSettingsReach(_Out):
     """The "Who sees what" card, every sentence computed server-side."""
 
     who: ArtifactReachText
@@ -265,7 +288,7 @@ class ArtifactViewerAuthors(_Out):
 class ArtifactSettingsContext(_Out):
     """What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only."""
 
-    reach: ArtifactReach
+    reach: ArtifactSettingsReach
     public_links: bool
     chat_switch: bool = Field(description="The instance lets artifacts offer Ask Agnes at all.")
     chat_agent_options: list[ArtifactOption] = []
@@ -1330,11 +1353,6 @@ class ArtifactKnowledgeResponse(_Out):
     max_chars: int
 
 
-class ArtifactReachCheck(_Out):
-    tone: Literal["ok", "warn", "danger"]
-    text: str
-
-
 class ArtifactReachWho(_Out):
     text: str
     detail: str | None = None
@@ -1365,34 +1383,12 @@ class ArtifactChatQuestionsLimits(_Out):
     max_chars: int
 
 
-class ArtifactReaderMenuItem(_Out):
-    key: str
-    group: str
-    group_label: str
-    label: str
-    hint: str | None = None
-    checked: bool
-
-
 class ArtifactSharedGroup(_Out):
     id: str
     name: str
     level: str
     is_everyone: bool = False
     members: int | None = None
-
-
-class ArtifactBackingAccount(_Out):
-    id: str
-    label: str
-    audience_names: list[str] = Field(default_factory=list)
-    unreadable_tables: list[str] | None = None
-
-
-class ArtifactViewerAuthors(_Out):
-    approved: bool
-    group: str
-    group_id: str | None = None
 
 
 class ArtifactCadenceChoice(_Out):

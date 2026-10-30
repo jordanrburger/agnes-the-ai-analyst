@@ -879,6 +879,8 @@ def get_artifact_page_context(
 
     user, pub, level = ctx
     return page_context(request, user, pub, level, svc)
+
+
 def _ai_available() -> bool:
     from src.artifacts.summaries import model_info
 
@@ -934,7 +936,63 @@ def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any
         "may_start_chat": may_chat,
         "last_read": last_read,
         "edit": _viewer_edit_entry(request, user, pub, level),
+        "numbers": _viewer_numbers(pub),
+        **_viewer_systems(pub, head, user),
+        "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
     }
+
+
+def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
+    from app.web.router import _artifact_shared_with
+    from src.repositories import artifacts_repo
+
+    if pub.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
+        return {"level": "public"}
+    if pub.get("instance_audience") == "everyone":
+        return {"level": "everyone"}
+    try:
+        shared = _artifact_shared_with(svc.repo, pub["id"])
+        groups = [g for g in shared if not g.get("is_everyone")]
+        people = len(artifacts_repo().user_grants_for(pub["id"]))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        log.exception("viewer sharing lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if any(g.get("is_everyone") for g in shared):
+        return {"level": "everyone"}
+    if not groups and not people:
+        return {"level": "private"}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else 0}
+
+
+def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
+    from app.artifacts.system_refs import content_system_link, design_system_link
+
+    if not head:
+        return {}
+    out: dict = {}
+    try:
+        content = content_system_link(head.get("content_system_ref"), user)
+        design = design_system_link(head.get("design_system_ref"), head.get("design_system_ref_state"))
+    except Exception:
+        log.exception("viewer system lookup failed for artifact=%s", pub.get("id"))
+        return {}
+    if content:
+        out["content_system"] = {"label": content[0], "href": content[1]}
+    if design:
+        out["design_system"] = {"label": design[0], "href": design[1]}
+    return out
+
+
+def _viewer_numbers(pub: dict) -> bool:
+    from app.api.artifacts_reader import verifiable_numbers_capability
+
+    try:
+        return verifiable_numbers_capability(pub, signed_in=True)
+    except Exception:
+        log.exception("viewer numbers check failed for artifact=%s", pub.get("id"))
+        return False
 
 
 def _viewer_edit_entry(request: Request, user: Any, pub: dict, level: str) -> dict | None:

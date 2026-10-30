@@ -1,4 +1,4 @@
-import { Button, Switch, TextInput } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -18,6 +18,9 @@ import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { OwnerPicker, type OwnerChoice } from '../../owner-picker/OwnerPicker'
 import { toast } from '../../../patterns/toast'
 import { WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
+import { agentLabel, digestLabel, surfaceLabel } from '../../artifacts-filters/watchChannelApi'
+import { artifactDetailApi } from '../../artifact-detail/api'
+import { WebhookForm } from '../../artifact-detail/WebhookForm'
 import { SwitchRow, useArtifactSave } from './autosave'
 
 type Reads = components['schemas']['ArtifactReadsResponse']
@@ -131,13 +134,6 @@ export function AnalyticsSection({
   )
 }
 
-const EVENTS = [
-  { value: 'version', label: 'New version' },
-  { value: 'comment', label: 'Comment' },
-  { value: 'read', label: 'Read' },
-  { value: 'expiry', label: 'Expiry (timed by the reminder under Lifecycle)' },
-]
-
 const EVENT_WORD: Record<string, string> = {
   version: 'New version',
   comment: 'Comment',
@@ -147,6 +143,12 @@ const EVENT_WORD: Record<string, string> = {
 
 const eventWords = (events: string[] | null | undefined) =>
   (events ?? []).map((e) => EVENT_WORD[e] ?? e).join(', ')
+
+export function watchTarget(w: Watch): string | null {
+  if (w.target_kind !== 'agent') return null
+  const where = surfaceLabel(w.deliver_to)
+  return `${agentLabel(w)}${where ? ` → ${where}` : ''}, ${digestLabel(w.digest_minutes)}`
+}
 
 export function NotificationsSection({
   api,
@@ -183,28 +185,22 @@ export function NotificationsSection({
     },
   })
   const refresh = () => queryClient.invalidateQueries({ queryKey: key })
-  const [url, setUrl] = useState('')
-  const [events, setEvents] = useState<string[]>(['version', 'comment'])
-  const [secret, setSecret] = useState<string | null>(null)
+  const client = artifactDetailApi(api)
+  const [guide, setGuide] = useState<{ secret: string; title: string } | null>(null)
   const [removing, setRemoving] = useState<
     { kind: 'webhook'; item: Webhook } | { kind: 'watch'; item: Watch } | null
   >(null)
   const test = useMutation({
-    mutationFn: async (target: { url?: string; webhookId?: string; channelId?: string }) => {
+    mutationFn: async (target: { webhookId?: string; channelId?: string }) => {
       const run = target.webhookId
         ? api.POST('/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test', {
             params: { path: { ...path, webhook_id: target.webhookId } },
             body: {},
           } as never)
-        : target.channelId
-          ? api.POST('/api/me/artifact-watch-channels/{channel_id}/test', {
-              params: { path: { channel_id: target.channelId } },
-              body: {},
-            } as never)
-          : api.POST('/api/artifacts/{artifact_id}/webhooks/test-url', {
-              params: { path },
-              body: { url: target.url },
-            } as never)
+        : api.POST('/api/me/artifact-watch-channels/{channel_id}/test', {
+            params: { path: { channel_id: target.channelId } },
+            body: {},
+          } as never)
       return call<{
         ok?: boolean
         status_code?: number | null
@@ -220,19 +216,15 @@ export function NotificationsSection({
           ),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Test failed'),
   })
+  const [adding, setAdding] = useState(false)
   const add = useMutation({
-    mutationFn: () =>
-      call<Webhook>(
-        api.POST('/api/artifacts/{artifact_id}/webhooks', {
-          params: { path },
-          body: { url: url.trim(), events },
-        } as never),
-        'Could not add the webhook',
-      ),
+    mutationFn: (change: { body: Parameters<typeof client.createWebhook>[1]; reset: () => void }) =>
+      client.createWebhook(id, change.body),
     meta: { errorShownInline: true },
-    onSuccess: (w) => {
-      setUrl('')
-      setSecret(w.secret ?? null)
+    onSuccess: (w, change) => {
+      change.reset()
+      setAdding(false)
+      setGuide({ secret: w.secret ?? '', title: 'Webhook created' })
       void refresh()
     },
   })
@@ -311,6 +303,10 @@ export function NotificationsSection({
                   items={[
                     { label: 'Send test', onSelect: () => test.mutate({ webhookId: w.id }) },
                     {
+                      label: 'How to verify',
+                      onSelect: () => setGuide({ secret: '', title: 'How to verify a delivery' }),
+                    },
+                    {
                       label: 'Remove',
                       danger: true,
                       separator: true,
@@ -329,6 +325,7 @@ export function NotificationsSection({
               note={w.channel_active === false ? 'Paused' : undefined}
               noteTone="warning"
               sub={[
+                watchTarget(w),
                 eventWords(w.events),
                 w.channel_last_delivery_at
                   ? `Last: ${relativeAgo(w.channel_last_delivery_at)}`
@@ -362,74 +359,33 @@ export function NotificationsSection({
           ))}
         </div>
       )}
-      {!trashed && manager && (
+      {!trashed && manager && !adding && (
+        <div>
+          <Button variant="secondary" size="small" onClick={() => setAdding(true)}>
+            Add webhook
+          </Button>
+        </div>
+      )}
+      {!trashed && manager && adding && (
         <SettingGroup title="Send to a URL">
-          <SettingRow
-            layout="stacked"
-            label="URL"
-            description="A signed POST to a system of yours."
-            control={({ controlId, descriptionId }) => (
-              <TextInput
-                id={controlId}
-                aria-describedby={descriptionId}
-                placeholder="https://example.com/hooks/agnes"
-                autoComplete="off"
-                value={url}
-                onValueChange={setUrl}
-              />
-            )}
+          <WebhookForm
+            busy={add.isPending}
+            error={add.error instanceof Error ? add.error.message : null}
+            onTestUrl={(url, header) => client.testWebhookUrl(id, url, header)}
+            onAdd={(body, reset) => add.mutate({ body, reset })}
           />
-          {EVENTS.map((e) => (
-            <SettingRow
-              key={e.value}
-              label={e.label}
-              control={({ controlId }) => (
-                <Switch
-                  id={controlId}
-                  checked={events.includes(e.value)}
-                  onCheckedChange={(on) =>
-                    setEvents((cur) => (on ? [...cur, e.value] : cur.filter((x) => x !== e.value)))
-                  }
-                />
-              )}
-            />
-          ))}
-          {add.error && (
-            <Note tone="danger">
-              {add.error instanceof Error ? add.error.message : 'Could not add the webhook'}
-            </Note>
-          )}
-          <SettingRow
-            label="Add this webhook"
-            description="Test it first to see that it answers."
-            control={() => (
-              <span className="tw:flex tw:gap-2">
-                <Button
-                  variant="secondary"
-                  size="small"
-                  disabled={!url.trim() || test.isPending}
-                  onClick={() => test.mutate({ url: url.trim() })}
-                >
-                  Send test
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="small"
-                  disabled={!url.trim() || events.length === 0 || add.isPending}
-                  onClick={() => add.mutate()}
-                >
-                  Add webhook
-                </Button>
-              </span>
-            )}
-          />
+          <div>
+            <Button variant="invisible" size="small" onClick={() => setAdding(false)}>
+              Cancel
+            </Button>
+          </div>
         </SettingGroup>
       )}
       {!trashed && <AppLink href="/me/artifact-watches">All my watches</AppLink>}
       <WebhookGuideDialog
-        secret={secret}
-        title="Webhook created"
-        onOpenChange={(open) => !open && setSecret(null)}
+        secret={guide?.secret ?? null}
+        title={guide?.title ?? ''}
+        onOpenChange={(open) => !open && setGuide(null)}
       />
       {removing && (
         <ConfirmAction

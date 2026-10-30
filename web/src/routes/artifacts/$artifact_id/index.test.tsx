@@ -52,7 +52,12 @@ function artifact(level: string, extra: Record<string, unknown> = {}) {
   }
 }
 
-function mount(level: string, extra: Record<string, unknown> = {}, url = `/artifacts/${ID}`) {
+function mount(
+  level: string,
+  extra: Record<string, unknown> = {},
+  url = `/artifacts/${ID}`,
+  framed = false,
+) {
   handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
   handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
     json({
@@ -85,6 +90,7 @@ function mount(level: string, extra: Record<string, unknown> = {}, url = `/artif
     route: '/artifacts/{artifact_id}',
     routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
     artifacts: { public_links: true, default_visibility: 'instance', host: null, viewer: true },
+    ...(framed ? { framed: true } : {}),
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(
@@ -111,6 +117,7 @@ describe('artifact viewer', () => {
     mount('owner')
     expect(await screen.findByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     for (const name of [
       'Copy link',
@@ -126,6 +133,13 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('menuitem', { name: 'Move to trash' })).toBeInTheDocument()
   })
 
+  it('drops the way back to Artifacts when framed in the Inbox pane', async () => {
+    mount('owner', {}, `/artifacts/${ID}`, true)
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByRole('link', { name: 'Back to Artifacts' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument()
+  })
+
   it('gives a reader no Share, rename or trash', async () => {
     const user = userEvent.setup()
     mount('read')
@@ -137,18 +151,20 @@ describe('artifact viewer', () => {
     expect(screen.queryByRole('menuitem', { name: 'Move to trash' })).not.toBeInTheDocument()
   })
 
-  it('follows the author’s reader shortcuts for a reader, never for an editor', async () => {
-    const hidden = { reader_menu_hidden: ['present', 'versions', 'copy_link'] }
+  it('keeps the page’s panels and links when the author trims the published document menu', async () => {
+    const hidden = { reader_menu_hidden: ['present', 'versions', 'copy_link', 'markdown'] }
     const user = userEvent.setup()
     mount('read', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Present/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
     expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Copy link' })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Copy for an AI assistant' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Download Markdown' })).not.toBeInTheDocument()
     cleanup()
     mount('manage', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
@@ -189,6 +205,44 @@ describe('artifact viewer', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Compare with current version' }))
     expect(await screen.findByRole('dialog', { name: 'Compare versions' })).toBeInTheDocument()
     expect(await screen.findByText(/new line/)).toBeInTheDocument()
+  })
+
+  it('lands a #pd-access link on Share for the owner', async () => {
+    window.history.replaceState(null, '', '#pd-access')
+    mount('owner')
+    expect(await screen.findByRole('dialog', { name: /Share/ })).toBeInTheDocument()
+    window.history.replaceState(null, '', window.location.pathname)
+  })
+
+  it('lands a #pd-tags link on My labels in Details', async () => {
+    window.history.replaceState(null, '', '#pd-tags')
+    handlers.set(`GET /api/artifacts/${ID}/links`, () =>
+      json({ related: [], references: [], referenced_by: [] }),
+    )
+    handlers.set('GET /api/artifacts/tags', () => json({ data: [] }))
+    mount('owner')
+    expect(await screen.findByText('My labels')).toBeInTheDocument()
+    window.history.replaceState(null, '', window.location.pathname)
+  })
+
+  it('compares versions from the version menu', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/artifacts/${ID}/diff/1..2`, () =>
+      json({
+        from: 1,
+        to: 2,
+        kind: 'markdown',
+        stats: { added: 1, removed: 0 },
+        unified: '',
+        queries_diff: null,
+      }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/content`, () => json({ content: 'line' }))
+    mount('read')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await user.click(await screen.findByRole('button', { name: /^Version 2/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Compare versions…' }))
+    expect(await screen.findByRole('dialog', { name: 'Compare versions' })).toBeInTheDocument()
   })
 
   it('shows recorded decisions and the facts in Details', async () => {

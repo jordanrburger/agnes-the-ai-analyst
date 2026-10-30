@@ -666,7 +666,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
           >
             {settingsInSheet
-              ? 'Settings…'
+              ? canEdit
+                ? 'Settings…'
+                : 'Access and settings…'
               : (app ? app.can_edit : canEdit)
                 ? 'Open settings'
                 : 'Open details'}

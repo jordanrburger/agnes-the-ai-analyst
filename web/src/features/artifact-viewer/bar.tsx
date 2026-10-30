@@ -1,6 +1,16 @@
 import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
 import { ChevronDown, Pencil } from '@keboola/design/icons'
-import { AppLink, KindTile, relativeAgo, StatusMark, type OverflowMenuItem } from '../../patterns'
+import {
+  AccessCell,
+  AppLink,
+  KindTile,
+  relativeAgo,
+  sharingLabel,
+  sharingTooltip,
+  StatusMark,
+  type OverflowMenuItem,
+  type SharingLevel,
+} from '../../patterns'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
@@ -16,7 +26,15 @@ export function readerHides(
   return new Set(artifact.reader_menu_hidden ?? [])
 }
 
-export function Marks({ artifact }: { artifact: ArtifactView }) {
+export function Marks({
+  artifact,
+  publicLinks,
+  instanceName,
+}: {
+  artifact: ArtifactView
+  publicLinks: boolean
+  instanceName: string
+}) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
   return (
@@ -38,7 +56,38 @@ export function Marks({ artifact }: { artifact: ArtifactView }) {
           </Tooltip>
         </TooltipProvider>
       )}
+      <SharingMark artifact={artifact} publicLinks={publicLinks} instanceName={instanceName} />
     </>
+  )
+}
+
+function SharingMark({
+  artifact,
+  publicLinks,
+  instanceName,
+}: {
+  artifact: ArtifactView
+  publicLinks: boolean
+  instanceName: string
+}) {
+  const sharing = artifact.viewer?.sharing
+  const level: SharingLevel = sharing
+    ? sharing.level
+    : artifact.visibility === 'public' && publicLinks
+      ? 'public'
+      : artifact.instance_audience === 'everyone'
+        ? 'everyone'
+        : 'groups'
+  const groups = { names: sharing?.groups ?? [] }
+  return (
+    <TooltipProvider>
+      <AccessCell
+        size="header"
+        level={level}
+        label={sharingLabel(level, groups)}
+        tooltip={sharingTooltip(level, { instanceName, groups })}
+      />
+    </TooltipProvider>
   )
 }
 
@@ -48,12 +97,14 @@ export function VersionChip({
   showing,
   fresh,
   onPick,
+  onCompare,
 }: {
   versions: VersionRow[]
   head: number | null
   showing: number | null
   fresh: boolean
   onPick: (n: number) => void
+  onCompare: (from: number, to: number) => void
 }) {
   if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
@@ -87,9 +138,20 @@ export function VersionChip({
               .join(' · ')}
           </DropdownMenu.Item>
         ))}
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item onSelect={() => onCompare(...comparePair(sorted, showing))}>
+          Compare versions…
+        </DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu>
   )
+}
+
+export function comparePair(sorted: VersionRow[], showing: number): [number, number] {
+  const below = sorted.find((v) => v.number < showing)
+  if (below) return [below.number, showing]
+  const above = [...sorted].reverse().find((v) => v.number > showing)
+  return [showing, above?.number ?? showing]
 }
 
 export function versionWhen(v: VersionRow): string {
@@ -168,6 +230,7 @@ export function Lead() {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  brand: string
   copy: (text: string, what: string) => void
   watch: () => void
   settings: () => void
@@ -177,6 +240,15 @@ export interface MenuHandlers {
   clearPassword: () => void
   trash: () => void
   purge: () => void
+}
+
+export function aiHandover(artifact: ArtifactView, brand: string): string {
+  const origin = new URL(artifact.url!).origin
+  const article = /^[aeiou]/i.test(brand) ? 'an' : 'a'
+  return [
+    artifact.title ? `${artifact.title}\n${artifact.url}` : artifact.url,
+    `This is ${article} ${brand} artifact. Read ${origin}/context first to learn how to read it and leave comments; ${origin}/llms.txt is a plain-language orientation.`,
+  ].join('\n\n')
 }
 
 export function viewerMenu(
@@ -198,26 +270,45 @@ export function viewerMenu(
       external: true,
       separator: items.length > 0,
     })
-    if (!hides.has('copy_link')) {
-      items.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
-      const more: OverflowMenuItem[] = []
-      if (!hides.has('comment'))
-        more.push({
-          label: 'Review link',
-          onSelect: () => on.copy(artifact.review_url ?? artifact.url!, 'Review link'),
-        })
-      if (!hides.has('present') && artifact.presentation !== 'off')
-        more.push({
-          label: 'Presentation link',
-          onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
-        })
-      if (artifact.raw_url)
-        more.push({ label: 'Raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
-      if (more.length) items.push({ label: 'Copy another link', items: more })
-    }
+    if (artifact.review_url && !hides.has('comment'))
+      items.push({ label: 'Open review page', href: artifact.review_url, external: true })
+    items.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
+    const more: OverflowMenuItem[] = []
+    if (!hides.has('comment'))
+      more.push({
+        label: 'Review link',
+        onSelect: () => on.copy(artifact.review_url ?? artifact.url!, 'Review link'),
+      })
+    if (!hides.has('present') && artifact.presentation !== 'off')
+      more.push({
+        label: 'Presentation link',
+        onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
+      })
+    if (artifact.raw_url)
+      more.push({ label: 'Raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
+    if (more.length) items.push({ label: 'Copy another link', items: more })
+    const take: OverflowMenuItem[] = []
+    if (!hides.has('markdown'))
+      take.push({
+        label: 'Download Markdown',
+        href: `${artifact.url}/export/markdown`,
+        external: true,
+      })
+    if (viewer?.numbers)
+      take.push({ label: 'Check numbers', href: `${artifact.url}/numbers`, external: true })
+    if (!hides.has('copy_for_ai'))
+      take.push({
+        label: 'Copy for an AI assistant',
+        onSelect: () => on.copy(aiHandover(artifact, on.brand), 'Text for your assistant'),
+      })
+    if (take.length) items.push({ ...take[0]!, separator: true }, ...take.slice(1))
   }
   if (!trashed) items.push({ label: 'Watch…', onSelect: on.watch, separator: items.length > 0 })
-  items.push({ label: 'Settings…', onSelect: on.settings, separator: trashed && items.length > 0 })
+  items.push({
+    label: manage ? 'Settings…' : 'Access and settings…',
+    onSelect: on.settings,
+    separator: trashed && items.length > 0,
+  })
   if (manage && !trashed) items.push({ label: 'Rename…', onSelect: on.rename })
   if (owner && artifact.url && !trashed) {
     const link: OverflowMenuItem[] = [{ label: 'Rotate link…', onSelect: on.rotate }]

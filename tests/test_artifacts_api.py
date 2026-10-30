@@ -1442,3 +1442,40 @@ def test_page_data_says_whether_the_viewer_serves_the_artifact_page(client: Test
     assert client.get("/api/page-data/artifacts", headers=auth_headers).json()["viewer"] is True
     monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: False)
     assert client.get("/api/page-data/artifacts", headers=auth_headers).json()["viewer"] is False
+
+
+def test_viewer_context_names_the_systems_and_checkable_numbers(
+    client: TestClient, auth_headers, created_pub, monkeypatch
+):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    monkeypatch.setattr(
+        "app.artifacts.system_refs.content_system_link",
+        lambda ref, user: ("Board voice v2", "/artifacts/content-systems/x@2"),
+    )
+    monkeypatch.setattr("app.artifacts.system_refs.design_system_link", lambda ref, state: ("Brand v3", None))
+    monkeypatch.setattr("app.api.artifacts_reader.verifiable_numbers_capability", lambda pub, signed_in: True)
+    viewer = client.get(f"/api/artifacts/{created_pub['id']}?include=viewer", headers=auth_headers).json()["viewer"]
+    assert viewer["numbers"] is True
+    assert viewer["content_system"] == {"label": "Board voice v2", "href": "/artifacts/content-systems/x@2"}
+    assert viewer["design_system"] == {"label": "Brand v3", "href": None}
+
+
+def test_viewer_sharing_says_private_until_someone_else_has_access(
+    client: TestClient, auth_headers, created_pub, monkeypatch
+):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    url = f"/api/artifacts/{created_pub['id']}?include=viewer"
+    monkeypatch.setattr("app.web.router._artifact_shared_with", lambda repo, artifact_id: [])
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo", lambda: type("R", (), {"user_grants_for": lambda self, i: []})()
+    )
+    assert client.get(url, headers=auth_headers).json()["viewer"]["sharing"]["level"] == "private"
+    monkeypatch.setattr(
+        "app.web.router._artifact_shared_with",
+        lambda repo, artifact_id: [{"id": "g1", "name": "Finance", "level": "read", "is_everyone": False}],
+    )
+    assert client.get(url, headers=auth_headers).json()["viewer"]["sharing"] == {
+        "level": "groups",
+        "groups": ["Finance"],
+        "people": 0,
+    }

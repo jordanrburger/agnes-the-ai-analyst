@@ -1,8 +1,10 @@
 import type { components } from '../../../api/schema'
+import { formatTimestamp, relativeAgo } from '../../../patterns'
 
 export type SettingsContext = components['schemas']['ArtifactSettingsContext']
 export type DataSettings = components['schemas']['ArtifactDataSettings']
 export type ArtifactWithSettings = components['schemas']['ArtifactDetail']
+export type DataResponse = components['schemas']['ArtifactDataResponse']
 
 export type Presentation = 'off' | 'available' | 'start'
 export type DataMode = 'none' | 'shared' | 'viewer'
@@ -83,4 +85,25 @@ export function dataPut(
   if (opts.remoteShown) body.remote_allowed = draft.remote
   if (draft.data_mode === 'shared') body.data_identity_user_id = draft.identity
   return { body, problem: null }
+}
+
+export function dataSummary(data: DataResponse, mode: DataMode): string {
+  if (mode === 'none') return 'Live data is off for this artifact.'
+  if (mode === 'viewer') return "Each reader's numbers are fetched when they open the artifact."
+  const latest = data.queries
+    .map((q) => q.refreshed_at)
+    .filter((t): t is string => !!t)
+    .sort()
+    .pop()
+  return [
+    latest
+      ? `Data as of ${relativeAgo(latest)}`
+      : 'Not refreshed yet. Press Refresh now to fetch the first numbers.',
+    data.next_allowed_at
+      ? `Next refresh possible at ${formatTimestamp(data.next_allowed_at, { mode: 'absolute' })}`
+      : null,
+    data.queries.some((q) => q.last_error) ? 'The last refresh of a query failed' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }

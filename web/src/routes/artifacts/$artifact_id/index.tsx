@@ -26,9 +26,13 @@ function ArtifactViewerRoute() {
   const { artifact_id } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const { page, overlays } = useArtifactViewer(api, bootstrap, artifact_id)
+  const bar: typeof page.bar = bootstrap.framed
+    ? (entity) => ({ ...page.bar(entity), back: undefined })
+    : page.bar
   return (
     <ViewerPage
       {...page}
+      bar={bar}
       loading="Loading artifact…"
       failed={<StateView size="page" state="failed" message="This artifact couldn’t be loaded." />}
       notFound={

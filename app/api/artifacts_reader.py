@@ -1829,7 +1829,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         if at_least(ctx.level, "manage"):
             origin = main_origin()
             if origin:
-                manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
+                manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="") + "#pd-sheet"
                 from app.artifacts.edit_entry import edit_entry
 
                 entry = edit_entry(request.app, ctx.user, pub, ctx.level)
@@ -2186,7 +2186,9 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
             support_url = origin + "/"
 
     origin_for_detail = main_origin()
-    detail_url = origin_for_detail + "/artifacts/" + str(pub.get("id") or "") if origin_for_detail else ""
+    detail_url = (
+        origin_for_detail + "/artifacts/" + str(pub.get("id") or "") + "#pd-status" if origin_for_detail else ""
+    )
 
     from app.instance_config import artifacts_config
 

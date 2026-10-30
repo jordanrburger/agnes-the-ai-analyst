@@ -10,6 +10,7 @@ import {
   Note,
   SidePanelSection,
   StateView,
+  formatTimestamp,
   relativeAgo,
 } from '../../../patterns'
 import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
@@ -18,6 +19,7 @@ import { SelectRow, SwitchRow, errorText } from './autosave'
 import {
   dataDraft,
   dataPut,
+  dataSummary,
   type DataDraft,
   type DataMode,
   type DataSettings,
@@ -152,6 +154,13 @@ export function DataSection({
         : `Only members of the “${authors.group}” group and Admins can choose “Each reader sees their own”. Ask an admin to add you.`
     : null
   const d = data.data
+  const accountsLink = isAdmin ? (
+    <AppLink href="/admin/users#sa-table" target="_blank" rel="noopener noreferrer">
+      {ctx.other_service_accounts > 0
+        ? `${ctx.other_service_accounts} other service account${ctx.other_service_accounts === 1 ? ' is' : 's are'} not enabled. Enable one in Service accounts ↗`
+        : 'Manage service accounts ↗'}
+    </AppLink>
+  ) : null
   const identityMissing = problem?.kind === 'missing' && draft.data_mode === 'shared'
   return (
     <SidePanelSection
@@ -233,7 +242,8 @@ export function DataSection({
                     >
                       Open account ↗
                     </AppLink>
-                  )}
+                  )}{' '}
+                  {accountsLink}
                 </>
               }
               placeholder="Choose an account…"
@@ -247,7 +257,18 @@ export function DataSection({
               }))}
               save={(identity) => apply({ ...draft, identity })}
             />
-          ) : null)}
+          ) : (
+            <SettingRow
+              label="Technical account"
+              description={
+                <>
+                  No technical account is available for artifacts yet. Ask an admin to allow one;
+                  they choose which groups it may serve. {accountsLink}
+                </>
+              }
+              control={() => null}
+            />
+          ))}
       </SettingGroup>
       {identityMissing && <Note tone="warn">{problem.message}</Note>}
       {draft.data_mode === 'shared' && account?.unreadable_tables?.length ? (
@@ -256,12 +277,6 @@ export function DataSection({
           An admin has to give it access.
         </Note>
       ) : null}
-      {draft.data_mode === 'shared' && isAdmin && ctx.other_service_accounts > 0 && (
-        <StateView
-          state="empty"
-          message={`${ctx.other_service_accounts} other service account${ctx.other_service_accounts === 1 ? ' is' : 's are'} not enabled. Enable one in Admin → Users → Service accounts.`}
-        />
-      )}
       {draft.data_mode !== 'none' && (
         <SettingGroup>
           <SelectRow
@@ -315,17 +330,7 @@ function DataStatus({
 }) {
   if (loading) return <StateView state="loading" message="Loading data…" />
   if (failed || !data) return <StateView state="failed" message="Could not load data." />
-  const latest = data.queries
-    .map((q) => q.refreshed_at)
-    .filter((t): t is string => !!t)
-    .sort()
-    .pop()
-  const summary =
-    savedMode === 'none'
-      ? 'Live data is off for this artifact.'
-      : savedMode === 'viewer'
-        ? "Each reader's numbers are fetched when they open the artifact."
-        : `${latest ? `Data as of ${relativeAgo(latest)}` : 'Not refreshed yet — press Refresh now to fetch the first numbers.'}${data.queries.some((q) => q.last_error) ? ' · the last refresh of a query failed' : ''}`
+  const summary = dataSummary(data, savedMode)
   return (
     <>
       <SettingGroup>
@@ -375,7 +380,11 @@ function QueryRow({ q }: { q: components['schemas']['ArtifactDataQuery'] }) {
         ]
           .filter(Boolean)
           .join(' · ')}
-        note={q.last_error ?? undefined}
+        note={
+          q.last_error
+            ? `${q.last_error}${q.last_attempt_at ? ` · Tried at ${formatTimestamp(q.last_attempt_at, { mode: 'absolute' })}` : ''}`
+            : undefined
+        }
         noteTone={q.last_error ? 'danger' : undefined}
         expanded={q.sql ? open : undefined}
         interactive={!!q.sql}

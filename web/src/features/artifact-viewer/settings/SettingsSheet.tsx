@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { SideNav, SidePanel, StateView } from '../../../patterns'
+import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { AnalyticsSection, NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
 import type { ArtifactWithSettings, DataSettings } from './model'
@@ -19,6 +20,8 @@ export const SHEET_TARGETS = [
   'pd-access',
   'pd-settings',
   'lifecycle',
+  'pd-status',
+  'pd-valid-until',
   'pd-readers',
   'pd-chat',
   'pd-data',
@@ -41,7 +44,9 @@ const TARGET_SECTION: Record<string, SectionId> = {
   'pd-reach': 'general',
   'pd-settings': 'general',
   lifecycle: 'general',
-  'pd-access': 'comments',
+  'pd-status': 'general',
+  'pd-valid-until': 'general',
+  'pd-access': 'general',
   'pd-readers': 'readers',
   'pd-chat': 'readers',
   'pd-data': 'data',
@@ -52,6 +57,36 @@ const TARGET_SECTION: Record<string, SectionId> = {
 
 export function sectionFor(target: string | null): SectionId {
   return (target && TARGET_SECTION[target]) || 'general'
+}
+
+const TARGET_FIELD: Record<string, { anchor: string; label: string }> = {
+  lifecycle: { anchor: 'pd-settings', label: 'Valid until' },
+  'pd-status': { anchor: 'pd-settings', label: 'Status' },
+  'pd-valid-until': { anchor: 'pd-settings', label: 'Valid until' },
+}
+
+const FOCUSABLE =
+  'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'
+
+const TARGET_ANCHOR: Record<string, string> = { 'pd-access': 'pd-reach' }
+
+export function focusSheetTarget(target: string, root: ParentNode = document): HTMLElement | null {
+  const field = TARGET_FIELD[target]
+  const node = root.querySelector<HTMLElement>(
+    `#sheet-${field?.anchor ?? TARGET_ANCHOR[target] ?? target}`,
+  )
+  if (!node) return null
+  const label = field
+    ? Array.from(node.querySelectorAll('label')).find((l) => l.textContent?.trim() === field.label)
+    : undefined
+  const named = label?.htmlFor ? node.querySelector<HTMLElement>(`[id="${label.htmlFor}"]`) : null
+  const control =
+    named && !named.matches(':disabled') ? named : node.querySelector<HTMLElement>(FOCUSABLE)
+  ;(named?.closest<HTMLElement>('.setting-row') ?? node).scrollIntoView({
+    block: named ? 'center' : 'start',
+  })
+  control?.focus({ preventScroll: true })
+  return control
 }
 
 export function SettingsSheet({
@@ -101,6 +136,11 @@ export function SettingsSheet({
     },
     enabled: editable,
   })
+  const pageContext = useQuery({
+    queryKey: KEYS.context(id),
+    queryFn: () => artifactDetailApi(api).context(id),
+    enabled: !!artifact.data && !owner,
+  })
   const ctx = artifact.data?.settings ?? null
   const ready = !!artifact.data && (!editable || (!!ctx && dataSettings.isSuccess))
   const [section, setSection] = useState<SectionId>(() => sectionFor(target))
@@ -110,16 +150,7 @@ export function SettingsSheet({
 
   useEffect(() => {
     if (!ready || !target || target === 'pd-sheet') return
-    const anchor = target === 'lifecycle' ? 'pd-settings' : target
-    window.setTimeout(() => {
-      const node = document.getElementById(`sheet-${anchor}`)
-      node?.scrollIntoView({ block: 'start' })
-      node
-        ?.querySelector<HTMLElement>(
-          'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
-        )
-        ?.focus({ preventScroll: true })
-    }, 150)
+    window.setTimeout(() => focusSheetTarget(target), 150)
   }, [ready, target])
 
   const a = artifact.data
@@ -139,6 +170,7 @@ export function SettingsSheet({
                 manage={manage}
                 trashed={trashed}
                 isAdmin={isAdmin}
+                groups={pageContext.data?.shared_groups}
                 onShare={onShare}
                 onData={() => setSection('data')}
               />
