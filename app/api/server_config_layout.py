@@ -3587,7 +3587,7 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "For a route key, the tier or model that reruns a call once when its "
-        "structured answer fails a check.",
+        "structured answer fails a check. A cascade needs a route under the same key in Model routes.",
     },
     "auth.providers": {
         "label": "How people sign in",

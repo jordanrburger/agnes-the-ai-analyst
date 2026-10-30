@@ -8640,7 +8640,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "value_kind": "string",
             "default": {},
             "hint": (
-                "For a route key, the tier or model that reruns a call once when its structured answer fails a check."
+                "For a route key, the tier or model that reruns a call once when its structured answer fails a "
+                "check. A cascade needs a route under the same key in ai.routes."
             ),
         },
         "vertex": {

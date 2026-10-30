@@ -632,7 +632,9 @@ def _build_extractor() -> Any:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
-    return create_routed_extractor("builder", purpose="semantic_model_builder_turn", ai_config=(instance_config or {}).get("ai"))
+    return create_routed_extractor(
+        "builder", purpose="semantic_model_builder_turn", ai_config=(instance_config or {}).get("ai")
+    )
 
 
 def _llm_turn(
