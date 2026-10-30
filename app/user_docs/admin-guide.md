@@ -665,6 +665,13 @@ context window is smaller than the largest input it was sent, or a route for a
 workload that only works with Claude whose model is not Claude (that call
 ignores the route).
 
+For a route with a cascade, the view also shows how often the stronger model
+had to step in (the escalation rate), what one completed call cost, and what it
+would have cost had the cascade model answered every call (the cascade-only
+cost per call). When the cascade alone would be cheaper, the route carries the
+`cascade_costs_more` warning: send that purpose back to the cascade model's
+tier and drop the cheaper first attempt.
+
 ## SharePoint read model
 
 This applies only when you have connected SharePoint. The **SharePoint read

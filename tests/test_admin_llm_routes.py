@@ -28,7 +28,7 @@ def _seed(*calls):
     from src.repositories import llm_calls_repo
 
     rows = []
-    for workload, purpose, model, tokens, status, error_type in calls:
+    for workload, purpose, model, tokens, status, error_type, *response in calls:
         usage = {"input_tokens": tokens, "output_tokens": 10, "cache_read_tokens": 0, "cache_creation_tokens": 0}
         record = build_record(
             kind="generation",
@@ -36,7 +36,7 @@ def _seed(*calls):
             provider="anthropic",
             upstream="anthropic",
             model_requested=model,
-            model_response=model,
+            model_response=response[0] if response else model,
             usage=usage,
             latency_ms=5,
             status=status,
@@ -236,3 +236,19 @@ def test_routes_view_shows_the_auto_title_default_tier(seeded_app_both):
     _seed(("auto_title", None, "claude-haiku-5-5", 100, "ok", None))
     row = _row(_routes(seeded_app_both, ai={"model": "claude-sonnet-5"}), "auto_title", None)
     assert (row["model"], row["source"]) == (MODEL_TIERS["haiku"], "default_tier:light")
+
+
+def test_routes_count_escalations_when_the_provider_reports_a_dated_model(seeded_app_both):
+    _pg_only(seeded_app_both)
+    ai = {
+        "routes": {"session_analysis/session_facets": "claude-haiku-5-5"},
+        "cascades": {"session_analysis/session_facets": "claude-sonnet-5-5"},
+    }
+    primary = ("session_analysis", "session_facets", "claude-haiku-5-5", 10_000, "ok", None, "claude-haiku-5-5-20260101")
+    cascade = ("session_analysis", "session_facets", "claude-sonnet-5-5", 10_000, "ok", None, "claude-sonnet-5-5-20260101")
+    _seed(*[primary] * 10, *[cascade] * 2)
+    row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
+    assert (row["ok_calls"], row["escalations"]) == (12, 2)
+    assert row["escalation_rate"] == pytest.approx(2 / 12, abs=1e-6)
+    assert row["cascade_only_cost_per_call_usd"] is not None
+    assert sorted(row["observed_models"]) == ["claude-haiku-5-5-20260101", "claude-sonnet-5-5-20260101"]

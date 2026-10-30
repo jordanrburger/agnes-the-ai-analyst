@@ -270,6 +270,15 @@ def test_llm_cost_counts_failures_apart(seeded_app_both):
     assert group["input_tokens"] == 150
 
 
+def test_llm_cost_error_types_come_from_failed_calls_only(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("session_analysis", "session_facets", "claude-haiku-5-5", 50, "incomplete", "Interrupted"))
+    group = _group(_cost(seeded_app_both, by="model"), "claude-haiku-5-5")
+    assert group["failed_calls"] == 0
+    assert group["incomplete_calls"] == 1
+    assert group["error_types"] == []
+
+
 def test_llm_cost_model_with_only_failures(seeded_app_both):
     _pg_only(seeded_app_both)
     _seed(("session_analysis", "session_facets", "claude-haiku-5.5", 0, "error", "LLMModelNotFoundError"))

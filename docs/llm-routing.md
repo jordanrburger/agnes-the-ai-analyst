@@ -671,8 +671,11 @@ completed call cost end to end.
 
 `cascade_only_cost_per_call_usd` is what the same work would have cost with
 only the cascade model: the tokens recorded on the route's primary model,
-priced at the cascade model's rates, divided by `ok_calls`. It is empty when
-the route has no cascade. All three ratios are empty (`-` in the CLI) while
+priced at the cascade model's rates, divided by `ok_calls`. It prices those
+tokens at the cascade's normal rate, without the long-prompt tier, so it is an
+approximation for very long prompts. It is empty when the route has no cascade,
+when it has no completed call, or when the route's own model had no calls in
+the window. All three ratios are empty (`-` in the CLI) while
 `ok_calls` is 0.
 
 A config change inside the window mixes the old and the new route in one row,

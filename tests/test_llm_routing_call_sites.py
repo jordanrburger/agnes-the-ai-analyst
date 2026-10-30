@@ -478,7 +478,7 @@ def _literal(node):
 def _literal_legacy_call_keys():
     from connectors.llm.routing import route_key
 
-    for folder in ("app", "src", "services", "cli"):
+    for folder in ("app", "src", "services", "cli", "connectors"):
         for path in (ROOT / folder).rglob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if not isinstance(node, ast.Call) or not node.args:
@@ -506,6 +506,22 @@ def test_every_legacy_call_site_is_registered():
     assert {"auto_title", "ocr/scan_ocr", "store_guardrails/llm_review"} <= keys
     assert keys <= set(CALL_SITE_DEFAULTS)
     assert all(callable(_load(path)) for path, _ in CALL_SITE_DEFAULTS.values() if path)
+
+
+def test_hand_registered_variable_workload_keys_are_present():
+    from connectors.llm.routing import CALL_SITE_DEFAULTS, call_site_defaults
+
+    assert {
+        "artifacts/artifact_code_review",
+        "artifacts/artifact_code_review_probe",
+        "artifacts/editor_assistant_turn",
+        "corporate_memory",
+        "issue_triage/issue_triage",
+        "session_analysis/session_facets",
+        "session_analysis/session_taxonomy",
+    } <= set(CALL_SITE_DEFAULTS)
+    assert "artifacts" not in CALL_SITE_DEFAULTS
+    assert call_site_defaults("artifacts", "artifact_summary") == (None, None)
 
 
 def test_call_site_defaults_fall_back_to_the_workload_and_survive_a_failing_function(caplog):

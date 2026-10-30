@@ -279,7 +279,7 @@ class LlmCallsPgRepository:
             "COUNT(*) FILTER (WHERE status = 'ok') AS calls, "
             "COUNT(*) FILTER (WHERE status = 'error') AS failed_calls, "
             "COUNT(*) FILTER (WHERE status = 'incomplete') AS incomplete_calls, "
-            "array_remove(array_agg(DISTINCT error_type), NULL) AS error_types, "
+            "array_remove(array_agg(DISTINCT error_type) FILTER (WHERE status = 'error'), NULL) AS error_types, "
             "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
             "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
@@ -313,7 +313,8 @@ class LlmCallsPgRepository:
             params["since"] = since
         where = " AND ".join(clauses)
         sql = (
-            "SELECT workload, purpose, COALESCE(model_response, model_requested) AS model, "
+            "SELECT workload, purpose, model_requested AS requested, "
+            "COALESCE(model_response, model_requested) AS model, "
             "COUNT(*) AS calls, "
             "COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
@@ -325,7 +326,7 @@ class LlmCallsPgRepository:
             "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
             "AS format_failures "
             f"FROM llm_calls WHERE {where} "
-            "GROUP BY workload, purpose, COALESCE(model_response, model_requested) "
+            "GROUP BY workload, purpose, model_requested, COALESCE(model_response, model_requested) "
             "ORDER BY workload, purpose, model"
         )
         with self._engine.connect() as conn:
@@ -343,7 +344,7 @@ class LlmCallsPgRepository:
                     "max_input_tokens": 0,
                     "format_failures": 0,
                     "models": [],
-                    "by_model": [],
+                    "_by_model": {},
                 },
             )
             entry["calls"] += int(r["calls"])
@@ -351,21 +352,31 @@ class LlmCallsPgRepository:
             entry["cost_usd"] += float(r["cost_usd"])
             entry["max_input_tokens"] = max(entry["max_input_tokens"], int(r["max_input_tokens"]))
             entry["format_failures"] += int(r["format_failures"])
-            if r["model"] is not None:
+            if r["model"] is not None and r["model"] not in entry["models"]:
                 entry["models"].append(r["model"])
-                entry["by_model"].append(
+            requested = r["requested"]
+            if requested is not None:
+                bucket = entry["_by_model"].setdefault(
+                    requested,
                     {
-                        "model": r["model"],
-                        "ok_calls": int(r["ok_calls"]),
-                        "input_tokens": int(r["input_tokens"]),
-                        "output_tokens": int(r["output_tokens"]),
-                        "cache_read_tokens": int(r["cache_read_tokens"]),
-                        "cache_creation_tokens": int(r["cache_creation_tokens"]),
-                        "cost_usd": float(r["cost_usd"]),
-                    }
+                        "model": requested,
+                        "ok_calls": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_creation_tokens": 0,
+                        "cost_usd": 0.0,
+                    },
                 )
+                bucket["ok_calls"] += int(r["ok_calls"])
+                bucket["input_tokens"] += int(r["input_tokens"])
+                bucket["output_tokens"] += int(r["output_tokens"])
+                bucket["cache_read_tokens"] += int(r["cache_read_tokens"])
+                bucket["cache_creation_tokens"] += int(r["cache_creation_tokens"])
+                bucket["cost_usd"] += float(r["cost_usd"])
         for entry in folded.values():
             entry["models"].sort()
+            entry["by_model"] = list(entry.pop("_by_model").values())
         return list(folded.values())
 
     def scrub_user_identity(self, user_id: str) -> int:

@@ -1658,8 +1658,8 @@ window, use `GET /export`.
   (`ok_calls`), cost, format failures and largest prompt measured in the
   window, plus `escalations` (successful calls on the cascade model),
   `escalation_rate`, `cost_per_call_usd` and
-  `cascade_only_cost_per_call_usd` (null without a cascade or without a
-  completed call). A row carries
+  `cascade_only_cost_per_call_usd` (null without a cascade, without a
+  completed call, or when the route's own model had no calls in the window). A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route`,
   `tier_unset_on_gateway`, `claude_only_non_claude` and

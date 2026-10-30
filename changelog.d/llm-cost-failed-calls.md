@@ -8,4 +8,4 @@
   tier shows that model. Behind the `llm_model_routing` switch.
 
 ### Fixed
-- Failed and interrupted LLM calls are now counted apart from completed ones in `agnes admin telemetry llm-cost` and the admin telemetry page, instead of passing for free successful calls.
+- Failed and interrupted LLM calls are now counted apart from completed ones in `agnes admin telemetry llm-cost` and the admin telemetry page, instead of passing for free successful calls. The conversation-corpus export counts completed calls only in `llm_run_count` and `primary_model`.
