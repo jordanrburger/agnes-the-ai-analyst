@@ -354,9 +354,13 @@ SWEEP: dict[str, SweptFlag] = {
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_settle_unproven": SweptFlag(
+        ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
@@ -396,6 +400,10 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "agent_instruction_proposals": SweptFlag(
+        ("features", "agent_instruction_proposals"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings"),
     ),
     "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
     "session_analysis_hierarchy": SweptFlag(

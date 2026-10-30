@@ -10,16 +10,12 @@ import type { AgentIndexRow } from './model'
 import {
   AGENT_CONTEXT_MESSAGE,
   DELETE_MESSAGE,
-  LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
   HEADER_SHOWN_MESSAGE,
-  OPEN_AGENT_EVENT,
-  OPEN_SESSION_EVENT,
   PANEL_FOCUS_MESSAGE,
-  PREFETCH_HOVER_MS,
-  PREFETCH_MESSAGE,
   RUN_DETAILS_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
+  SCHEDULES_CHANGED_MESSAGE,
   LOOK_MESSAGE,
   SESSION_MESSAGE,
   SHARE_MESSAGE,
@@ -45,7 +41,6 @@ export function ConversationPane({
   agentName,
   agentAliases = [],
   sessionId,
-  sessionIsTopic = false,
   context,
   question,
   fullScreen,
@@ -60,12 +55,12 @@ export function ConversationPane({
   onShare,
   onDuplicate,
   onDelete,
+  onSchedulesChanged,
 }: {
   agentId: string
   agentName: string
   agentAliases?: string[]
   sessionId?: string
-  sessionIsTopic?: boolean
   context?: {
     agent: AgentIndexRow
     schedules: ScheduleRow[]
@@ -84,6 +79,7 @@ export function ConversationPane({
   onShare?: () => void
   onDuplicate?: () => void
   onDelete?: () => void
+  onSchedulesChanged?: () => void
 }) {
   const [unavailable, setUnavailable] = useState(false)
   const [frame, setFrame] = useState(() => ({
@@ -129,53 +125,10 @@ export function ConversationPane({
     const sameAgent = shownAgent !== agentId && aliasesRef.current.includes(shownAgent ?? '')
     shown.current = next
     if (sameAgent && shownSession.join(':') === (sessionId ?? '')) return
-    const target = frameWindow.current as Window | null
-    if (target && !unavailable) {
-      target.postMessage(
-        sessionId
-          ? { type: OPEN_SESSION_EVENT, sessionId, agentId, topic: sessionIsTopic }
-          : { type: OPEN_AGENT_EVENT, agentRef: agentId },
-        window.location.origin,
-      )
-      return
-    }
     frameWindow.current = null
     setUnavailable(false)
     setFrame((current) => ({ src: conversationSrc(agentId, sessionId), epoch: current.epoch + 1 }))
-  }, [agentId, sessionId, sessionIsTopic, unavailable])
-
-  useEffect(() => {
-    let timer: number | null = null
-    const cancel = () => {
-      if (timer !== null) window.clearTimeout(timer)
-      timer = null
-    }
-    const schedule = (event: Event) => {
-      if (event instanceof PointerEvent && event.pointerType === 'touch') return
-      const row = (event.target as Element | null)?.closest?.('[data-agent-row]')
-      const id = row?.getAttribute('data-agent-row')
-      cancel()
-      if (!id || id === agentId || aliasesRef.current.includes(id)) return
-      timer = window.setTimeout(() => {
-        timer = null
-        ;(frameWindow.current as Window | null)?.postMessage(
-          { type: PREFETCH_MESSAGE, agentId: id },
-          window.location.origin,
-        )
-      }, PREFETCH_HOVER_MS)
-    }
-    document.addEventListener('pointerover', schedule)
-    document.addEventListener('focusin', schedule)
-    document.addEventListener('pointerout', cancel)
-    document.addEventListener('focusout', cancel)
-    return () => {
-      cancel()
-      document.removeEventListener('pointerover', schedule)
-      document.removeEventListener('focusin', schedule)
-      document.removeEventListener('pointerout', cancel)
-      document.removeEventListener('focusout', cancel)
-    }
-  }, [agentId])
+  }, [agentId, sessionId])
 
   const tell = useCallback((target: MessageEventSource | null, open: boolean) => {
     ;(target as Window | null)?.postMessage(
@@ -185,12 +138,6 @@ export function ConversationPane({
   }, [])
 
   useEffect(() => tell(frameWindow.current, panelOpen), [panelOpen, tell])
-  useEffect(() => {
-    ;(frameWindow.current as Window | null)?.postMessage(
-      { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
-      window.location.origin,
-    )
-  }, [fullScreen])
 
   const root = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(panelOpen)
@@ -198,10 +145,10 @@ export function ConversationPane({
     const closed = wasOpen.current && !panelOpen
     wasOpen.current = panelOpen
     if (!closed) return
-    const active = document.activeElement
-    if (active && active !== document.body) return
     const target = frameWindow.current as Window | null
     const iframe = root.current?.querySelector('iframe')
+    const active = document.activeElement
+    if (active && active !== document.body && active !== iframe) return
     if (target && iframe) {
       iframe.focus()
       target.postMessage({ type: PANEL_FOCUS_MESSAGE }, window.location.origin)
@@ -209,6 +156,14 @@ export function ConversationPane({
       document.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(agentId)}"]`)?.focus()
     }
   }, [panelOpen, agentId])
+
+  const missedSession = useRef<{ sessionId: string | null; pinned: boolean } | null>(null)
+  useEffect(() => {
+    const missed = missedSession.current
+    if (!onSession || !missed) return
+    missedSession.current = null
+    onSession(missed.sessionId, missed.pinned)
+  }, [onSession])
 
   const showRef = useRef(show)
   const showRun = useCallback((target: MessageEventSource | null, id: string) => {
@@ -226,10 +181,6 @@ export function ConversationPane({
         frameWindow.current = source
         sendContext(source)
         tell(source, panelOpen)
-        ;(source as Window | null)?.postMessage(
-          { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
-          window.location.origin,
-        )
         if (showRef.current) showRun(source, showRef.current.id)
       } else if (message.type === HEADER_SHOWN_MESSAGE) {
         setHeaderShown(true)
@@ -242,7 +193,8 @@ export function ConversationPane({
           const pinned = message.pinned === true
           shown.current = `${agentId}:${pinned ? (reported ?? '') : ''}`
           sendContext(source)
-          onSession?.(reported, pinned)
+          if (onSession) onSession(reported, pinned)
+          else missedSession.current = { sessionId: reported, pinned }
         }
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
@@ -254,6 +206,8 @@ export function ConversationPane({
         if (message.agentId === agentId) onDuplicate?.()
       } else if (message.type === DELETE_MESSAGE) {
         if (message.agentId === agentId) onDelete?.()
+      } else if (message.type === SCHEDULES_CHANGED_MESSAGE) {
+        if (message.agentId === agentId) onSchedulesChanged?.()
       } else if (message.type === PANEL_MESSAGE) {
         const open = message.open
         if (open === 'toggle' || typeof open === 'boolean') onPanel(open)
@@ -261,10 +215,10 @@ export function ConversationPane({
     },
     [
       agentId,
-      fullScreen,
       onDelete,
       onDuplicate,
       onPanel,
+      onSchedulesChanged,
       onRunDetails,
       onSaveTemplate,
       onChangeLook,

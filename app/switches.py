@@ -1063,6 +1063,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_instruction_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-26",
+        config_keys=("features", "agent_instruction_proposals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent findings: the daily Topic Findings job also flags a named agent whose conversations succeed "
+            "well below the rest of the instance on the same Conversation Topics, and records whether the finding "
+            "qualifies for an Instruction Proposal (failures across Topics, at least three people with none above "
+            "a third, no open knowledge or skill proposal on the same conversations, instructions the loop can "
+            "edit). Admins see them on the Improvement page beside Topic Findings. A finding changes nothing by "
+            "itself; nothing is drafted yet. Needs `session_analysis_topic_findings` on. Postgres-only. Makes no "
+            "LLM calls. Off by default."
+        ),
+    ),
+    Switch(
         name="review_status_column",
         purpose="rollout",
         issue=5706,
@@ -1132,6 +1154,27 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="memory_settle_unproven",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-29",
+        config_keys=("corporate_memory_v2", "settle_unproven"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Settles memory proposals whose checks show no gain without a person, under `approval_policy: auto`. "
+            "A new item the assistant already answers right without it closes as already known (rejected, with "
+            "a system note and an audit row; the check evidence stays). When the answers fail with and without "
+            "it, the checks are drafted again once and re-run; if they still fail, the proposal waits for a "
+            "person as 'checks could not show this helps'. Off, or under `review`: every such proposal waits "
+            "for a person, as before."
         ),
     ),
     Switch(
@@ -1610,7 +1653,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "User-facing MCP connector surface: the /me/ai-connector and /mcp-connect "
-            "install-instruction pages, the MCP tab of /how-it-works#connect, and their nav / "
+            "install-instruction pages, the MCP tab of /home#connect, and their nav / "
             "command-palette entries. On by default (current behavior unchanged). Turn off on a "
             "VPN/intranet-only instance where cloud-side MCP clients (e.g. a hosted connector "
             "resolved from outside the network) can never reach the endpoint — so users are not "
@@ -3392,6 +3435,27 @@ SWITCHES: tuple[Switch, ...] = (
             "`max_run_minutes`, up to `agents.execution.max_run_minutes_ceiling`. Needs `knowledge_repository`. "
             "Off: the route answers 404, the sandbox is not told about it, and a saved `max_run_minutes` is kept "
             "but ignored. Postgres only."
+        ),
+    ),
+    Switch(
+        name="memory_promotion",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-21",
+        config_keys=("memory", "promotion_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Suggest for everyone on an active memory note: Agnes drafts a generalised statement, the note's "
+            "owner edits and submits it, and only that statement reaches the organisation's reviewers, linked "
+            "back to the note privately. Owners see the outcome on the note and can withdraw while it waits. "
+            "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
+            "sent, and promotions already submitted keep settling. Needs corporate memory and session "
+            "analysis. Postgres only. Read on every request."
         ),
     ),
 )

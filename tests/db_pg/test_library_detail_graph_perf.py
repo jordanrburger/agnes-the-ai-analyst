@@ -323,7 +323,7 @@ def test_library_detail_page_runs_no_graph_query(tmp_path, monkeypatch, pg_engin
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_lazy", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get("/_legacy/library/col_detail_lazy", headers={"Authorization": f"Bearer {admin_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text

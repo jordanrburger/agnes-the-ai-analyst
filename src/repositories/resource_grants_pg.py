@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.grant_access_levels import validate as validate_access_level
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import normalize as normalize_scope
 
@@ -40,7 +41,7 @@ class ResourceGrantsPgRepository:
     # not read it cannot tell an everyone-grant from a grant on the carrier
     # group, and would answer "who can see this" with the carrier's member
     # list. PG-only too (migration 0097_resource_grants_scope).
-    _SELECT_COLS = "id, group_id, resource_type, resource_id, assigned_at, assigned_by, requirement, source, scope"
+    _SELECT_COLS = "id, group_id, resource_type, resource_id, assigned_at, assigned_by, requirement, source, scope, access_level"
 
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -128,7 +129,7 @@ class ResourceGrantsPgRepository:
         sql = f"""SELECT g.id, g.group_id, ug.name AS group_name,
                        g.resource_type, g.resource_id,
                        g.assigned_at, g.assigned_by, g.requirement, g.source,
-                       g.scope
+                       g.scope, g.access_level
                 FROM resource_grants g
                 JOIN user_groups ug ON ug.id = g.group_id
                 {where_sql}
@@ -232,6 +233,7 @@ class ResourceGrantsPgRepository:
         resource_type: str,
         resource_id: str,
         include_everyone: bool = True,
+        access_level: Optional[str] = None,
     ) -> bool:
         """Whether this audience reaches ``(resource_type, resource_id)``.
 
@@ -241,10 +243,15 @@ class ResourceGrantsPgRepository:
         """
         params: Dict[str, Any] = {"rtype": resource_type, "rid": resource_id}
         audience = self._audience_clause(group_ids, params, include_everyone=include_everyone)
+        level_clause = ""
+        if access_level is not None:
+            level_clause = "AND access_level = :level"
+            params["level"] = access_level
         sql = f"""SELECT 1 FROM resource_grants
                 WHERE {audience}
                   AND resource_type = :rtype
                   AND resource_id = :rid
+                  {level_clause}
                 LIMIT 1"""
         with self._engine.connect() as conn:
             row = conn.execute(sa.text(sql), params).first()
@@ -259,6 +266,7 @@ class ResourceGrantsPgRepository:
         requirement: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        access_level: Optional[str] = None,
         *,
         conn: Optional[Connection] = None,
     ) -> str:
@@ -289,6 +297,7 @@ class ResourceGrantsPgRepository:
         """
         if requirement is not None and requirement not in ("available", "required"):
             raise ValueError(f"requirement must be 'available' or 'required', got {requirement!r}")
+        access_level = validate_access_level(resource_type, access_level)
         scope = normalize_scope(scope)
         group_id = self._carrier_or(group_id, scope)
         grant_id = str(uuid4())
@@ -320,6 +329,10 @@ class ResourceGrantsPgRepository:
             cols.append("scope")
             vals.append(":scope")
             params["scope"] = scope
+        if access_level is not None:
+            cols.append("access_level")
+            vals.append(":level")
+            params["level"] = access_level
 
         sql = sa.text(f"INSERT INTO resource_grants ({', '.join(cols)}) VALUES ({', '.join(vals)})")
         if conn is not None:
@@ -348,6 +361,21 @@ class ResourceGrantsPgRepository:
                 {"req": requirement, "id": grant_id},
             )
         return before[0]
+
+    def update_access_level(self, grant_id: str, access_level: str) -> Optional[str]:
+        with self._engine.begin() as conn:
+            before = conn.execute(
+                sa.text("SELECT resource_type, access_level FROM resource_grants WHERE id = :id"),
+                {"id": grant_id},
+            ).first()
+            if before is None:
+                return None
+            validate_access_level(before[0], access_level)
+            conn.execute(
+                sa.text("UPDATE resource_grants SET access_level = :level WHERE id = :id"),
+                {"level": access_level, "id": grant_id},
+            )
+        return before[1]
 
     def ensure_grant(
         self,

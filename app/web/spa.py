@@ -428,7 +428,25 @@ def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
             params["source"] = selected.removeprefix("mcp_source:")
         params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
         return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
-    return "/marketplace"
+    return "/marketplace" + (f"?{request.url.query}" if request.url.query else "")
+
+
+def _marketplace_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    query = request.query_params
+    mine = query.get("tab") == "my"
+    if get_named_browse_destinations_enabled():
+        if mine:
+            return "/marketplace?stack=in_stack"
+        view = _PLUGIN_TABS.get(query.get("section") or "")
+        if view is None:
+            return None
+        params = {"view": view, **{key: value for key, value in query.items() if key not in ("section", "view")}}
+        return "/marketplace?" + urlencode(params)
+    if get_plugins_destination_enabled():
+        return "/plugins?avail=Added%2CAlways+on" if mine else "/plugins"
+    return "/library?scope=mine" if mine else "/library?scope=available"
 
 
 def _named_destination_redirect(library_band: str) -> Callable[[Request, dict[str, Any] | None], str | None]:
@@ -567,6 +585,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
+    "marketplace_named": _marketplace_named_redirect,
     "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
     "memory_named": _named_destination_redirect("/library?section=memory_domain"),
@@ -700,6 +719,14 @@ def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> 
     return artifact is not None and effective_level(user, artifact) is not None
 
 
+def _artifact_exists(artifact_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
 def _working_copy_exists(working_copy_id: str, user: dict[str, Any]) -> bool:
     from app.artifacts.access import human_id
     from src.repositories import artifact_working_copies_repo
@@ -712,6 +739,61 @@ def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
+
+
+def _collection_readable(slug: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.auth.read_scope import read_scope_for_request
+    from app.web.router import readable_collection_by_slug
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            readable_collection_by_slug(slug, user, conn, read_scope_for_request(user))
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
+def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.router import _resolve_library_file
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            _resolve_library_file(params["slug"], params["file_id"], user, conn)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
+def _memory_domain_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().get_by_slug(slug) is not None
+
+
+def _memory_domain_denied(slug: str, user: dict[str, Any]) -> str | None:
+    from contextlib import contextmanager
+
+    from app.auth.access import can_access
+    from app.auth.dependencies import _get_db
+    from app.resource_types import ResourceType
+    from src.repositories import memory_domains_repo
+
+    domain = memory_domains_repo().get_by_slug(slug)
+    if domain is None:
+        return None
+    with contextmanager(_get_db)() as conn:
+        allowed = can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
+    return None if allowed else f"not_shared:memory domain:{slug}"
 
 
 def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
@@ -1162,12 +1244,22 @@ ENTITIES: dict[str, EntityLookup] = {
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
+    "collection_by_slug": EntityLookup(exists=_collection_readable, not_found="collection_not_found"),
+    "collection_file": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="file_not_found",
+        exists_params=_collection_file_readable,
+    ),
+    "memory_domain_by_slug": EntityLookup(
+        exists=_memory_domain_slug_exists, not_found="memory_domain_not_found", denied=_memory_domain_denied
+    ),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
     "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
+    "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
     "artifact_action": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
     ),
@@ -1492,7 +1584,6 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 ISLAND_ENTRIES: Final = frozenset(
     {
         "src/islands/deck-preview/main.tsx",
-        "src/islands/agent-conversation/main.tsx",
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
         "src/islands/agent-avatar/main.ts",

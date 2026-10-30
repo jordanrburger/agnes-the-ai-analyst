@@ -15,7 +15,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DRAWER = ROOT / "app" / "web" / "static" / "js" / "components" / "package_drawer.js"
 PAGE = ROOT / "app" / "web" / "templates" / "admin_package_builder.html"
-LIBRARY = ROOT / "app" / "web" / "templates" / "library.html"
 CSS = ROOT / "app" / "web" / "static" / "css" / "builder.css"
 
 
@@ -79,15 +78,6 @@ class TestThePackageBuilderIsAPage:
     @pytest.fixture(scope="class")
     def page(self) -> str:
         return PAGE.read_text(encoding="utf-8")
-
-    def test_the_library_navigates_rather_than_opening_a_drawer(self):
-        lib = LIBRARY.read_text(encoding="utf-8")
-        block = re.search(r"data-new-package\][^;]*?\{(.*?)\}\)\);", lib, re.S)
-        assert block, "the + New package handler moved"
-        body = block.group(1)
-        assert "/admin/data-packages/new" in body
-        # A navigation gated on a script being loaded silently does nothing.
-        assert "AgnesPackageDrawer)" not in body
 
     def test_the_head_band_is_fully_collapsed_while_building(self, css):
         """/agents hides the band outright, so only its bottom padding ever

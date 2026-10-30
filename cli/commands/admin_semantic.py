@@ -39,6 +39,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, error_detail_object
+from cli.lib.user_input import read_user_text
 from cli.query_hints import volatile_count_lines
 from src.semantic.adapters import adapter_names
 
@@ -234,7 +235,7 @@ def import_model(
     if not p.exists():
         typer.echo(f"Path not found: {path}", err=True)
         raise typer.Exit(1)
-    text = p.read_text()
+    text = read_user_text(p)
     payload = {"document": text}
     if description is not None:
         payload["description"] = description
@@ -436,7 +437,7 @@ def add_source(
         if not p.exists():
             typer.echo(f"Path not found: {file}", err=True)
             raise typer.Exit(1)
-        config = {"documents": [p.read_text()]}
+        config = {"documents": [read_user_text(p)]}
     elif kind == "connection":
         config = {}
     else:

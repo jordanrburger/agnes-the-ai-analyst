@@ -1427,6 +1427,55 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
     },
+    "session_analysis.findings.agent.gap_points": {
+        "label": "Success gap that flags an agent",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many percentage points below the rest of the instance, on the same Topics, an agent's success rate must sit. 1 to 100.",
+    },
+    "session_analysis.findings.agent.min_conversations": {
+        "label": "Conversations before an agent check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many of an agent's conversations, within the window, are needed before its success rate is judged. 1 to 100000.",
+    },
+    "session_analysis.findings.agent.min_users": {
+        "label": "People before an agent check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those conversations, and the failures behind an Instruction Proposal, must come from. 3 to 10000; never fewer than 3.",
+    },
+    "session_analysis.findings.agent.min_behavioral_share": {
+        "label": "Share of an agent's failures that are behavioural",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How much of an agent's failure must be misunderstanding, incomplete or poor answers. 0.0 to 1.0.",
+    },
+    "session_analysis.findings.agent.min_topics": {
+        "label": "Topics an agent's failures must span",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many Conversation Topics an agent's failures must span before an Instruction Proposal is considered; failures in one Topic are a skill question. 2 to 1000.",
+    },
+    "session_analysis.findings.agent.min_failures_per_topic": {
+        "label": "Failures that count a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many of an agent's behavioural failures a Topic needs before it counts towards that span. 1 to 100000.",
+    },
+    "session_analysis.findings.agent.max_person_share": {
+        "label": "Largest share one person may hold",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The largest share of an agent's failures one person may account for before an Instruction Proposal is considered; above it, the behaviour is that person's preference. 0.05 to 0.333; never above a third.",
+    },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
         "area": "costs",
@@ -1978,6 +2027,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Which Google Vertex AI region fact extraction uses. Quotas are "
         "per region, so pinning different regions can raise total "
         "throughput.",
+    },
+    "features.agent_instruction_proposals": {
+        "label": "Flag agents that need attention",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
+        "control": "toggle",
     },
     "features.stack_auto_membership": {
         "label": "Add granted items automatically",
@@ -3094,6 +3151,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
         "to 1. The rest stays for the notes they saved themselves.",
+    },
+    "memory.promotion_enabled": {
+        "label": "Suggest notes for everyone",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "A note's owner can send a general version of it to the organisation's reviewers while the note "
+        "stays theirs. Off: suggesting answers 404; a suggestion already sent can still be withdrawn.",
+        "control": "toggle",
     },
     "company_decisions.enabled": {
         "label": "Company decision log",
@@ -4705,6 +4771,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.settle_unproven": {
+        "label": "Settle proposals checks show no gain for",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
+        "checks again once when they fail with and without it.",
         "control": "toggle",
     },
     "corporate_memory_v2.proposal_merge": {

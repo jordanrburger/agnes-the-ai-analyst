@@ -402,8 +402,6 @@ class TestTopbarPublishesTheTopChromeHeight:
     @pytest.mark.parametrize(
         ("path", "needle"),
         [
-            ("app/web/templates/library.html", r"\.lib-band \{[^}]*top:\s*var\(--app-header-height"),
-            ("app/web/templates/library.html", r"\.lib-table thead th \{[^}]*top:\s*calc\(var\(--app-header-height"),
             ("app/web/static/css/admin-nav.css", r"--admin-nav-top:\s*calc\(var\(--app-header-height"),
         ],
     )

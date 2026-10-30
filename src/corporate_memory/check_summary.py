@@ -31,14 +31,18 @@ PROBLEM_WORDS = {
     "lease_lost": "the check was interrupted",
 }
 UNKNOWN_PROBLEM = "something went wrong"
-SCORED_REASONS = frozenset({"no_lift", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"})
+SCORED_REASONS = frozenset(
+    {"no_lift", "checks_redrafted", "unproven", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"}
+)
 UNFINISHED_WORDS = {
     "no_checks": "no checks could be drafted",
     "error": "a run errored",
     "budget_exhausted": "the daily check budget was spent",
     "incomplete": "the run never finished",
     "stale": "the run never finished",
-    "audience_not_checkable": "checks cannot run as a group",
+    "audience_not_checkable": "it is shared with a group, and checks run only as everyone",
+    "domains_deleted": "every memory domain it names was deleted",
+    "no_domain": "it is in no memory domain",
     "directive_flagged": "it reads as an instruction",
 }
 UNKNOWN_UNFINISHED = "it did not finish"
