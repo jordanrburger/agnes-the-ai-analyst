@@ -89,7 +89,7 @@ export function runNote(run: Pick<WorkflowRun, 'state'>): string | null {
 }
 
 export function runRowNote(run: Pick<WorkflowRun, 'state'>): string | null {
-  if (run.state === 'failed') return 'Failed. Open the run to see why.'
+  if (run.state === 'failed') return 'Open the run to see why.'
   return runNote(run)
 }
 

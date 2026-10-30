@@ -276,16 +276,11 @@ def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
 TITLE_CAP = 80
 
 
-def _artifact_label(artifact: dict) -> str:
-    title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP]
-    return f'"{title}" ({artifact["id"]})' if title else str(artifact["id"])
-
-
 def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     from copy import deepcopy
 
     from src.repositories import artifacts_repo
-    from src.workflows.readiness import _DESTINATION_WORDS
+    from src.workflows.readiness import _describe_pair, disclosure_message
 
     disclosure = deepcopy(public.get("disclosure") or {})
     pairs = [
@@ -297,32 +292,28 @@ def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     if not pairs:
         return public
     repo = artifacts_repo()
-    word = _DESTINATION_WORDS["artifact"][0]
-    swaps: dict[str, str] = {}
+    retitled: dict[str, str] = {}
     for pair in pairs:
-        artifact_id = str(pair["destination"]["value"])
-        artifact = repo.get(artifact_id)
+        artifact = repo.get(str(pair["destination"]["value"]))
         if artifact is None or effective_level(user, artifact) is None:
             continue
-        old = f"{word} {artifact_id}."
-        new = f"{word} {_artifact_label(artifact)}."
-        if old not in pair["text"]:
+        title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP]
+        if not title:
             continue
-        swaps[pair["text"]] = pair["text"].replace(old, new, 1)
-        pair["text"] = swaps[pair["text"]]
-    if not swaps:
+        pair["text"] = _describe_pair(pair, title)
+        retitled[pair["pair_id"]] = pair["text"]
+    if not retitled:
         return public
     checks = [
-        {**check, "message": _swap_all(check["message"], swaps)} if isinstance(check.get("message"), str) else check
+        {**check, "message": disclosure_message(check["code"], retitled[check["subject"]])}
+        if check.get("code") in _DISCLOSURE_CODES and check.get("subject") in retitled
+        else check
         for check in public["checks"]
     ]
     return {**public, "disclosure": disclosure, "checks": checks}
 
 
-def _swap_all(message: str, swaps: dict[str, str]) -> str:
-    for old, new in swaps.items():
-        message = message.replace(old, new)
-    return message
+_DISCLOSURE_CODES = frozenset({"disclosure_blocked", "disclosure_acknowledged", "disclosure_unacknowledged"})
 
 
 def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None, user: Any = None) -> HTTPException:

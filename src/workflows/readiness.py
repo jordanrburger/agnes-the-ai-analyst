@@ -181,10 +181,23 @@ _DESTINATION_WORDS = {
 }
 
 
-def _describe_pair(pair: dict[str, Any]) -> str:
+_DISCLOSURE_PREFIXES = {
+    "disclosure_blocked": "this pair is not supported, so it is blocked: ",
+    "disclosure_acknowledged": "the owner acknowledged this: ",
+    "disclosure_unacknowledged": "the owner has to acknowledge this: ",
+}
+
+
+def disclosure_message(code: str, text: str) -> str:
+    return _DISCLOSURE_PREFIXES[code] + text
+
+
+def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -> str:
     source, destination = pair["source"], pair["destination"]
     seen_value = source.get("value") or "(unspecified)"
     target_value = destination.get("value") or "(unspecified)"
+    if destination_title:
+        target_value = f'"{destination_title}" ({target_value})'
     lead = _SOURCE_WORDS.get(source["kind"])
     where = _DESTINATION_WORDS.get(destination["kind"])
     if lead is None or where is None:
@@ -1668,14 +1681,18 @@ def _disclosure_checks(
     blocked = [shaped(pair) for pair in disclosure["blocked"]]
     report.disclosure = {"acknowledgements_required": required, "blocked": blocked}
     for pair in blocked:
-        run.red("disclosure_blocked", f"this pair is not supported, so it is blocked: {pair['text']}")
+        run.red("disclosure_blocked", disclosure_message("disclosure_blocked", pair["text"]), subject=pair["pair_id"])
     for pair in required:
         if pair["pair_id"] in acknowledged:
-            run.ok("disclosure_acknowledged", f"the owner acknowledged this: {pair['text']}", subject=pair["pair_id"])
+            run.ok(
+                "disclosure_acknowledged",
+                disclosure_message("disclosure_acknowledged", pair["text"]),
+                subject=pair["pair_id"],
+            )
         else:
             run.red(
                 "disclosure_unacknowledged",
-                f"the owner has to acknowledge this: {pair['text']}",
+                disclosure_message("disclosure_unacknowledged", pair["text"]),
                 subject=pair["pair_id"],
                 fix=fixes.Fix(text="Confirm this in the activation dialog", actor="owner"),
             )

@@ -60,7 +60,7 @@ describe('Workflow runs', () => {
     const list = await runList()
     expect(within(list).getByText(/Waiting for someone to approve an action\./)).toBeInTheDocument()
     expect(within(list).getByText(/An approval was refused or ran out\./)).toBeInTheDocument()
-    expect(within(list).getByText(/Failed\. Open the run to see why\./)).toBeInTheDocument()
+    expect(within(list).getByText(/Open the run to see why\./)).toBeInTheDocument()
     expect(screen.queryByText(/sk-secret/)).toBeNull()
   })
 
