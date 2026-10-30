@@ -36,6 +36,12 @@ class _Extractor:
         }
 
 
+def _write_config(static: Path, analysis: dict) -> None:
+    (static / "instance.yaml").write_text(yaml.safe_dump(
+            {"instance": {"name": "Test"}, "session_analysis": analysis, "corporate_memory_v2": {"enabled": True}}
+        ))
+
+
 @pytest.fixture
 def world(seeded_app_both, monkeypatch, tmp_path):
     if seeded_app_both["backend"] != "pg":
@@ -47,9 +53,7 @@ def world(seeded_app_both, monkeypatch, tmp_path):
         "findings": {"enabled": True, "low_success_min_conversations": 3, "low_success_min_users": 2},
         "skill_proposals": {"enabled": True},
     }
-    (static / "instance.yaml").write_text(yaml.safe_dump(
-            {"instance": {"name": "Test"}, "session_analysis": analysis, "corporate_memory_v2": {"enabled": True}}
-        ))
+    _write_config(static, analysis)
     monkeypatch.setenv("CONFIG_DIR", str(static))
     from config import loader
 
@@ -68,7 +72,7 @@ def world(seeded_app_both, monkeypatch, tmp_path):
         w.conversation(f"inv{i}", cluster=1, user=user, ok=False, failure="misunderstanding")
     for i in range(12):
         w.conversation(f"fc{i}", cluster=2, user=f"u{i}")
-    return seeded_app_both
+    return {**seeded_app_both, "static": static, "analysis": analysis}
 
 
 def _make_curator() -> None:
@@ -134,3 +138,12 @@ def test_a_low_success_topic_gets_a_skill_proposal_only_an_admin_reviews_and_can
 
     assert _draft(extractor)["findings"] == 0
     assert len(extractor.prompts) == 1
+
+    from app.instance_config import reset_cache
+
+    _write_config(world["static"], {**world["analysis"], "skill_proposals": {"enabled": False}})
+    reset_cache()
+    assert client.get(PROPOSALS, params={"target_kind": "skill"}, headers=admin).status_code == 404
+    assert client.get(f"{PROPOSALS}/{proposal['id']}", headers=admin).status_code == 404
+    hidden = next(f for f in client.get(FINDINGS, headers=admin).json()["findings"] if f["id"] == finding["id"])
+    assert hidden["routing"] is None and hidden["proposal_id"] is None

@@ -9662,7 +9662,9 @@ only through a renderer that escapes raw HTML) and `target` is `{"kind":
 evidence rows and `support_distinct_users` is 0; the conversations behind it
 stay on its finding. It is never checked or auto-applied. A PATCH may reject
 it; an approval answers `409 skill_apply_unavailable` until skill checks and
-apply land.
+apply land. While `session_analysis_skill_proposals` is off the list answers
+`404 skill_proposals_disabled` and a skill proposal's `GET` and `PATCH`
+answer `404 proposal_not_found`.
 
 Each source gap's summary carries `gap_kind`: `fix` when it describes something
 someone must correct in the data or documents, `knowledge` when it states lasting

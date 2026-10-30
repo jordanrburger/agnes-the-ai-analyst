@@ -122,7 +122,11 @@ export function proposalHeader(
   const menu: OverflowMenuItem[] = []
   if (canEditStatement(proposal) && !editIsRecommended)
     menu.push({ label: 'Edit statement', onSelect: handlers.edit })
-  if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
+  if (
+    proposal.target_kind === 'memory' &&
+    REEVALUABLE.includes(proposal.status) &&
+    !requeueIsRecommended
+  )
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })

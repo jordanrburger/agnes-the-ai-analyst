@@ -91,7 +91,8 @@ class TopicFinding(BaseModel):
     routing: TopicFindingRouting | None = Field(
         None,
         description="For a low-success Topic Finding: whether the drafter sent it to a skill or left it with memory, "
-        "and why. Absent until the drafter has read it, and always for a Category.",
+        "and why. Absent until the drafter has read it, always for a Category, and while the "
+        "`session_analysis_skill_proposals` switch is off, when a skill proposal's `proposal_id` is left out too.",
     )
     detected_at: datetime
     updated_at: datetime
@@ -136,8 +137,16 @@ def agent_findings_on() -> bool:
     return bool(switch_value("agent_instruction_proposals"))
 
 
-def _finding(row: dict[str, Any]) -> dict[str, Any]:
-    return {**row, "evidence": list(row.get("evidence") or []), "metrics": dict(row.get("metrics") or {})}
+def skill_proposals_on() -> bool:
+    return bool(switch_value("session_analysis_skill_proposals"))
+
+
+def _finding(row: dict[str, Any], *, skills: bool) -> dict[str, Any]:
+    out = {**row, "evidence": list(row.get("evidence") or []), "metrics": dict(row.get("metrics") or {})}
+    if not skills and row.get("routing"):
+        skill_drafted = (row["routing"] or {}).get("route") == "skill"
+        out = {**out, "routing": None, "proposal_id": None if skill_drafted else row.get("proposal_id")}
+    return out
 
 
 @router.get("/findings", response_model=TopicFindings)
@@ -166,6 +175,7 @@ def list_findings(
     repo = session_topic_findings_repo()
     require_findings_on()
     agents = agent_findings_on()
+    skills = skill_proposals_on()
     rows = repo.findings(
         statuses=tuple(status) if status else None,
         kinds=tuple(kind) if kind else None,
@@ -178,7 +188,7 @@ def list_findings(
     return {
         "availability": availability(),
         "counts": repo.counts(include_agents=agents),
-        "findings": [_finding(r) for r in rows],
+        "findings": [_finding(r, skills=skills) for r in rows],
     }
 
 
@@ -211,4 +221,4 @@ def dismiss_finding(finding_id: str, user: dict = Depends(require_admin)) -> dic
         params={"finding_id": finding_id, "node_id": row["node_id"], "agent_id": row["agent_id"], "kind": row["kind"]},
         result="success",
     )
-    return _finding(row)
+    return _finding(row, skills=skill_proposals_on())

@@ -238,14 +238,17 @@ class SkillProposalTargetOut(BaseModel):
 class SkillProposalOut(BaseModel):
     name: str
     description: str
-    body: str = Field(description="The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.")
+    body: str = Field(
+        description="The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML."
+    )
     target: SkillProposalTargetOut
     finding_id: str = Field(description="The Topic Finding the draft answers.")
     node_id: str
     topic_name: str
     routing_reason: str = Field(description="Why the drafter judged the finding's failures procedural.")
     overlap_checked: bool = Field(
-        description="False when the marketplace or the Store could not be listed, so an overlapping skill may exist."
+        description="False when the marketplace or the Store could not be listed in full (a marketplace SKILL.md that "
+        "could not be read counts), so an overlapping skill may exist."
     )
 
 
@@ -978,9 +981,8 @@ def _skill(row: dict[str, Any]) -> dict[str, Any]:
         "name": str(skill.get("name") or row["subject"]),
         "description": str(skill.get("description") or ""),
         "body": str(skill.get("body") or ""),
-        "target": {key: target.get(key) for key in SkillProposalTargetOut.model_fields} | {
-            "kind": "update" if target.get("kind") == "update" else "new"
-        },
+        "target": {key: target.get(key) for key in SkillProposalTargetOut.model_fields}
+        | {"kind": "update" if target.get("kind") == "update" else "new"},
         "finding_id": str(payload.get("finding_id") or ""),
         "node_id": str(payload.get("node_id") or ""),
         "topic_name": str(payload.get("topic_name") or ""),
@@ -1026,6 +1028,12 @@ def _findings_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("session_analysis_topic_findings"))
+
+
+def _skill_proposals_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("session_analysis_skill_proposals"))
 
 
 def _proposal_topics(proposal_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -1477,7 +1485,7 @@ def _review_error(exc: ReviewError) -> HTTPException:
 
 def _proposal_or_404(proposal_id: str) -> dict[str, Any]:
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
-    if row is None:
+    if row is None or (row["target_kind"] == TARGET_KIND_SKILL and not _skill_proposals_on()):
         raise HTTPException(status_code=404, detail={"error": "proposal_not_found"})
     return row
 
@@ -1618,7 +1626,8 @@ def list_memory_proposals(
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-    they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only. `action`
+    they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only, and answers
+    `404 skill_proposals_disabled` while the `session_analysis_skill_proposals` switch is off. `action`
     narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
     any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
     `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
@@ -1633,6 +1642,8 @@ def list_memory_proposals(
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
     if target_kind != "memory" and reviewer.curated is not None and not owner_list:
         raise _forbidden()
+    if target_kind == TARGET_KIND_SKILL and not _skill_proposals_on():
+        raise HTTPException(status_code=404, detail={"error": "skill_proposals_disabled"})
     scope = {
         "target_kind": target_kind,
         "domain_ids": None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
@@ -1729,8 +1740,10 @@ def decide_memory_proposal(
     proposal whose item is already retired closes as applied without changing it.
 
     A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
-    answers `409 skill_apply_unavailable` until skill checks and apply land.
+    answers `409 skill_apply_unavailable` until skill checks and apply land, and `404 proposal_not_found` while the
+    `session_analysis_skill_proposals` switch is off.
     """
+    _proposal_or_404(proposal_id)
     guard = {"expected_statement", "expected_title", "as_new_item"}
     edits = (
         body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
