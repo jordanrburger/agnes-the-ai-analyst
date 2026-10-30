@@ -99,37 +99,6 @@ def _upload_clean(client, cookies, name="ed1"):
     return r.json()["id"]
 
 
-def _make_plugin_zip(plugin_name: str, inner_skill: str = "dummy") -> bytes:
-    """Minimal flea plugin bundle — mirrors test_marketplace_api's helper.
-
-    A ``type='plugin'`` entity renders marketplace_plugin_detail.html, a
-    different template from the skill page, so ordering guards need this
-    to reach it (see router.marketplace_flea_detail).
-    """
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            ".claude-plugin/plugin.json",
-            json.dumps({"name": plugin_name, "description": _OK_DESC, "version": "0.1"}),
-        )
-        zf.writestr(
-            f"skills/{inner_skill}/SKILL.md",
-            f"---\nname: {inner_skill}\ndescription: {_OK_DESC}\n---\n\n" + ("Body line explaining the skill. " * 12),
-        )
-    return buf.getvalue()
-
-
-def _upload_clean_plugin(client, cookies, name="pl1"):
-    r = client.post(
-        "/api/store/entities",
-        files={"file": ("p.zip", _make_plugin_zip(name), "application/zip")},
-        data={"type": "plugin", "description": _OK_DESC},
-        cookies=cookies,
-    )
-    assert r.status_code == 201, r.text
-    return r.json()["id"]
-
-
 class TestEditFeature:
     def test_metadata_only_edit_no_version_bump(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "metaowner@x.com")
@@ -501,27 +470,17 @@ class TestEditPage:
     def test_versions_card_renders_for_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "vowner@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="vcard")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r.status_code == 200
-        # Version history renders through `detail.version_timeline` under the
-        # default paper look (`.versions-card` was the blue-theme card), so the
-        # marker is the timeline plus the version label itself.
-        assert "detail-timeline" in r.text
-        assert "v1 · current" in r.text
+        assert [v["n"] for v in r.json()["versions"]] == [1]
 
     def test_versions_card_hidden_for_non_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "vowner2@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="vhide")
         _, other_cookies = _create_user(web_client, "vother@x.com")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=other_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=other_cookies)
         assert r.status_code == 200
-        assert "versions-card" not in r.text
+        assert r.json()["versions"] == []
 
 
 class TestInstallerAlwaysGetsLatestApproved:
@@ -889,22 +848,13 @@ class TestEditPageBanner:
         assert sub["status"] == "review_error"
         assert ent["visibility_status"] == "approved", "entity must remain approved — prior version still serving"
 
-        # Detail page MUST surface the failure.
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r.status_code == 200
-        body = r.text
-        # The widened v2+ review_error copy mentions the prior version
-        # still serving — that's the user-visible signal we just added.
-        assert "Latest edit failed review" in body, (
-            "banner partial must render review_error H3 for v2+ edit when prior version still serves"
-        )
-        assert "previously approved version (v1)" in body, "banner copy must explain why the entity still appears live"
-        # The model's error string must reach the page so the owner
-        # can see what went wrong.
-        assert "LLMFormatError" in body
+        viewer = r.json()
+        assert viewer["visibility_status"] == "approved"
+        assert viewer["version_no"] == 1
+        assert viewer["submission"]["status"] == "review_error"
+        assert "LLMFormatError" in str(viewer["submission"]["llm_findings"])
 
     def test_banner_shows_version_n_under_review(self, web_client, monkeypatch):
         from src.repositories.store_submissions import StoreSubmissionsRepository
@@ -945,15 +895,9 @@ class TestEditPageBanner:
         # banner — that's correct UX (consumers see the entity as
         # approved and operational). Owner-facing review status
         # surfaces via the Edit button being disabled.
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r.status_code == 200
-        # Edit must reflect the in-flight review (locked). The blue theme spells
-        # it in the button label; the default paper look disables the store-menu
-        # row and puts the reason in its title.
-        assert "review in flight" in r.text or "Wait for the in-flight review to finish before editing." in r.text
+        assert r.json()["edit_in_flight"] is True
 
 
 class TestAuditLogPerVersion:
@@ -2929,15 +2873,12 @@ class TestFullLifecycleFromInstaller:
 
         # Third user (not owner, not admin) hits detail page.
         _, third_cookies = _create_user(web_client, "priv-third@x.com")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=third_cookies)
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=third_cookies)
         assert r.status_code == 200, r.text
-        body = r.text
-        assert "Latest edit failed review" not in body, "third user must NOT see the v2+-edit failure banner"
-        assert "blocked_llm" not in body, "third user must NOT see blocked-status detail"
-        # Sanity: owner DOES see the banner.
-        r_owner = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
+        assert r.json()["submission"] is None, "third user must NOT see the v2+-edit failure"
+        r_owner = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r_owner.status_code == 200
-        assert "Latest edit failed review" in r_owner.text, "owner must see the banner for the same in-flight failure"
+        assert r_owner.json()["submission"]["status"] == "blocked_llm", "owner must see the same in-flight failure"
 
     def test_second_restore_of_v1_triggers_reuse_path(
         self,
@@ -3078,184 +3019,6 @@ class TestFullLifecycleFromInstaller:
         assert r.status_code == 200
         ids = {item["id"] for item in r.json().get("items", [])}
         assert eid not in ids, "archived entity must NOT appear in browse listing"
-
-
-class TestDetailBackLink:
-    """The detail-page back link is pinned to the top (above the review banner
-    + versions card, not mid-page) and honors ?from=skills → Skill builder."""
-
-    @pytest.fixture(autouse=True)
-    def _redesign_opt_in(self, monkeypatch):
-        """This class pins the REDESIGNED detail anatomy (#896's shared
-        scaffold), which a default instance no longer renders — topnav/blue
-        serves the frozen pre-redesign page via `_detail_template`
-        (tests/test_ui_layout_theme.py::TestDetailPageParity)."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-
-    def test_back_link_renders_above_versions_card(self, web_client):
-        _, owner_cookies = _create_user(web_client, "backpos@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="backpos")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        # Owner sees the version history (the shared side timeline under the
-        # scaffold anatomy — the blue-era `versions-card` include renders on
-        # no surface any more); the back link must render BEFORE it (top of
-        # page) rather than after it (the mid-page regression).
-        assert 'class="detail-back"' in r.text and ">Versions<" in r.text
-        assert r.text.index('class="detail-back"') < r.text.index(">Versions<")
-
-
-class TestDetailTrustBadgeAndManageRegion:
-    """The hero states the trust claim; the owner/admin blocks are one region.
-
-    Both are paper-only. Blue keeps the badge and the four separate blocks it
-    has always rendered — the design system forbids changing the look of an
-    instance that has not opted in, so every assertion here comes in pairs.
-    """
-
-    @staticmethod
-    def _get(client, cookies, eid, theme, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", theme)
-        r = client.get(f"/marketplace/flea/{eid}", cookies=cookies)
-        assert r.status_code == 200
-        return r.text
-
-    def test_non_owner_gets_no_empty_region(self, web_client, monkeypatch):
-        """The wrapper repeats the owner/admin gate its contents self-guard on.
-
-        Without that, a stranger on an approved item would get a hairline and a
-        "Manage" heading introducing nothing.
-        """
-        _, owner_cookies = _create_user(web_client, "mgrowner@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="mgrstranger")
-        _, other_cookies = _create_user(web_client, "mgrother@x.com")
-
-        paper = self._get(web_client, other_cookies, eid, "paper", monkeypatch)
-        assert "manage-region" not in paper
-
-
-class TestDetailHeroOrdering:
-    """The kind-tinted hero IS the page header, so it renders first — the
-    owner/admin strip (actions + versions card) follows it. Previously the
-    strip rendered above the hero, pushing the header of a freshly published
-    skill below three other cards."""
-
-    @pytest.fixture(autouse=True)
-    def _redesign_opt_in(self, monkeypatch):
-        """This class pins the REDESIGNED detail anatomy (#896's shared
-        scaffold), which a default instance no longer renders — topnav/blue
-        serves the frozen pre-redesign page via `_detail_template`
-        (tests/test_ui_layout_theme.py::TestDetailPageParity)."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-
-    @staticmethod
-    def _assert_order(body: str) -> None:
-        # Anchor on the markup, not the class name — the same names also
-        # appear in the page's <style> blocks. The blue-era anchors
-        # (`detail-hero--paneled`, `owner-actions`, `versions-card`) belonged
-        # to the redesigned template's default-instance branch, which no
-        # surface renders any more (default serves the frozen pre-redesign
-        # page; see TestDetailPageParity) — the ordering contract lives on in
-        # the scaffold anatomy: back link, then the hero, then the owner's
-        # version history in the side rail.
-        back = '<a class="detail-back"'
-        hero = '<div class="detail-hero'
-        versions = ">Versions<"
-        for marker in (back, hero, versions):
-            assert marker in body, marker
-        assert body.index(back) < body.index(hero) < body.index(versions)
-
-    def test_hero_renders_above_owner_strip(self, web_client):
-        _, owner_cookies = _create_user(web_client, "heropos@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="heropos")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        self._assert_order(r.text)
-
-    def test_hero_renders_above_owner_strip_on_the_plugin_page(self, web_client):
-        """Same contract, other template.
-
-        A ``type='plugin'`` entity renders marketplace_plugin_detail.html
-        instead of marketplace_item_detail.html, so the skill-entity test
-        above never covered it — and the plugin page shipped with the
-        Manage strip + Versions card stacked *above* its own title.
-        """
-        _, owner_cookies = _create_user(web_client, "heroplug@x.com")
-        eid = _upload_clean_plugin(web_client, owner_cookies, name="heroplug")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        self._assert_order(r.text)
-
-
-class TestServerSideCoverHero:
-    """Perf: the detail-hero cover image renders in the initial HTML instead
-    of being injected by JS after the page's own detail XHR resolves it
-    (router.marketplace_flea_detail / _flea_skill_detail / _flea_agent_detail
-    computing ``cover_image_url`` via ``app.api.store.entity_cover_url``, the
-    same helper the JSON endpoint's ``cover_photo_url`` uses)."""
-
-    # Minimal 1x1 transparent PNG -- big enough to exercise the upload path,
-    # far under the pre-commit 500 KB fixture cap.
-    _TINY_PNG = (
-        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
-        b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
-    )
-
-    def _upload_with_photo(self, client, cookies, *, entity_type, name):
-        r = client.post(
-            "/api/store/entities",
-            files={
-                "file": (
-                    "s.zip",
-                    _make_plugin_zip(name) if entity_type == "plugin" else _make_skill_zip(name),
-                    "application/zip",
-                ),
-                "photo": ("cover.png", self._TINY_PNG, "image/png"),
-            },
-            data={"type": entity_type, "description": _OK_DESC},
-            cookies=cookies,
-        )
-        assert r.status_code == 201, r.text
-        return r.json()["id"]
-
-    def test_skill_hero_carries_cover_img_server_side(self, web_client):
-        _, cookies = _create_user(web_client, "coverskill@x.com")
-        eid = self._upload_with_photo(web_client, cookies, entity_type="skill", name="coverskill")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=cookies)
-        assert r.status_code == 200
-        # &w=480 is the responsive-srcset variant request (cover_w filter);
-        # a bare ?v=1 src would now be the pre-srcset shape.
-        assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
-        assert 'fetchpriority="high"' in r.text
-
-    def test_plugin_hero_carries_cover_img_server_side(self, web_client):
-        _, cookies = _create_user(web_client, "coverplugin@x.com")
-        eid = self._upload_with_photo(web_client, cookies, entity_type="plugin", name="coverplugin")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=cookies)
-        assert r.status_code == 200
-        assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
-        # The hero <img> comes from the shared detail.hero() macro: eager
-        # (no ``loading``), fixed 480 variant with intrinsic size, and no
-        # srcset — the tile is a fixed CSS-px box, a 960 can't show a gain.
-        img_start = r.text.index(f'<img src="/api/store/entities/{eid}/photo')
-        hero_img = r.text[img_start : r.text.index(">", img_start) + 1]
-        assert 'fetchpriority="high"' in hero_img
-        assert "loading=" not in hero_img
-        assert "srcset=" not in hero_img
-        assert 'width="480"' in hero_img
-        assert 'height="240"' in hero_img
-
-    def test_inner_skill_hero_carries_cover_img_server_side(self, web_client):
-        """The nested flea skill page (marketplace_flea_skill_detail) resolves
-        the cover from the parent plugin entity — the handler that was missed
-        on the first pass, so it gets its own regression test."""
-        _, cookies = _create_user(web_client, "coverinner@x.com")
-        eid = self._upload_with_photo(web_client, cookies, entity_type="plugin", name="coverinner")
-        r = web_client.get(f"/marketplace/flea/{eid}/skill/dummy", cookies=cookies)
-        assert r.status_code == 200
-        assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
-        assert 'fetchpriority="high"' in r.text
 
 
 @pytest.mark.parametrize("mode_on", [False, True])

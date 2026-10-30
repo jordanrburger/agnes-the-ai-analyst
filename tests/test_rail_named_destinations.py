@@ -331,22 +331,21 @@ class TestQaWalkBackLinks:
 
     def test_community_item_back_link_opens_community_tab(self, seeded_app):
         eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Community Skill", verified=False)
-        page = _get(seeded_app, f"/marketplace/flea/{eid}?from=library").text
-        assert 'href="/marketplace?tab=community"' in page
-        assert "All community skills" in page
+        back = _get(seeded_app, f"/api/marketplace/flea/{eid}/viewer").json()["back"]
+        assert back["href"] == "/marketplace?tab=community"
+        assert back["label"] == "All community skills"
 
     def test_verified_item_back_link_opens_verified_tab(self, seeded_app):
         eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Verified Skill", verified=True)
-        page = _get(seeded_app, f"/marketplace/flea/{eid}").text
-        assert 'href="/marketplace?tab=verified"' in page
-        assert "All verified skills" in page
+        back = _get(seeded_app, f"/api/marketplace/flea/{eid}/viewer").json()["back"]
+        assert back["href"] == "/marketplace?tab=verified"
+        assert back["label"] == "All verified skills"
 
     def test_off_state_flea_back_link_unchanged(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Off Skill", verified=False)
-        page = _get(seeded_app, f"/marketplace/flea/{eid}").text
-        assert "/marketplace?tab=community" not in page
-        assert 'href="/library?section=skill"' in page
+        back = _get(seeded_app, f"/api/marketplace/flea/{eid}/viewer").json()["back"]
+        assert back["href"] == "/library?section=skill"
 
 
 class TestCollapsedStripNamesEveryRow:
