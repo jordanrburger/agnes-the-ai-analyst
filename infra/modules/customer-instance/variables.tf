@@ -1477,7 +1477,7 @@ variable "kai_agent_utility_model" {
     suggestions). Same override rule as kai_agent_model.
   EOT
   type        = string
-  default     = "claude-haiku-4-5"
+  default     = "claude-haiku-5-5"
 
   validation {
     condition     = trimspace(var.kai_agent_utility_model) != "" && !strcontains(var.kai_agent_utility_model, "\n")

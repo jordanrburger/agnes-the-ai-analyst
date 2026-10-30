@@ -5,7 +5,7 @@ export const STREAM_CASES: readonly (readonly [kind: string, message: string])[]
   ['runner_exception', "Error code: 429 - {'error': {'message': 'rate_limit_error'}}"],
   [
     'runner_exception',
-    '429 RESOURCE_EXHAUSTED: Quota exceeded for base model anthropic-claude-haiku-4-5',
+    '429 RESOURCE_EXHAUSTED: Quota exceeded for base model anthropic-claude-haiku-5-5',
   ],
   ['concurrency_cap', 'user someone@example.com has 3 active sessions; cap = 3'],
   ['budget_exhausted', '429'],

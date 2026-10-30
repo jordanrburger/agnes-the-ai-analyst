@@ -259,7 +259,7 @@ export function PanelSteps({
         <form
           id={formId}
           noValidate
-          className="tw:contents"
+          className="tw:flex tw:flex-col tw:gap-4 tw:pt-4"
           onKeyDown={(event) => {
             if (last && event.key === 'Enter' && submitsOnEnter(event.target)) {
               event.preventDefault()

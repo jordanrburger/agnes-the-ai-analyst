@@ -81,6 +81,7 @@ from app.instance_config import (
 )
 from app.library_page import data_apps_nav_enabled
 from app.web.admin_nav import resolve_section_tabs
+from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
 from app.web.nav_availability import (
@@ -97,8 +98,6 @@ from app.web.rail_model import client_navigation_enabled, rail_model
 from app.web.router import (
     _build_context,
     _detail_back,
-    _get_or_mint_web_csrf,
-    _set_web_csrf_cookie,
     access_view_target,
     instance_initialized,
     templates,
@@ -2092,7 +2091,7 @@ def render_shell(
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> Response:
-    token = _get_or_mint_web_csrf(request)
+    token = get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
     # The dev server serves its own assets, so a built manifest is neither read
     # nor needed there — a stale or missing one must not decide the tags. Only a
@@ -2138,7 +2137,7 @@ def render_shell(
     )
     status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
     response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
-    _set_web_csrf_cookie(response, request, token)
+    set_web_csrf_cookie(response, request, token)
     if route.private:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "no-store"
