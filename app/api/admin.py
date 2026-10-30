@@ -7566,6 +7566,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next report."
             ),
         },
+        "issue_responders": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_responders", False),
+            "hint": (
+                "With issue triage and its rubric on, members of a responder group work the reports assigned to "
+                "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),
