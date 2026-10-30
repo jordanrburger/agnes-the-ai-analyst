@@ -88,6 +88,11 @@ export function runNote(run: Pick<WorkflowRun, 'state'>): string | null {
   }
 }
 
+export function runRowNote(run: Pick<WorkflowRun, 'state'>): string | null {
+  if (run.state === 'failed') return 'Open the run to see why.'
+  return runNote(run)
+}
+
 export function modeLabel(run: Pick<WorkflowRun, 'mode'>): string {
   return run.mode === 'test' ? 'Test run' : 'Live run'
 }
