@@ -3,7 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { AppLink, ConfirmAction, type DetailPageProps, type OverflowMenuItem } from '../../patterns'
+import {
+  AppLink,
+  ConfirmAction,
+  StateView,
+  type DetailPageProps,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
@@ -207,6 +213,17 @@ export function useArtifactDetailPage(
     query: page,
     loading: 'Loading artifact',
     notFound: 'This artifact does not exist, or you cannot open it.',
+    failed: (
+      <StateView
+        state="failed"
+        message="Couldn’t load this artifact."
+        action={
+          <Button variant="secondary" onClick={() => void page.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    ),
     sectionsBar: true,
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
