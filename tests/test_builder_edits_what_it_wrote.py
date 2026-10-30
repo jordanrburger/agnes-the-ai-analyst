@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DETAIL = ROOT / "app" / "web" / "templates" / "macros" / "_detail.html"
+DETAIL = ROOT / "web" / "src" / "features" / "marketplace-detail" / "page.tsx"
 
 
 def test_the_edit_endpoints_are_the_publish_pipeline():
@@ -47,8 +47,8 @@ def test_reading_a_document_back_is_owner_only():
 
 def test_the_detail_page_sends_a_document_to_the_builder():
     src = DETAIL.read_text(encoding="utf-8")
-    assert "'/skills?edit=' ~ entity.id" in src, "Edit no longer opens the builder for authored items"
-    assert "entity.type in ('skill', 'agent')" in src, (
+    assert "href: `/skills?edit=${id}`" in src, "Edit no longer opens the builder for authored items"
+    assert "viewer.type === 'skill' || viewer.type === 'agent'" in src, (
         "the builder is being offered for bundles too, which have no single document behind them"
     )
     assert "'Edit listing'" in src, "the listing fields (photo, tagline, video) lost their entry point"
