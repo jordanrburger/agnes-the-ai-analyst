@@ -1,0 +1,321 @@
+# Shared Areas: sharing parts of a Personal Knowledge Repository with named colleagues
+
+30 Oct 2026 · Jordan Burger · Status: draft for review, not built.
+
+**Part 1 is for people** (five minutes): what a person can share, who sees what, and what they cannot take back. **Part 2 is for coding agents**: rulings, what exists, the design for each piece, and a build order of slices with "done when".
+
+This design lifts the deny in [Scout in Agnes](2026-10-20-scout-in-agnes-design.md) §11 for the case Jordan named. It implements Stage 2 of Scout's [per-note privacy design](https://github.com/Raven-Scout/Scout/blob/d1325317/docs/superpowers/specs/2026-10-20-per-note-privacy-design.md) (#486 §12). The question path builds on agent-to-agent questions (keboola/agnes-the-ai-analyst#5753, TEAG-969).
+
+---
+
+# Part 1 — For people
+
+## The goal
+
+Jordan, 30 Oct: *"I want to be able to mark certain areas of my knowledge base as available to Max and Michal, and their local Scouts should be able to use and access that information, or ask my Scout agent about it."*
+
+Today a person's Scout vault, which Agnes calls their **Personal Knowledge Repository**, is theirs alone. Nobody else's agent learns anything from it. This design lets the owner open chosen parts of it to chosen people, in two ways:
+
+1. **Read it.** Max's Scout, on Max's laptop, searches and reads the notes Jordan shared with Max, through Agnes, as if they were a read-only folder.
+2. **Ask about it.** Max's Scout asks Jordan's Scout a question ("what did Jordan decide about the memory rollout?"). Jordan's Scout answers from what Jordan shared with Max.
+
+## How a person shares
+
+The owner marks an **area**, a folder of their vault, and names the people:
+
+```
+scoutctl kb share knowledge-base/projects/agnes --with max@example.com michal@example.com
+scoutctl kb shares
+scoutctl kb unshare knowledge-base/projects/agnes --with michal@example.com
+```
+
+- The marking lives **in the vault**, in Scout's privacy settings, and travels with every sync. Agnes only enforces it (Jordan, 30 Oct).
+- A single note can also be shared, or kept out of a shared folder, in its own frontmatter.
+- **Private always wins.** A note marked private, anything under `personal/`, and anything kept on the laptop is never shared, whatever folder it sits in.
+- Only some kinds of folders can be shared at all: projects, topics, the entity notes of the ontology, and the research queue. People notes, meeting transcripts, the daily action items and the session logs mix work and personal detail in the same paragraph. They cannot be shared by folder (Scout #486 §12.3).
+
+## What Max sees
+
+- In his own Scout, and in his own conversations in Agnes, Max can search and read the notes Jordan shared with him, labelled *Jordan's repository, shared with you*.
+- He sees nothing else: no file names, no counts, no search hits from the rest of Jordan's repository. Michal sees only what was shared with Michal.
+- Shared notes may only be read in **Max's own private conversations**. They never land in a team channel, a shared conversation, or anything someone else can read.
+
+## Asking Jordan's Scout
+
+Max's Scout asks; Jordan's Scout answers. What happens next depends on what the answer needs:
+
+- **The answer comes only from areas shared with Max:** Jordan's Scout answers on its own, citing the notes it used. Jordan sees the question and the answer afterwards.
+- **The answer would need anything else** (an unshared note, Jordan's calendar, his Slack): Jordan gets the question with a proposed answer and decides, as agent-to-agent questions already work.
+- Jordan can set "always ask me first" instead, and then every answer waits for him.
+
+## What the owner sees
+
+Jordan can always see:
+
+- what he shares, and with whom;
+- who read which shared note, and when;
+- every question asked of his Scout, and its answer.
+
+Un-sharing takes effect on the next read. A note that turns private stops being shared at the next sync.
+
+## What cannot be taken back
+
+Once Max's Scout has read a shared note, it can write what it learned into Max's own vault. Agnes cannot stop that, and nothing reaches into Max's laptop to delete it. Un-sharing stops future reads; it does not recall what was already read (Jordan, 30 Oct). `scoutctl kb share` says so every time it widens a share.
+
+## Before any of this: Jordan's vault is not in Agnes yet
+
+The pieces that hold a vault in Agnes are built and merged, but no instance offers them yet, and Jordan's vault has never been linked or synced. On internal Agnes, `agnes knowledge-repo status` answers "it is not offered to you". Step 0 below turns it on.
+
+## Order of work
+
+0. Turn the repository on for Jordan, Max and Michal on internal Agnes. Link and sync Jordan's vault. Connect Max's and Michal's Scouts to Agnes.
+1. Scout: share an area, list shares, un-share.
+2. Agnes: shared notes become readable by the people they are shared with.
+3. Agnes: Jordan's Scout answers questions from what is shared with the asker.
+4. Scout: Max's and Michal's Scouts use both.
+
+---
+
+# Part 2 — For agents
+
+## 0. Rulings
+
+**Jordan, 30 Oct 2026 (binding):**
+
+1. **The marking lives in the vault.** A Scout command writes it into the vault's privacy overlay. Agnes reads it from each pushed commit and enforces it. Agnes offers no screen that changes what is shared.
+2. **Answers from shared areas only are sent without the owner.** An answer whose content comes only from notes shared with the asker is sent by the owner's agent alone. An answer that used anything else waits for the owner. The owner may choose "always ask me", and then every answer waits.
+3. **Copies are accepted.** What a reader has read cannot be recalled. Un-sharing stops future reads only, and the share command says so.
+
+**Rulings this design keeps:**
+
+- Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **no admin, paused admin or view-as session reads another person's repository, shared or not.** Sharing names people; it never names a role.
+- #486 D9: sharing is the owner's own opt-in, per vault. An instance can forbid it; it cannot turn it on for anyone.
+- #486 §12.3: sharing is opt-in by folder **and** capped by a folder ceiling. Jordan accepted the starting ceiling list.
+
+**Project rules** (root `CLAUDE.md`): on-prem parity, no comments in code, runtime-resolved configuration, Postgres-only app state, every rollout behind a default-off switch, REST × CLI × MCP coverage, glossary terms in the same PR, tests only as the named exceptions.
+
+## 1. Terms
+
+Added to `GLOSSARY.md` in the **Personal Knowledge** area, in slice A8:
+
+| Term | Meaning |
+|---|---|
+| **Shared Area** | A folder of a Personal Knowledge Repository that its owner shared with named people, read-only, through their own agents. |
+| **Shared With Me** | The notes of other people's repositories that are shared with the caller. |
+| **Share Read** | One read of a shared note by a person or agent other than its owner, recorded for the owner. |
+
+Scout keeps its own word, **federation**, for the policy keys (`federation_scope`, `federation_defaults`). Agnes code uses `share` in routes and tools, and `federation_scope` only where it stores Scout's label.
+
+_Avoid_: "public", "published" (nothing leaves the instance), "lend" (that is Collaborative Sessions, where a person's live access runs for others).
+
+## 2. What exists and what is missing
+
+| Need | Exists on `main` | Gap |
+|---|---|---|
+| Repository hosting, sync, lease, index | A1–A4 (`src/knowledge_repository/`, `app/api/knowledge_repository*.py`), Scout R1/R2 | Not offered on any instance; no vault linked |
+| Per-note label with a declared share list | `privacy.py` parses `federation_scope` (`none`, `org`, `person:<email>`, `group:<id>`) and stores it per file; `knowledge_repository_files.federation_scope` | The effective scope is always `none` (`federation_source: reserved`); no folder defaults, no ceilings, no `federation.enabled` |
+| Owner-only reader with no admin branch | `RepositoryReader` (`owner`, `private_session`, `indexer`, `metadata`, `lease_keeper`) | No reader for a person who is not the owner |
+| Read boundary | Private Session conditions 1–7, origin allowlist `REPOSITORY_ORIGINS` (`src/source_access/session_audience.py`) | Built for the owner only |
+| Asking a colleague's agent | #5753 (draft): Agent Channels, consent, Sharing Rules, owner approval, CLI and MCP asking, the `agent_exchange` origin that the repository refuses | Not merged; the answering run reads no repository at all |
+| Scout policy authoring | `privacy.yaml` engine default, the `privacy:` overlay in `scout-config.yaml`, `scoutctl kb policy --json`, `.scout-state/privacy-policy.json` per pushed commit | Stage 2 keys are reserved and ignored with a `federation-reserved` warning |
+| Scout reading Agnes | P1/SC1: Agnes as a Scout custom connector over hosted MCP with a PAT, `restrict_tools` fail-closed allowlist | No shared-with-me tools; no ask tool on the allowlist |
+
+## 3. Step 0: the repository on internal Agnes
+
+No code. Operator and owner steps, in order:
+
+1. An admin on internal Agnes turns on the `knowledge_repository` switch and puts Jordan, Max and Michal in a group named in `knowledge_repository.include_groups`.
+2. Jordan runs `scoutctl repo link` and the first `scoutctl repo sync` (R1). Scout's link gate applies: the vault must be migrated (`privacy-migrate --accept`), with trading paths local-only before the first push.
+3. Jordan checks `agnes --profile internal knowledge-repo status` and one `knowledge-repo search` from his own conversation.
+4. Max and Michal connect their Scouts to internal Agnes (P1: hosted MCP with their own PAT).
+
+Each of these is a separate OK from Jordan. Step 2 pushes his real vault, personal notes included as private, to the instance's disk (Scout in Agnes, Part 1 → *What stays private*).
+
+## 4. Scout: marking (slice S1, Scout repository)
+
+Stage 2 of #486, narrowed to named people. It ships through the Scout coordinator.
+
+**Policy keys** in the overlay (`scout-config.yaml → privacy:`), no longer ignored:
+
+```yaml
+federation:
+  enabled: true
+federation_ceilings:
+  - {glob: "knowledge-base/topics/**",            ceiling: org}
+  - {glob: "knowledge-base/projects/**",          ceiling: org}
+  - {glob: "knowledge-base/ontology/entities/**", ceiling: org}
+  - {glob: "knowledge-base/research-queue/**",    ceiling: org}
+federation_defaults:
+  - {glob: "knowledge-base/projects/agnes/**", scope: ["person:max@example.com", "person:michal@example.com"]}
+```
+
+- The ceilings above are the engine default (#486 §12.3). The overlay may narrow a ceiling, never widen one past the engine default.
+- **Effective scope** (#486 §12.3): the declared frontmatter scope, else the first matching `federation_defaults` entry, else `none`; capped by the ceiling; forced to `none` by `visibility: private` or a local-only path; and `none` everywhere while `federation.enabled` is false.
+- The label gains `ceiling`, and `federation_source` takes `frontmatter`, `default`, `ceiling` or `disabled` in place of `reserved`.
+- `.scout-state/privacy-policy.json` carries the new keys, so the Agnes indexer reads the policy that was in force for that commit.
+
+**Commands** (owner only; a scheduled run may not change sharing, #486 §8.3):
+
+| Command | Does |
+|---|---|
+| `scoutctl kb share <folder> --with <email>…` | Adds or extends a `federation_defaults` entry, sets `federation.enabled: true`, validates each email against the linked Agnes (`GET /api/v1/colleagues` once #5753 lands; before that it warns that the email is checked only at read time), refuses a folder above its ceiling, prints the notes it would newly share and the copy warning, asks to confirm |
+| `scoutctl kb unshare <folder> [--with <email>…]` | Narrows or removes the entry |
+| `scoutctl kb shares [--json]` | Effective shares: folder, people, number of notes, notes excluded as private |
+
+- An email that does not resolve to an Agnes user is refused at share time. Agnes also resolves it again at every read (§5), so a removed account admits nobody.
+- Only `person:` principals are in scope for this design. `group:` and `org` stay parsed and stored, and Agnes treats them as admitting nobody until a later design (§10).
+- Lint: a note with an effective share is a shared file (#486 §8.2), so a link or mention of a private note in it is blocked.
+- The conformance corpus (`plugin/engine/tests/fixtures/contract/privacy-corpus.json`) gains Stage 2 cases: default, ceiling cap, private override, local-only override, disabled switch, unresolvable principal.
+
+## 5. Agnes: reading what is shared with you (slice A8)
+
+### 5.1 Effective scope in the index
+
+- `privacy.py` implements the Stage 2 precedence from §4, reading the policy from the indexed commit. It never encodes folder rules of its own.
+- The indexer stores the effective `federation_scope`, the declared one, `ceiling` and `federation_source` per file. Label diffs between commits already drive re-labelling; a narrowed scope is a label change.
+- The indexer runs the extended conformance corpus (test exception: non-obvious logic).
+
+### 5.2 The reader
+
+A new reader kind, `RepositoryReader.shared(reader_user_id, owner_user_id, session_id | None)`. It has no admin branch, like the others.
+
+A file is visible to that reader only when **all** of these hold at read time:
+
+1. the owner has the `knowledge_repository` switch available, and the instance switch `knowledge_repository_sharing` is on;
+2. the file's effective `visibility` is `normal` and it is not local-only;
+3. its effective `federation_scope` is a principal list that contains `person:<email>` where `<email>` is the reader's current, active Agnes account, compared case-insensitively;
+4. the reader is not the owner (the owner uses the owner readers);
+5. the read is not made under view-as, an agent PAT, a service credential or a Chat Channel principal.
+
+Anything else is invisible. A search returns no hit, a read answers `404`, and a list omits the file. A file that is not shared is never confirmed to exist.
+
+**In a chat session**, the reader must be the session's starter and the session must be, or become, private to that starter, under the same conditions as the owner's own repository reads (Scout in Agnes §6, conditions 1–7, origins on `REPOSITORY_ORIGINS`). The first shared read claims the session private with reason `knowledge_repository_shared`. A refused read answers `403 session_not_private`. So shared notes never reach a team channel, a shared conversation, a Collaborative Session or another person's agent through the reader.
+
+**Delivery mark.** A session that read shared notes records the owners and paths it read (`chat_sessions.shared_reads`, jsonb). §6.4 uses it.
+
+### 5.3 Surfaces
+
+| MCP tool | REST | CLI |
+|---|---|---|
+| `shared_with_me(owner?)`: owners and their shared folders, counts | `GET /api/v1/me/shared-knowledge` | `agnes knowledge-repo shared` |
+| `shared_knowledge_search(query, owner?, path_prefix?, k?)` | `GET /api/v1/me/shared-knowledge/search` | `agnes knowledge-repo shared search` |
+| `shared_knowledge_read(owner, path, offset?)` | `GET /api/v1/me/shared-knowledge/{owner}/files/{path}` | `agnes knowledge-repo shared read` |
+
+- Every hit and every read is labelled `<owner name>'s repository, shared with you`, per the command and search UX standard.
+- `owner` is an email or a user id. An owner who shares nothing with the caller is indistinguishable from an unknown one (`404 owner_not_found`).
+- The tools are read-only (MCP read-only annotations) and are advertised only when the switch is on and the caller has at least one shared note.
+
+**Owner side:**
+
+| MCP tool | REST | CLI |
+|---|---|---|
+| `my_shares()`: folders, people, note counts, notes excluded as private | `GET /api/v1/me/knowledge-repository/shares` | `agnes knowledge-repo shares` |
+| `my_share_reads(since?, person?)`: who read what, when, through which surface | `GET /api/v1/me/knowledge-repository/share-reads` | `agnes knowledge-repo share-reads` |
+
+The owner's view is also a section of the owner's repository page in the web app, built from the patterns catalogue.
+
+### 5.4 Audit and revocation
+
+- Every shared search and read writes `knowledge_repository.shared_searched` or `knowledge_repository.shared_read` (owner, reader, path or query hash, surface, session). It is cataloged in `src/audit_events.py` and declared in `src/audit_posture.py`. The owner's `share-reads` view reads these rows; it shows paths, never the reader's query text.
+- **Revocation** is the read-time check itself: the label comes from the latest indexed commit and the principal resolves on every call. An `unshare` takes effect once the next sync is indexed. A deactivated reader account admits nobody at once.
+- No shared content is cached outside the index. There is nothing else to drop.
+
+### 5.5 Switch and configuration
+
+- `knowledge_repository_sharing`: rollout, default off, needs `knowledge_repository`, Postgres only (typed `501` on DuckDB).
+- No new `instance.yaml` key. The owner's opt-in is `federation.enabled` in their own vault.
+
+## 6. Agnes: asking the owner's Scout (slice A9)
+
+Built on #5753 once it merges. The owner's answering run runs as the owner, with origin `agent_exchange`, read-only.
+
+### 6.1 What the answering run may read
+
+- Today the repository refuses `agent_exchange` entirely (#5753, A6). A9 keeps refusing the owner readers and admits **only** `RepositoryReader.shared(asker, owner, session)` in that session.
+- The principal is the **asker** from the exchange row, set by the host and never by the model (#486 §12.4 condition 2). The answering run therefore sees exactly what the asker could read directly, and nothing more.
+- The answering run gets search and read tools over that reader only, never a vault checkout or the owner's raw index (#486 §12.4 condition 1). Consulted agents inherit the origin and the same asker (#5753 already passes the origin down a delegation).
+
+### 6.2 Citations and the answer-time recheck
+
+- An answer that used repository content carries the paths it used. The exchange stores them (`agent_exchanges.cited_paths`).
+- Before the answer is sent, the host rechecks each cited path against the asker with the same reader. One failed check blocks sending and turns the answer into an owner decision (#486 §12.4 condition 3). This covers a share narrowed while the run was working.
+
+### 6.3 When the answer goes without the owner (ruling 2)
+
+The exchange records every source the answering run touched: shared repository reads, connector and passthrough reads, data queries and consults.
+
+- **Only shared repository reads** (and their cited paths all pass the recheck): the answer is sent by the agent alone, and the owner is notified after.
+- **Anything else touched:** the answer waits for the owner, with the proposed text, as `approval: always` does in #5753.
+- **The owner chose "always ask me":** every answer waits.
+
+This becomes the exchange policy's third mode, `shared_only`. It is the default for a person who has shared something with the asker. `always` stays the default otherwise. `when_needed` is unchanged and remains the person's own opt-in.
+
+A person who shares an area with Max thereby accepts questions from Max about it. That is the consent step for asking. Asking about anything else still needs the owner's exchange policy to accept Max (#5753).
+
+### 6.4 Where shared content may flow next
+
+Shared content may only reach people who are already in its scope.
+
+- **Asking with shared content in context.** #5753 refuses an ask from a session that read the asker's own repository (`409 exchange_from_repository_session`). A9 extends the rule to shared reads: a session whose `shared_reads` include owner O's paths may ask O's agent, or anyone in the scope of every path it read. Any other ask from that session is refused `409 exchange_from_shared_session`.
+- **Memory.** A memory note written in a session with `shared_reads` carries provenance `{source: shared_repo, owner, paths}`. It is personal to the reader, never rescoped to `agent:<A>` or promoted to the organisation (the same rule as repository-derived notes, Scout in Agnes §12).
+- **Collaborative Sessions.** A lent harness never carries shared-with-me tools (the #5739 rule that never lends a repository tool covers them by name).
+
+### 6.5 Audit for the owner
+
+Every exchange answered from shared content appears in the owner's `share-reads` view, with the asker, the question, the cited paths, and whether it was sent alone or by the owner.
+
+## 7. Scout: the reader's Scout (slice S2, Scout repository)
+
+Through the Scout coordinator.
+
+- The Agnes connector's `restrict_tools` allowlist gains `shared_with_me`, `shared_knowledge_search`, `shared_knowledge_read` and the #5753 ask tools (`ask_colleague_agent`, `agent_exchanges_list`, `agent_exchange_get`). It stays fail-closed: an unlisted tool is still refused client-side.
+- **Citing, not copying.** When a Scout run uses a shared note, it cites it as `<owner>'s shared note <path>` with a short excerpt. It never copies a note whole into the reader's vault. A note the run writes from it carries `source: shared:<owner-email>:<path>` in frontmatter, and Scout's lint keeps such notes `visibility: private` by default, so the reader's own sharing never re-shares the owner's content. This is guidance and lint, not enforcement (ruling 3).
+- **Asking.** A Scout skill step "ask `<person>`'s Scout" calls `ask_colleague_agent` with the person's email, waits on the thread (#5753 task waits), and files the answer into the run with the cited paths.
+
+## 8. Guards
+
+These are the tests this work may add, under the named exceptions:
+
+- **Security property: an isolation sweep for shared reads.** It runs every shared surface (REST, CLI, MCP, and the answering run's tools) as each of: the owner, a person in scope, a person not in scope, an admin not in scope, a paused admin, view-as of a person in scope, an agent PAT, a Chat Channel principal, and a Collaborative Session seat. Only the person in scope, in their own private session or on their own credential, receives content. Everyone else receives no content, no paths and no counts.
+- **Security property:** a private note inside a shared folder is never returned; a local-only path is never indexed.
+- **Non-obvious logic:** the Stage 2 conformance corpus, run by both classifiers.
+- **Security property:** an answer citing a path that was un-shared during the run is not sent alone.
+- **Bug replay, if found:** none yet.
+
+## 9. Build order
+
+| # | Repo | Slice | Needs | Done when |
+|---|---|---|---|---|
+| 0 | — | **Step 0** (§3): switch on internal Agnes, group, Jordan links and syncs, Max and Michal connect their Scouts | Jordan's OK for each step | `agnes --profile internal knowledge-repo status` shows Jordan's repository and its last push; Max's Scout lists Agnes tools |
+| S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
+| A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404` |
+| A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note gets "I don't know" or waits. Jordan's `share-reads` shows the exchange |
+| S2 | Scout | **Reader's Scout** (§7): allowlist, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
+
+S1 and Step 0 can start at once. A8 waits for both. A9 waits for #5753 and A8. Agnes migrations go through the brain coordinator's queue.
+
+## 10. Calls made in this design
+
+These are the author's calls within Jordan's rulings, recorded so a reader can change them:
+
+1. **People only.** `group:` and `org` principals stay stored but admit nobody in this design. Groups need a design for leaving a group and for paused members; nobody asked for them yet.
+2. **The ceilings stand.** The engine's default ceilings (#486 §12.3) cap what a folder can share. An owner can narrow a ceiling, not widen it, so people notes and meeting transcripts are never shared by folder.
+3. **Reading needs a private session.** Shared notes are read only in the reader's own private conversations or on their own credential. That is the same boundary the owner's own reads have.
+4. **No owner screen to change shares.** Agnes shows shares and reads, but changes come only from the vault (ruling 1), so the vault stays the one source of truth.
+5. **Sharing implies consent to questions about the shared area.** It does not open the owner's agent to other questions.
+6. **`shared_only` is a new exchange mode,** the default only between an owner and a person they share with.
+7. **Read audit shows paths, not queries.** The owner sees which notes were read, not what the reader searched for. The reader's searches are the reader's own.
+
+## 11. Open questions
+
+1. **The instance.** This design assumes internal Agnes for Jordan, Max and Michal. Confirm, and confirm both are on that instance.
+2. **Both readers use Scout.** §7 assumes Max and Michal run Scout. Without it, they still get the shared surfaces through the Agnes CLI and Claude Code's Agnes MCP connection.
+3. **Name in Agnes.** "Shared Area" is proposed; the `agnes-domain-language` check runs in A8.
+
+## 12. Not in scope
+
+- Sharing with groups or the whole organisation.
+- Write access of any kind to another person's repository.
+- Publishing outside the instance.
+- Recalling copies from a reader's laptop.
+- An Agnes screen that changes what is shared.
