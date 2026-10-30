@@ -1921,7 +1921,11 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         metric_owner_scope,
     )
 
-    roles: dict[str, Any] = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles: dict[str, Any] = {
+        "curator": memory_reviewer_visible(user),
+        "metric_owner": bool(metric_owner_scope(user)),
+        "questions": _memory_question_reader_visible(user),
+    }
     if switch_value("improvement_five_tabs"):
         roles["five_tabs"] = True
     if switch_value("review_status_column"):

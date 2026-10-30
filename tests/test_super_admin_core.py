@@ -331,12 +331,13 @@ def test_super_admin_passes_the_admin_pass_throughs_only_in_mode(seeded_app, sup
 
 
 def test_open_questions_page_follows_the_transcript_right(seeded_app, super_admin_on):
-    from app.web.spa import ACCESS
+    from app.web.spa import ACCESS, _memory_review_roles
 
     reader = ACCESS["memory_question_reader"]
     assert reader(ADMIN) is True
     super_admin_on(["root@test.com"])
     assert reader(ADMIN) is False
+    assert _memory_review_roles(ADMIN)["questions"] is False
     compliance = _new_group("Compliance")
     _join("admin1", compliance)
     _grant(compliance, ResourceType.TRANSCRIPT_ACCESS)

@@ -215,6 +215,7 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      questions: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),
