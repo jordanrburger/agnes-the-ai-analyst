@@ -203,7 +203,7 @@ function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now
 function Loading() {
   return (
     <div className="tw:flex tw:flex-col tw:gap-2" aria-busy="true" aria-label="Loading from Linear">
-      <Skeleton className="tw:h-4 tw:w-3/5" />
+      <Skeleton className="tw:h-4 tw:w-1/2" />
       <Skeleton className="tw:h-4 tw:w-full" />
       <Skeleton className="tw:h-4 tw:w-4/5" />
     </div>

@@ -581,7 +581,7 @@ def parse_issue_detail(issue: Any, comments: Any) -> LinearIssueDetail:
 
 def _named_tool(source: dict, name: str, user: dict) -> dict | None:
     from app.api.mcp_policy import user_may_use_tool
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from src.repositories import tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
@@ -593,7 +593,7 @@ def _named_tool(source: dict, name: str, user: dict) -> dict | None:
         ),
         None,
     )
-    if tool is None or not (is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])):
+    if tool is None or not (admin_reach(user) or user_may_use_tool(tool, user["id"])):
         return None
     return tool
 

@@ -57,6 +57,7 @@ const DETAIL: IssueDetail = {
     { author: 'Petr', body: 'Also show the count on Access.', created_at: now.toISOString() },
   ],
   comment_count: 4,
+  more_comments: false,
 }
 
 function setup(brief: DayBrief, detail: IssueDetail = DETAIL) {
