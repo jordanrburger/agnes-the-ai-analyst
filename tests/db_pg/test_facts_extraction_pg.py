@@ -197,10 +197,11 @@ def _seed_ontology() -> None:
 
 class StubExtractor:
     """The model seam: canned replies, keyed by the order documents are
-    submitted in."""
+    submitted in, or by a phrase each document's text contains when several
+    documents are extracted in parallel."""
 
     def __init__(self, replies, *, model: str = "claude-haiku-5-5") -> None:
-        self._replies = list(replies)
+        self._replies = dict(replies) if isinstance(replies, dict) else list(replies)
         self.model = model
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         self.seen: list[str] = []
@@ -210,7 +211,10 @@ class StubExtractor:
         self.usage["calls"] += 1
         self.usage["input_tokens"] += 1000
         self.usage["output_tokens"] += 100
-        reply = self._replies[min(len(self.seen) - 1, len(self._replies) - 1)]
+        if isinstance(self._replies, dict):
+            reply = next(reply for phrase, reply in self._replies.items() if phrase in user_message)
+        else:
+            reply = self._replies[min(len(self.seen) - 1, len(self._replies) - 1)]
         if isinstance(reply, BaseException):
             raise reply
         return reply
@@ -2590,7 +2594,7 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
     _set_exclude_paths(["*/data room/*"])
 
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: False)
-    off = StubExtractor([_stream(_OWN_NODE), _stream(_ROOM_NODE)])
+    off = StubExtractor({"Northwind": _stream(_OWN_NODE), "Contoso": _stream(_ROOM_NODE)})
     assert _run(off)["docs_extracted"] == 2
 
     from connectors.sharepoint.facts_extraction import save_state
@@ -2613,7 +2617,7 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
 def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
     _seed_two_documents_one_in_a_data_room()
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
-    assert _run(StubExtractor([_stream(_OWN_NODE), _stream(_ROOM_NODE)]))["docs_extracted"] == 2
+    assert _run(StubExtractor({"Northwind": _stream(_OWN_NODE), "Contoso": _stream(_ROOM_NODE)}))["docs_extracted"] == 2
     _set_exclude_paths(["*/DATA ROOM/*"])
     with pg_env.begin() as conn:
         conn.execute(sa.text("UPDATE nodes SET created_at = now() - interval '1 day'"))
@@ -2722,7 +2726,7 @@ def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_secon
         "attrs": {},
         "evidence": [{"doc_id": "doc_plain", "quote": "Contoso renewed in May"}],
     }
-    assert _run(StubExtractor([_stream(dated), _stream(plain)]))["docs_extracted"] == 2
+    assert _run(StubExtractor({"Northwind": _stream(dated), "Contoso": _stream(plain)}))["docs_extracted"] == 2
 
     with pg_env.connect() as conn:
         dates = dict(conn.execute(sa.text("SELECT corpus_file_id, document_date::text FROM claims")).all())
