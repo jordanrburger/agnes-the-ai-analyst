@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from app.api.v2_catalog import invalidate_for_table
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.switches import switch_value
 from cli.api_paths import encode_segment
 from connectors.keboola.storage_api import (
     normalize_source_table,
@@ -76,6 +77,7 @@ async def save_table_metadata(
     return {"status": "ok", "count": len(body.columns)}
 
 
+NATIVE_PUSH_SWITCH = "native_table_definition_push"
 _STORAGE_REQUEST_TIMEOUT = 30
 _DEFINITION_JOB_TIMEOUT = 120
 _DEFINITION_JOB_POLL_INTERVAL = 1.0
@@ -163,6 +165,84 @@ async def _put_column_descriptions(
         return "unexpected response"
 
 
+async def _push_via_column_metadata(
+    columns: list,
+    source_table: str,
+    stack_url: str,
+    token: str,
+) -> dict:
+    pushed = 0
+    errors = []
+
+    async with httpx.AsyncClient() as client:
+        for col in columns:
+            column_name = col["column_name"]
+            metadata_payload = []
+
+            if col.get("basetype"):
+                metadata_payload.append({"key": "KBC.datatype.basetype", "value": col["basetype"]})
+            if col.get("description"):
+                metadata_payload.append({"key": "KBC.description", "value": col["description"]})
+
+            if not metadata_payload:
+                continue
+
+            try:
+                column_segment = storage_path_segment(validate_storage_id(column_name))
+            except ValueError:
+                errors.append(f"{column_name!r}: not a valid Keboola column name")
+                continue
+
+            endpoint = f"{stack_url}/v2/storage/tables/{encode_segment(source_table)}/columns/{column_segment}/metadata"
+            try:
+                resp = await client.post(
+                    endpoint,
+                    headers={"X-StorageApi-Token": token},
+                    json={"provider": "ai-metadata-enrichment", "metadata": metadata_payload},
+                    timeout=_STORAGE_REQUEST_TIMEOUT,
+                )
+                if resp.status_code in (200, 201):
+                    pushed += 1
+                else:
+                    try:
+                        error_body = resp.json()
+                    except ValueError:
+                        error_body = {}
+                    error_identifiers = []
+                    if isinstance(error_body, dict):
+                        for key in ("code", "exceptionId"):
+                            value = error_body.get(key)
+                            if (
+                                isinstance(value, str)
+                                and re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value)
+                                and (not token or token not in value)
+                            ):
+                                error_identifiers.append(f"{key}={value}")
+                    detail = f" ({', '.join(error_identifiers)})" if error_identifiers else ""
+                    errors.append(f"{column_name}: {resp.status_code}{detail}")
+                    logger.warning(
+                        "metadata push failed for column %s on %s with HTTP %s: %s",
+                        column_name,
+                        urlsplit(stack_url).hostname or "",
+                        resp.status_code,
+                        redact_storage_token(resp.text, token, 500),
+                    )
+            except httpx.RequestError as e:
+                error_type = type(e).__name__
+                errors.append(f"{column_name}: request error — {error_type}")
+                logger.warning(
+                    "metadata push failed for column %s on %s: request failed (%s)",
+                    column_name,
+                    urlsplit(stack_url).hostname or "",
+                    error_type,
+                )
+
+    result = {"status": "ok", "pushed": pushed}
+    if errors:
+        result["errors"] = errors
+    return result
+
+
 @router.post("/api/admin/metadata/{table_id}/push")
 async def push_metadata_to_source(
     table_id: str,
@@ -205,6 +285,9 @@ async def push_metadata_to_source(
     columns = metadata_repo.list_for_table(table_id)
     if not columns:
         return {"status": "ok", "pushed": 0, "message": "No column metadata to push"}
+
+    if not switch_value(NATIVE_PUSH_SWITCH):
+        return await _push_via_column_metadata(columns, source_table, stack_url, token)
 
     pushed = 0
     errors = []

@@ -241,6 +241,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="native_table_definition_push",
+        purpose="rollout",
+        issue=6089,
+        introduced="2026-10-30",
+        config_keys=("features", "native_table_definition_push"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "POST /api/admin/metadata/{table_id}/push writes the saved column descriptions into the Keboola "
+            "table definition (PUT /v2/storage/branch/default/tables/{id}/definition, one storage job per table, "
+            "marked user-authored so Output Mapping keeps them) and stops pushing the base type for a typed "
+            "table. Off: it posts KBC.description and KBC.datatype.basetype column metadata as before, which "
+            "Storage mirrors into the native field."
+        ),
+    ),
+    Switch(
         name="admin_queue_skips_linked_reports",
         purpose="rollout",
         issue=5736,

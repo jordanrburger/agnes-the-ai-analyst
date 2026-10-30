@@ -581,6 +581,31 @@ class TestMetadataAPI:
         assert resp.status_code == 200
         assert len(resp.json()["columns"]) == 2
 
+    @pytest.fixture(autouse=True)
+    def _native_push_on(self, monkeypatch):
+        monkeypatch.setattr("app.api.metadata.switch_value", lambda name: True)
+
+    def test_push_with_switch_off_posts_column_metadata(self, seeded_client, monkeypatch):  # noqa: F811
+        monkeypatch.setattr("app.api.metadata.switch_value", lambda name: False)
+        import httpx as _httpx
+
+        resp, instance = self._push_with(
+            seeded_client,
+            monkeypatch,
+            "legacy",
+            _httpx.Response(200, json={"isTyped": True, "columns": ["id"]}),
+            _httpx.Response(202, json={}),
+        )
+
+        assert resp.status_code == 200
+        instance.put.assert_not_called()
+        instance.get.assert_not_called()
+        instance.post.assert_called_once()
+        assert instance.post.call_args.kwargs["json"] == {
+            "provider": "ai-metadata-enrichment",
+            "metadata": [{"key": "KBC.description", "value": "Row ID"}],
+        }
+
     def test_push_keboola_table(self, seeded_client, monkeypatch):  # noqa: F811
         client, admin_token, _ = seeded_client
 
