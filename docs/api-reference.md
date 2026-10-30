@@ -11240,7 +11240,6 @@ Covered by the path list:
 - /api/v1/channel-seat/collab/artifact
 - /api/v1/channel-seat/collab/changes
 - /api/v1/channel-seat/collab/events
-- /api/v1/channel-seat/collab/member-sessions/{user_id}
 - /api/v1/channel-seat/collab/message-session
 - /api/v1/channel-seat/collab/post-to-main
 - /api/v1/channel-seat/collab/requests

@@ -479,7 +479,7 @@ def get_my_harness_options(user: dict = Depends(_person)) -> dict:
 def list_guard_rail_questions(
     session_id: str, status: str | None = None, mine: bool = True, user: dict = Depends(_person)
 ) -> dict:
-    """The questions the decision function asked about uses of a lent harness, and the uses it refused (`decided_by: "classifier"`, status `refused`, which the lender can overturn with `…/answer`): by default the caller's own as a lender (`mine=false` lists every member's, since every member reads everything), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give); `overturned` marks a refusal the lender allowed anyway."""
+    """The questions the decision function asked about uses of a lent harness, and the uses it refused (`decided_by: "classifier"`, status `refused`, which the lender can overturn with `…/answer`): by default the caller's own as a lender (`mine=false` adds the ones about the caller's own uses as an asker; a question carries the asker's message, so nobody else sees it), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give); `overturned` marks a refusal the lender allowed anyway."""
     channel, _member = _session(session_id, user)
     if not mine and _READ_GATE.should_log((user["id"], channel["id"], "questions")):
         _audit(user, "collaborative_session.questions_read", channel["id"], {"status": status})

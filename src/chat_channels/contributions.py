@@ -75,6 +75,8 @@ REASON_MISSING = "item_missing"
 REASON_PERSONAL = "item_became_personal"
 REASON_KIND_CHANNEL = "kind_not_allowed"
 REASON_KIND_INSTANCE = "kind_not_allowed_by_instance"
+REASON_KIND_SESSION = "kind_not_lent_in_sessions"
+SESSION_EXCLUDED_KINDS = frozenset({KIND_NOTE, KIND_INSTRUCTIONS})
 REASON_BLOCKED = "blocked_by_policy"
 REASON_SECRET = "contains_secret"
 
@@ -303,10 +305,27 @@ def harness_scope(options: dict | None) -> dict:
     return normalize_scope((options or {}).get("scope"))
 
 
-def never_lent_tool_names() -> frozenset[str]:
-    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES, PERSONAL_HISTORY_TOOL_NAMES
+AGNES_SOURCE_SIGNATURE = 5
 
-    return KNOWLEDGE_REPOSITORY_TOOL_NAMES | PERSONAL_HISTORY_TOOL_NAMES
+
+def never_lent_tool_names() -> frozenset[str]:
+    from app.api.mcp.foundation_tools import (
+        CHAT_SESSION_TOOL_NAMES,
+        KNOWLEDGE_REPOSITORY_TOOL_NAMES,
+        PERSONAL_HISTORY_TOOL_NAMES,
+    )
+
+    personal = {
+        "remember_standing_instruction",
+        "personal_agent_rules",
+        "personal_agent_rule_set",
+        "personal_agent_rule_remove",
+    }
+    return KNOWLEDGE_REPOSITORY_TOOL_NAMES | PERSONAL_HISTORY_TOOL_NAMES | CHAT_SESSION_TOOL_NAMES | personal
+
+
+def _tool_names(tool: dict) -> set[str]:
+    return {str(tool.get(key) or "") for key in ("original_name", "exposed_name")} - {""}
 
 
 def _is_this_instance(source: dict) -> bool:
@@ -322,9 +341,17 @@ def _is_this_instance(source: dict) -> bool:
     return bool(own) and own == target
 
 
-def lendable_tool(tool: dict) -> bool:
-    names = never_lent_tool_names()
-    return not any(str(tool.get(key) or "") in names for key in ("original_name", "exposed_name"))
+def is_agnes_source(source: dict, tools: list[dict]) -> bool:
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    if _is_this_instance(source):
+        return True
+    names: set[str] = set()
+    for tool in tools:
+        names |= _tool_names(tool)
+    if names & never_lent_tool_names():
+        return True
+    return len(names & set(FOUNDATION_TOOL_NAMES)) >= AGNES_SOURCE_SIGNATURE
 
 
 def _harness_assets(contributor: dict, scope: dict) -> dict:
@@ -351,16 +378,15 @@ def _harness_assets(contributor: dict, scope: dict) -> dict:
     for source in enabled:
         if picked is not None and source["id"] not in picked:
             continue
-        if source["id"] not in visible or _is_this_instance(source) or not _source_signed_in(source, uid):
+        if source["id"] not in visible or not _source_signed_in(source, uid):
             continue
-        usable = [
-            t
-            for t in memoized(
-                ("contrib_source_tools", source["id"]),
-                lambda sid=source["id"]: tool_registry_repo().list_for_source(sid),
-            )
-            if _tool_usable_by(t, source["id"], uid) and lendable_tool(t)
-        ]
+        source_tools = memoized(
+            ("contrib_source_tools", source["id"]),
+            lambda sid=source["id"]: tool_registry_repo().list_for_source(sid),
+        )
+        if is_agnes_source(source, source_tools):
+            continue
+        usable = [t for t in source_tools if _tool_usable_by(t, source["id"], uid)]
         if not usable:
             continue
         sources[source["id"]] = source
@@ -540,9 +566,11 @@ class ChannelContext:
         return out
 
 
-def kind_allowed(kind: str, policy: dict) -> str | None:
+def kind_allowed(kind: str, policy: dict, channel: dict | None = None) -> str | None:
     from src.chat_channels.config import instance_contribution_kinds
 
+    if kind in SESSION_EXCLUDED_KINDS and is_collaborative(channel):
+        return REASON_KIND_SESSION
     instance = instance_contribution_kinds()
     if instance is not None and kind not in instance:
         return REASON_KIND_INSTANCE
@@ -550,6 +578,13 @@ def kind_allowed(kind: str, policy: dict) -> str | None:
     if allowed and kind not in allowed:
         return REASON_KIND_CHANNEL
     return None
+
+
+def _channel_of(contribution: dict) -> dict | None:
+    from src.repositories import chat_channel_repo
+
+    channel_id = str(contribution["channel_id"])
+    return memoized(("contrib_channel", channel_id), lambda: chat_channel_repo().get_channel(channel_id))
 
 
 def resolve_one(
@@ -596,7 +631,7 @@ def resolve_one(
         if not collaborative_sessions_enabled():
             return ended(REASON_MODE_OFF)
     else:
-        kind_reason = kind_allowed(contribution["kind"], policy)
+        kind_reason = kind_allowed(contribution["kind"], policy, _channel_of(contribution))
         if kind_reason is not None:
             return ended(kind_reason)
     if contribution.get("ref_id") and (contribution["kind"], contribution["ref_id"]) in blocks:

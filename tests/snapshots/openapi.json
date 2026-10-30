@@ -23956,13 +23956,6 @@
             ],
             "title": "Member Session Thread Id"
           },
-          "member_sessions": {
-            "items": {
-              "$ref": "#/components/schemas/SessionChangesOut"
-            },
-            "title": "Member Sessions",
-            "type": "array"
-          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/MemberRequestOut"
@@ -23984,7 +23977,6 @@
         "required": [
           "channel_id",
           "member",
-          "member_sessions",
           "requests",
           "text"
         ],
@@ -65993,48 +65985,6 @@
           "source"
         ],
         "title": "MemberResponse",
-        "type": "object"
-      },
-      "MemberSessionOut": {
-        "properties": {
-          "last_seq": {
-            "title": "Last Seq",
-            "type": "integer"
-          },
-          "messages": {
-            "items": {
-              "$ref": "#/components/schemas/SessionMessageOut"
-            },
-            "title": "Messages",
-            "type": "array"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "source": {
-            "const": "server",
-            "default": "server",
-            "title": "Source",
-            "type": "string"
-          },
-          "thread_id": {
-            "title": "Thread Id",
-            "type": "string"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "thread_id",
-          "user_id",
-          "name",
-          "last_seq",
-          "messages"
-        ],
-        "title": "MemberSessionOut",
         "type": "object"
       },
       "MembershipChangeTracking": {
@@ -215517,7 +215467,7 @@
     },
     "/api/v1/channel-seat/collab/changes": {
       "get": {
-        "description": "For the session's agent in a member session only (a seat token): what changed since the member last looked. `main` holds the main session's messages after the member's read mark, `member_sessions` the other members' sessions with messages after the member's read marks, `requests` the open requests the main session addressed to this member, and `text` the same as prose. A thread the member never read gives its last 50 messages; each thread gives at most its 50 newest, `omitted` counts the rest. Each message carries `from_thread_id` / `from_session` and `on_behalf_of` when another session's agent sent it. `409 main_session_has_no_member` in the main session, `409 channel_not_collaborative`.",
+        "description": "For the session's agent in a member session only (a seat token): what changed since the member last looked. `main` holds the main session's messages after the member's read mark (other members' sessions are private and never shown), `requests` the open requests the main session addressed to this member, and `text` the same as prose. A main session the member never read gives its last 50 messages, and at most its 50 newest, `omitted` counts the rest. Each message carries `from_thread_id` / `from_session` and `on_behalf_of` when another session's agent sent it. `409 main_session_has_no_member` in the main session, `409 channel_not_collaborative`.",
         "operationId": "seat_session_changes_api_v1_channel_seat_collab_changes_get",
         "parameters": [
           {
@@ -215651,83 +215601,6 @@
           }
         },
         "summary": "Seat Events Wait",
-        "tags": [
-          "collaborative-sessions"
-        ]
-      }
-    },
-    "/api/v1/channel-seat/collab/member-sessions/{user_id}": {
-      "get": {
-        "description": "For the session's agent only: the newest `limit` messages (default 50, at most 200) of a member's member session, oldest first. Every member reads every member session. `404 member_session_not_found`.",
-        "operationId": "seat_member_session_read_api_v1_channel_seat_collab_member_sessions__user_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "title": "User Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemberSessionOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Seat Member Session Read",
         "tags": [
           "collaborative-sessions"
         ]
@@ -217729,7 +217602,7 @@
     },
     "/api/v1/chat-channels/{channel_id}/contributions": {
       "post": {
-        "description": "Contribute one of your own items to a channel in `contributed` mode. The item runs as you whenever any member makes the agent use it, so `consent: true` is required (`422 contribution_consent_required`; the text is `consent_text` of the context route). `ref_id` names the item (table, data package, collection, MCP source, Store skill or plugin, chat upload, memory note); `instructions` take `body` instead. For an `mcp_connection`, `tools` picks tool ids or names (default: every read-only tool you may use); tools that change something are refused (`422 contribution_tool_mutating`). Checked now and again at every use: you must hold the item (`422 contributor_lacks_item`, `contributor_not_signed_in`), it must not be per-person data (`422 contribution_personal_data`), text must not contain a secret (`422 contribution_contains_secret`), the channel and the instance must accept the kind (`422 contribution_kind_not_allowed`), the item must not be blocked (`422 contribution_blocked`). `409 contribution_duplicate` when the item is already in the channel, `409 contribution_limit_reached` at the limit. When the channel requires approval, a member's contribution starts `pending`.",
+        "description": "Contribute one of your own items to a channel in `contributed` mode. The item runs as you whenever any member makes the agent use it, so `consent: true` is required (`422 contribution_consent_required`; the text is `consent_text` of the context route). `ref_id` names the item (table, data package, collection, MCP source, Store skill or plugin, chat upload, memory note); `instructions` take `body` instead. For an `mcp_connection`, `tools` picks tool ids or names (default: every read-only tool you may use); tools that change something are refused (`422 contribution_tool_mutating`). Checked now and again at every use: you must hold the item (`422 contributor_lacks_item`, `contributor_not_signed_in`), it must not be per-person data (`422 contribution_personal_data`), text must not contain a secret (`422 contribution_contains_secret`), the channel and the instance must accept the kind (`422 contribution_kind_not_allowed`; a Collaborative Session never accepts memory notes or instructions, `reason: kind_not_lent_in_sessions`), the item must not be blocked (`422 contribution_blocked`). `409 contribution_duplicate` when the item is already in the channel, `409 contribution_limit_reached` at the limit. When the channel requires approval, a member's contribution starts `pending`.",
         "operationId": "contribute_api_v1_chat_channels__channel_id__contributions_post",
         "parameters": [
           {
@@ -219124,7 +218997,7 @@
     },
     "/api/v1/collaborative-sessions/{session_id}/guard-rail-questions": {
       "get": {
-        "description": "The questions the decision function asked about uses of a lent harness, and the uses it refused (`decided_by: \"classifier\"`, status `refused`, which the lender can overturn with `\u2026/answer`): by default the caller's own as a lender (`mine=false` lists every member's, since every member reads everything), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give); `overturned` marks a refusal the lender allowed anyway.",
+        "description": "The questions the decision function asked about uses of a lent harness, and the uses it refused (`decided_by: \"classifier\"`, status `refused`, which the lender can overturn with `\u2026/answer`): by default the caller's own as a lender (`mine=false` adds the ones about the caller's own uses as an asker; a question carries the asker's message, so nobody else sees it), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give); `overturned` marks a refusal the lender allowed anyway.",
         "operationId": "list_guard_rail_questions_api_v1_collaborative_sessions__session_id__guard_rail_questions_get",
         "parameters": [
           {

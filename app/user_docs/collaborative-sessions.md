@@ -12,7 +12,7 @@ In a chat, open **⋯** and choose **Make collaborative** to start one, or **Col
 
 A **Collaborative Session** is one session that several people work in with one agent. You start it by promoting a conversation of yours and inviting people; the conversation itself stays as it is.
 
-Everyone who accepts **lends what they pick**: connections they are signed in to, the tables and collections they can read, their Store skills. Nothing they leave unticked is lent, and memory notes, standing instructions and the Personal Knowledge Repository are never lent. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. Only tools that read are lent: nothing in a harness can create, send or delete anything.
+Everyone who accepts **lends what they pick**: connections they are signed in to, the tables and collections they can read, their Store skills. Nothing they leave unticked is lent, and memory notes, standing instructions and the Personal Knowledge Repository are never lent. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. Only tools that read are lent: nothing in a harness can create, send or delete anything. The names and columns of the tables and collections you lend are visible to the session's agent without a guard-rail check; reading what is in them is checked.
 
 It is built on [channels where everyone brings their own things](/documentation/channel-contributions): instead of sharing items one by one, each member picks what they lend at once and sets the rules in one document.
 
@@ -33,7 +33,7 @@ The invitation arrives in your inbox, and by Slack or Telegram where you linked 
 
 ## Guard rails
 
-Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind every use of your harness for the other members and everything the agent does in the main session: nobody can make the agent use your harness against them. Your guard rails also apply to your own use of your harness in your own member session, because everyone in the session can read it.
+Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind every use of your harness for the other members and everything the agent does in the main session: nobody can make the agent use your harness against them. In your own member session your own harness is yours, as in your own chat: no guard rails and no questions, since nobody else reads that session.
 
 Never put a password, token or key in your guard rails; text that looks like one is refused.
 
@@ -44,7 +44,7 @@ Before the guard rails are read, fixed rules refuse any call that would change s
 ## The main session and member sessions
 
 - The **main session** is where the agent does the shared work. Only agents write there: a message you post into it is refused and you are pointed to your own member session. What you agree on in your member session, your agent carries into the main session.
-- Every member also gets their own **member session** beside the main session. Everyone in the session can read it, and only that member writes in it.
+- Every member also gets their own **member session** beside the main session. It is private: only that member reads and writes in it. Nobody else sees it, not the other members and not the main session's agent; only what you agree to send, through your agent, reaches the others.
 
 The agent says whose harness it relies on, so you can see which person's access an answer came from.
 
@@ -56,7 +56,7 @@ Your member session is where you work in the Collaborative Session. You talk wit
 - **Requests for you.** The main session's agent can address a request to you, such as "confirm the GCP numbers for September". It arrives in your member session as a message from the main session, you get a notice in your inbox, and the request stays open until the main session's agent receives your answer and closes it.
 - **Carry your view into the main session.** Work out your view with the agent. When you agree with a text, the agent shows it to you and, on your yes, posts it into the main session as a message from your member session. The main session's agent then works with it.
 - **Messages between sessions.** The agent in your member session can send a message into another member's session, for example to ask Petr's session about the finance numbers. That member gets a notice, and the agent in their session answers; when it is not sure what they would say, it asks them first and answers once they agree. An answer to such a message does not start another answer in return, so two sessions never keep answering each other.
-- **Other people's member sessions.** You can read every member session, and the agent can read them for you to see who works on the same part. Only the member writes in their own member session.
+- **Other people's member sessions.** You never see them, and they never see yours. What another member's agent sends you arrives in your own member session, and what yours sends them arrives in theirs.
 
 ## Leaving
 

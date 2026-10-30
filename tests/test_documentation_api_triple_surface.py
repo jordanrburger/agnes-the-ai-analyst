@@ -1408,8 +1408,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 
 _CHANNEL_CONTEXT_REASON = (
     "contributed channel context: what a person lends into a channel, the guard rails on it, and the owner's "
-    "approvals and blocks. Managed with `agnes channel context …`. No MCP tool by design: sharing one's own data "
-    "into a channel and approving it are a person's acts, never an agent's"
+    "approvals and blocks. Listing, reading, adding and withdrawing one's own contributions and reading the "
+    "guard-rail library are `agnes channel context …`; the owner's policy, blocks and approvals, batch and copy, "
+    "and the guard-rail library writes have no CLI in this first release and are reached through the API and "
+    "the web channel view. No MCP tool by design, the reads included: sharing one's own data into a channel, "
+    "approving it and reviewing what one shares are a person's acts, never an agent's"
 )
 _CHANNEL_SEAT_REASON = (
     "for the agent of a channel or Collaborative Session only, with the per-turn seat token: reached from "
@@ -3209,7 +3212,6 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/channel-seat/collab/artifact": _CHANNEL_SEAT_REASON,
     "/api/v1/channel-seat/collab/changes": _CHANNEL_SEAT_REASON,
     "/api/v1/channel-seat/collab/events": _CHANNEL_SEAT_REASON,
-    "/api/v1/channel-seat/collab/member-sessions/{user_id}": _CHANNEL_SEAT_REASON,
     "/api/v1/channel-seat/collab/message-session": _CHANNEL_SEAT_REASON,
     "/api/v1/channel-seat/collab/post-to-main": _CHANNEL_SEAT_REASON,
     "/api/v1/channel-seat/collab/requests": _CHANNEL_SEAT_REASON,

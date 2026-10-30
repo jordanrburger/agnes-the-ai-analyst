@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from src.agents_managed import assert_unmanaged
 import json
 import secrets
 from collections.abc import Callable, Iterable
@@ -8,6 +7,8 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+
+from src.agents_managed import assert_unmanaged
 from src.chat_channels.context_cache import invalidates_context
 
 CHANNEL_SEAT_EMAIL_PREFIX = "channel:"
@@ -962,7 +963,8 @@ class ChatChannelsPgRepository:
             "FROM chat_channel_threads t "
             "JOIN chat_channel_members m ON m.channel_id = t.channel_id AND m.user_id = :u AND m.left_at IS NULL "
             "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
-            "WHERE " + " OR ".join(clauses)
+            "WHERE (" + " OR ".join(clauses) + ") "
+            "AND (t.member_session_user_id IS NULL OR t.member_session_user_id = :u)"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
@@ -988,6 +990,7 @@ class ChatChannelsPgRepository:
             "JOIN chat_channel_members m ON m.channel_id = t.channel_id AND m.user_id = :u AND m.left_at IS NULL "
             "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
             "WHERE t.channel_id = ANY(:channels) "
+            "AND (t.member_session_user_id IS NULL OR t.member_session_user_id = :u) "
             "AND msg.mentioned_user_ids @> CAST(:me AS jsonb) "
             "AND msg.seq > GREATEST(COALESCE((m.joined_seq_by_thread ->> t.id)::bigint, 0), "
             "COALESCE(r.last_read_seq, 0)) "
@@ -1017,7 +1020,7 @@ class ChatChannelsPgRepository:
                         "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
                         "LEFT JOIN LATERAL (SELECT id, kind, status, actor_user_id FROM chat_channel_turns "
                         "WHERE thread_id = t.id AND status = 'running' LIMIT 1) u ON TRUE "
-                        "WHERE t.id = :t"
+                        "WHERE t.id = :t AND (t.member_session_user_id IS NULL OR t.member_session_user_id = :u)"
                     ),
                     {"t": thread_id, "u": user_id},
                 )

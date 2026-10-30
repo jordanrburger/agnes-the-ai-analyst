@@ -30081,7 +30081,7 @@ export interface paths {
         };
         /**
          * Seat Session Changes
-         * @description For the session's agent in a member session only (a seat token): what changed since the member last looked. `main` holds the main session's messages after the member's read mark, `member_sessions` the other members' sessions with messages after the member's read marks, `requests` the open requests the main session addressed to this member, and `text` the same as prose. A thread the member never read gives its last 50 messages; each thread gives at most its 50 newest, `omitted` counts the rest. Each message carries `from_thread_id` / `from_session` and `on_behalf_of` when another session's agent sent it. `409 main_session_has_no_member` in the main session, `409 channel_not_collaborative`.
+         * @description For the session's agent in a member session only (a seat token): what changed since the member last looked. `main` holds the main session's messages after the member's read mark (other members' sessions are private and never shown), `requests` the open requests the main session addressed to this member, and `text` the same as prose. A main session the member never read gives its last 50 messages, and at most its 50 newest, `omitted` counts the rest. Each message carries `from_thread_id` / `from_session` and `on_behalf_of` when another session's agent sent it. `409 main_session_has_no_member` in the main session, `409 channel_not_collaborative`.
          */
         get: operations["seat_session_changes_api_v1_channel_seat_collab_changes_get"];
         put?: never;
@@ -30104,26 +30104,6 @@ export interface paths {
          * @description For the session's agent inside a turn (a seat token): the messages that arrived in this session's thread after `after_seq`, written by someone other than this agent (a member, another session's agent, the main session, a system note shown to members), oldest first and at most 50. Waits up to `wait` seconds (0 to 90) for the first one and answers as soon as one arrives; `timed_out` says nothing came. Without `after_seq` the cursor is the message that started this turn, so a bare call asks what arrived since the turn began. `last_seq` is the cursor to pass next time; `more` says the thread holds further messages past it. `text` is the same as prose, fenced as untrusted content. `409 channel_not_collaborative`.
          */
         get: operations["seat_events_wait_api_v1_channel_seat_collab_events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channel-seat/collab/member-sessions/{user_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Seat Member Session Read
-         * @description For the session's agent only: the newest `limit` messages (default 50, at most 200) of a member's member session, oldest first. Every member reads every member session. `404 member_session_not_found`.
-         */
-        get: operations["seat_member_session_read_api_v1_channel_seat_collab_member_sessions__user_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -30627,7 +30607,7 @@ export interface paths {
         put?: never;
         /**
          * Contribute
-         * @description Contribute one of your own items to a channel in `contributed` mode. The item runs as you whenever any member makes the agent use it, so `consent: true` is required (`422 contribution_consent_required`; the text is `consent_text` of the context route). `ref_id` names the item (table, data package, collection, MCP source, Store skill or plugin, chat upload, memory note); `instructions` take `body` instead. For an `mcp_connection`, `tools` picks tool ids or names (default: every read-only tool you may use); tools that change something are refused (`422 contribution_tool_mutating`). Checked now and again at every use: you must hold the item (`422 contributor_lacks_item`, `contributor_not_signed_in`), it must not be per-person data (`422 contribution_personal_data`), text must not contain a secret (`422 contribution_contains_secret`), the channel and the instance must accept the kind (`422 contribution_kind_not_allowed`), the item must not be blocked (`422 contribution_blocked`). `409 contribution_duplicate` when the item is already in the channel, `409 contribution_limit_reached` at the limit. When the channel requires approval, a member's contribution starts `pending`.
+         * @description Contribute one of your own items to a channel in `contributed` mode. The item runs as you whenever any member makes the agent use it, so `consent: true` is required (`422 contribution_consent_required`; the text is `consent_text` of the context route). `ref_id` names the item (table, data package, collection, MCP source, Store skill or plugin, chat upload, memory note); `instructions` take `body` instead. For an `mcp_connection`, `tools` picks tool ids or names (default: every read-only tool you may use); tools that change something are refused (`422 contribution_tool_mutating`). Checked now and again at every use: you must hold the item (`422 contributor_lacks_item`, `contributor_not_signed_in`), it must not be per-person data (`422 contribution_personal_data`), text must not contain a secret (`422 contribution_contains_secret`), the channel and the instance must accept the kind (`422 contribution_kind_not_allowed`; a Collaborative Session never accepts memory notes or instructions, `reason: kind_not_lent_in_sessions`), the item must not be blocked (`422 contribution_blocked`). `409 contribution_duplicate` when the item is already in the channel, `409 contribution_limit_reached` at the limit. When the channel requires approval, a member's contribution starts `pending`.
          */
         post: operations["contribute_api_v1_chat_channels__channel_id__contributions_post"];
         delete?: never;
@@ -30909,7 +30889,7 @@ export interface paths {
         };
         /**
          * List Guard Rail Questions
-         * @description The questions the decision function asked about uses of a lent harness, and the uses it refused (`decided_by: "classifier"`, status `refused`, which the lender can overturn with `…/answer`): by default the caller's own as a lender (`mine=false` lists every member's, since every member reads everything), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give); `overturned` marks a refusal the lender allowed anyway.
+         * @description The questions the decision function asked about uses of a lent harness, and the uses it refused (`decided_by: "classifier"`, status `refused`, which the lender can overturn with `…/answer`): by default the caller's own as a lender (`mine=false` adds the ones about the caller's own uses as an asker; a question carries the asker's message, so nobody else sees it), newest first, `status` one of `open`, `allowed`, `refused`, `cancelled`. Each carries the asker, the tool and its arguments, the decision function's reason and its `proposal` (the answer it expects the lender to give); `overturned` marks a refusal the lender allowed anyway.
          */
         get: operations["list_guard_rail_questions_api_v1_collaborative_sessions__session_id__guard_rail_questions_get"];
         put?: never;
@@ -43438,8 +43418,6 @@ export interface components {
             member: components["schemas"]["PersonRefOut"];
             /** Member Session Thread Id */
             member_session_thread_id?: string | null;
-            /** Member Sessions */
-            member_sessions: components["schemas"]["SessionChangesOut"][];
             /** Requests */
             requests: components["schemas"]["MemberRequestOut"][];
             /**
@@ -58297,25 +58275,6 @@ export interface components {
             name?: string | null;
             /** Source */
             source: string;
-            /** User Id */
-            user_id: string;
-        };
-        /** MemberSessionOut */
-        MemberSessionOut: {
-            /** Last Seq */
-            last_seq: number;
-            /** Messages */
-            messages: components["schemas"]["SessionMessageOut"][];
-            /** Name */
-            name: string;
-            /**
-             * Source
-             * @default server
-             * @constant
-             */
-            source: "server";
-            /** Thread Id */
-            thread_id: string;
             /** User Id */
             user_id: string;
         };
@@ -140788,55 +140747,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeatEventsOut"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    seat_member_session_read_api_v1_channel_seat_collab_member_sessions__user_id__get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                user_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemberSessionOut"];
                 };
             };
             /** @description Not authenticated */

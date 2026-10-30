@@ -40,8 +40,8 @@ context_app = typer.Typer(
 collab_app = typer.Typer(
     help=(
         "Work between the sessions of a Collaborative Session, inside an agent turn.\n\n"
-        "`changes`, `requests` and `read-session` read what changed since the member last looked, what is asked "
-        "of them and another member's session; `post-to-main` carries a text the member agreed to into the main "
+        "`changes` and `requests` read what changed in the main session since the member last looked and what is "
+        "asked of them; `post-to-main` carries a text the member agreed to into the main "
         "session; `message` writes into another member's session; `request` and `request-done` address a "
         "request to a member from the main session and close it."
     )
@@ -871,29 +871,6 @@ def collab_wait(
         typer.echo("source: server")
 
     _show(as_json, lambda: api_get_json(f"{_COLLAB_SEAT}/events", timeout=timeout + 15, **params), render)
-
-
-@collab_app.command("read-session")
-def collab_read_session(
-    user_id: str = typer.Argument(..., help="The member whose session to read"),
-    limit: int = typer.Option(50, "--limit", help="Newest messages to show (1 to 200)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """In a turn: read the newest messages of another member's session.
-
-    Every member reads every member session."""
-
-    def render(body: dict) -> None:
-        typer.echo(f"{body.get('name')}'s session ({body.get('thread_id')})")
-        for row in body.get("messages") or []:
-            typer.echo(_collab_message_line(row))
-        typer.echo("source: server")
-
-    _show(
-        as_json,
-        lambda: api_get_json(f"{_COLLAB_SEAT}/member-sessions/{encode_segment(user_id)}", limit=limit),
-        render,
-    )
 
 
 @collab_app.command("post-to-main")

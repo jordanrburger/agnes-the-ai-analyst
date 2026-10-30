@@ -10,8 +10,8 @@
   beside the main session. Before every use of a lent harness a decision function reads the
   lender's guard rails and answers allow, refuse or ask the lender, on the instance's own model
   (`chat_channels.guard_rail_classifier_model`), and exact repeats are decided from earlier answers.
-  Member sessions summarise what changed, carry agreed text into the main session, exchange
-  messages and receive requests; the session can share one artifact. Leaving stops the harness at
+  Member sessions are private to their member: they summarise what changed in the main session,
+  carry agreed text into it, exchange messages and receive requests; the session can share one artifact. Leaving stops the harness at
   once. Surfaces: `agnes collab`, `agnes channel context|collab`, the read-only
   `collaborative_session*` MCP tools, the user guide pages, and in the chat: Make collaborative and
   Collaborative Sessions in the ⋯ menu, the invitation with what you lend and your guard rails, the

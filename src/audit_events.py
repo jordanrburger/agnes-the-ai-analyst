@@ -1304,17 +1304,27 @@ CATALOG: dict[str, AuditEvent] = {
     "collaborative_session.questions_read": AuditEvent(
         "collaborative_session.questions_read",
         "read",
-        "A member read every member's guard rail questions in a Collaborative Session.",
+        "A member read the guard rail questions they lend or ask about in a Collaborative Session.",
+    ),
+    "collaborative_session.harness_uses_read": AuditEvent(
+        "collaborative_session.harness_uses_read",
+        "read",
+        "A lender read the list of uses of their lent harness, with who asked and the arguments.",
+    ),
+    "collaborative_session.changes_read": AuditEvent(
+        "collaborative_session.changes_read",
+        "read",
+        "The session's agent read what changed in the main session since a member last looked.",
+    ),
+    "chat_channel.context_read": AuditEvent(
+        "chat_channel.context_read",
+        "read",
+        "A member read a contributed channel's context: every member's contributions with their contributor.",
     ),
     "collaborative_session.artifact_read": AuditEvent(
         "collaborative_session.artifact_read",
         "read",
         "The session's agent read the Collaborative Session's artifact as the member who asked.",
-    ),
-    "collaborative_session.member_session_read": AuditEvent(
-        "collaborative_session.member_session_read",
-        "read",
-        "The session's agent read another member's member session.",
     ),
     "collaborative_session.guard_rails_update": AuditEvent(
         "collaborative_session.guard_rails_update",

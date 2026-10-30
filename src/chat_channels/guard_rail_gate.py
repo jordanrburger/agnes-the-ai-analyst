@@ -46,6 +46,7 @@ class Verdict:
 
 
 ENGINE_RULE = "rule"
+ENGINE_OWN_SESSION = "own_session"
 ENGINE_FALLBACK = "fallback_in_scope"
 DENIED_TOOL_WORDS = re.compile(
     r"(?:^|[_\-.])(delete|drop|destroy|remove|revoke|grant|admin|purge|wipe|truncate|transfer|send)(?:$|[_\-.])"
@@ -307,6 +308,17 @@ def in_lent_scope(r: cc.Resolved, how: str, tool: str, mutating: bool) -> bool:
     return how == "read"
 
 
+def own_member_session(principal: Any, lender_id: str) -> bool:
+    from src.repositories import chat_channel_repo
+
+    actor = str(getattr(principal, "actor_user_id", "") or "")
+    thread_id = getattr(principal, "thread_id", None)
+    if not actor or actor != lender_id or not thread_id:
+        return False
+    thread = memoized(("gate_thread", thread_id), lambda: chat_channel_repo().get_thread(thread_id))
+    return bool(thread) and str(thread.get("member_session_user_id") or "") == actor
+
+
 def decide(
     r: cc.Resolved,
     *,
@@ -335,6 +347,8 @@ def decide(
             guard_rail_reason=ruled,
             contributed_by=r.contributor_name,
         )
+    if own_member_session(principal, lender_id):
+        return Verdict(DECISION_ALLOW, "Your own harness in your own member session.", engine=ENGINE_OWN_SESSION)
     asker_name, asking_message = _asking(principal)
     precedents = _precedents(channel["id"], lender_id)
     args_digest = arguments_hash(arguments)

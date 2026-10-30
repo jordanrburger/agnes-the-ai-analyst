@@ -37,6 +37,34 @@ def test_lenders_for_query_picks_the_asker_first_then_the_earliest_member_per_ta
     assert gate.lenders_for_query(ctx, "select 1; select 2", "asker") is None
 
 
+def test_own_harness_in_own_member_session_skips_the_decision_function(monkeypatch):
+    import src.repositories as repos
+
+    threads = {"th-ana": {"id": "th-ana", "member_session_user_id": "u-ana"}, "th-main": {"id": "th-main"}}
+    monkeypatch.setattr(repos, "chat_channel_repo", lambda: SimpleNamespace(get_thread=lambda tid: threads.get(tid)))
+    monkeypatch.setattr(gate, "classify", lambda request: (_ for _ in ()).throw(AssertionError("classifier called")))
+    monkeypatch.setattr(gate, "applies", lambda r, channel: True)
+    r = SimpleNamespace(
+        contribution={"id": "c1", "contributed_by_user_id": "u-ana"}, guard_rails=[], contributor_name="Ana"
+    )
+    own = SimpleNamespace(actor_user_id="u-ana", thread_id="th-ana", turn_id=None)
+
+    verdict = gate.decide(
+        r,
+        channel={"id": "ch1"},
+        principal=own,
+        tool="calendar_freebusy",
+        arguments={},
+        description="",
+        mutating=False,
+        how="tool",
+    )
+
+    assert verdict is not None and verdict.decision == "allow" and verdict.engine == gate.ENGINE_OWN_SESSION
+    assert not gate.own_member_session(SimpleNamespace(actor_user_id="u-ana", thread_id="th-main"), "u-ana")
+    assert not gate.own_member_session(SimpleNamespace(actor_user_id="u-petr", thread_id="th-ana"), "u-ana")
+
+
 def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_allows_to_the_asker():
     rails = "My GitHub only for issues about the offsite."
     args = {"owner": "keboola", "repo": "agnes", "title": "x"}

@@ -33,7 +33,7 @@ LLM_MAX_OUTPUT_TOKENS = 1000
 LLM_TIMEOUT_S = 10.0
 
 DATA_TAGS = ("guard_rails", "session", "request", "precedents")
-_DATA_TAG = re.compile(r"<\s*/?\s*(?:" + "|".join(DATA_TAGS) + r")\b[^>]*>", re.IGNORECASE)
+_DATA_TAG = re.compile(r"<\s*(?:/\s*)?(?:" + "|".join(DATA_TAGS) + r")\b[^>]*>", re.IGNORECASE)
 
 DECISION_SCHEMA = {
     "type": "object",

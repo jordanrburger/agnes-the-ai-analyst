@@ -519,13 +519,13 @@ def collab_uses(
 def collab_questions(
     session_id: str = typer.Argument(..., help="Session id"),
     status: str | None = typer.Option(None, "--status", help="open, allowed, refused or cancelled"),
-    everyone: bool = typer.Option(False, "--everyone", help="Every member's questions, not only yours as a lender"),
+    everyone: bool = typer.Option(False, "--everyone", help="Also the questions about your own uses as an asker"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Questions the decision function asked you about your harness.
 
     Newest first. Each shows who asked, the tool and its arguments, why the decision function asked and the answer it proposes;
-    answer one with `agnes collab answer`. --everyone lists every member's questions (every member reads everything).
+    answer one with `agnes collab answer`. --everyone adds the questions about your own uses of other members' harnesses.
     """
     params = {"mine": "false" if everyone else "true"}
     if status:

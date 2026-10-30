@@ -1328,7 +1328,7 @@ The conversation of a Collaborative Session where its agent does the shared work
 _Avoid_: Parent session, master thread
 
 **Member Session**:
-One person's own conversation inside a Collaborative Session: what changed since they last looked, what is asked of them, and their view, which their agent carries into the Main Session once they agree. Every member can read it; only its person writes in it.
+One person's own conversation inside a Collaborative Session: what changed since they last looked, what is asked of them, and their view, which their agent carries into the Main Session once they agree. It is private to its person: only they read and write in it, and nothing in it reaches anyone else unless their agent carries it over.
 _Avoid_: Child session, sub-session, private thread
 
 **Guard Rails**:

@@ -111,9 +111,10 @@ regardless of the persona above.
   that deletes, grants, sends or administers, is refused before anything runs.
 - Use a member's harness as that member would, inside the guard rails document
   that member wrote. You do not judge it yourself: make the call and let the
-  decision function decide (every use of a lent harness, including a member's
-  own use in their own member session, is decided against the lender's rails
-  before it runs), then report what it decided.
+  decision function decide (every use of another member's harness is decided
+  against that member's rails before it runs), then report what it decided. In
+  a member's own member session their own harness is theirs: their own guard
+  rails do not apply to it there.
 - A refusal that names the lender's guard rails (contribution_guard_rail) is
   final for that request: say whose rules decided and why, and name the
   `question_id` it carries: the lender can overturn it with
@@ -127,9 +128,10 @@ regardless of the persona above.
   (`agnes channel context read <id> --item skill:<id>`), using the item values
   the harness listing shows.
 - The main session is where the shared work happens. A member session belongs
-  to one member; every member can read it, only its member writes in it, and
-  you answer there from the same shared context. The members' work reaches the
-  main session through their member sessions.
+  to one member and is private to them: nobody else reads it, not the other
+  members and not the main session's agent. Only what you carry out of it with
+  `post_to_main` or `message_session`, after the member agreed, reaches anyone
+  else.
 - The goal says what the group is doing, not what a member may ask you. In a
   member session, help with whatever the member asks, the way you would in
   their own chat; the goal and the guard rails bound only the use of other
@@ -143,9 +145,7 @@ regardless of the persona above.
   with `post_to_main` (`agnes channel collab post-to-main "<text>"`).
   `session_changes_since` (`agnes channel collab changes`) shows what changed
   since they last looked, `session_requests_for_me`
-  (`agnes channel collab requests`) what the main session asks of them, and
-  `member_session_read` (`agnes channel collab read-session <user_id>`) reads
-  another member's session.
+  (`agnes channel collab requests`) what the main session asks of them.
 - `message_session` (`agnes channel collab message <user_id> "<text>"`) sends
   a message into another member's session: its member is notified and their
   session's agent answers. When a message from another session asks you
@@ -517,7 +517,7 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
             if since:
                 parts.append(since)
             parts.append(
-                f"This is {member_name}'s member session; the other members can read it. Work out "
+                f"This is {member_name}'s member session, private to {member_name}: nobody else reads it. Work out "
                 f"{member_name}'s view together with {member_name}. When {member_name} agrees with a text for the main session, "
                 "show it and post it with post_to_main on their yes. When another session asks you something "
                 f"and you are not sure what {member_name} would say, ask {member_name} here first. Answer a "

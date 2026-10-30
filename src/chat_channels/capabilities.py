@@ -25,7 +25,6 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"^/api/v1/channel-seat/collab/changes$")),
     ("GET", re.compile(r"^/api/v1/channel-seat/collab/events$")),
     ("GET", re.compile(r"^/api/v1/channel-seat/collab/requests$")),
-    ("GET", re.compile(r"^/api/v1/channel-seat/collab/member-sessions/[^/]+$")),
     ("GET", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
     ("POST", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),
     ("PUT", re.compile(r"^/api/v1/channel-seat/collab/artifact$")),

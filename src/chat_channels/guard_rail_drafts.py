@@ -20,7 +20,7 @@ TOKENS_PER_INVITEE = 300
 LLM_TIMEOUT_S = 45.0
 
 DATA_TAGS = ("session", "message", "people")
-_DATA_TAG = re.compile(r"<\s*/?\s*(?:" + "|".join(DATA_TAGS) + r")\b[^>]*>", re.IGNORECASE)
+_DATA_TAG = re.compile(r"<\s*(?:/\s*)?(?:" + "|".join(DATA_TAGS) + r")\b[^>]*>", re.IGNORECASE)
 
 DRAFT_SCHEMA = {
     "type": "object",

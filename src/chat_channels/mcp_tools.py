@@ -16,7 +16,6 @@ SEARCH_RESULTS_MAX = 50
 FILE_LIST_LIMIT_MAX = 200
 PREVIEW_CHARS_MAX = 20_000
 SESSION_TEXT_MAX_CHARS = 100_000
-SESSION_READ_LIMIT_MAX = 200
 EVENTS_WAIT_DEFAULT_SECONDS = 60
 EVENTS_WAIT_MAX_SECONDS = 90
 COLLAB_SEAT = "/api/v1/channel-seat/collab"
@@ -366,11 +365,6 @@ def _build_session_events_wait(arguments: dict[str, Any]) -> ChannelRequest:
     return ChannelRequest("GET", _paged(f"{COLLAB_SEAT}/events", {"after_seq": after_seq, "wait": wait}))
 
 
-def _build_member_session_read(arguments: dict[str, Any]) -> ChannelRequest:
-    _reject_unknown(arguments, {"user_id", "limit"})
-    path = f"{COLLAB_SEAT}/member-sessions/{_segment(arguments, 'user_id')}"
-    return ChannelRequest("GET", _paged(path, {"limit": _optional_limit(arguments, "limit", SESSION_READ_LIMIT_MAX)}))
-
 
 def _build_post_to_main(arguments: dict[str, Any]) -> ChannelRequest:
     _reject_unknown(arguments, {"text"})
@@ -429,15 +423,6 @@ COLLABORATIVE_TOOLS: tuple[ChannelTool, ...] = (
             }
         ),
         _build_session_events_wait,
-    ),
-    ChannelTool(
-        "member_session_read",
-        "Read the newest messages of another member's session. Every member reads every member session.",
-        _schema(
-            {"user_id": _USER_ID, "limit": {"type": "integer", "minimum": 1, "maximum": SESSION_READ_LIMIT_MAX}},
-            ["user_id"],
-        ),
-        _build_member_session_read,
     ),
     ChannelTool(
         "post_to_main",

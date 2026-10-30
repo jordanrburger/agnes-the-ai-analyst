@@ -31,9 +31,9 @@ ARTIFACT_EDITOR_LEVEL = "manage"
 CONSENT_TEXT = (
     "Accepting lends what you pick to this session: the connections you tick (only their tools that read), the "
     "data you can read if you tick it, and your Store skills if you tick them. "
-    "Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who "
-    "is or later becomes a member reads the main session and every member session, so what the session's agent "
-    "gets through your harness can appear there. You can change your guard rails at any time and leave at any "
+    "Every use runs as you, with your own access, and is checked against your guard rails first; if that check "
+    "cannot run, only reads inside what you picked go ahead. Everyone who is or later becomes a member reads the "
+    "main session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any "
     "time: your harness stops at once, what was already said stays."
 )
 
@@ -845,7 +845,7 @@ def detail_view(channel: dict, user: dict, *, imported_messages: int | None = No
                 **_person_view(m["user_id"], info),
                 "role": m["role"],
                 "joined_at": m["joined_at"],
-                "member_session_thread_id": member_threads.get(m["user_id"]),
+                "member_session_thread_id": member_threads.get(m["user_id"]) if m["user_id"] == user["id"] else None,
                 "guard_rails": {"markdown": doc["markdown"], "updated_at": doc["updated_at"]} if doc else None,
                 "harness": harness_view(r) if r is not None else None,
             }
@@ -973,6 +973,7 @@ def list_questions(channel: dict, user: dict, *, status: str | None, mine_only: 
     rows = chat_channel_contributions_repo().list_questions(
         channel["id"], lender_user_id=user["id"] if mine_only else None, statuses=statuses, include_decided=True
     )
+    rows = [r for r in rows if user["id"] in (r["lender_user_id"], r.get("asker_user_id"))]
     ids = {r["lender_user_id"] for r in rows} | {r["asker_user_id"] for r in rows if r.get("asker_user_id")}
     info = users_repo().get_info_by_ids(sorted(ids)) if ids else {}
     return [question_view(r, info) for r in rows]

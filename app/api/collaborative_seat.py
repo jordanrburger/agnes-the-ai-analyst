@@ -12,7 +12,6 @@ from app.api.chat_channel_contributions import _seat, require_shared_context_ena
 from app.api.chat_channels import require_channels_enabled
 from app.api.collaborative_sessions import require_collaborative_sessions_enabled
 from app.auth.access import require_agent_profiles_enabled
-from src.audit_helpers import log_safe
 from src.chat_channels import contributions as cc
 from src.chat_channels import member_sessions as ms
 from src.chat_channels.collaborative import CollaborativeError
@@ -79,7 +78,6 @@ class ChangesOut(BaseModel):
     member: PersonRefOut
     member_session_thread_id: str | None = None
     main: SessionChangesOut | None = None
-    member_sessions: list[SessionChangesOut]
     requests: list[MemberRequestOut]
     text: str
 
@@ -87,15 +85,6 @@ class ChangesOut(BaseModel):
 class MemberRequestListOut(BaseModel):
     source: Literal["server"] = "server"
     data: list[MemberRequestOut]
-
-
-class MemberSessionOut(BaseModel):
-    source: Literal["server"] = "server"
-    thread_id: str
-    user_id: str
-    name: str
-    last_seq: int
-    messages: list[SessionMessageOut]
 
 
 class SeatEventsOut(BaseModel):
@@ -174,7 +163,7 @@ def _main_only(channel: dict, thread: dict) -> None:
 
 @router.get("/channel-seat/collab/changes", response_model=ChangesOut)
 def seat_session_changes(seat: tuple[Any, dict, dict] = Depends(_collab_seat)) -> dict:
-    """For the session's agent in a member session only (a seat token): what changed since the member last looked. `main` holds the main session's messages after the member's read mark, `member_sessions` the other members' sessions with messages after the member's read marks, `requests` the open requests the main session addressed to this member, and `text` the same as prose. A thread the member never read gives its last 50 messages; each thread gives at most its 50 newest, `omitted` counts the rest. Each message carries `from_thread_id` / `from_session` and `on_behalf_of` when another session's agent sent it. `409 main_session_has_no_member` in the main session, `409 channel_not_collaborative`."""
+    """For the session's agent in a member session only (a seat token): what changed since the member last looked. `main` holds the main session's messages after the member's read mark (other members' sessions are private and never shown), `requests` the open requests the main session addressed to this member, and `text` the same as prose. A main session the member never read gives its last 50 messages, and at most its 50 newest, `omitted` counts the rest. Each message carries `from_thread_id` / `from_session` and `on_behalf_of` when another session's agent sent it. `409 main_session_has_no_member` in the main session, `409 channel_not_collaborative`."""
     _principal, channel, thread = seat
     member = _member_of(thread)
     changes = ms.changes_since(channel, member)
@@ -218,27 +207,6 @@ async def seat_events_wait(
         "timed_out": not events["messages"],
         "text": ms.render_events(events),
     }
-
-
-@router.get("/channel-seat/collab/member-sessions/{user_id}", response_model=MemberSessionOut)
-def seat_member_session_read(
-    user_id: str,
-    limit: int = Query(default=ms.READ_LIMIT_DEFAULT, ge=1, le=ms.READ_LIMIT_MAX),
-    seat: tuple[Any, dict, dict] = Depends(_collab_seat),
-) -> dict:
-    """For the session's agent only: the newest `limit` messages (default 50, at most 200) of a member's member session, oldest first. Every member reads every member session. `404 member_session_not_found`."""
-    principal, channel, _thread = seat
-    try:
-        out = ms.member_session_read(channel, user_id, limit)
-    except CollaborativeError as exc:
-        raise _from(exc) from exc
-    log_safe(
-        user_id=principal.actor_user_id,
-        action="collaborative_session.member_session_read",
-        resource=f"chat_channel:{channel['id']}",
-        params={"member_user_id": user_id, "turn_id": principal.turn_id},
-    )
-    return {"source": "server", **out}
 
 
 @router.post("/channel-seat/collab/post-to-main", response_model=CrossSessionOut, status_code=201)

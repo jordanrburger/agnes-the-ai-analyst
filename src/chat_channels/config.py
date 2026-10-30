@@ -70,16 +70,19 @@ DEFAULT_MAX_CONTRIBUTIONS = 100
 DEFAULT_CONTRIBUTION_TEXT_MAX_CHARS = 20_000
 
 
-def shared_context_enabled() -> bool:
+def shared_context_switched_on() -> bool:
     from app.switches import switch_value
-    from src.repositories import use_pg
 
     try:
-        if not bool(switch_value("channel_shared_context")):
-            return False
+        return bool(switch_value("channel_shared_context")) and channels_enabled()
     except Exception:
         return False
-    return channels_enabled() and use_pg()
+
+
+def shared_context_enabled() -> bool:
+    from src.repositories import use_pg
+
+    return shared_context_switched_on() and use_pg()
 
 
 def max_contributions() -> int:

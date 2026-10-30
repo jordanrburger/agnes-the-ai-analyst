@@ -622,10 +622,20 @@ def _require_role(member: dict, *roles: str) -> None:
         raise _error(403, "channel_role_required", required=sorted(roles))
 
 
+def _thread_visible(thread: dict, user_id: str) -> bool:
+    owner = thread.get("member_session_user_id")
+    return not owner or owner == user_id
+
+
+def _turn_visible(turn: dict, user_id: str) -> bool:
+    thread = chat_channel_repo().get_thread(turn["thread_id"])
+    return thread is not None and _thread_visible(thread, user_id)
+
+
 def _thread_ctx(thread_id: str, user: dict, *, require_readable: bool = True) -> tuple[dict, dict, dict, list[dict]]:
     repo = chat_channel_repo()
     thread = repo.get_thread(thread_id)
-    if thread is None:
+    if thread is None or not _thread_visible(thread, user["id"]):
         raise _error(404, "thread_not_found")
     try:
         channel, member, items = _channel_ctx(thread["channel_id"], user, require_readable=require_readable)
@@ -1188,7 +1198,9 @@ def list_threads(channel_id: str, include_closed: bool = False, user: dict = Dep
     """The channel's threads, most recently active first. Closed threads only with `include_closed`."""
     _channel_ctx(channel_id, user, require_readable=True)
     repo = chat_channel_repo()
-    threads = repo.list_threads(channel_id, include_closed=include_closed)
+    threads = [
+        t for t in repo.list_threads(channel_id, include_closed=include_closed) if _thread_visible(t, user["id"])
+    ]
     reads = _read_seqs(user["id"], [t["id"] for t in threads])
     running = repo.running_turns_for_threads([t["id"] for t in threads])
     data = [_thread_view(t, running.get(t["id"]), reads.get(t["id"], 0)) for t in threads]
@@ -1430,7 +1442,9 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
     agent = agents_repo().get_by_id(channel["agent_id"]) or {}
     mentions = mention_flag or _mentions(text, agent.get("slug"))
 
-    resolve_mentions = _mention_resolver(text, user["id"], agent.get("slug"), channel)
+    resolve_mentions = _mention_resolver(
+        "" if thread.get("member_session_user_id") else text, user["id"], agent.get("slug"), channel
+    )
 
     def precheck(_channel: dict, _thread_row: dict, current: list[dict]) -> None:
         if all(m["user_id"] != user["id"] for m in current):
@@ -1562,7 +1576,7 @@ def _actor_cap_inputs(manager: Any, user: dict) -> tuple[int, int]:
 def get_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     """One agent turn: its status (`running`, `done`, `failed`, `cancelled`, `refused`), who started it and, when it did not finish, the typed reason. Never any content."""
     turn = chat_channel_repo().get_turn(turn_id)
-    if turn is None:
+    if turn is None or not _turn_visible(turn, user["id"]):
         raise _error(404, "turn_not_found")
     try:
         _channel_ctx(turn["channel_id"], user, require_readable=True)
@@ -1578,7 +1592,7 @@ def stop_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
     """Stop a running turn (the person who started it, owners and managers). Nothing it produced is published."""
     repo = chat_channel_repo()
     turn = repo.get_turn(turn_id)
-    if turn is None:
+    if turn is None or not _turn_visible(turn, user["id"]):
         raise _error(404, "turn_not_found")
     try:
         _channel, member, _items = _channel_ctx(turn["channel_id"], user, require_readable=False)

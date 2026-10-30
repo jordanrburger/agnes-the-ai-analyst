@@ -34,8 +34,13 @@ Kind = Literal[
 
 
 def require_shared_context_enabled() -> None:
-    if not channel_config.shared_context_enabled():
-        raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+    if channel_config.shared_context_enabled():
+        return
+    if channel_config.shared_context_switched_on():
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("Contributed channels and Collaborative Sessions")
+    raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
 
 
 router = APIRouter(
@@ -306,8 +311,8 @@ def _contribute_refusal(member: dict, policy: dict) -> str | None:
     return None
 
 
-def _accepted_kinds(policy: dict) -> list[str]:
-    return [k for k in cc.KINDS if cc.kind_allowed(k, policy) is None]
+def _accepted_kinds(policy: dict, channel: dict) -> list[str]:
+    return [k for k in cc.KINDS if cc.kind_allowed(k, policy, channel) is None]
 
 
 def _contribution_view(r: cc.Resolved, user: dict, member: dict, uses: dict, emails: dict) -> dict:
@@ -410,7 +415,7 @@ def get_channel_context(channel_id: str, include_ended: bool = True, user: dict 
         "channel_id": channel_id,
         "context_mode": channel["context_mode"],
         "policy": policy,
-        "accepted_kinds": _accepted_kinds(policy),
+        "accepted_kinds": _accepted_kinds(policy, channel),
         "can_contribute": refusal is None and channel.get("archived_at") is None,
         "contribute_refusal": refusal or ("channel_archived" if channel.get("archived_at") is not None else None),
         "can_manage": member["role"] in MANAGER_ROLES,
@@ -433,7 +438,7 @@ def get_contribution_options(channel_id: str, kind: Kind, user: dict = Depends(_
 
 @router.post("/chat-channels/{channel_id}/contributions", response_model=ContributionOut, status_code=201)
 def contribute(channel_id: str, body: ContributeBody, user: dict = Depends(_person)) -> dict:
-    """Contribute one of your own items to a channel in `contributed` mode. The item runs as you whenever any member makes the agent use it, so `consent: true` is required (`422 contribution_consent_required`; the text is `consent_text` of the context route). `ref_id` names the item (table, data package, collection, MCP source, Store skill or plugin, chat upload, memory note); `instructions` take `body` instead. For an `mcp_connection`, `tools` picks tool ids or names (default: every read-only tool you may use); tools that change something are refused (`422 contribution_tool_mutating`). Checked now and again at every use: you must hold the item (`422 contributor_lacks_item`, `contributor_not_signed_in`), it must not be per-person data (`422 contribution_personal_data`), text must not contain a secret (`422 contribution_contains_secret`), the channel and the instance must accept the kind (`422 contribution_kind_not_allowed`), the item must not be blocked (`422 contribution_blocked`). `409 contribution_duplicate` when the item is already in the channel, `409 contribution_limit_reached` at the limit. When the channel requires approval, a member's contribution starts `pending`."""
+    """Contribute one of your own items to a channel in `contributed` mode. The item runs as you whenever any member makes the agent use it, so `consent: true` is required (`422 contribution_consent_required`; the text is `consent_text` of the context route). `ref_id` names the item (table, data package, collection, MCP source, Store skill or plugin, chat upload, memory note); `instructions` take `body` instead. For an `mcp_connection`, `tools` picks tool ids or names (default: every read-only tool you may use); tools that change something are refused (`422 contribution_tool_mutating`). Checked now and again at every use: you must hold the item (`422 contributor_lacks_item`, `contributor_not_signed_in`), it must not be per-person data (`422 contribution_personal_data`), text must not contain a secret (`422 contribution_contains_secret`), the channel and the instance must accept the kind (`422 contribution_kind_not_allowed`; a Collaborative Session never accepts memory notes or instructions, `reason: kind_not_lent_in_sessions`), the item must not be blocked (`422 contribution_blocked`). `409 contribution_duplicate` when the item is already in the channel, `409 contribution_limit_reached` at the limit. When the channel requires approval, a member's contribution starts `pending`."""
     channel, member = _contributed_ctx(channel_id, user)
     _require_open(channel)
     repo = chat_channel_contributions_repo()
@@ -443,7 +448,7 @@ def contribute(channel_id: str, body: ContributeBody, user: dict = Depends(_pers
         raise _error(403, refusal)
     if not body.consent:
         raise _error(422, "contribution_consent_required", consent_text=cc.CONSENT_TEXT)
-    kind_reason = cc.kind_allowed(body.kind, policy)
+    kind_reason = cc.kind_allowed(body.kind, policy, channel)
     if kind_reason is not None:
         raise _error(422, "contribution_kind_not_allowed", kind=body.kind, reason=kind_reason)
     if body.ref_id and repo.is_blocked(channel_id, body.kind, body.ref_id.strip()):
@@ -967,7 +972,7 @@ def _share(
         raise _error(422, "contribution_consent_required", consent_text=cc.CONSENT_TEXT)
     prepared_items = []
     for index, item in enumerate(items):
-        kind_reason = cc.kind_allowed(item["kind"], policy)
+        kind_reason = cc.kind_allowed(item["kind"], policy, channel)
         if kind_reason is not None:
             raise _error(422, "contribution_kind_not_allowed", kind=item["kind"], reason=kind_reason, index=index)
         ref = (item.get("ref_id") or "").strip() or None
@@ -1104,7 +1109,9 @@ def copy_own_contributions(
     mine = [
         c
         for c in repo.list_for_channel(from_channel_id)
-        if c["contributed_by_user_id"] == user["id"] and c["status"] == cpg.STATUS_ACTIVE
+        if c["contributed_by_user_id"] == user["id"]
+        and c["status"] == cpg.STATUS_ACTIVE
+        and c["kind"] != cc.KIND_HARNESS
     ]
     if contribution_ids is not None:
         wanted = set(contribution_ids)
@@ -1189,7 +1196,7 @@ def suggest_guard_rails(body: GuardRailSuggestBody, user: dict = Depends(_person
     accepted: list[str] | None = None
     if body.channel_id:
         channel, member = _contributed_ctx(body.channel_id, user)
-        accepted = _accepted_kinds(chat_channel_contributions_repo().get_policy(body.channel_id))
+        accepted = _accepted_kinds(chat_channel_contributions_repo().get_policy(body.channel_id), channel)
     if body.contribution_id:
         if channel is None:
             raise _error(422, "channel_id_required")

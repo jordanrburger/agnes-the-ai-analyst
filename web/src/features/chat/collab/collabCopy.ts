@@ -33,7 +33,7 @@ export const collabErrorText = (error: unknown, fallback: string): string => {
 }
 
 export const CONSENT_LABEL =
-  'I lend what I picked to this session. Every use runs as me and is checked against my guard rails first, and everyone in the session can read what it finds.'
+  'I lend what I picked to this session. Every use runs as me and is checked against my guard rails first (if the check cannot run, only reads inside what I picked go ahead), and everyone in the main session can read what it finds.'
 
 export const SCOPE_HELP =
   'Pick what the session may use. Connections lend only what can read. Nothing you leave unticked is lent.'
@@ -42,4 +42,4 @@ export const MAIN_SESSION_NOTE =
   'Only agents write in the main session. Work in your own session: when you agree with your agent, it carries your view here.'
 
 export const otherSessionNote = (name: string): string =>
-  `This is ${name}'s session. Everyone can read it, and only ${name} writes in it.`
+  `This is ${name}'s session. Only ${name} reads and writes in it.`

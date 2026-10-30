@@ -33,15 +33,20 @@ def lender_world(monkeypatch):
 
     sources = [
         {"id": "src-self", "name": "This Agnes", "url": f"{OWN_HOST}/mcp", "transport": "http"},
+        {
+            "id": "src-alias",
+            "name": "Agnes by another name",
+            "url": "https://alias.example.net/mcp",
+            "transport": "http",
+        },
+        {"id": "src-vault", "name": "Notes server", "url": "https://notes.example.net/mcp", "transport": "http"},
         {"id": "src-crm", "name": "CRM", "url": "https://crm.example.net/mcp", "transport": "http"},
     ]
     tools = {
-        "src-self": [_tool("src-self", "knowledge_repository_read"), _tool("src-self", "list_tables")],
-        "src-crm": [
-            _tool("src-crm", "knowledge_repository_search"),
-            _tool("src-crm", "past_conversations_search"),
-            _tool("src-crm", "list_accounts"),
-        ],
+        "src-self": [_tool("src-self", "list_tables")],
+        "src-alias": [_tool("src-alias", n) for n in ("query", "catalog", "schema", "whoami", "collections_list")],
+        "src-vault": [_tool("src-vault", "knowledge_repository_read"), _tool("src-vault", "list_folders")],
+        "src-crm": [_tool("src-crm", "list_accounts")],
     }
     monkeypatch.setenv("AGNES_BASE_URL", OWN_HOST)
     monkeypatch.setattr(cc, "_reach", lambda: lambda uid, kind: frozenset())
@@ -57,7 +62,7 @@ def lender_world(monkeypatch):
 
 
 def test_a_lent_harness_never_carries_the_lenders_repository_and_a_seat_cannot_read_one(lender_world, monkeypatch):
-    picked = {"scope": {"connections": ["src-self", "src-crm"], "data": True, "skills": True}}
+    picked = {"scope": {"connections": ["src-self", "src-alias", "src-vault", "src-crm"], "data": True, "skills": True}}
     _reason, asset = cc.check_item(cc.KIND_HARNESS, None, picked, LENDER)
     full = cc._harness_assets(LENDER, cc.FULL_SCOPE)
 
