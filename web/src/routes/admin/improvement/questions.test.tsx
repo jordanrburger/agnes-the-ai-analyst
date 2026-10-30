@@ -79,8 +79,7 @@ describe('/admin/improvement/questions without the transcript right', () => {
     renderAt(
       '/admin/improvement/questions',
       {
-        'GET /api/memory/open-questions': () =>
-          json({ detail: 'transcript_access_required' }, 403),
+        'GET /api/memory/open-questions': () => json({ detail: 'transcript_access_required' }, 403),
         'GET /api/memory/curated-questions': () => json({ questions: [QUESTION] }),
       },
       { canReadTranscripts: false },
