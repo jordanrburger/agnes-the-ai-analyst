@@ -44,6 +44,7 @@ class ArtifactsPageData(BaseModel):
     host: str | None
     origin: str | None
     apps: bool
+    viewer: bool
     metric_governance: bool
 
 

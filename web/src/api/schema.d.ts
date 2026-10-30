@@ -41213,6 +41213,8 @@ export interface components {
             public_links: boolean;
             /** Static Previews */
             static_previews: boolean;
+            /** Viewer */
+            viewer: boolean;
             /** Web Editor */
             web_editor: boolean;
         };

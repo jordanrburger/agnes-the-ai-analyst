@@ -1435,3 +1435,10 @@ def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_hea
         headers={**auth_headers, "Content-Type": "application/json"},
     )
     assert r.status_code != 413
+
+
+def test_page_data_says_whether_the_viewer_serves_the_artifact_page(client: TestClient, auth_headers, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: True)
+    assert client.get("/api/page-data/artifacts", headers=auth_headers).json()["viewer"] is True
+    monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: False)
+    assert client.get("/api/page-data/artifacts", headers=auth_headers).json()["viewer"] is False

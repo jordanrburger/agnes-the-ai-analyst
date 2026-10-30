@@ -19062,6 +19062,10 @@
             "title": "Static Previews",
             "type": "boolean"
           },
+          "viewer": {
+            "title": "Viewer",
+            "type": "boolean"
+          },
           "web_editor": {
             "title": "Web Editor",
             "type": "boolean"
@@ -19077,6 +19081,7 @@
           "host",
           "origin",
           "apps",
+          "viewer",
           "metric_governance"
         ],
         "title": "ArtifactsPageData",
