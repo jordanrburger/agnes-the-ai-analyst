@@ -137,11 +137,13 @@
         ".codex/**",
         "CLAUDE.md",
         "AGENTS.md",
+        "REVIEW.md",
         "scripts/codex_hook.py",
         "scripts/dev/sync_codex_kit.py"
       ],
       "tests": [
         "tests/test_sync_codex_kit.py",
+        "tests/test_claude_md_router.py",
         "tests/test_dev_skills_layout.py",
         "tests/test_review_gate_coverage.py",
         "tests/test_rc_corpus_agnes*.py",

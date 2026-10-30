@@ -2,17 +2,53 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.service_accounts import HUMAN_KIND
 from src.sql_ident import quote_ident
 
 _STATE_ID = "default"
 
 _VIEW_RE = re.compile(r"^ops_[a-z0-9_]{1,56}$")
+
+_RECENT_LIMIT = 500
+
+_ACTOR_CLASS = (
+    "CASE WHEN a.user_id IS NULL THEN 'service' "
+    "WHEN u.id IS NULL THEN 'unknown' "
+    f"WHEN u.kind <> '{HUMAN_KIND}' THEN 'service' "
+    "WHEN cardinality(CAST(:domains AS text[])) = 0 THEN 'human_unclassified' "
+    "WHEN lower(split_part(u.email, '@', 2)) = ANY(CAST(:domains AS text[])) THEN 'own' ELSE 'outside' END"
+)
+
+_CHANGES = (
+    "FROM audit_log a "
+    "JOIN unnest(CAST(:actions AS text[]), CAST(:kinds AS text[])) AS m(action, change_kind) ON m.action = a.action "
+    "LEFT JOIN users u ON u.id = a.user_id "
+    "WHERE a.timestamp >= :since AND a.action = ANY(CAST(:actions AS text[])) AND a.result = 'success'"
+)
+
+_CHANGES_DAILY = (
+    "SELECT CAST((a.timestamp AT TIME ZONE 'UTC') AS date) AS day, m.change_kind, "
+    f"{_ACTOR_CLASS} AS actor_class, count(*) AS n, count(DISTINCT a.user_id) FILTER (WHERE u.kind = '{HUMAN_KIND}') AS distinct_actors "
+    f"{_CHANGES} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+)
+
+_CHANGES_RECENT = (
+    "SELECT a.id, a.timestamp AS created_at, m.change_kind, a.action, "
+    f"{_ACTOR_CLASS} AS actor_class, "
+    "CASE WHEN a.action = 'memory.proposal_decide' "
+    "AND a.resource ~ '^improvement_proposal:[A-Za-z0-9_-]{1,64}$' "
+    "THEN split_part(a.resource, ':', 2) END AS target_id "
+    f"{_CHANGES} AND a.id ~ '^[A-Za-z0-9_-]{{1,64}}$' ORDER BY a.timestamp DESC, a.id LIMIT {_RECENT_LIMIT}"
+)
+
+_CHANGE_SQL = {"change_events_daily": _CHANGES_DAILY, "change_events_recent": _CHANGES_RECENT}
 
 _STATE_COLUMNS = (
     "provisioned_at",
@@ -157,14 +193,29 @@ class OpsExportPgRepository:
         return views
 
     def read_view(
-        self, view: str, columns: list[dict[str, str]], *, since_day: date | None = None
+        self,
+        view: str,
+        columns: list[dict[str, str]],
+        *,
+        since_day: date | None = None,
+        since_column: str = "day",
     ) -> list[dict[str, Any]]:
         if not _VIEW_RE.fullmatch(view):
             raise ValueError("not an ops view")
         statement = f"SELECT * FROM {quote_ident(view)}"
         params: dict[str, Any] = {}
-        if since_day is not None and any(c["name"] == "day" for c in columns):
-            statement += f" WHERE {quote_ident('day')} >= :since_day"
-            params["since_day"] = since_day
+        if since_day is not None and any(c["name"] == since_column for c in columns):
+            statement += f" WHERE {quote_ident(since_column)} >= :since_day"
+            params["since_day"] = (
+                since_day if since_column == "day" else datetime.combine(since_day, time.min, tzinfo=UTC)
+            )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(statement), params).mappings().all()]
+
+    def change_events(
+        self, table: str, *, since: datetime, kinds: Mapping[str, str], own_domains: Sequence[str]
+    ) -> list[dict[str, Any]]:
+        query = sa.text(_CHANGE_SQL[table])
+        params = {"actions": list(kinds), "kinds": list(kinds.values()), "domains": list(own_domains), "since": since}
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(query, params).mappings().all()]

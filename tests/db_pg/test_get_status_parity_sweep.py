@@ -299,6 +299,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/memory/proposals": "improvement_proposals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/items": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/checks": "memory_checks is a Postgres-only table; DuckDB answers the typed 501",
+    "GET /api/memory/reach": (
+        "the corporate memory review API is Postgres-only (delivery_enabled); DuckDB answers the typed 501"
+    ),
     "GET /api/memory/open-questions": (
         "open questions group memory_signals, a Postgres-only table; DuckDB answers the typed 501"
     ),
@@ -312,11 +315,17 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # Postgres -> 200 (empty envelope, nothing filed).
     "GET /api/issues/mine": ("a reporter's own issues read `issue_reports`, a PG-only table (issue reporting step 1)"),
     "GET /api/admin/issues": ("the issue queue reads `issue_reports`, a PG-only table (issue reporting step 1)"),
+    "GET /api/issues/assigned": (
+        "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while responder queues are off"
+    ),
     # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) —
     # parameter-free (every query param has a default) and each resolves a
     # PG-only repo as a FastAPI dependency before its own body runs.
     "GET /api/admin/telemetry/llm-cost": (
         "cost_summary() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
+    ),
+    "GET /api/admin/telemetry/llm-routes": (
+        "route_stats() reads `llm_calls`, a PG-only table (per-task LLM model routing)"
     ),
     "GET /api/admin/telemetry/llm-calls": (
         "list_calls() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
@@ -387,6 +396,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/v1/wallet/merchants": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/merchants/{merchant_id}": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
     ),
     "GET /api/v1/wallet/notices": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"

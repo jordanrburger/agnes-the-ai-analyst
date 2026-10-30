@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -44,7 +43,6 @@ from app.chat.types import SessionState, Surface
 from tests._system_db import migrated_system_db
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_ERRORS_JS = Path("app/web/static/js/chat_errors.js")
 
 TEST_USER = {"id": "capuser1", "email": "capuser1@test.com", "is_admin": False}
 
@@ -119,6 +117,55 @@ def test_the_cap_refusal_carries_the_numbers_and_the_ids_it_counted(manager) -> 
     # carried, and the structured fields are additions beside it, not a
     # replacement anyone has to re-parse.
     assert str(exc) == "user u@x has 2 active sessions; cap = 2"
+
+
+def test_a_tools_run_and_a_chat_count_against_one_cap_under_one_lock(manager) -> None:
+    import asyncio
+    import threading
+
+    from app.chat import tool_runtime
+    from app.chat.manager import ConcurrencyCapHit, set_current_chat_manager
+
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+
+    def on_loop(coro):
+        return asyncio.run_coroutine_threadsafe(coro, loop).result()
+
+    async def install() -> None:
+        set_current_chat_manager(manager)
+
+    on_loop(install())
+    try:
+        chat = on_loop(manager.create_session(user_email="u@x", surface=Surface.WEB))
+        _hold(manager, chat.id, "u@x")
+        release = tool_runtime.take_slot("u@x", "tools-run", manager.config)
+        with pytest.raises(ConcurrencyCapHit) as refused:
+            on_loop(manager.create_session(user_email="u@x", surface=Surface.WEB))
+        release()
+        second = on_loop(manager.create_session(user_email="u@x", surface=Surface.WEB))
+        locked = threading.Event()
+
+        async def fill_the_cap_once_the_run_waits() -> None:
+            async with manager.cap_lock("u@x"):
+                before = asyncio.all_tasks()
+                locked.set()
+                deadline = loop.time() + 5
+                while not asyncio.all_tasks() - before and loop.time() < deadline:
+                    await asyncio.sleep(0)
+                _hold(manager, second.id, "u@x")
+
+        holder = asyncio.run_coroutine_threadsafe(fill_the_cap_once_the_run_waits(), loop)
+        locked.wait(5)
+        with pytest.raises(ConcurrencyCapHit) as waited:
+            tool_runtime.take_slot("u@x", "tools-run", manager.config)
+        holder.result()
+    finally:
+        set_current_chat_manager(None)
+        loop.call_soon_threadsafe(loop.stop)
+
+    assert set(refused.value.session_ids) == {chat.id, "tools-run"}
+    assert set(waited.value.session_ids) == {chat.id, second.id}
 
 
 def test_the_producer_side_refusal_carries_the_numbers_without_ids(tmp_path) -> None:
@@ -256,54 +303,6 @@ def _slice_fn(src: str, opener: str) -> str:
     return src[start : src.index("\n}\n", start) + 3]
 
 
-def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | None = None) -> dict:
-    """Run chat.js's `_submitFailureNotice` against its real dependencies.
-
-    The helpers are sliced out (chat.js is not importable under node — it
-    reaches for `document` at module scope) but `refusalCopy` and
-    `requestErrorTone` are imported from the shipped `chat_errors.js`, so what
-    this asserts on is the real mapping and the real sentences.
-
-    The outage sentence names the instance's own brand via `_brandName()`,
-    which reads `#chat-agent-select`'s `data-brand` off the live document —
-    faked here as a single node, `brand=None` leaving it absent for the
-    "Agnes" fallback (same seam as `TestWhoseNameIsInTheCopy` in
-    `tests/test_chat_reach_line.py`).
-    """
-    src = CHAT_JS.read_text(encoding="utf-8")
-    fake_wrap = "null" if brand is None else json.dumps({"dataset": {"brand": brand}})
-    script = "\n".join(
-        [
-            f"import {{ refusalCopy, requestErrorTone }} from {json.dumps(CHAT_ERRORS_JS.resolve().as_uri())};",
-            f"const _sessionsCache = {json.dumps(sessions_cache or [])};",
-            f"const document = {{ getElementById: () => ({fake_wrap}) }};",
-            _slice_fn(src, "function _brandName() {"),
-            _slice_fn(src, "function _submitFailureNotice(err) {"),
-            _slice_fn(src, "function _openConversationTitles(ids) {"),
-            f"process.stdout.write(JSON.stringify(_submitFailureNotice({json.dumps(err)})));",
-        ]
-    )
-    out = subprocess.run([_node(), "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, f"node failed:\n{out.stderr}"
-    return json.loads(out.stdout)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ---------------------------------------------------------------------------
 # …and the catch actually uses it
 # ---------------------------------------------------------------------------
@@ -315,5 +314,3 @@ def _submit_catch(js: str) -> str:
     start = js.index("async function submitUserMessage(")
     body = js[start : js.index("\n}\n", start)]
     return body[body.index("} catch (err) {") :]
-
-

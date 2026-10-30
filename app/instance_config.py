@@ -15,6 +15,12 @@ from urllib.parse import unquote_to_bytes
 
 from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
+from src.session_analysis.agent_findings import (
+    MIN_TOPICS,
+    PRIVACY_MAX_PERSON_SHARE,
+    PRIVACY_MIN_PEOPLE,
+    AgentFindingThresholds,
+)
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
@@ -165,6 +171,9 @@ def _clear_derived_config_caches() -> None:
     except Exception:
         # Connectors module not loaded yet, or BQ deps missing — both fine.
         pass
+    from src import table_retirement
+
+    table_retirement.invalidate()
 
 
 def reset_cache() -> None:
@@ -1362,6 +1371,12 @@ def get_agent_workflows_enabled() -> bool:
     return bool(switch_value("agent_workflows"))
 
 
+def get_workflow_jira_actions_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("workflow_jira_actions"))
+
+
 def get_agnes_features_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2106,9 +2121,9 @@ def get_instance_favicon() -> str:
     if value.startswith("data:") or "://" in value:
         return value
 
-    from app.web.router import _static_url
+    from app.web.static_assets import static_url
 
-    return _static_url(value or "img/agnes-orb.png")
+    return static_url(value or "img/agnes-orb.png")
 
 
 def get_instance_overview() -> str:
@@ -2884,7 +2899,7 @@ def get_mcp_source_url_strict() -> bool:
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/how-it-works#connect``, and their nav / command-palette
+    MCP tab of ``/home#connect``, and their nav / command-palette
     entries.
 
     On by default — upstream behavior is unchanged. An instance opts out
@@ -3450,7 +3465,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
     "form_response_max_bytes": 32768,
-    "max_live_versions": 50,
+    "max_live_versions": 9999,
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
     "diff_max_bytes": 2097152,
@@ -4083,6 +4098,7 @@ SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # busy instance with a backlog it never drains.
     "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
+    "quiet_minutes": (5, 5, 1440),
 }
 
 
@@ -4182,6 +4198,15 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     return min(max(value, lo), hi)
 
 
+def session_analysis_quiet_minutes() -> int:
+    from app.switches import switch_value
+
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
+    if not switch_value("session_analysis_quiet_window"):
+        return default
+    return _clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
+
+
 def _memory_check_config() -> dict:
     budget, budget_lo, budget_hi = MEMORY_CHECK_BUDGET_BOUNDS
     runs, runs_lo, runs_hi = MEMORY_CHECK_RUNS_BOUNDS
@@ -4241,6 +4266,7 @@ def get_memory_config() -> dict | None:
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
+        "settle_unproven": bool(switch_value("memory_settle_unproven")),
     }
 
 
@@ -4452,6 +4478,49 @@ def get_session_analysis_findings_config() -> FindingThresholds | None:
         for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items()
     }
     return FindingThresholds(**ints, **floats)
+
+
+AGENT_FINDINGS_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "min_conversations": (1, 100_000),
+    "min_users": (PRIVACY_MIN_PEOPLE, 10_000),
+    "min_topics": (MIN_TOPICS, 1_000),
+    "min_failures_per_topic": (1, 100_000),
+}
+AGENT_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
+    "gap_points": (1.0, 100.0),
+    "min_behavioral_share": (0.0, 1.0),
+    "max_person_share": (0.05, PRIVACY_MAX_PERSON_SHARE),
+}
+
+
+def get_agent_findings_config() -> AgentFindingThresholds | None:
+    findings = get_session_analysis_findings_config()
+    if findings is None:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value("agent_instruction_proposals"):
+        return None
+    defaults = AgentFindingThresholds()
+    ints = {
+        key: _clamped_int(
+            get_value("session_analysis", "findings", "agent", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in AGENT_FINDINGS_INT_BOUNDS.items()
+    }
+    floats = {
+        key: _clamped_float(
+            get_value("session_analysis", "findings", "agent", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in AGENT_FINDINGS_FLOAT_BOUNDS.items()
+    }
+    return AgentFindingThresholds(window_days=findings.window_days, **ints, **floats)
 
 
 def chat_message_max_chars() -> int:

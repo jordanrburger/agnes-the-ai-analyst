@@ -365,7 +365,7 @@ def download_attachment(
     # malfunction, so it must not inflate the Activity Center error bucket.
     if not can_access_table(user, rbac_key, conn):
         _audit(user, source, attachment_id, "denied", table=rbac_key)
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(rbac_key))
+        raise HTTPException(status_code=403, detail=table_not_in_stack_message(rbac_key, user, conn))
 
     # `server_only` is the admin's "these bytes do not leave the server"
     # lever; the parquet download honours it (`_distribution_refusal`,

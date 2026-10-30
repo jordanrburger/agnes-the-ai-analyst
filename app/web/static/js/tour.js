@@ -144,6 +144,7 @@ export const TOURS = {
       interactive: true,
       page: NAMED ? '/marketplace' : '/library',
       selector: '[data-add-to-stack]',
+      awaitAnchor: true,
       // Every Library group ships collapsed, so the Add controls are all in the
       // DOM with a zero-size box; this opens the one group that has one.
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
@@ -182,7 +183,8 @@ export const TOURS = {
       key: 'add',
       interactive: true,
       page: '/library',
-      selector: '#lib-new-btn',
+      selector: '#lib-new-btn, [data-tour="lib-new"]',
+      awaitAnchor: true,
       title: 'Bring your own knowledge in',
       desc: NAMED
         ? 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. Skills, plugins and agent templates are built from Marketplace, under + Build.'
@@ -207,6 +209,7 @@ export const TOURS = {
       interactive: true,
       page: '/library',
       selector: '[data-share], [data-card-share], [data-share-info]',
+      awaitAnchor: true,
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
       title: 'Share what turns out to be useful',
       desc: 'Every item shows who can see it. Click the sharing badge to open something up to a group — or your whole workspace — so colleagues, and their agents, can use it too.',
@@ -282,7 +285,7 @@ export const TOURS = {
   connect: [
     {
       key: 'connect',
-      page: '/how-it-works#connect',
+      page: '/home#connect',
       selector: '#connect summary, #connect',
       // Same length budget as the agents card: an anchor sitting mid-viewport
       // leaves the positioner roughly 270px, and the body scrolls its tail out
@@ -409,11 +412,6 @@ async function markTourStepsDone() {
 // "Take Agnes to your tools" button navigates to the connect section.
 async function markUseAnywhereDone() {
   try {
-    // keepalive: the one call site fires this immediately before a full-page
-    // navigation (`window.location.href = '/how-it-works#connect'`); without it
-    // the browser cancels the in-flight PUT and the journey step stays
-    // unmarked (Devin Review on #1092). keepalive lets the write survive the
-    // page teardown while keeping the call fire-and-forget.
     await fetch('/api/chat/journey', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -530,13 +528,6 @@ export function tourIndexOf(id, key) {
 }
 
 function pathMatches(page, path) {
-  // Normalize both: drop hash + query, strip trailing slash, compare pathname.
-  // A step's `page` may carry a hash (`/how-it-works#connect`) because the
-  // destination page keys real behaviour off it — the connect fold opens itself
-  // on arrival. Navigation uses the value verbatim so that hash survives; only
-  // the COMPARISON strips it. Comparing the raw string instead is an infinite
-  // navigation loop: we'd arrive at /how-it-works, decide we still weren't
-  // there, and navigate again.
   const norm = (p) =>
     String(p).split('#')[0].split('?')[0].replace(/^\/_legacy(?=\/|$)/, '').replace(/\/$/, '') || '/';
   return norm(page) === norm(path);
@@ -1119,14 +1110,7 @@ function _buildPopover(step, index, total) {
       // Fire-and-forget: the navigation below must not wait on it.
       markUseAnywhereDone();
       _endTour(true);
-      // /how-it-works#connect is the per-tool MCP guide (Claude Code · Cursor ·
-      // VS Code · …) that matches this button's intent — the same destination
-      // the chat landing's door, the rail's row and the onboarding checklist's
-      // step point at, under the same label. It was the standalone
-      // /me/ai-connector page until that was absorbed into the consolidated
-      // orientation page, which still 302s here. /setup is the narrower
-      // CLI-install page, reached from getting-started, not from here.
-      window.location.href = '/how-it-works#connect';
+      window.location.href = '/home#connect';
     });
 
     actions.appendChild(backBtn);

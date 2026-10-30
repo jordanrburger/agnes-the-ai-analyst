@@ -17,9 +17,12 @@ instead.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
+import time
+from collections.abc import Awaitable, Callable
 
 from src.identifier_validation import is_safe_identifier
 
@@ -40,6 +43,7 @@ __all__ = [
     "SYSTEM_COLUMNS",
     "SchemaConflict",
     "SchemaError",
+    "await_declaration",
     "diff_schema",
     "idempotency_part_tag",
     "parse_data_package_ids",
@@ -51,6 +55,7 @@ __all__ = [
     "validate_schema",
     "validate_table_name",
     "view_name_for",
+    "wait_for_declaration",
 ]
 
 # Table name: no leading `_` by construction (must start with a letter).
@@ -406,3 +411,54 @@ def validate_rows(rows: list, declared: list[dict], *, max_rows: int, max_bytes:
                 raise SchemaError("non_scalar_value", {"row_index": row_index, "column": key})
         out.append(tuple(row.get(name) for name in names))
     return out
+
+
+DECLARE_READ_BACK_S = 300.0
+DECLARE_READ_BACK_EVERY_S = 5.0
+
+
+def _declaration_landed(table_row: dict, declaration: dict) -> bool:
+    try:
+        requested, primary_key = validate_schema(
+            declaration.get("columns") or [], declaration.get("primary_key"), max_columns=10_000
+        )
+    except SchemaError:
+        return False
+    stored = {c.get("name"): c.get("type") for c in table_row.get("columns") or [] if isinstance(c, dict)}
+    if stored != {c["name"]: c["type"] for c in requested}:
+        return False
+    if declaration.get("primary_key") is not None and list(primary_key or []) != list(
+        table_row.get("primary_key") or []
+    ):
+        return False
+    description = declaration.get("description")
+    return description is None or description == (table_row.get("description") or "")
+
+
+def _read_back(table_row: dict | None, declaration: dict) -> dict | None:
+    if table_row is None or not _declaration_landed(table_row, declaration):
+        return None
+    return {
+        "view": table_row.get("view_name"),
+        "table_registry_id": table_row.get("view_name"),
+        "rebuild": table_row.get("rebuild", "pending"),
+        "read_back": True,
+    }
+
+
+def _another_poll_fits(deadline: float) -> bool:
+    return time.monotonic() + DECLARE_READ_BACK_EVERY_S <= deadline
+
+
+def wait_for_declaration(fetch: Callable[[], dict | None], declaration: dict) -> dict | None:
+    deadline = time.monotonic() + DECLARE_READ_BACK_S
+    while (landed := _read_back(fetch(), declaration)) is None and _another_poll_fits(deadline):
+        time.sleep(DECLARE_READ_BACK_EVERY_S)
+    return landed
+
+
+async def await_declaration(fetch: Callable[[], Awaitable[dict | None]], declaration: dict) -> dict | None:
+    deadline = time.monotonic() + DECLARE_READ_BACK_S
+    while (landed := _read_back(await fetch(), declaration)) is None and _another_poll_fits(deadline):
+        await asyncio.sleep(DECLARE_READ_BACK_EVERY_S)
+    return landed

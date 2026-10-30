@@ -364,6 +364,7 @@ def unified_search(
                 continue
             glossary_score = overlap / len(glossary_terms)
         glossary_scored.append((g, glossary_score))
+    glossary_scored.sort(key=lambda item: -item[1])
     for g, glossary_score in glossary_scored[:_sem_cap]:
         glossary_hits.append(
             {

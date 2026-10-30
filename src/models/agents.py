@@ -43,6 +43,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -70,6 +71,7 @@ class Agent(Base):
     memory_write_mode: Mapped[str] = mapped_column(String, server_default=text("'propose'"), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     graph_mode: Mapped[str] = mapped_column(String, server_default=text("'all'"), nullable=False)
+    runtime: Mapped[str] = mapped_column(String, server_default=text("'sandbox'"), nullable=False)
     allow_in_channels: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     memory_auto_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # v110: paper-theme agent-builder superset. role/tone/greeting are authored
@@ -95,6 +97,7 @@ class Agent(Base):
     __table_args__ = (
         UniqueConstraint("owner_user_id", "slug", name="uq_agents_owner_slug"),
         CheckConstraint("graph_mode IN ('all', 'none')", name="ck_agents_graph_mode"),
+        CheckConstraint("runtime IN ('sandbox', 'tools')", name="ck_agents_runtime"),
     )
 
 
@@ -292,6 +295,7 @@ class AgentSchedule(Base):
     #: ``src/repositories/agent_schedules.py``'s module docstring).
     response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     timezone: Mapped[str | None] = mapped_column(String, nullable=True)
+    config_revision: Mapped[int] = mapped_column(Integer, server_default=text("1"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
@@ -315,6 +319,10 @@ class AgentScheduleProposal(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
     schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    action: Mapped[str] = mapped_column(String, server_default=text("'create'"), nullable=False)
+    target_schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    expected_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -323,7 +331,11 @@ class AgentScheduleProposal(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'created', 'declined', 'expired')", name="ck_agent_schedule_proposals_status"
+            "status IN ('pending', 'applied', 'declined', 'expired', 'superseded')",
+            name="ck_agent_schedule_proposals_status",
+        ),
+        CheckConstraint(
+            "action IN ('create', 'update', 'pause', 'resume', 'delete')", name="ck_agent_schedule_proposals_action"
         ),
         Index("ix_agent_schedule_proposals_agent_owner", "agent_id", "owner_user_id", "status"),
     )

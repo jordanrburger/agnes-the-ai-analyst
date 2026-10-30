@@ -1,0 +1,20 @@
+{
+  "path": "/admin/studio/{domain}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Studio",
+    "chrome": "app",
+    "guard": "studio",
+    "admin": false,
+    "entity": "studio_domain",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "studio-domain"
+  }
+}

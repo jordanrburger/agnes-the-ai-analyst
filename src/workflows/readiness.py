@@ -11,10 +11,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any, Literal
+from urllib.parse import quote
 
+from src.service_accounts import is_person
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
-from src.workflows import rights
+from src.workflows import form as form_rules
+from src.workflows import readiness_fix as fixes
+from src.workflows import rights, shared_agents, web_sources
+from src.workflows.rework import rework_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +32,7 @@ MAX_NESTED_READINESS_DEPTH = 3
 
 CheckStatus = Literal["ok", "red", "unknown"]
 CheckKind = Literal["local", "probe"]
+ReadinessState = Literal["needs_attention", "active_ok", "ready_to_activate"]
 
 
 @dataclass(frozen=True)
@@ -37,8 +43,16 @@ class Check:
     message: str
     path: str = ""
     subject: str | None = None
+    fix: fixes.Fix | None = None
 
-    def public(self) -> dict[str, Any]:
+    def public(
+        self, *, admin: bool = False, owner: bool = False, manage: bool = True, settings: bool = True
+    ) -> dict[str, Any]:
+        projection = (
+            self.fix.project(admin=admin, owner=owner, manage=manage, settings=settings)
+            if self.fix
+            else fixes.EMPTY_PROJECTION
+        )
         return {
             "code": self.code,
             "status": self.status,
@@ -46,6 +60,8 @@ class Check:
             "message": self.message,
             "path": self.path,
             "subject": self.subject,
+            **projection,
+            "fix_url": fixes.absolute_url(projection["fix_link"]),
         }
 
 
@@ -57,24 +73,40 @@ class ReadinessReport:
     ready: bool
     authority_epoch: int | None
     current_activation_id: str | None = None
+    changes: dict[str, Any] | None = None
     checks: list[Check] = field(default_factory=list)
     disclosure: dict[str, Any] = field(default_factory=lambda: {"acknowledgements_required": [], "blocked": []})
     pins: dict[str, Any] = field(default_factory=dict)
     execution_snapshot: dict[str, Any] = field(default_factory=dict)
     duration_ms: int = 0
     probed_connections: int = 0
+    blocking_count: int = 0
+    to_confirm_count: int = 0
+    probe_scope: Literal["local", "recent", "live"] = "local"
+    readiness_state: ReadinessState = "needs_attention"
+    owner_user_id: str | None = field(default=None, repr=False)
+    active_snapshot: dict[str, Any] | None = field(default=None, repr=False)
 
-    def public(self) -> dict[str, Any]:
+    def public(
+        self, *, admin: bool = False, viewer_id: str | None = None, manage: bool = True, settings: bool = True
+    ) -> dict[str, Any]:
+        owner = viewer_id is not None and viewer_id == self.owner_user_id
         return {
             "artifact_id": self.artifact_id,
             "version_number": self.version_number,
             "digest": self.digest,
             "ready": self.ready,
+            "readiness_state": self.readiness_state,
             "authority_epoch": self.authority_epoch,
-            "checks": [c.public() for c in self.checks],
+            "current_activation_id": self.current_activation_id,
+            "changes": self.changes,
+            "checks": [c.public(admin=admin, owner=owner, manage=manage, settings=settings) for c in self.checks],
             "disclosure": self.disclosure,
             "duration_ms": self.duration_ms,
             "probed_connections": self.probed_connections,
+            "blocking_count": self.blocking_count,
+            "to_confirm_count": self.to_confirm_count,
+            "probe_scope": self.probe_scope,
         }
 
 
@@ -131,11 +163,46 @@ def _resolved_pair(definition: dict[str, Any], pair: dict[str, Any]) -> dict[str
     return out
 
 
-def _describe_pair(pair: dict[str, Any]) -> str:
+_SOURCE_WORDS = {
+    "linear_project": "Data from the Linear project",
+    "agnes_table": "Data from the table",
+    "collection": "Data from the collection",
+    "web": "Content from the web page",
+    "email_reply": "Email replies from",
+}
+
+_DESTINATION_WORDS = {
+    "linear_issue": ("in the Linear issue", "Anyone who can see that issue could read the shared data."),
+    "slack_channel": ("in the Slack channel", "Anyone who can read that channel could see the shared data."),
+    "jira_project": ("in the Jira project", "Anyone who can see that project could read the shared data."),
+    "artifact": ("in the artifact", "Anyone who can open that artifact could read the shared data."),
+    "email": ("by email to", "That recipient would receive the shared data."),
+    "phone": ("in a phone call to", "Whoever answers that call could hear the shared data."),
+}
+
+
+_DISCLOSURE_PREFIXES = {
+    "disclosure_blocked": "this pair is not supported, so it is blocked: ",
+    "disclosure_acknowledged": "the owner acknowledged this: ",
+    "disclosure_unacknowledged": "the owner has to acknowledge this: ",
+}
+
+
+def disclosure_message(code: str, text: str) -> str:
+    return _DISCLOSURE_PREFIXES[code] + text
+
+
+def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -> str:
     source, destination = pair["source"], pair["destination"]
-    seen = f"{source['kind']} {source.get('value') or '(unspecified)'}"
-    target = f"{destination['kind']} {destination.get('value') or '(unspecified)'}"
-    return f"{target} may see {seen}"
+    seen_value = source.get("value") or "(unspecified)"
+    target_value = destination.get("value") or "(unspecified)"
+    if destination_title:
+        target_value = f"\u201c{destination_title}\u201d ({target_value})"
+    lead = _SOURCE_WORDS.get(source["kind"])
+    where = _DESTINATION_WORDS.get(destination["kind"])
+    if lead is None or where is None:
+        return f"{destination['kind']} {target_value} may see {source['kind']} {seen_value}"
+    return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
 
 
 def _sandbox_config() -> Any | None:
@@ -154,15 +221,30 @@ class _Run:
         self.artifact_id = artifact_id
         self.now = now
         self.checks: list[Check] = []
+        self.asked = 0
 
     def ok(self, code: str, message: str, *, path: str = "", subject: str | None = None, kind: CheckKind = "local"):
         self.checks.append(Check(code, "ok", kind, message, path, subject))
 
-    def red(self, code: str, message: str, *, path: str = "", subject: str | None = None, kind: CheckKind = "local"):
-        self.checks.append(Check(code, "red", kind, message, path, subject))
+    def red(
+        self,
+        code: str,
+        message: str,
+        *,
+        path: str = "",
+        subject: str | None = None,
+        kind: CheckKind = "local",
+        fix: fixes.Fix | None = None,
+        person: str | None = None,
+    ):
+        fix = fix or fixes.default_fix(code, self.artifact_id, person)
+        self.checks.append(Check(code, "red", kind, message, path, subject, fix))
 
-    def unknown(self, code: str, message: str, *, path: str = "", subject: str | None = None):
-        self.checks.append(Check(code, "unknown", "probe", message, path, subject))
+    def unknown(
+        self, code: str, message: str, *, path: str = "", subject: str | None = None, fix: fixes.Fix | None = None
+    ):
+        fix = fix or fixes.default_fix(code, self.artifact_id)
+        self.checks.append(Check(code, "unknown", "probe", message, path, subject, fix))
 
 
 def readiness(
@@ -187,6 +269,10 @@ def readiness(
         run.red("readiness_failed", f"the readiness check could not finish ({type(exc).__name__})")
     report.checks = run.checks
     report.ready = bool(run.checks) and all(c.status == "ok" for c in run.checks) and report.digest is not None
+    report.probe_scope = _probe_scope(report, run, probe)
+    report.to_confirm_count = sum(1 for c in run.checks if c.code == "disclosure_unacknowledged")
+    report.blocking_count = sum(1 for c in run.checks if c.status != "ok" and c.code != "disclosure_unacknowledged")
+    report.readiness_state = _readiness_state(report)
     report.duration_ms = int((time.perf_counter() - started) * 1000)
     if _depth == 0:
         logger.info(
@@ -201,6 +287,40 @@ def readiness(
             report.duration_ms,
         )
     return report
+
+
+def _readiness_state(report: ReadinessReport) -> ReadinessState:
+    if report.blocking_count > 0 or report.digest is None or not report.checks:
+        return "needs_attention"
+    active = report.active_snapshot
+    if (
+        active is not None
+        and report.current_activation_id == active["id"]
+        and report.version_number == int(active["version_number"])
+        and report.digest == active["definition_digest"]
+        and report.authority_epoch is not None
+        and int(active["authority_epoch"]) == report.authority_epoch
+        and active.get("owner_user_id") == report.owner_user_id
+    ):
+        recorded = {
+            item["pair_id"]
+            for item in active.get("acknowledgements") or []
+            if isinstance(item, dict) and item.get("pair_id")
+        }
+        required = {pair["pair_id"] for pair in report.disclosure["acknowledgements_required"]}
+        if required <= recorded:
+            return "active_ok"
+    return "ready_to_activate"
+
+
+def _probe_scope(report: ReadinessReport, run: _Run, probe: bool) -> Literal["local", "recent", "live"]:
+    if not probe:
+        return "local"
+    if report.probed_connections > 0 or run.asked > 0:
+        return "live"
+    if any(c.code == "connection_reachable" for c in run.checks):
+        return "recent"
+    return "local"
 
 
 def _evaluate(
@@ -221,8 +341,10 @@ def _evaluate(
         return
     report.authority_epoch = int(workflow["authority_epoch"])
     owner = workflow["owner_user_id"]
+    report.owner_user_id = owner
     active = workflow_activations_repo().get_active(run.artifact_id)
     report.current_activation_id = active["id"] if active else None
+    report.active_snapshot = active
     if version_number is None:
         version_number = active["version_number"] if active else None
     version = (
@@ -236,6 +358,7 @@ def _evaluate(
     report.version_number = int(version["version_number"])
     report.digest = version["digest"]
     definition = version["definition"]
+    report.changes = _changes_against(run.artifact_id, active, version)
 
     if workflow["paused_at"] is not None:
         run.red("workflow_paused", f"the workflow is paused ({workflow['paused_reason']})")
@@ -252,21 +375,51 @@ def _evaluate(
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
+    _form_checks(run, report, definition, owner)
+    _data_read_checks(run, report, definition, owner)
+    _web_read_checks(run, report, definition)
     agents = _agent_checks(run, report, definition, owner)
+    loans, loaned_agents = _borrowed_checks(run, definition, owner)
+    agents.update(loaned_agents)
+    _step_budget_checks(run, definition, agents)
     _sandbox_checks(run, definition)
     connection_sources = _connection_checks(run, definition, owner)
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
+    _email_checks(run, report, definition, owner, validated, probe)
+    _phone_checks(run, definition, owner)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
     _mutation_checks(run, definition, owner)
+    _jira_checks(run, definition, owner, probe)
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
     report.pins["agents"] = {slug: data["agent_id"] for slug, data in agents.items()}
-    report.execution_snapshot["agents"] = _snapshot_agents(definition, agents)
+    if loans:
+        report.pins["borrowed_agents"] = loans
+    report.execution_snapshot["agents"] = _snapshot_agents(definition, agents, owner)
+    if validated.valid:
+        _redo_budget_checks(run, definition, report.execution_snapshot["agents"])
+    if rework_enabled():
+        report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
     if probe:
         _probe_checks(run, report, connection_sources, prober)
+
+
+def _changes_against(artifact_id: str, active: dict[str, Any] | None, version: dict[str, Any]) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+    from src.workflows.changes import step_changes
+
+    if active is None:
+        return {"against_version": None, "against_activation_id": None, **step_changes(None, version["definition"])}
+    base_number = int(active["version_number"])
+    if base_number == int(version["version_number"]):
+        diff: dict[str, Any] = {"steps": [], "other": []}
+    else:
+        base = workflows_repo().get_version(artifact_id, base_number)
+        diff = step_changes(base["definition"] if base else None, version["definition"])
+    return {"against_version": base_number, "against_activation_id": active["id"], **diff}
 
 
 def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:
@@ -299,6 +452,174 @@ def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
         run.red("budget_cap_missing", "the workflow has no dollar cap: add budget.usd", path="budget")
     else:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
+
+
+def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str, dict[str, Any]]) -> None:
+    from decimal import Decimal, InvalidOperation
+
+    from app.agent_execution_policy import get_execution_policy
+    from src.workflows.agent_steps import step_reservation_bound
+    from src.workflows.profiles import compose_step_profile
+
+    raw_cap = (definition.get("budget") or {}).get("usd")
+    if raw_cap is None:
+        return
+    try:
+        cap = Decimal(str(raw_cap))
+        ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
+    except (InvalidOperation, ValueError):
+        return
+    for step_name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        agent = next((a for a in view.agent_steps(definition) if a.name == step_name), None)
+        data = agents.get(agent.slug) if agent else None
+        if data is None:
+            continue
+        profile = compose_step_profile(data["profile"], body.get("profile")) or {}
+        bound = step_reservation_bound(profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd"), ceiling)
+        if bound > cap:
+            run.red(
+                "step_budget_exceeds_run",
+                f"step {step_name} is bounded at {bound} USD but the workflow budget.usd is {cap} USD, so the step "
+                f"could not start: raise budget.usd or set a lower budget.usd on the step",
+                path=f"do.{step_name}.budget",
+                subject=step_name,
+            )
+
+
+def _agent_bounds(definition: dict[str, Any], snapshot: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    from decimal import Decimal, InvalidOperation
+
+    from app.agent_execution_policy import get_execution_policy
+    from src.workflows.agent_steps import step_reservation_bound
+
+    try:
+        ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
+    except (InvalidOperation, ValueError):
+        return {}
+    bounds: dict[str, Any] = {}
+    for name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        resolved = snapshot.get(name)
+        if resolved is None:
+            continue
+        profile = resolved.get("profile") or {}
+        try:
+            bounds[name] = step_reservation_bound(
+                profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd"), ceiling
+            )
+        except (InvalidOperation, ValueError):
+            continue
+    return bounds
+
+
+def _has_approval(item: Any) -> bool:
+    from src.workflows.approval_policy import parse_policy
+
+    return any(
+        isinstance(body, dict) and bool(parse_policy(body.get("approval"))) for _, body in view.iter_steps([item])
+    )
+
+
+def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found: list[tuple[str, dict, Any]]) -> Any:
+    for item in steps:
+        if not isinstance(item, dict):
+            continue
+        for name, body in item.items():
+            if not isinstance(body, dict):
+                continue
+            if isinstance(body.get("rework"), dict):
+                found.append((name, body["rework"], prefix))
+            if "agent" in body:
+                prefix = None if prefix is None or name not in bounds else prefix + bounds[name]
+            if isinstance(body.get("do"), list):
+                prefix = _rework_blocks(body["do"], bounds, prefix, found)
+            for case in body.get("switch") or []:
+                if not isinstance(case, dict):
+                    continue
+                for key in ("do", "default"):
+                    if isinstance(case.get(key), list):
+                        _rework_blocks(case[key], bounds, prefix, found)
+            for branch_name, branch in (body.get("fork") or {}).items():
+                if isinstance(branch, dict):
+                    _rework_blocks([{branch_name: branch}], bounds, prefix, found)
+    return prefix
+
+
+class _RoundScan:
+    def __init__(self, bounds: dict[str, Any]) -> None:
+        self.bounds = bounds
+        self.total: Any = 0
+        self.first: str | None = None
+        self.stopped = False
+        self.unresolved = False
+
+    def walk(self, steps: list[Any]) -> None:
+        for item in steps:
+            if self.stopped:
+                return
+            if not isinstance(item, dict):
+                continue
+            for name, body in item.items():
+                if self.stopped:
+                    return
+                if not isinstance(body, dict):
+                    continue
+                if "agent" in body:
+                    if name not in self.bounds:
+                        self.unresolved = True
+                        self.stopped = True
+                        return
+                    self.first = self.first or name
+                    self.total += self.bounds[name]
+                    if _has_approval({name: {k: v for k, v in body.items() if k != "do"}}):
+                        self.stopped = True
+                        return
+                    continue
+                if isinstance(body.get("do"), list):
+                    self.walk(body["do"])
+                    continue
+                if _has_approval({name: body}):
+                    self.stopped = True
+                    return
+
+
+def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[str, dict[str, Any]]) -> None:
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        cap = Decimal(str((definition.get("budget") or {}).get("usd")))
+    except (InvalidOperation, ValueError):
+        return
+    bounds = _agent_bounds(definition, snapshot)
+    blocks: list[tuple[str, dict, Any]] = []
+    _rework_blocks(list(definition.get("do") or []), bounds, Decimal(0), blocks)
+    for block_name, block, prefix in blocks:
+        if prefix is None:
+            continue
+        scan = _RoundScan(bounds)
+        scan.walk(block.get("do") or [])
+        if scan.unresolved or scan.first is None:
+            continue
+        first_agent = scan.first
+        needed = prefix + scan.total + bounds[first_agent]
+        if needed > cap:
+            run.red(
+                "budget_redo_unfundable",
+                f"If you send the text back, the workflow cannot afford to rewrite it: each {first_agent} sets aside "
+                f"{bounds[first_agent]} USD and the budget is {cap} USD. The check counts the steps before the "
+                f"rework block, the first round and one more run of {first_agent}; it needs at least {needed} USD "
+                f"and ignores max_repeats and retries",
+                path=f"do.{block_name}.rework",
+                subject=first_agent,
+                fix=fixes.designer_fix(
+                    f"give step {first_agent} its own budget (for example budget: {{usd: 0.5}}) or raise the "
+                    f"workflow budget to at least {needed} USD",
+                    workflow_id=run.artifact_id,
+                ),
+            )
 
 
 def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
@@ -347,10 +668,133 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.ok("binding_connection", f"connection {value} is available to the owner", path=path)
             else:
                 run.red("binding_connection", result.message, path=path)
-        elif kind == "agent":
+        elif kind in ("agent", "collection"):
             continue
+        elif kind == "web_domain":
+            problem = web_sources.binding_problem(value)
+            if problem is None:
+                run.ok("binding_web_domain", f"public pages of {value} may be read", path=path)
+            else:
+                run.red("binding_web_domain", problem, path=path)
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
+
+
+def _form_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    spec = form_rules.form_spec(definition)
+    if spec is None:
+        return
+    schema = form_rules.schema_for(definition)
+    if schema is None:
+        run.red("form_schema", "the form's fields are not valid", path="trigger.form.fields")
+        return
+    run.ok("form_schema", "the form's fields are valid", path="trigger.form.fields")
+    submitters: set[str] = set()
+    bindings = definition.get("bindings") or {}
+    for name in form_rules.submitter_bindings(spec):
+        email = (bindings.get(name) or {}).get("person")
+        person = rights.user_by_email(email) if isinstance(email, str) else None
+        if person is None or not rights.user_is_active(person["id"]) or not is_person(person):
+            run.red(
+                "form_submitter", f"{email} may submit the form but is not an active person", path="trigger.form.by"
+            )
+        else:
+            submitters.add(person["id"])
+            run.ok("form_submitter", f"{email} may submit the form", path="trigger.form.by")
+    approvers: set[str] = set()
+    for name in form_rules.approver_bindings(definition):
+        email = (bindings.get(name) or {}).get("person")
+        person = rights.user_by_email(email) if isinstance(email, str) else None
+        if person is not None:
+            approvers.add(person["id"])
+    overlap = (submitters & approvers) - {owner}
+    if overlap:
+        run.red(
+            "form_submitter_approves",
+            "a person who may submit the form is also named as an approver: a submitter does not approve their own submission",
+            path="trigger.form.by",
+        )
+    report.pins["form"] = {"schema_digest": form_rules.schema_digest(schema), "submitter_user_ids": sorted(submitters)}
+
+
+def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    from src.workflows import data_sources
+    from src.workflows.actions.errors import ActionRefused
+
+    if not data_sources.enabled():
+        return
+    tables: dict[str, list[str]] = {}
+    for name, contract_name, call_input in view.call_steps(definition):
+        if contract_name != data_sources.QUERY:
+            continue
+        where = f"do.{name}.input.sql"
+        sql = call_input.get("sql") if isinstance(call_input, dict) else None
+        problem = data_sources.static_sql_problem(sql)
+        if problem is not None:
+            run.red("data_sql_invalid", problem, path=where, subject=name)
+            continue
+        try:
+            found = data_sources.table_identities(str(sql))
+        except ActionRefused as exc:
+            run.red("data_tables_unresolved", exc.message, path=where, subject=name)
+            continue
+        except Exception:
+            logger.warning("workflow readiness: the tables of step %s could not be read", name, exc_info=True)
+            run.red("data_tables_unresolved", "the tables this query reads could not be looked up", path=where)
+            continue
+        denied = sorted(table for table in found if not data_sources.owner_can_read_table(owner, table))
+        if denied:
+            run.red(
+                "data_table_access",
+                f"the workflow's owner cannot read {', '.join(denied)}",
+                path=where,
+                subject=name,
+            )
+            continue
+        tables[name] = sorted(found.values())
+        run.ok(
+            "data_tables_pinned", f"{name} reads {len(found)} table(s), pinned by identity", path=where, subject=name
+        )
+    collections: dict[str, str] = {}
+    for binding, entry in (definition.get("bindings") or {}).items():
+        if not isinstance(entry, dict) or "collection" not in entry:
+            continue
+        collection = str(entry["collection"])
+        path = f"bindings.{binding}"
+        if data_sources.owner_can_read_collection(owner, collection):
+            collections[binding] = collection
+            run.ok("binding_collection", f"the owner can read collection {collection}", path=path)
+        else:
+            run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
+    report.pins["tables"] = tables
+    report.pins["collections"] = collections
+
+
+def _web_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any]) -> None:
+    domains: dict[str, list[str]] = {}
+    for name, contract_name, call_input in view.call_steps(definition):
+        if contract_name != web_sources.FETCH:
+            continue
+        where = f"do.{name}.input.domains"
+        if not web_sources.enabled():
+            run.red("web_reads_off", "web reads are switched off on this instance", path=where, subject=name)
+            continue
+        scope: set[str] = set()
+        for ref in (call_input.get("domains") if isinstance(call_input, dict) else None) or []:
+            found = view.binding_entry(definition, ref) if isinstance(ref, str) else None
+            if found and found[0] == web_sources.BINDING_KIND and web_sources.binding_problem(found[1]) is None:
+                scope.add(found[1])
+        if not scope:
+            run.red("web_domains_missing", f"{name} names no valid web_domain binding", path=where, subject=name)
+            continue
+        domains[name] = sorted(scope)
+        run.ok(
+            "web_domains_pinned",
+            f"{name} may read pages of {', '.join(domains[name])}, pinned at activation",
+            path=where,
+            subject=name,
+        )
+    report.pins["web_domains"] = domains
 
 
 def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -> tuple[str | None, str | None]:
@@ -376,12 +820,13 @@ def _agent_checks(
             run.red("agent_owner", problem or "unknown agent owner", path=path, subject=step.slug)
             continue
         if agent_owner != owner:
-            run.red(
-                "agent_other_owner",
-                "an agent that belongs to someone else cannot run in a workflow yet; use one of the owner's agents",
-                path=path,
-                subject=step.slug,
-            )
+            if not shared_agents.enabled():
+                run.red(
+                    "agent_other_owner",
+                    "an agent that belongs to someone else cannot run in a workflow yet; use one of the owner's agents",
+                    path=path,
+                    subject=step.slug,
+                )
             continue
         result, agent = rights.agent_rights(owner, step.slug)
         if not result.ok or agent is None:
@@ -396,12 +841,160 @@ def _agent_checks(
     return found
 
 
-def _snapshot_agents(definition: dict[str, Any], agents: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _borrowed_checks(
+    run: _Run, definition: dict[str, Any], owner: str
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    from app.agent_execution_policy import load_effective_profile
+    from src.repositories import workflow_authority_repo
+
+    pins: dict[str, dict[str, Any]] = {}
+    found: dict[str, dict[str, Any]] = {}
+    requirements = shared_agents.lent_requirements(definition, owner)
+    if not requirements:
+        return pins, found
+    live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
+    for req in requirements:
+        path = f"bindings.{req.binding}"
+        if not shared_agents.enabled():
+            run.red(
+                "shared_agents_off",
+                "another person's agent is switched off on this server",
+                path=path,
+                subject=req.slug,
+            )
+            continue
+        if req.person_user_id is None or not rights.user_is_active(req.person_user_id):
+            run.red(
+                "agent_lender_unknown",
+                f"{req.person_label} is not an active person",
+                path=path,
+                subject=req.slug,
+            )
+            continue
+        result, agent = rights.agent_rights(req.person_user_id, req.slug)
+        if not result.ok or agent is None:
+            run.red(
+                result.code,
+                f"{req.person_label}: {result.message}",
+                path=path,
+                subject=req.slug,
+                person=req.person_label,
+            )
+            continue
+        row = next(
+            (
+                r
+                for r in live
+                if r["person_user_id"] == req.person_user_id
+                and r["connection_ref"] == shared_agents.agent_connection(req.slug)
+                and (r.get("scope") or {}).get("kind") == shared_agents.CONSENT_KIND
+                and (r.get("scope") or {}).get("agent_id") == agent["id"]
+                and all(shared_agents.covers((r.get("scope") or {}).get("operations"), op) for op in req.operations)
+            ),
+            None,
+        )
+        if row is None:
+            run.red(
+                "agent_loan_missing",
+                f"{req.person_label} has not agreed to lend agent {req.slug} for {', '.join(req.operations)}",
+                path=path,
+                subject=req.slug,
+                person=req.person_label,
+            )
+            continue
+        try:
+            spec = shared_agents.build_spec(agent, req.person_user_id)
+        except shared_agents.SpecRefused as exc:
+            run.red("agent_not_lendable", str(exc), path=path, subject=req.slug)
+            continue
+        run.ok("agent_lent", f"{req.person_label} lent agent {req.slug}", path=path)
+        try:
+            clone_id = shared_agents.pick_copy_id(spec, owner, run.artifact_id)
+        except shared_agents.SpecRefused as exc:
+            run.red("agent_not_lendable", str(exc), path=path, subject=req.slug)
+            continue
+        borrowed = {
+            "consent_id": row["id"],
+            "lender_user_id": req.person_user_id,
+            "source_agent_id": agent["id"],
+            "spec_digest": spec.digest,
+            "agent_id": clone_id,
+            "copy_digest": spec.copy_digest(),
+            "borrower_user_id": owner,
+        }
+        pins[req.binding] = {**borrowed, "slug": shared_agents.slug_for(clone_id), "operations": list(req.operations)}
+        found[f"{req.person_user_id}/{req.slug}"] = {
+            "agent_id": clone_id,
+            "digest": spec.agent_digest(clone_id),
+            "profile": load_effective_profile(agent["id"]),
+            "exec_slug": shared_agents.slug_for(clone_id),
+            "borrowed": borrowed,
+            "approver_view": {"system_prompt": spec.instructions, "model": spec.model},
+        }
+    return pins, found
+
+
+def _agent_key(slug: str, agent_owner: str, owner: str) -> str:
+    return slug if agent_owner == owner else f"{agent_owner}/{slug}"
+
+
+def _approver_checks(
+    run: _Run,
+    definition: dict[str, Any],
+    owner: str,
+    loans: dict[str, dict[str, Any]] | None = None,
+    loaned_agents: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    loans = loans or {}
+    loaned_agents = loaned_agents or {}
+    from connectors.llm.factory import _load_ai_config_or_none
+    from src.workflows.approval_policy import parse_policy
+    from src.workflows.approvals import approver_agent_problem
+    from src.workflows.validator import iter_steps
+
+    bindings = definition.get("bindings") or {}
+    pins: dict[str, dict[str, Any]] = {}
+    for name, body in iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "approval" not in body:
+            continue
+        for stage in parse_policy(body["approval"]):
+            binding = stage.binding if stage.mode == "agent" else None
+            slug = (bindings.get(binding) or {}).get("agent") if binding else None
+            if not slug or binding in pins:
+                continue
+            path = f"do.{name}.approval"
+            if binding in loans:
+                loan = loans[binding]
+                lent = next(v for v in loaned_agents.values() if v["agent_id"] == loan["agent_id"])
+                problem = approver_agent_problem(lent["approver_view"], _load_ai_config_or_none())
+                if problem:
+                    run.red("approver_unusable", problem, path=path, subject=slug)
+                    continue
+                run.ok("approver_ready", f"lent approver agent {slug} is ready", path=path, subject=slug)
+                pins[binding] = {"agent_id": loan["agent_id"], "slug": loan["slug"], "digest": lent["digest"]}
+                continue
+            result, agent = rights.agent_rights(owner, slug)
+            if not result.ok or agent is None:
+                run.red(result.code, result.message, path=path, subject=slug)
+                continue
+            problem = approver_agent_problem(agent, _load_ai_config_or_none())
+            if problem:
+                run.red("approver_unusable", problem, path=path, subject=slug)
+                continue
+            run.ok("approver_ready", f"approver agent {slug} is ready", path=path, subject=slug)
+            pins[binding] = {"agent_id": agent["id"], "slug": slug, "digest": rights.agent_digest(agent)}
+    return pins
+
+
+def _snapshot_agents(
+    definition: dict[str, Any], agents: dict[str, dict[str, Any]], owner: str
+) -> dict[str, dict[str, Any]]:
     from src.workflows.profiles import compose_step_profile
 
     out: dict[str, dict[str, Any]] = {}
     for step in view.agent_steps(definition):
-        data = agents.get(step.slug)
+        agent_owner, _problem = _agent_owner(definition, step, owner)
+        data = agents.get(_agent_key(step.slug, agent_owner or owner, owner))
         if data is None:
             continue
         out[step.name] = {
@@ -411,6 +1004,9 @@ def _snapshot_agents(definition: dict[str, Any], agents: dict[str, dict[str, Any
             "profile": compose_step_profile(data["profile"], step.profile),
             "sandbox": step.sandbox,
         }
+        if data.get("borrowed"):
+            out[step.name]["exec_slug"] = data["exec_slug"]
+            out[step.name]["borrowed"] = data["borrowed"]
     return out
 
 
@@ -442,6 +1038,12 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
                     "template_unmapped",
                     f"sandbox template {template!r} has no image on this server and would silently use the default",
                     path=f"{path}.profile.sandbox_template",
+                    fix=fixes.designer_fix(
+                        "pick an available sandbox template or remove it",
+                        f"add an image mapping for '{template}'",
+                        fixes.SERVER_CONFIG,
+                        run.artifact_id,
+                    ),
                 )
         if (step.sandbox or {}).get("network") == "none" and getattr(cfg, "docker_egress_mode", "none") == "open":
             run.red(
@@ -453,6 +1055,48 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
         c.code in {"egress_not_enforced", "template_unmapped", "network_not_enforced"} for c in run.checks
     ):
         run.ok("step_profiles_enforceable", "every step profile can be enforced")
+
+
+def _lender_covers(operations: Collection[str]) -> Callable[[str], bool]:
+    from src.workflows.consents import operation_matches
+
+    return lambda name: operation_matches(tuple(operations), name)
+
+
+def _connection_red(
+    run: _Run,
+    result: rights.RightsResult,
+    ref: str,
+    steps: tuple[tuple[str, str], ...],
+    *,
+    owner_id: str = "",
+    message: str | None = None,
+    path: str = "",
+    subject: str | None = None,
+    person_label: str | None = None,
+) -> None:
+    code = result.code
+    fix: fixes.Fix | None = None
+    if result.code == "connection_unknown":
+        code = "connection_not_configured"
+        fix = fixes.admin_fix(f"set up a connection named {ref}", "/admin/mcp-sources/new", steps)
+    elif result.code == "connection_not_connected":
+        if person_label is None:
+            fix = fixes.Fix(
+                text=f"Connect your own account to {ref}",
+                actor="owner",
+                link=fixes.own_connection_link(result.source_id) if result.source_id else None,
+                steps=steps,
+                owner_only=True,
+                others_text=f"The owner {person_name(owner_id)} has to connect their {ref} account",
+            )
+        else:
+            fix = fixes.Fix(
+                text=f"{person_label} needs to connect their own account to {ref}",
+                actor=f"person:{person_label}",
+                steps=steps,
+            )
+    run.red(code, message or result.message, path=path, subject=subject, fix=fix)
 
 
 def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[tuple[str, str], dict[str, Any]]:
@@ -469,8 +1113,89 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
             if source is not None:
                 sources[(owner, key)] = source
         else:
-            run.red(result.code, result.message, subject=key)
+            _connection_red(run, result, ref, fixes.steps_for_provider(definition, key), owner_id=owner, subject=key)
     return sources
+
+
+def _reactivate_fix(artifact_id: str, version: int | None, text: str, others: str) -> fixes.Fix:
+    link = f"/workflows/{quote(artifact_id, safe='')}?activate={version}" if version is not None else None
+    return fixes.Fix(text=text, actor="owner", link=link, owner_only=True, others_text=others)
+
+
+def _rebind_fix(artifact_id: str, provider: str) -> fixes.Fix:
+    what = f"point the {provider} binding at an existing connection, then activate this version again"
+    return fixes.Fix(
+        text=f"In the workflow designer, {what}. This blocked run keeps its old connection and ends as replaced",
+        actor="owner",
+        link=fixes.DESIGNER.format(wf=quote(artifact_id, safe="")),
+        designer=True,
+        manage_ask_text=fixes.ask_owner_to_change(what),
+    )
+
+
+def pinned_connection_problems(
+    artifact_id: str, definition: dict[str, Any], owner: str, activation: dict[str, Any]
+) -> list[Check]:
+    run = _Run(artifact_id, datetime.now(UTC))
+    pins = activation.get("pins") or {}
+    version = activation.get("version_number")
+    pinned = pins.get("connections") or {}
+    lent: dict[str, list[dict[str, Any]]] = {}
+    for consent in pins.get("consents") or []:
+        lent.setdefault(rights.norm_connection(consent["connection"]), []).append(consent)
+    for provider in sorted({rights.norm_connection(name) for name in view.owner_connections(definition)}):
+        if provider not in pinned:
+            run.red(
+                "connection_not_pinned",
+                f"this version was activated without a {provider} connection",
+                subject=provider,
+                fix=_reactivate_fix(
+                    artifact_id,
+                    version,
+                    f"Activate this version again to pin the {provider} connection",
+                    f"The owner has to activate this version again to pin the {provider} connection",
+                ),
+            )
+    for provider, source_id in sorted(pinned.items()):
+        steps = fixes.steps_for_provider(definition, provider)
+        for consent in lent.get(provider) or [None]:
+            subject = consent["person_user_id"] if consent else owner
+            result = rights.source_rights(subject, source_id, provider)
+            if result.ok:
+                continue
+            if result.code == "connection_unknown":
+                if any(
+                    c.code == "connection_pin_gone" and c.message.startswith(f"the {provider} ") for c in run.checks
+                ):
+                    continue
+                bound = isinstance(((definition.get("bindings") or {}).get(provider) or {}).get("connection"), str)
+                run.red(
+                    "connection_pin_gone",
+                    f"the {provider} connection this version was activated with no longer exists",
+                    subject=provider,
+                    fix=_rebind_fix(artifact_id, provider)
+                    if bound
+                    else _reactivate_fix(
+                        artifact_id,
+                        version,
+                        f"Set up a {provider} connection, then activate this version again. "
+                        "This blocked run keeps its old connection and ends as replaced; start a new run afterwards",
+                        f"The owner has to set up a {provider} connection and activate this version again",
+                    ),
+                )
+                continue
+            _connection_red(
+                run,
+                result,
+                provider,
+                fixes.steps_for_provider(definition, provider, _lender_covers(consent["operations"]))
+                if consent
+                else steps,
+                owner_id=owner,
+                subject=person_name(subject) if consent else provider,
+                person_label=person_name(subject) if consent else None,
+            )
+    return run.checks
 
 
 def _parse_expiry(value: Any) -> datetime | None:
@@ -521,6 +1246,7 @@ def _consent_checks(
                 f"{req.person_label} has not agreed to lend {req.connection} for {', '.join(req.operations)}",
                 path=path,
                 subject=req.person_label,
+                person=req.person_label,
             )
             continue
         wanted = view.destinations_for_connection(definition, req.connection, req.operations)
@@ -533,6 +1259,7 @@ def _consent_checks(
                     f"{req.person_label}'s consent does not cover {', '.join(uncovered)}",
                     path=path,
                     subject=req.person_label,
+                    person=req.person_label,
                 )
                 continue
         held_outputs = match["scope"].get("outputs")
@@ -550,11 +1277,21 @@ def _consent_checks(
                     f"{req.person_label}'s consent does not allow sending {', '.join(clash)}",
                     path=path,
                     subject=req.person_label,
+                    person=req.person_label,
                 )
                 continue
         access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:
-            run.red(access.code, f"{req.person_label}: {access.message}", path=path, subject=req.person_label)
+            _connection_red(
+                run,
+                access,
+                req.connection_ref or req.connection,
+                fixes.steps_for_provider(definition, req.connection, _lender_covers(req.operations)),
+                message=f"{req.person_label}: {access.message}",
+                path=path,
+                subject=req.person_label,
+                person_label=req.person_label,
+            )
             continue
         run.ok("consent_given", f"{req.person_label} agreed to lend {req.connection}", path=path)
         source = rights.find_connection(req.connection_ref or req.connection)
@@ -583,6 +1320,170 @@ def _consent_checks(
     return pins
 
 
+def _email_checks(
+    run: _Run,
+    report: ReadinessReport,
+    definition: dict[str, Any],
+    owner: str,
+    validated: Any,
+    probe: bool,
+) -> None:
+    from app.auth._common import smtp_configured
+    from app.switches import switch_value
+    from src.repositories import workflow_authority_repo
+    from src.workflows import sender_identity as si
+
+    used = view.used_contracts(definition) & {si.SEND_CONTRACT, si.REPLIES_CONTRACT}
+    if not used:
+        return
+    if not switch_value(contract_registry.EMAIL_SWITCH):
+        run.red("email_switched_off", "sending email from workflows is not turned on on this instance")
+        return
+    if si.SEND_CONTRACT in used:
+        if smtp_configured():
+            run.ok("mail_relay_configured", "the instance has a mail relay")
+        else:
+            run.red(
+                "mail_not_configured",
+                "the instance has no usable mail relay configured (host missing or SMTP_PORT malformed), so no email can be sent",
+            )
+        from app.auth._common import smtp_settings
+
+        if smtp_settings().insecure_login:
+            run.red("mail_insecure", "the mail relay needs a login but TLS is off; no email is sent without TLS")
+        from src.workflows import reply_mailbox as routing
+
+        if si.REPLIES_CONTRACT not in used:
+            problem = routing.routing_problem()
+            if problem:
+                run.red("replies_template_invalid", problem)
+            else:
+                run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
+    if si.REPLIES_CONTRACT in used:
+        _reply_mailbox_checks(run, probe)
+    disclosure = getattr(validated, "disclosure", None) or {"acknowledgements_required": [], "blocked": []}
+    email = si.sender_email(definition)
+    user = rights.user_by_email(email) if email else None
+    if email is None or user is None:
+        run.red("sender_unknown", "the sender person is not a known account", subject=email)
+        return
+    if not rights.user_is_active(user["id"]):
+        run.red("sender_inactive", f"{email} is not an active account", subject=email)
+        return
+    req = si.requirement(definition, disclosure) if si.SEND_CONTRACT in used else None
+    if user["id"] == owner:
+        run.ok("sender_is_owner", "the email is sent in the owner's own name")
+    elif req is not None:
+        live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
+        row = si.live_sender_row(live, req)
+        recipients = ", ".join(req.recipients)
+        if row is None:
+            run.red(
+                "sender_consent_missing",
+                f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
+                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
+                f"{req.disclosure_digest} of the data that can reach the email",
+                subject=email,
+                person=email,
+            )
+        else:
+            run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
+            report.pins["sender_identity"] = si.pin_for(req, row)
+
+
+def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    from app.switches import switch_value
+    from src.repositories import users_repo
+    from src.voice.config import outbound_config, twilio_credentials, voice_config, voice_credentials
+    from src.voice.outbound import agent_problem, caller_id_for, public_url_problem
+    from src.workflows.actions.phone import PHONE_CONTRACT
+
+    steps = [
+        (name, call_input) for name, contract, call_input in view.call_steps(definition) if contract == PHONE_CONTRACT
+    ]
+    if not steps:
+        return
+    if not switch_value(contract_registry.PHONE_SWITCH):
+        run.red("phone_switched_off", "phone calls from workflows are not turned on on this instance")
+        return
+    if not switch_value("voice_calls"):
+        run.red("voice_switched_off", "voice calls are not turned on on this instance")
+        return
+    run.ok("phone_switches_on", "phone calls and voice calls are turned on")
+    if voice_credentials() is None:
+        run.red("voice_gemini_missing", "the Gemini API key for voice calls is not set")
+    else:
+        run.ok("voice_gemini_set", "the Gemini API key for voice calls is set")
+    if twilio_credentials() is None:
+        run.red("voice_twilio_missing", "the Twilio credentials for voice calls are not set")
+    else:
+        run.ok("voice_twilio_set", "the Twilio credentials for voice calls are set")
+    try:
+        from app.worker.kinds_voice import _extractor
+
+        _extractor()
+        run.ok("phone_extraction_llm", "an extraction model is configured for call summaries")
+    except ValueError:
+        run.red("phone_extraction_llm_missing", "no extraction model is configured, so a call cannot be summarised")
+    url_problem = public_url_problem()
+    if url_problem is not None:
+        run.red(url_problem[0], url_problem[1])
+    else:
+        run.ok("phone_public_url_set", "Twilio can call this instance back over https at its public URL")
+    if outbound_config().max_calls_per_day <= 0:
+        run.red("phone_daily_cap_zero", "voice.outbound.max_calls_per_day is 0, so no call can be placed")
+    config = voice_config()
+    for name, call_input in steps:
+        target = view.resolve_value(definition, (call_input or {}).get("agent"))
+        if not isinstance(target, str):
+            run.red("phone_agent_unknown", "the agent that makes the call is not bound", subject=name)
+            continue
+        result, agent = rights.agent_rights(owner, target)
+        if not result.ok or agent is None:
+            run.red("phone_agent_unavailable", result.message, subject=name)
+            continue
+        user = users_repo().get_by_id(owner)
+        problem = agent_problem(dict(user), agent) if user else ("owner_missing", "the owner account is gone")
+        if problem is not None:
+            run.red("phone_agent_not_allowed", problem[1], subject=name)
+        elif not caller_id_for(str(agent["id"]), config.enrolment_from_number):
+            run.red("phone_caller_id_missing", "no number is set to ring from for this agent", subject=name)
+        else:
+            run.ok("phone_agent_ready", f"agent {target} may call and has a number to ring from", subject=name)
+
+
+def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
+    from src.workflows import reply_mailbox as rm
+
+    problem = rm.routing_problem()
+    if problem:
+        run.red("replies_template_invalid", problem)
+    else:
+        run.ok("replies_template_set", "replies are received at the configured reply address")
+    if not rm.trusted_authserv_id():
+        run.red(
+            "replies_authserv_missing",
+            "workflows.email_trusted_authserv_id is not set, so no reply can be accepted",
+        )
+    else:
+        run.ok("replies_authserv_set", "replies are accepted only with a DMARC pass from the trusted server")
+    secret = rm.load_secret()
+    if secret is None:
+        run.red("replies_mailbox_missing", "the reply mailbox credentials are not set")
+        return
+    if not probe:
+        run.ok("replies_mailbox_configured", "the reply mailbox credentials are set")
+        return
+    run.asked += 1
+    try:
+        rm.open_mailbox(secret).close()
+    except rm.MailboxError as exc:
+        run.red("replies_mailbox_unreachable", str(exc))
+    else:
+        run.ok("replies_mailbox_reachable", "the reply mailbox accepts the login and opens read-only")
+
+
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     from src.repositories import workflows_repo
     from src.workflows.consents import operation_matches, required_consents
@@ -596,18 +1497,113 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
             contract = contract_registry.get_contract(operation)
             if contract is None or contract.effect != "write":
                 continue
-            lender = next(
+            lender_req = next(
                 (
-                    r.person_user_id
+                    r
                     for r in requirements
                     if r.connection == provider and r.person_user_id and operation_matches(r.operations, operation)
                 ),
                 None,
             )
+            lender = lender_req.person_user_id if lender_req else None
             with workflows_repo().engine.connect() as conn:
-                gap = rights.mutating_tool_gap(conn, source["id"], lender or owner, contract)
+                gap = rights.mutating_tool_gap_detail(conn, source["id"], lender or owner, contract)
             if gap:
-                run.red("mutating_tool_not_granted", gap, subject=operation)
+                steps = fixes.steps_calling(definition, operation)
+                whose = f"the lender {lender_req.person_label}" if lender_req else f"the owner {person_name(owner)}"
+                names = ", ".join(f"'{label}'" for _id, label in steps) or "A step"
+                run.red(
+                    "mutating_tool_not_granted",
+                    f"Step {names} uses {contract.title} ({operation}), which changes things outside: "
+                    f"{gap.message} (missing for {whose})",
+                    subject=operation,
+                    fix=fixes.mutating_fix(gap, source, whose, steps),
+                )
+
+
+def person_name(user_id: str) -> str:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(user_id) or {}
+    return str(row.get("name") or row.get("email") or user_id)
+
+
+def _jira_projects(definition: dict[str, Any]) -> dict[str, tuple[str, bool]]:
+    found: dict[str, tuple[str, bool]] = {}
+    for step, contract, call_input in view.call_steps(definition):
+        if contract != "jira.create_issue" or not isinstance(call_input, dict):
+            continue
+        value = view.resolve_value(definition, call_input.get("project"))
+        if not isinstance(value, str):
+            continue
+        description = call_input.get("description")
+        provided = description is not None and not (isinstance(description, str) and description.strip() == "")
+        first_step, all_provide = found.get(value, (step, True))
+        found[value] = (first_step, all_provide and provided)
+    return found
+
+
+def _jira_subject(definition: dict[str, Any], owner: str) -> str:
+    from src.workflows.consents import operation_matches, required_consents
+
+    for req in required_consents(definition):
+        if req.connection == "jira" and req.person_user_id and operation_matches(req.operations, "jira.create_issue"):
+            return req.person_user_id
+    return owner
+
+
+def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool) -> None:
+    from src.workflows.actions import jira
+
+    projects = _jira_projects(definition)
+    if not projects:
+        return
+    source = rights.find_connection(view.connection_ref(definition, "jira"))
+    subject = _jira_subject(definition, owner)
+    for project, (step, provides_description) in sorted(projects.items()):
+        try:
+            site, key, issue_type = jira.parse_project(project)
+        except ValueError as exc:
+            run.red("jira_project_invalid", str(exc), subject=step)
+            continue
+        if not probe or source is None:
+            continue
+        run.asked += 1
+        try:
+            fetched = jira.fetch_required_fields(source, subject, site, key, issue_type)
+        except Exception as exc:  # noqa: BLE001
+            run.unknown(
+                "jira_issue_type_unchecked",
+                f"could not read the fields of {issue_type} in {key} ({probe_failure_reason(exc)})",
+                subject=step,
+            )
+            continue
+        if fetched is None:
+            run.unknown(
+                "jira_issue_type_unchecked", f"the fields of {issue_type} in {key} were not understood", subject=step
+            )
+            continue
+        extra, needs_description = fetched
+        if extra:
+            run.red(
+                "jira_required_fields",
+                f"issue type {issue_type} in {key} also requires {', '.join(extra)}; pick an issue type that needs "
+                "only a summary and a description",
+                subject=step,
+            )
+        elif needs_description and not provides_description:
+            run.red(
+                "jira_description_required",
+                f"issue type {issue_type} in {key} requires a description; give the step a non-blank description",
+                subject=step,
+            )
+        else:
+            run.ok(
+                "jira_issue_type_simple",
+                f"{issue_type} in {key} needs only a summary and a description",
+                kind="probe",
+                subject=step,
+            )
 
 
 def _nested_checks(
@@ -685,15 +1681,20 @@ def _disclosure_checks(
     blocked = [shaped(pair) for pair in disclosure["blocked"]]
     report.disclosure = {"acknowledgements_required": required, "blocked": blocked}
     for pair in blocked:
-        run.red("disclosure_blocked", f"{pair['text']}: this pair is not supported, so it is blocked")
+        run.red("disclosure_blocked", disclosure_message("disclosure_blocked", pair["text"]), subject=pair["pair_id"])
     for pair in required:
         if pair["pair_id"] in acknowledged:
-            run.ok("disclosure_acknowledged", f"the owner acknowledged that {pair['text']}", subject=pair["pair_id"])
+            run.ok(
+                "disclosure_acknowledged",
+                disclosure_message("disclosure_acknowledged", pair["text"]),
+                subject=pair["pair_id"],
+            )
         else:
             run.red(
                 "disclosure_unacknowledged",
-                f"the owner has to acknowledge that {pair['text']}",
+                disclosure_message("disclosure_unacknowledged", pair["text"]),
                 subject=pair["pair_id"],
+                fix=fixes.Fix(text="Confirm this in the activation dialog", actor="owner"),
             )
     if not required and not blocked:
         run.ok("disclosure_clear", "no source reaches a wider audience")
@@ -739,7 +1740,12 @@ def _probe_checks(
         if result.status == "ok":
             run.ok("connection_reachable", f"{connection} answered", kind="probe", subject=connection)
         elif result.status == "unknown":
-            run.unknown("connection_unknown", f"{connection} {result.message}", subject=connection)
+            run.unknown(
+                "connection_unknown",
+                f"{connection} {result.message}",
+                subject=connection,
+                fix=fixes.Fix(text="The live check was inconclusive; use Check connections to retry", actor="owner"),
+            )
         else:
             run.red("connection_unreachable", f"{connection} {result.message}", kind="probe", subject=connection)
 

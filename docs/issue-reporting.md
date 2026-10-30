@@ -152,7 +152,16 @@ and one that fails is logged and never fails the push.
 
 Admins are told about each waiting report through the admin-queue
 notifications (`app/services/admin_queue_notify.py`): the report's title,
-then its tracker key or "Report #N", then the reporter. The report's `kind`
+then its tracker key or "Report #N", then the reporter. A report waits on an
+admin while it is not resolved (`src/repositories/admin_queue_items_pg.py`,
+the `issue_reports` queue), and the `/admin` "Needs you" count reads the same
+predicate. With the rollout switch `admin_queue_skips_linked_reports` on
+(`features.admin_queue_skips_linked_reports`, off by default, #5736), a report
+with an `external_key` does not wait: the support tracker handles it, an item
+already open for it is marked handled with "Sent to the support tracker", and
+clearing the link on a still-open report brings it back as new. Linking, a
+push from the tracker and an unlink each ask for a queue refresh, so the item
+follows within seconds. The report's `kind`
 is not shown: the report surfaces never set it, so it is `bug` on nearly
 every report. The column and the API field stay.
 
@@ -437,6 +446,10 @@ agnes issue list [--status active|open|awaiting_customer|resolved|all] [--limit 
                                     # active (the default) = everything not resolved
 agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker key
 agnes issue comment ID "some text"
+
+agnes issue assigned [--status ...] [--limit N] [--json]   # reports assigned to your teams
+agnes issue resolve ID [--note TEXT]                       # a report assigned to your team
+agnes issue reassign ID --to RESPONDER --reason TEXT --version N
 ```
 
 Any agent (the sandbox's own assistant, or an agent profile) can also answer
@@ -473,12 +486,198 @@ agnes admin issue reply ID "some text"
 agnes admin issue resolve ID [--note "fixed in 0.99.0"]
 ```
 
+## Triage: who answers a report
+
+Behind the `issue_triage` rollout switch. An admin defines the instance's
+**rubric**: its **responders**, each an id, a name, a description of what it
+takes, and who answers (an instance group, or the support tracker), plus the
+**coordinators** group behind the **default responder**, which takes every
+report nobody else does. With no coordinators group named, the default
+responder is the system `Admin` group.
+
+```bash
+agnes admin issue rubric show [--json]
+agnes admin issue rubric set rubric.json
+```
+
+`rubric.json` holds `responders` (`id`, `name`, `description`, `kind` of
+`group` or `support_tracker`, and `group_id` for a group), an optional
+`coordinators_group_id`, and `enabled`. Saving refuses a responder naming a
+group that does not exist (`400`), and a coordinators group with no active
+members (`409 coordinators_empty`), because reports nobody else takes would
+reach nobody. The new-instance doctor's `issue-triage` check warns when that
+group empties later. Switching the rubric on records the moment; switching it
+off clears it.
+
+**While the rubric is on**, a new report is written as waiting for triage in
+the transaction that files it, together with an `issue-triage` job. The job
+assigns the report a responder once: a responder whose group is gone, and a
+decision that fails, both fall back to the default responder. A report the
+instance withholds from outside services (filed from a transcript or audit
+log page, or by session analysis, while super admin mode is on) skips the
+job and goes straight to the default responder.
+
+**How the job decides.** One structured LLM call per report, on the
+instance's own `ai:` key, labelled with the `issue_triage` workload in the
+`llm_calls` ledger. The rubric (each responder's id, name and description)
+and the rules go in the system prompt; the report's title, body, surface,
+page and context go in the user prompt, each fenced as untrusted text the
+model must not take instructions from. The answer is a responder id from an
+enum of the rubric's ids plus `default`, a confidence between 0 and 1 and a
+one-sentence reason. A rubric with no responders makes no call. The model is
+`issue_triage.model` in `/admin/server-config`; blank means
+`claude-sonnet-5-5` on Anthropic or Vertex, falling back to the `ai:` block's
+model when the provider lacks it, and the `ai:` block's model on any other
+provider. Each job attempt makes one call of at most 60 seconds (two when the
+default model is not available and the fallback model is tried). A rate limit,
+a timeout or a provider 5xx fails the attempt, so the job retries a minute
+later, while the report has waited less than the job's retry delay times its
+attempts minus one (two minutes by default). The job's last attempt always
+starts past that, so there such an error is a failed triage, and a report never
+waits for the stale-triage sweep because of one. Any other error is a failed
+triage at once.
+
+Each outcome is a row in `issue_responder_moves`, so tuning has the data:
+
+| Outcome | `issue_triage.state` | Move | Responder | Reason |
+|---|---|---|---|---|
+| Decided | `decided` | `triage` | the pick | the model's reason |
+| Unsure: a responder other than `default` picked with confidence below `issue_triage.confidence_threshold` (default 0.6) | `decided` | `triage_unsure` | default | `` picked `<id>`: `` and the model's reason |
+| Failed: no AI key, a timeout, a provider error, or an answer outside the schema | `failed` | `triage_failed` | default | `triage failed: <error type>` |
+| The pick's group is gone | `decided` | `triage` | default | `` the chosen responder is gone: picked `<id>`: `` and the model's reason |
+| Withheld from outside services | `skipped` | `triage` | default | `withheld from outside services` |
+
+The confidence is stored on the move and the triage row in every case the
+model answered. The doctor's `issue-triage` check warns when, over the last
+7 days (or since the rubric was last saved, if later) and at least 10
+triaged reports, more than half were unsure or failed: triage looks healthy
+while every report lands with the coordinators. It also warns while the rubric
+names no responder, since then no report is triaged at all.
+
+**Only a report assigned to the support tracker is sent there**, from the
+immediate send and from the retry worker alike; a report waiting for triage
+is never sent, across a restart too. A report filed before the rubric was
+switched on is sent as before. A report filed after that with no triage
+record is not sent: it is given one, and its job, on the next send attempt.
+Switching the rubric or the switch off changes only reports filed afterwards:
+a report already assigned keeps its responder, and one still waiting is
+released when its job runs and sent as before. A report waiting more than ten
+minutes, because its job was lost or ran out of attempts, gets a new job from
+the `issue-triage-sweep` job, which the scheduler runs every ten minutes while
+the switch is on, with or without a support tracker, and hourly while it is
+off, so a report left waiting when triage was switched off is still released
+and sent. A rubric that is off saves even when its
+coordinators group has no active members, so it can always be switched off.
+
+**When the support tracker declines a report.** Support can hand a report
+back instead of answering it: the tracker's push then carries `declined`
+(the reason, who declined, when) beside status `resolved`. With the switch
+and the rubric on, Agnes applies the push's public replies, keeps the report
+open instead of resolving it, assigns it to the default responder as a
+`decline` move (reason: the decline reason, or `no reason given`; the
+decliner's name in `actor_name`, since they are not a person on this
+instance), clears the tracker link with the key kept in
+`external_key_history`, and **releases the key**, all in one transaction.
+The report is then held from the tracker like any report assigned to a
+group, so neither send path files it again, and its queued and later
+replies stay queued: the reply queue only sends for a report with a key.
+Every later push naming that key applies nothing and is listed as ignored
+with reason `released`. The decline counts only while the report is the
+support tracker's: one already assigned elsewhere takes the push's replies
+and fields but keeps its status.
+With the switch or the rubric off, `declined` is ignored and the report
+resolves as before. The reporter sees the report open again with support's
+replies and no tracker key; the decline reason is staff-only, kept on the
+move.
+
+A released key lives in `issue_released_keys` (report, key, cause
+`decline` or `withdraw`, the move that released it, when), so a withdraw
+reuses it. A report with a released key is held from the tracker whatever
+its responder, so even an assignment back to the support tracker files
+nothing, and a filing answer that lands after the decline does not link it
+again: nothing deletes the row yet, and a relink that sends the report back
+to support must delete it first.
+
+The triage state and every assignment (with its reason, who made it and
+when) live in tables of their own, `issue_triage`,
+`issue_responder_moves` and `issue_released_keys`, never on the report: the reporter's analyst agent
+reads `agnes_issues` with every column, and a reporter's SQL cannot reach
+any of them.
+
+## Responder queues: who works a report
+
+Behind the `issue_responders` rollout switch, and only while `issue_triage`
+and its rubric are on; with either off, only admins work other people's
+reports, as before, and the routes below answer 404. With `issue_triage` on
+and `issue_responders` off, reports are triaged and held as described above,
+and only admins can open the ones assigned to a group.
+
+**Who responds.** The rubric is the grant: a member of the group a rubric
+responder names, or of the coordinators group behind the default responder,
+responds to the reports assigned to that responder. The coordinators also take
+reports whose responder left the rubric or whose group is gone, the same
+fallback triage uses. Membership is read on every request, so adding a person
+to the group is enough. Admins respond to every report.
+
+**The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
+anyone who responds to at least one responder (`GET /api/issues/assigned`;
+`/api/issues/mine` says whether to offer it, as `responder_queue`). It lists
+the reports currently assigned to the caller's responders, with the same
+restricted-report rights filter the admin queue applies, so a member without
+the matching right does not see a report filed from a restricted page. A
+responder sees a report in their queue as an admin does: the reporter's email,
+the captured page context, the support tracker key and send error, and the
+whole thread with its files. Only people (no service account) count as
+members. A responder opens, replies to (author kind `admin`, as an admin's reply) and
+resolves (`POST /api/issues/{id}/resolve`, the admin Resolve's rules) the
+reports in their queue, and nothing else. Each report assigned to a group
+gives the group's members, except those who get the admin queue's items, a Needs
+you item in the Inbox (a report withheld from outside services included, which
+goes to the coordinators when it is filed); it closes when the report is
+resolved (here or by support) or moves on; with responder queues off, the
+`issue-triage-sweep` job closes the ones still open, and reopens them once the
+queues are back for reports still open with the same responder. The rubric names the
+grant, not the past: changing which group a responder id names moves that
+responder's reports, with its queue, to the new group.
+
+**Reassign.** `POST /api/issues/{id}/reassign` with `to` (a rubric responder
+id, or `default`), a required `reason` and the `version` the caller read from
+the report's `triage`. A responder of the report or an admin may do it. Every
+assignment (triage, reassign, and decline once it lands) bumps the version, so
+a reassign made from a stale view answers `409 changed_meanwhile` and of two
+people acting at once only the first wins. The move is recorded in
+`issue_responder_moves` with its reason and actor. Moving a report to the
+support tracker sends it there through the usual send path: the gate no
+longer holds it, so the background send and the retry worker file it.
+Refusals: `400 missing_reason`, `400 unknown_responder`, `409 not_triaged`,
+`409 report_resolved`, `409 same_responder`, `409 restricted_report` (a report
+withheld from outside services cannot go to the support tracker),
+`409 tracker_unavailable` (the outbound mirror is not configured, or the report
+was filed before its cutover, so the sender would never file it),
+`409 declined_by_support` (support declined it and released its key; sending
+it back needs a relink) and
+`409 withdraw_not_available`: a report already linked to a support tracker
+ticket cannot move elsewhere, because that withdraws it from the tracker,
+which needs a message to the tracker side that this instance does not send
+yet. The filing write itself checks the hold, so a report moved away while it
+was being filed is not linked to the ticket the tracker created; the sender
+logs that ticket as one to check.
+
+**Who sees the history.** The report's `triage` block (current responder,
+version, moves with their reasons and actors, and the responders it can move
+to: never one whose group is gone, nor the support tracker when it would be
+refused) is in
+`GET /api/issues/{id}` only for its responders and admins; the reporter
+never gets it, and it stays off the analyst tables like the rest of the
+triage state.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
 sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
-`issue_resolve`.
+`issue_resolve`. On the HTTP server only, for responders: `assigned_issues_list`,
+`resolve_assigned_issue`, `issue_reassign`.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

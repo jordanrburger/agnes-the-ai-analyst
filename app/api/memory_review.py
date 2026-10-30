@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
 from typing import Annotated, Any, Literal
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
-from app.auth.dependencies import require_person_credential
+from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.elevation import elevation_paused
 from app.auth.super_admin import can_read_transcripts
 from app.chat.session_export import chat_transcript_exportable
@@ -40,13 +41,14 @@ from src.corporate_memory.checks import check_waits
 from src.corporate_memory.conflict_owner import RESOLVE_CONFLICT, is_conflict
 from src.corporate_memory.curation import (
     curated_domain_ids,
+    curator_tools_on,
     explicit_curated_domain_ids,
     metric_owner_scope,
     sees_domains,
     sees_proposal,
 )
 from src.corporate_memory.decision_effects import decision_effects, decision_effects_on
-from src.corporate_memory.delivery import mark_disputed
+from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
 from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.proposal_combine import merge_enabled
@@ -71,11 +73,13 @@ from src.corporate_memory.source_gap_promotion import (
 from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.corporate_memory.who_decides import curators_domain_sets, needs_curator_sets, who_decides
 from src.repositories import (
+    RequiresPostgresBackend,
     chat_session_repo,
     improvement_proposals_repo,
     memory_checks_repo,
     memory_item_usage_repo,
     memory_items_repo,
+    use_pg,
     users_repo,
 )
 from src.repositories.improvement_proposals_pg import (
@@ -88,6 +92,9 @@ from src.repositories.improvement_proposals_pg import (
     STATUS_VERIFIED,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
+    ProposalFacetCounts,
+    ProposalFacets,
+    statement_fingerprint,
 )
 from src.repositories.memory_items_pg import ItemFilter
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
@@ -96,7 +103,15 @@ from src.semantic.metric_owner_routes import live_owners, owner_may_see
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/memory", tags=["memory"])
+
+def _require_corporate_memory(_user: dict = Depends(get_current_user)) -> None:
+    if not use_pg():
+        raise RequiresPostgresBackend("corporate memory review")
+    if not delivery_enabled():
+        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": "corporate_memory"})
+
+
+router = APIRouter(prefix="/api/memory", tags=["memory"], dependencies=[Depends(_require_corporate_memory)])
 
 ProposalStatusFilter = Literal[
     "open", "drafted", "evaluating", "unverified", "verified", "rejected", "applied", "merged"
@@ -110,6 +125,9 @@ LATEST_COMPARED_RUNS = 4
 COMPARED_ROLES = (ROLE_PROPOSAL, ROLE_RECHECK)
 TargetKind = Literal["memory", "semantic_model", "source_gap"]
 ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
+ProposalCheck = Literal[
+    "queued", "checking", "verified", "no_gain", "failed", "could_not_check", "decided_without", "not_checked"
+]
 ITEM_EVIDENCE_SHOWN = 50
 
 
@@ -200,6 +218,19 @@ class MemoryProposalTopicFindingOut(BaseModel):
     node_name: str | None
     detected_at: str | None
     conversations: int = Field(description="How many of this proposal's evidence conversations sit in the node.")
+
+
+class MemoryCosignOut(BaseModel):
+    domain_id: str
+    user_id: str
+    name: str | None = None
+    at: str | None = None
+
+
+class MemoryCosignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    domain_id: str = Field(..., min_length=1, max_length=200)
 
 
 class MemoryRetiredItemOut(BaseModel):
@@ -323,6 +354,12 @@ class MemoryProposalSummaryOut(BaseModel):
         description="Who may decide an open memory proposal, named by role and domain, never by person. Absent once "
         "it is decided and for semantic-layer findings and source gaps.",
     )
+    cosigns: list[MemoryCosignOut] = Field(
+        default_factory=list,
+        description='Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one '
+        "per domain, while curator review tools are on. Only co-signs of the current statement and domains are "
+        "listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+    )
     can_merge: bool = Field(
         False,
         description="Whether the signed-in reviewer may merge this proposal with another open one of the same "
@@ -416,8 +453,24 @@ class MemoryProposalListResponse(BaseModel):
     next_cursor: str | None = Field(None, description="Pass as `cursor` to get the next page; null on the last page.")
     status_counts: dict[str, int] = Field(
         default_factory=dict,
-        description="How many proposals the reviewer can list in each status, for the same target kind and action; "
-        "unaffected by `status`, `limit` and `cursor`.",
+        description="How many proposals the reviewer can list in each status, for the same target kind, `q`, "
+        "`action`, `domain_id` and `check`; unaffected by `status`, `limit` and `cursor`.",
+    )
+    total: int = Field(
+        0, description="How many proposals match every filter and `status`; unaffected by `limit` and `cursor`."
+    )
+    action_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many proposals have each action for the same status, `q`, `domain_id` and `check`.",
+    )
+    domain_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many proposals carry each domain id for the same status, `q`, `action` and `check`; "
+        "`none` counts the proposals with no domain, and a proposal in two domains counts in both.",
+    )
+    check_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many proposals are in each check state for the same status, `q`, `action` and `domain_id`.",
     )
 
 
@@ -880,7 +933,35 @@ def _summary(
         "merged_from": [str(i) for i in payload.get(MERGED_FROM_KEY) or []],
         "target_scope": target_scope,
         "who_decides": who_decides(row, curator_sets),
+        "cosigns": _cosigns(payload, names or {}),
     }
+
+
+def _cosigns(payload: Mapping[str, Any], names: Mapping[str, str | None]) -> list[dict[str, Any]]:
+    if not curator_tools_on():
+        return []
+    entries = payload.get("cosigns") or {}
+    named = {str(d) for d in payload.get("domain_ids") or []}
+    current = statement_fingerprint(payload.get("statement"))
+    return [
+        {
+            "domain_id": str(domain_id),
+            "user_id": str(entry.get("user_id") or ""),
+            "name": names.get(str(entry.get("user_id") or "")),
+            "at": entry.get("at"),
+        }
+        for domain_id, entry in sorted(entries.items())
+        if isinstance(entry, Mapping) and str(domain_id) in named and entry.get("statement") == current
+    ]
+
+
+def _cosigner_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [
+        str(entry.get("user_id"))
+        for row in rows
+        for entry in ((row.get("payload") or {}).get("cosigns") or {}).values()
+        if isinstance(entry, Mapping) and entry.get("user_id")
+    ]
 
 
 def _effects(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, dict[str, Any]]:
@@ -1105,7 +1186,7 @@ def _proposal(
             latest,
             DomainSharing.load(),
             evidence,
-            _user_names([row.get("decided_by"), *owners.values()]),
+            _user_names([row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]),
             owners,
             wait,
             can_decide=can_decide,
@@ -1125,7 +1206,9 @@ def _proposal(
                 "verification": _verification(latest, reviewer),
             }
         )
-    names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
+    names = _user_names(
+        [*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]
+    )
     topic = _proposal_topics([row["id"]]).get(row["id"])
     return MemoryProposalOut.model_validate(
         {
@@ -1385,19 +1468,57 @@ def _in_status(row_status: str, status: str | None) -> bool:
     return row_status in OPEN_STATUSES if status == "open" else row_status == status
 
 
+def _requested_facets(action: list[str] | None, domain_id: list[str] | None, check: list[str] | None) -> ProposalFacets:
+    from app.services.improvement_waiting import one_count_on
+
+    if not one_count_on():
+        return ProposalFacets(actions=tuple(action or ())[-1:])
+    return ProposalFacets(
+        actions=tuple(action or ()), domain_ids=tuple(domain_id or ()), check_kinds=tuple(check or ())
+    )
+
+
+@dataclass(frozen=True)
+class _ProposalPage:
+    rows: list[dict[str, Any]]
+    status_counts: dict[str, int]
+    total: int
+    facet_counts: ProposalFacetCounts
+    next_cursor: str | None
+
+
+def _status_total(counts: dict[str, int], status: str | None) -> int:
+    return sum(n for name, n in counts.items() if _in_status(name, status))
+
+
+def _tally(values: list[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
 def _owner_page(
     reviewer: _Reviewer, scope: dict[str, Any], status: str | None, limit: int, cursor: str | None
-) -> tuple[list[dict[str, Any]], dict[str, int], str | None]:
+) -> _ProposalPage:
     models: dict[str, Any] = {}
     rows = improvement_proposals_repo().list(limit=None, **scope)
     visible = [r for r in rows if owner_may_see(reviewer.owned, r, models)]
-    counts: dict[str, int] = {}
-    for row in visible:
-        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    counts = _tally([row["status"] for row in visible])
+    in_status = [r for r in visible if _in_status(r["status"], status)]
     marker = _decode_cursor(cursor)
-    wanted = [r for r in visible if _in_status(r["status"], status) and _after(r, marker)]
+    wanted = [r for r in in_status if _after(r, marker)]
     page = wanted[:limit]
-    return page, counts, _encode_cursor(page[-1]) if len(wanted) > limit else None
+    from app.services.improvement_waiting import one_count_on
+
+    counted = in_status if one_count_on() else []
+    facets = ProposalFacetCounts(
+        action=_tally([r["action"] for r in counted]),
+        domain={"none": len(counted)} if counted else {},
+        check={"not_checked": len(counted)} if counted else {},
+    )
+    next_cursor = _encode_cursor(page[-1]) if len(wanted) > limit else None
+    return _ProposalPage(page, counts, len(in_status), facets, next_cursor)
 
 
 def _proposal_page(
@@ -1407,13 +1528,24 @@ def _proposal_page(
     status: str | None,
     limit: int,
     cursor: str | None,
-) -> tuple[list[dict[str, Any]], dict[str, int], str | None]:
+) -> _ProposalPage:
     if owner_list:
         return _owner_page(reviewer, scope, status, limit, cursor)
     repo = improvement_proposals_repo()
     rows = repo.list(status=status, limit=limit + 1, after=_decode_cursor(cursor), **scope)
     page = rows[:limit]
-    return page, repo.count_by_status(**scope), _encode_cursor(page[-1]) if len(rows) > limit else None
+    from app.services.improvement_waiting import one_count_on
+
+    counts = repo.count_by_status(**scope)
+    facet_scope = {key: value for key, value in scope.items() if key != "action"}
+    facets = repo.facet_counts(status=status, **facet_scope) if one_count_on() else ProposalFacetCounts({}, {}, {})
+    return _ProposalPage(
+        page,
+        counts,
+        _status_total(counts, status),
+        facets,
+        _encode_cursor(page[-1]) if len(rows) > limit else None,
+    )
 
 
 @router.get("/proposals", response_model=MemoryProposalListResponse)
@@ -1424,7 +1556,9 @@ def list_memory_proposals(
     q: str | None = Query(None, max_length=200),
     reviewer: _Reviewer = Depends(_proposal_reviewer),
     target_kind: TargetKind = Query("memory"),
-    action: ProposalAction | None = Query(None),
+    action: list[ProposalAction] | None = Query(None),
+    domain_id: list[str] | None = Query(None, max_length=100),
+    check: list[ProposalCheck] | None = Query(None),
 ) -> MemoryProposalListResponse:
     """Proposals waiting for or past review, newest first, each with its latest check evaluation.
 
@@ -1432,11 +1566,15 @@ def list_memory_proposals(
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-    they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+    they own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in
+    any of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,
+    `verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and
+    keeps the proposals matching any of its values. `status=open` lists every
     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
-    same filters. Each row's
+    same filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the
+    proposals each value of that filter would show with the other filters kept. Each row's
     `can_decide` says whether the signed-in reviewer may reject it.
     """
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
@@ -1446,13 +1584,15 @@ def list_memory_proposals(
         "target_kind": target_kind,
         "domain_ids": None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
         "include_unassigned": reviewer.curated is None,
-        "action": action,
+        "action": None,
         "include_admin_only": reviewer.curated is None,
         "metric_ids": sorted(reviewer.owned) if owner_list else None,
         "reader": MemoryReader.organisation(),
         "query": q.strip() if q and q.strip() else None,
+        "facets": _requested_facets(action, domain_id, check),
     }
-    rows, status_counts, next_cursor = _proposal_page(reviewer, owner_list, scope, status, limit, cursor)
+    listed = _proposal_page(reviewer, owner_list, scope, status, limit, cursor)
+    rows, status_counts, next_cursor = listed.rows, listed.status_counts, listed.next_cursor
     ids = [r["id"] for r in rows]
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
@@ -1460,7 +1600,7 @@ def list_memory_proposals(
     owners = _gap_owners(rows)
     evidence = {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
-    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
+    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers, *_cosigner_ids(rows)])
     waits = _check_waits(ids) if target_kind == "memory" else {}
     topics = {} if owner_list else _proposal_topics(ids)
     target_scopes = _target_scopes(rows, reviewer)
@@ -1469,6 +1609,10 @@ def list_memory_proposals(
     item_titles = _conflict_titles(rows, reviewer)
     return MemoryProposalListResponse(
         status_counts=status_counts,
+        total=listed.total,
+        action_counts=listed.facet_counts.action,
+        domain_counts=listed.facet_counts.domain,
+        check_counts=listed.facet_counts.check,
         next_cursor=next_cursor,
         proposals=[
             MemoryProposalSummaryOut.model_validate(
@@ -1589,6 +1733,55 @@ def decide_memory_proposal(
         result="success",
     )
     return response
+
+
+@router.put("/proposals/{proposal_id}/cosign", response_model=MemoryProposalOut)
+def cosign_memory_proposal(
+    proposal_id: str, body: MemoryCosignIn, reviewer: _Reviewer = Depends(_reviewer)
+) -> MemoryProposalOut:
+    """Co-sign a memory proposal for one of its domains: "Looks right for Sales". Domain curators only.
+
+    For a proposal that names several domains when no one curates all of them, so an admin decides it. A curator
+    of one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`
+    (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
+    or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
+    does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
+    `409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or
+    domains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to
+    the statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer
+    listed.
+    """
+    if not curator_tools_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if reviewer.curated is None:
+        raise HTTPException(status_code=409, detail={"error": "admin_decides"})
+    row = _proposal_or_404(proposal_id)
+    if not reviewer.sees_proposal(row):
+        raise _forbidden()
+    if row["status"] not in OPEN_STATUSES or row["target_kind"] != TARGET_KIND_MEMORY:
+        raise HTTPException(status_code=409, detail={"error": "proposal_not_open"})
+    named = {str(d) for d in (row.get("payload") or {}).get("domain_ids") or []}
+    if body.domain_id not in named or body.domain_id not in reviewer.curated:
+        raise _forbidden()
+    if reviewer.may_decide(row):
+        raise HTTPException(status_code=409, detail={"error": "curator_decides"})
+    statement = str((row.get("payload") or {}).get("statement") or "")
+    entry = {
+        "user_id": reviewer.id,
+        "at": datetime.now(UTC).isoformat(),
+        "statement": statement_fingerprint(statement),
+    }
+    if not improvement_proposals_repo().add_cosign(proposal_id, body.domain_id, entry, statement=statement):
+        raise HTTPException(status_code=409, detail={"error": "proposal_changed"})
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.proposal_cosign",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={"domain_id": body.domain_id},
+        result="success",
+    )
+    fresh = _proposal_or_404(proposal_id)
+    return _proposal(fresh, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(fresh))
 
 
 @router.put("/proposals/{proposal_id}/statement", response_model=MemoryStatementEditOut)

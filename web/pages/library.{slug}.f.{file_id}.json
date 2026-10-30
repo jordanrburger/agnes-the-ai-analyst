@@ -1,0 +1,20 @@
+{
+  "path": "/library/{slug}/f/{file_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Library",
+    "chrome": "app",
+    "admin": false,
+    "entity": "collection_file",
+    "detail_back": "files",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "library-file"
+  }
+}

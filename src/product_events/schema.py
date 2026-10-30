@@ -43,6 +43,7 @@ ATTR_KEYS = frozenset(
         "chars",
         "outcome",
         "turn_id",
+        "first_token_ms",
         "tokens_in",
         "tokens_out",
         "cost_usd",
@@ -88,8 +89,10 @@ EVENTS: dict[str, EventSpec] = {
     "user.invited": _spec("users", "email_sent"),
     "user.activated": _spec("users"),
     "user.deactivated": _spec("users", "by_admin"),
-    "chat.message_sent": _spec("chat", "chat_surface", "chars"),
-    "chat.answer_ended": _spec("chat", "outcome", "chat_surface", "turn_id", "tokens_in", "tokens_out", "model"),
+    "chat.message_sent": _spec("chat", "chat_surface", "chars", "turn_id"),
+    "chat.answer_ended": _spec(
+        "chat", "outcome", "chat_surface", "turn_id", "first_token_ms", "tokens_in", "tokens_out", "model"
+    ),
     "chat.answer_rated": _spec("chat", "verdict", "turn_id"),
     "artifact.created": _spec("artifacts", "data_mode"),
     "artifact.edited": _spec("artifacts", "version_number", "data_mode"),
@@ -99,7 +102,7 @@ EVENTS: dict[str, EventSpec] = {
     "artifact.data_refreshed": _spec("artifacts", "data_mode", "auto"),
     "agent.run_ended": _spec("agents", "agent_id", "status", "tokens_in", "tokens_out", "cost_usd"),
     "agent.proposal_decided": _spec("agents", "decision", "kind"),
-    "tool.called": _spec("tools", "args_hash", "driven_by", "user_agent", "reported_by"),
+    "tool.called": _spec("tools", "args_hash", "driven_by", "user_agent", "reported_by", "turn_id"),
     "session.ended": _spec(
         "sessions", "turns", "tool_calls", "tool_errors", "mcp_calls", "model", "origin", "tokens_in", "tokens_out"
     ),

@@ -1239,3 +1239,16 @@ else
     rm -f "$DEFER_MARKER"
 fi
 
+CADDY_CID=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q caddy 2>/dev/null | head -n1 || true)
+if [ -n "$CADDY_CID" ] && [ -s "$APP_DIR/Caddyfile" ]; then
+    CADDY_SEEN=$(docker exec "$CADDY_CID" cat /etc/caddy/Caddyfile 2>/dev/null) || CADDY_SEEN=""
+    if [ -n "$CADDY_SEEN" ] && [ "$CADDY_SEEN" != "$(cat "$APP_DIR/Caddyfile")" ]; then
+        echo "$(date): caddy serves a Caddyfile that differs from $APP_DIR/Caddyfile — recreating caddy"
+        if docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps --force-recreate caddy; then
+            logger -t agnes-auto-upgrade "recreated caddy to load the current Caddyfile"
+        else
+            logger -t agnes-auto-upgrade "WARN: recreating caddy to load the current Caddyfile failed — next tick retries"
+        fi
+    fi
+fi
+

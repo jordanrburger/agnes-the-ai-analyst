@@ -32,6 +32,7 @@ from app.api.admin_extraction import (
     request_extraction_stop,
 )
 from app.api.admin_sharepoint import facts_graph_counts
+from app.api.admin import get_data_sources_overview
 from app.api.admin_source_connections import list_connections
 from app.api.broker import require_broker_ticket
 from app.api.catalog import (
@@ -75,14 +76,9 @@ from app.marketplace_server.router import (
     marketplace_zip,
 )
 from app.resource_types import ResourceType
-from app.web.router import (
-    admin_data_sources_page,
-    library_detail,
-    library_facet_search,
-    library_file_graph_section,
-    library_graph_section,
-    library_folder_peek_rows,
-)
+from app.api.library_collection import get_collection_facts, get_collection_page
+from app.api.library_collection_file import get_collection_file_graph
+from app.web.router import library_facet_search
 
 
 def test_get_current_user_is_not_a_coroutine_function():
@@ -155,17 +151,13 @@ _OFFLOADED_API_HANDLERS = [
     # duration, and every OTHER concurrent request (including unrelated
     # ones) queued behind it and looked slow too, even though its own
     # queries were fast in isolation.
-    admin_data_sources_page,
+    get_data_sources_overview,
     list_connections,
     fleet_extraction_runs,
     # /admin/data-sources perf follow-up: the lazy per-connection graph-
     # counts endpoint the card fetches after painting — same reasoning,
     # zero awaits, purely blocking PG I/O.
     facts_graph_counts,
-    # /library index round 2: the folder-peek fragment a row's twisty fetches
-    # on first expand — zero awaits, purely blocking corpus_files/collection
-    # reads (Devin Review on #2173).
-    library_folder_peek_rows,
     # /library index round 3: the "search facets" typeahead — zero awaits,
     # purely blocking graph_pg/accessible_collection_ids DB work.
     library_facet_search,
@@ -185,17 +177,9 @@ _OFFLOADED_API_HANDLERS = [
     extraction_run_detail,
     extraction_config,
     preview_anonymization,
-    # The collection detail page and the Facts fragment it now defers to.
-    # `library_detail` was `async def` with zero awaits, so its ~6s render on
-    # a large collection ran ON the event loop and froze every other request
-    # behind it: measured 2026-09-08, six concurrent loads took 35s each
-    # (6 x 5.85s, perfectly serialized) where six loads of a small collection
-    # stayed under 0.7s. `library_graph_section` carries the expensive half
-    # and must never drift back either.
-    library_detail,
-    library_graph_section,
-    # The file page's graph card (TEAG-237): same read shape, same rule.
-    library_file_graph_section,
+    get_collection_page,
+    get_collection_facts,
+    get_collection_file_graph,
 ]
 
 

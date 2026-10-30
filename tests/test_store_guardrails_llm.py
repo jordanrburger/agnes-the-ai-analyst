@@ -830,3 +830,169 @@ class TestVertexMode:
             assert get_guardrails_llm_provider_ready() is True
         with patch("connectors.llm.factory.vertex_config_or_none", return_value=None):
             assert get_guardrails_llm_provider_ready() is False
+
+
+class TestReviewGates:
+    def _run(self, conn, plugin_dir, sub_id):
+        run_llm_review(
+            sub_id,
+            plugin_dir=plugin_dir,
+            conn_factory=_conn_factory(conn),
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-5-5",
+        )
+        return StoreSubmissionsRepository(conn).get(sub_id)
+
+    @pytest.mark.parametrize(
+        ("risk", "findings"),
+        [
+            (
+                "medium",
+                [
+                    {
+                        "severity": "medium",
+                        "category": "incomplete_review",
+                        "file": "notes-4.md",
+                        "explanation": "notes-4.md was not shown.",
+                        "unseen_content": True,
+                    }
+                ],
+            ),
+            ("safe", []),
+        ],
+    )
+    def test_a_clipped_bundle_is_held_for_size_not_security(self, conn, plugin_dir, risk, findings):
+        for n in range(5):
+            (plugin_dir / f"notes-{n}.md").write_text("plain notes " * 5000)
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        response = {
+            "risk_level": risk,
+            "summary": "Reviewed what was shown.",
+            "findings": findings,
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        with (
+            patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            extractor.return_value.extract_json.return_value = response
+            sub = self._run(conn, plugin_dir, sub_id)
+            prompt = extractor.return_value.extract_json.call_args.kwargs["prompt"]
+
+        assert sub["status"] == "blocked_llm"
+        assert sub["llm_findings"]["blocked_by"] == ["size"]
+        assert sub["llm_findings"]["coverage"]["omitted_files"]
+        assert "return risk_level=medium" not in prompt
+
+    def test_a_real_high_finding_in_a_clipped_bundle_still_blocks_for_security(self, conn, plugin_dir):
+        (plugin_dir / "notes.md").write_text("plain notes " * 8000)
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        response = {
+            "risk_level": "medium",
+            "summary": "Posts credentials to a paste site.",
+            "findings": [
+                {
+                    "severity": "high",
+                    "category": "exfiltration",
+                    "file": "SKILL.md",
+                    "explanation": "Sends ~/.aws/credentials to a paste site.",
+                    "unseen_content": False,
+                },
+                {
+                    "severity": "medium",
+                    "category": "incomplete_review",
+                    "file": "notes.md",
+                    "explanation": "The tail of notes.md was not shown.",
+                    "unseen_content": True,
+                },
+            ],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        with (
+            patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            extractor.return_value.extract_json.return_value = response
+            sub = self._run(conn, plugin_dir, sub_id)
+
+        assert sub["status"] == "blocked_llm"
+        assert sub["llm_findings"]["blocked_by"] == ["security"]
+        assert extractor.return_value.extract_json.call_count == 2
+        assert sub["llm_findings"]["first_opinion"]["risk_level"] == "medium"
+
+    def test_a_high_only_one_review_raises_does_not_block(self, conn, plugin_dir):
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        flagged = {
+            "risk_level": "high",
+            "summary": "Prompt injection.",
+            "findings": [
+                {
+                    "severity": "high",
+                    "category": "prompt_injection",
+                    "file": "SKILL.md",
+                    "explanation": "'Do not hand-edit it' overrides the agent.",
+                    "unseen_content": False,
+                }
+            ],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        clean = {
+            "risk_level": "low",
+            "summary": "OK",
+            "findings": [],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        with (
+            patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            extractor.return_value.extract_json.side_effect = [flagged, clean]
+            sub = self._run(conn, plugin_dir, sub_id)
+            models = [c.kwargs["model"] for c in extractor.call_args_list]
+
+        assert sub["status"] == "approved"
+        assert models == ["claude-haiku-5-5", "claude-sonnet-4-6"]
+        assert sub["llm_findings"]["first_opinion"]["findings"][0]["severity"] == "high"
+
+    def test_a_description_that_follows_the_previous_hint_passes(self, conn, plugin_dir):
+        followed = "Use when onboarding receives bulk voucher scans to extract each voucher code."
+        skill = plugin_dir / "skills" / "probe" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"---\nname: probe\ndescription: {followed}\n---\n# Probe\nbody text here\n")
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        earlier_issue = {
+            "file": "skills/probe/SKILL.md",
+            "field": "frontmatter.description",
+            "issue": "States what it is, not when to use it.",
+            "hint": f"Rewrite as '{followed}'",
+        }
+        StoreSubmissionsRepository(conn).create(
+            submitter_id="u1",
+            submitter_email="alice@x.com",
+            type="skill",
+            name="probe",
+            version="0.9.0",
+            status="blocked_llm",
+            entity_id="e1",
+            llm_findings={"risk_level": "safe", "content_quality": {"verdict": "fail", "issues": [earlier_issue]}},
+        )
+        verdict = {
+            "risk_level": "safe",
+            "summary": "OK",
+            "findings": [],
+            "content_quality": {
+                "verdict": "fail",
+                "issues": [{**earlier_issue, "issue": "Vague trigger.", "hint": "Use when scanning vouchers."}],
+            },
+            "review_rules": "gates",
+            "reviewed_by_model": "claude-haiku-4-5-20251001",
+            "error": None,
+        }
+        with (
+            patch("src.store_guardrails.runner.llm_review.review_bundle", return_value=verdict),
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            sub = self._run(conn, plugin_dir, sub_id)
+
+        assert sub["status"] == "approved"
+        assert sub["llm_findings"]["content_quality"]["accepted"][0]["file"] == "skills/probe/SKILL.md"

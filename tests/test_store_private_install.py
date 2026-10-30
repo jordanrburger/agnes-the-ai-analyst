@@ -221,81 +221,17 @@ def test_detail_marks_own_quarantined_entity_not_installable(web_client: TestCli
     assert r.json()["installable"] is False
 
 
-def test_detail_page_offers_archive_on_an_own_private_entity(web_client: TestClient):
-    """The rendered page, not just the API.
-
-    The API half of #1177 is worth nothing if the owner-actions strip still
-    renders "Delete (locked — quarantined)" — a disabled button never fires a
-    click handler, so the endpoint it would have called is unreachable.
-
-    This is the skill/agent template (`marketplace_item_detail.html`); the
-    plugin one carried its own copy of the same gate and is covered by
-    ``test_plugin_detail_page_offers_archive_on_an_own_private_entity``.
-    """
-    owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
-    entity_id, _sub_id = _seed_quarantined_entity(
-        owner_id,
-        "owner@x.com",
-        "page1",
-        status="approved",
-    )
-
-    r = web_client.get(f"/marketplace/flea/{entity_id}", cookies=owner_cookies)
-    assert r.status_code == 200, r.text
-    assert 'id="owner-archive-btn"' in r.text, "the owner has no Archive control on their own Private entity"
-    assert "Delete (locked — quarantined)" not in r.text
-    # The button the id sits on must not also be inert.
-    strip = r.text[r.text.index('id="owner-archive-btn"') - 400 : r.text.index('id="owner-archive-btn"') + 200]
-    assert "disabled" not in strip, f"Archive rendered disabled:\n{strip}"
-
-
-def test_redesigned_detail_page_offers_archive_on_an_own_private_entity(web_client: TestClient, monkeypatch):
-    """The same unlock, on the look a paper-theme instance actually serves.
-
-    Under the #896 redesign the owner-actions ladder is not the per-template
-    button strip the two tests around this one assert — it is the SHARED
-    ``detail.store_menu()`` macro, which carried its own copy of the gate and
-    kept it pinned to ``visibility_status == 'approved'``. So #1177 was fixed on
-    the legacy look only: on a paper instance the author of a Private entity saw
-    a permanently greyed-out Delete while the API would have accepted the
-    archive (Devin Review on #1196). Asserted on the redesigned render
-    specifically, because the legacy assertions pass either way.
-    """
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-    owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
-    entity_id, _sub_id = _seed_quarantined_entity(
-        owner_id,
-        "owner@x.com",
-        "paper1",
-        status="approved",
-    )
-
-    r = web_client.get(f"/marketplace/flea/{entity_id}", cookies=owner_cookies)
-    assert r.status_code == 200, r.text
-    assert 'id="owner-archive-btn"' in r.text, (
-        "the redesigned page gives the owner no Archive control on their own Private entity"
-    )
-    assert "Submission is quarantined" not in r.text
-
-    # …and the API the menu item calls actually accepts it, so menu and
-    # endpoint cannot drift apart again.
-    assert web_client.delete(f"/api/store/entities/{entity_id}", cookies=owner_cookies).status_code == 204
-
-
-def test_plugin_detail_page_offers_archive_on_an_own_private_entity(web_client: TestClient):
-    """The plugin template, reached through the real Private upload path.
-
-    `marketplace_plugin_detail.html` is a different file with its own copy of
-    the owner-actions gate, and the seed helper only makes skills — so without
-    this the plugin half of #1177 would be asserted nowhere. Uploading with
-    `access=private` also exercises the actual route into `hidden` (the
-    builder's Private choice) rather than a hand-seeded row.
-    """
+def test_viewer_offers_archive_on_an_own_private_entity(web_client: TestClient):
+    """The page's Archive control reads `own_private` from the viewer API, so
+    the flag and the DELETE endpoint must agree for a skill and for a plugin
+    reached through the real Private upload path (#1177)."""
     import io
     import json
     import zipfile
 
-    _, cookies = _create_user(web_client, "owner@x.com")
+    owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
+    skill_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "page1", status="approved")
+
     desc = "Description long enough to clear the content checks comfortably."
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -304,52 +240,20 @@ def test_plugin_detail_page_offers_archive_on_an_own_private_entity(web_client: 
             json.dumps({"name": "priv-plugin", "description": desc, "version": "0.1"}),
         )
         zf.writestr("skills/dummy/SKILL.md", f"---\nname: dummy\ndescription: {desc}\n---\n\n" + "Body text. " * 40)
-
     created = web_client.post(
         "/api/store/entities",
         files={"file": ("p.zip", buf.getvalue(), "application/zip")},
         data={"type": "plugin", "name": "priv-plugin", "description": desc, "access": "private"},
-        cookies=cookies,
+        cookies=owner_cookies,
     )
     assert created.status_code == 201, created.text
-    entity_id = created.json()["id"]
+    plugin_id = created.json()["id"]
 
-    from src.repositories import store_entities_repo
-
-    assert store_entities_repo().get(entity_id)["visibility_status"] == "hidden", (
-        "the Private choice no longer writes `hidden` — this test's premise is gone"
-    )
-
-    r = web_client.get(f"/marketplace/flea/{entity_id}", cookies=cookies)
-    assert r.status_code == 200, r.text
-    assert 'id="owner-archive-btn"' in r.text, "the owner has no Archive control on their own Private plugin"
-    assert "Delete (locked — quarantined)" not in r.text
-
-    # …and the API the button calls actually accepts it.
-    assert web_client.delete(f"/api/store/entities/{entity_id}", cookies=cookies).status_code == 204
-
-
-def test_no_quarantine_banner_on_an_own_private_entity(web_client: TestClient):
-    """The banner was the fourth surface reading `hidden` as quarantine.
-
-    For the author's own Private row it fell to the "Hidden" fallback, whose
-    copy says "nobody can install it" — false since #1178, and rendered directly
-    above the now-enabled "+ Add to my stack" (Devin Review on #1196). A
-    genuinely quarantined entity must keep its banner, which the test below
-    covers.
-    """
-    owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
-    entity_id, _sub_id = _seed_quarantined_entity(
-        owner_id,
-        "owner@x.com",
-        "nobanner1",
-        status="approved",
-    )
-
-    r = web_client.get(f"/marketplace/flea/{entity_id}", cookies=owner_cookies)
-    assert r.status_code == 200, r.text
-    assert "vis-banner" not in r.text, "the quarantine banner still greets the author of a Private entity"
-    assert "nobody can install it" not in r.text
+    for entity_id in (skill_id, plugin_id):
+        viewer = web_client.get(f"/api/marketplace/flea/{entity_id}/viewer", cookies=owner_cookies)
+        assert viewer.status_code == 200, viewer.text
+        assert viewer.json()["own_private"] is True
+        assert web_client.delete(f"/api/store/entities/{entity_id}", cookies=owner_cookies).status_code == 204
 
 
 def test_failed_archive_rollback_keeps_a_private_entity_private(web_client: TestClient, monkeypatch):
@@ -390,21 +294,16 @@ def test_failed_archive_rollback_keeps_a_private_entity_private(web_client: Test
     assert after == "hidden", f"a failed archive published the private entity as {after!r}"
 
 
-def test_detail_page_still_locks_a_genuinely_quarantined_entity(web_client: TestClient):
-    """The other half of the same gate — the page must keep refusing where the
+def test_viewer_still_locks_a_genuinely_quarantined_entity(web_client: TestClient):
+    """The other half of the same gate: the page must keep refusing where the
     API refuses, or the owner gets a live button that 403s."""
     owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
     entity_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "page2")
 
-    r = web_client.get(f"/marketplace/flea/{entity_id}", cookies=owner_cookies)
-    assert r.status_code == 200, r.text
-    assert 'id="owner-archive-btn"' not in r.text
-    # Blue spells the lock in the label; paper (the default) disables the
-    # store-menu row and states the reason in its title.
-    assert (
-        "Delete (locked — quarantined)" in r.text
-        or "Submission is quarantined. Only an admin can delete it." in r.text
-    )
+    viewer = web_client.get(f"/api/marketplace/flea/{entity_id}/viewer", cookies=owner_cookies)
+    assert viewer.status_code == 200, viewer.text
+    assert viewer.json()["own_private"] is False
+    assert web_client.delete(f"/api/store/entities/{entity_id}", cookies=owner_cookies).status_code != 204
 
 
 def test_detail_installable_agrees_with_the_install_endpoint(web_client: TestClient):

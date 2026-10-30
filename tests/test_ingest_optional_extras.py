@@ -225,7 +225,7 @@ def test_allowlisted_formats_without_a_reader_are_exactly_the_ones_we_name():
         | set(TABULAR_EXTS)
         | set(_OFFICE_EXTS)
         | set(_UNREADABLE_TIER1)
-        | {"pdf", "eml", "epub"}
+        | {"pdf", "eml", "epub", "vsdx"}
     )
     unexplained = set(TIER1_EXTENSIONS) - covered
     assert unexplained == set(), (
@@ -457,3 +457,91 @@ def test_retrieval_mode_matches_the_installed_extra():
 
     expected = "hybrid" if embedding_capability() else "lexical_only"
     assert retrieval_mode() == expected
+
+
+def _minimal_vsdx(tmp_path) -> str:
+    ns = "http://schemas.microsoft.com/office/visio/2012/main"
+    rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    path = tmp_path / "process.vsdx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr(
+            "visio/pages/pages.xml",
+            f'<Pages xmlns="{ns}" xmlns:r="{rel_ns}"><Page ID="0" Name="Intake"><Rel r:id="rId1"/></Page></Pages>',
+        )
+        z.writestr(
+            "visio/pages/_rels/pages.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="page" Target="page1.xml"/></Relationships>',
+        )
+        z.writestr(
+            "visio/pages/page1.xml",
+            f'<PageContents xmlns="{ns}"><Shapes>'
+            '<Shape ID="1"><Text>Deal <cp IX="0"/>received</Text></Shape>'
+            '<Shape ID="2" Type="Group"><Text>Review</Text><Shapes><Shape ID="3"><Text>Score target</Text></Shape>'
+            "</Shapes></Shape>"
+            '<Shape ID="4"><Text>Yes</Text></Shape>'
+            "</Shapes><Connects>"
+            '<Connect FromSheet="4" FromCell="BeginX" ToSheet="1"/><Connect FromSheet="4" FromCell="EndX" ToSheet="3"/>'
+            "</Connects></PageContents>",
+        )
+    return str(path)
+
+
+def test_vsdx_is_read_on_every_build(tmp_path, stdlib_only):
+    text = extract_text(_minimal_vsdx(tmp_path), "vsdx").full_text
+
+    assert "## Intake" in text
+    assert "- Deal received" in text and "- Score target" in text
+    assert "- Deal received → Score target (Yes)" in text
+    assert "- Yes\n" not in text
+
+
+def test_broken_vsdx_rejects_without_blaming_a_missing_extra(tmp_path):
+    path = tmp_path / "a.vsdx"
+    path.write_bytes(b"not a zip at all")
+
+    with pytest.raises(UnsupportedDocument) as exc:
+        extract_text(str(path), "vsdx")
+
+    assert "vsdx" in str(exc.value) and "built without" not in str(exc.value)
+
+
+def _single_page_vsdx(tmp_path, page_xml: str) -> str:
+    path = tmp_path / "one.vsdx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("visio/pages/page1.xml", page_xml)
+    return str(path)
+
+
+def test_vsdx_keeps_the_label_of_a_connector_glued_at_one_end(tmp_path, stdlib_only):
+    path = _single_page_vsdx(
+        tmp_path,
+        '<PageContents xmlns="http://schemas.microsoft.com/office/visio/2012/main"><Shapes>'
+        '<Shape ID="1"><Text>Intake</Text></Shape><Shape ID="3"><Text>Escalate</Text></Shape>'
+        '</Shapes><Connects><Connect FromSheet="3" FromCell="BeginX" ToSheet="1"/></Connects></PageContents>',
+    )
+
+    text = extract_text(path, "vsdx").full_text
+
+    assert "- Escalate" in text and "→" not in text
+
+
+def test_vsdx_part_declaring_a_dtd_is_refused(tmp_path, stdlib_only):
+    path = _single_page_vsdx(
+        tmp_path,
+        '<!DOCTYPE p [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><PageContents><Shapes/></PageContents>',
+    )
+
+    with pytest.raises(UnsupportedDocument, match="DTD"):
+        extract_text(path, "vsdx")
+
+
+def test_vsdx_label_quoting_a_doctype_is_still_indexed(tmp_path, stdlib_only):
+    path = _single_page_vsdx(
+        tmp_path,
+        '<?xml version="1.0"?><!-- page --><PageContents><Shapes>'
+        '<Shape ID="1"><Text><![CDATA[<!DOCTYPE html> template]]></Text></Shape></Shapes></PageContents>',
+    )
+
+    assert "<!DOCTYPE html> template" in extract_text(path, "vsdx").full_text

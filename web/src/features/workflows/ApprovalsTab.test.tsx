@@ -3,9 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { APPROVAL, APPROVAL_UNVERIFIED, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
-vi.mock('../../patterns/ProseBlocks', () => ({
-  DiagramFigure: ({ source }: { source: string }) => <pre>{source}</pre>,
-}))
+vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 
 stubFetch()
 
@@ -20,6 +18,16 @@ describe('Workflow approvals', () => {
     expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
     const asked = requestsTo('GET', '/api/workflow-approvals').map((r) => new URL(r.url))
     expect(asked.every((url) => url.searchParams.get('artifact_id') === WF_ID)).toBe(true)
+  })
+
+  it('opens only the first of several approvals and names the step and action in words', async () => {
+    const second = { ...APPROVAL, id: 'ap-2', step: 'second_note', contract: 'email.send' }
+    renderAt(TAB, {
+      'GET /api/workflow-approvals': () => json({ data: [APPROVAL, second] }),
+    })
+    expect(await screen.findByText('Notify · Post to Slack')).toBeInTheDocument()
+    expect(screen.getByText('Second note · Send an email')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
   })
 
   it('approves only after confirming, sending the hash of what was shown', async () => {

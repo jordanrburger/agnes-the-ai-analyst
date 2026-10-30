@@ -453,7 +453,7 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "title", "name")
+                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "section", "title", "name")
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -464,6 +464,16 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
     elif isinstance(payload.get("text"), str) and payload["text"]:
         protected["text"] = fence_untrusted(payload["text"])
     return protected
+
+
+def fence_knowledge_text(text: str) -> str:
+    from src.artifacts.agent_access import fence_untrusted
+
+    return f"{KNOWLEDGE_CONTENT_NOTICE}\n{fence_untrusted(text)}"
+
+
+def mark_knowledge_json(payload: dict) -> dict:
+    return {**payload, "untrusted": True, "notice": KNOWLEDGE_CONTENT_NOTICE}
 
 
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
@@ -955,14 +965,19 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
     "workflow_activate": "Activate A Workflow",
+    "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
     "workflow_pause": "Pause A Workflow",
     "workflow_resume": "Resume A Workflow",
     "workflow_consent_grant": "Grant A Workflow Consent",
     "workflow_consent_revoke": "Revoke A Workflow Consent",
+    "workflow_runs_summary": "Show A Workflow Runs Summary",
     "workflow_deputy_set": "Name A Workflow Deputy",
     "workflow_handover": "Hand Over A Workflow",
     "workflow_reconcile": "Set A Workflow Action Outcome",
+    "workflow_form": "Show A Workflow Form",
+    "workflow_form_submit": "Run A Workflow From Its Form",
+    "workflow_form_runs": "List Workflow Form Submissions",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",
@@ -1017,7 +1032,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
-    "agent_schedule_propose": "Propose A Recurring Run For The Owner",
+    "agent_schedule_propose": "Propose A Schedule Change For The Owner To Apply",
+    "agent_schedule_list": "List This Agent's Schedules And Proposals",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
@@ -1050,6 +1066,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "flag_semantic_issue": "Open Semantic Layer Issue Report",
     "certification_request_suggest": "Search Certified Answer Suggestions",
     "certification_request_file": "Open Certification Request",
+    "report_cant_answer": "Open Can't-Answer Report",
+    "cant_answer_reports_list": "List My Can't-Answer Reports",
+    "data_request_list": "List Data Requests",
+    "data_request_get": "Get Data Request",
+    "data_request_resolve": "Close Data Request",
     "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
@@ -1085,6 +1106,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "issue_comment": "Add Issue Comment",
     "issue_reply": "Add Issue Reply",
     "issue_resolve": "Close Issue Report",
+    "resolve_assigned_issue": "Close Assigned Issue Report",
+    "issue_reassign": "Reassign Issue Report",
     # An agent run's generated output files (TEAG-234) — "files" and
     # "download" are bare nouns/verbs the derived-title scheme alone
     # wouldn't flag as an action clearly enough on their own for the first.

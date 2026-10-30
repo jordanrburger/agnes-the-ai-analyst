@@ -12,6 +12,7 @@ conversations:
   user: maya@outfitters.example
   at: '2026-03-18T10:30:00Z'
   kind: user_corrected
+  states: organization_note
 questions:
 - asker: ravi@outfitters.example
   asked_at: '2026-03-30'

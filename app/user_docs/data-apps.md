@@ -177,6 +177,8 @@ linked app (below) has no tabs because nothing runs here.
 
 An admin's list shows every app on the instance, with owner and state; the ones
 the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list` shows the same mark in its **VISIBILITY** column; apps you
+own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
 
@@ -189,6 +191,11 @@ collaborators and admins) can then query the collected rows like any other table
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
 Find the tables your apps collect in the Library, or with `agnes catalog`.
+
+A new table, or a column added to one, takes a short while to become
+queryable: the app can save rows into it right away, and the rows show up in
+queries once {{ brand }} has refreshed its catalog. `agnes app tables show
+<slug> <table>` says when that refresh is still pending.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
@@ -338,11 +345,11 @@ The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Seeing what an app's queries cost
 
-When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
+When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
 
-Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
+Query time, queries and data scanned are shown for every source. Data billed appears only when BigQuery billed data for the app's queries, because other sources do not report it. It is not a price: {{ brand }} shows consumption, not dollars, so multiply it by your own rate if you need a cost.
 
-The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its spend shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
 
 The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
 

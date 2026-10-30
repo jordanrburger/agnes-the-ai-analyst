@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.worker.registry import Deferred
 from src.repositories import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 
+RESULT_RETRY_SECONDS = 30
 SUMMARY_MAX_LINES = 5
 SUMMARY_MAX_CHARS = 600
 SUMMARY_MAX_TOKENS = 400
@@ -37,9 +40,9 @@ def _ai_config() -> dict | None:
 
 
 def _extractor() -> Any:
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
-    return create_extractor_from_env_or_config(_ai_config())
+    return create_routed_extractor("voice_summary", purpose="voice_call_summary", ai_config=_ai_config())
 
 
 def _clip_summary(text: str) -> str:
@@ -151,6 +154,20 @@ def run_voice_call_post(payload: dict) -> dict:
     cost = _record_cost(call)
     summary = _write_summary(call, repo.chunks(call_id))
     return {"call_id": call_id, "reconciled_cost_usd": cost, "summary": summary}
+
+
+def run_phone_call_result(payload: dict) -> dict | Deferred:
+    from src.voice.outbound_result import ResultNotReady, run_result_job
+
+    call_id = str((payload or {}).get("call_id") or "")
+    if not call_id:
+        return {"skipped": "no call_id"}
+    try:
+        return run_result_job(call_id)
+    except ResultNotReady:
+        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=RESULT_RETRY_SECONDS))
+    except RequiresPostgresBackend:
+        return {"skipped": "requires the Postgres app-state backend"}
 
 
 def run_voice_call_sweep(payload: dict) -> dict:

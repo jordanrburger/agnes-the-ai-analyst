@@ -1,0 +1,15 @@
+{
+  "path": "/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Marketplace",
+    "chrome": "app",
+    "admin": false,
+    "entity": "curated_plugin",
+    "detail_back": "agent",
+    "legacy": false
+  }
+}

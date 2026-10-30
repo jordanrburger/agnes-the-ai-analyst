@@ -42,6 +42,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
+    ArtifactAskContext,
+    ArtifactPageContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
@@ -54,6 +56,7 @@ from app.api.artifacts_models import (
     ArtifactFacetsResponse,
     ArtifactFilteredRun,
     ArtifactFilteredRunRequest,
+    ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -285,11 +288,11 @@ class VersionSubmit(BaseModel):
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
     require_head: bool = Field(
-        default=False,
+        default=True,
         description=(
             "Refuse with 409 base_not_head (naming head_version) when base_version is no "
-            "longer the latest version — for edits that must not overwrite a publish that "
-            "landed meanwhile. Off by default: a non-head base is otherwise accepted."
+            "longer the latest live version, so a publish that landed meanwhile is never "
+            "overwritten. On by default; send false to publish on purpose from an older base."
         ),
     )
 
@@ -849,6 +852,30 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
     return out
 
 
+@router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
+def get_artifact_page_context(
+    request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
+    from app.artifacts.page_context import page_context
+
+    user, pub, level = ctx
+    return page_context(request, user, pub, level, svc)
+
+
+@router.get("/{artifact_id}/ask-context", response_model=ArtifactAskContext)
+def get_artifact_ask_context(
+    artifact_id: str,
+    request: Request,
+    v: str | None = Query(default=None, description="A published version to ask about (default: the head)."),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is."""
+    from app.web.artifact_page_state import artifact_ask_refusal, artifact_ask_target
+
+    pub, _number = artifact_ask_target(artifact_id, user, v)
+    return artifact_ask_refusal(request, user, pub)
+
+
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})
 def get_cover(
     ctx: Any = Depends(_require_read),
@@ -1192,6 +1219,46 @@ def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service))
     return links_view.context_graph(svc.repo, user, pub, decisions)
 
 
+def _require_knowledge_spaces() -> None:
+    from app.artifacts import knowledge
+
+    if not knowledge.enabled():
+        raise HTTPException(status_code=404, detail={"error": "artifact_knowledge_spaces_disabled"})
+
+
+@router.get(
+    "/{artifact_id}/knowledge",
+    response_model=ArtifactKnowledgeResponse,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+@read_once_per_request
+def get_knowledge(
+    max_chars: int = Query(default=30_000, ge=5_000, le=200_000),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Everything a reader may see about one artifact, in one read, for an agent.
+
+    The artifact's metadata, the outline of its current version (each heading
+    with the character offset ``GET .../content`` starts it at), its current
+    decisions, its comments (all open threads and the most recent closed ones,
+    as the caller may see them), its links, its latest versions and its live
+    data queries. ``max_chars`` bounds the JSON size: sections are filled in
+    that order and whatever does not fit, or is capped or truncated, is listed
+    in ``omitted`` with the call that reads it. Answers ``404
+    artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+    switch is off.
+    """
+    from app.artifacts import knowledge
+
+    user, pub, level = ctx
+    try:
+        return knowledge.build(svc, user, pub, level, _actor(user, level=level), max_chars=max_chars)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
 @router.post(
     "/{artifact_id}/related",
     status_code=201,
@@ -1316,7 +1383,7 @@ def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tupl
     page. Unreadable is the same 404 either way.
     """
     if purpose != "ask":
-        return _require_read(request, user)
+        return _require_read(request, artifact_id=ref, user=user)
     pub = pub_access.resolve_agent_artifact(ref)
     level = pub_access.agent_read_level(user, pub, ref) if pub else None
     if pub is None or level is None or not pub_access.at_least(level, "read"):

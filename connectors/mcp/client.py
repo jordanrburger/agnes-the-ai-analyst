@@ -1026,6 +1026,17 @@ def _observe_success(source: Dict[str, Any], probe: _Probe, pinned: Optional[Pin
     )
 
 
+def _capture_instructions(source: Dict[str, Any], session: Any, pinned: Optional[PinnedConnection]) -> None:
+    if pinned is not None:
+        return
+    from src import mcp_source_instructions
+
+    try:
+        mcp_source_instructions.capture(source.get("id"), getattr(session, "initialize_result", None))
+    except Exception:  # noqa: BLE001
+        logger.warning("could not capture the instructions of mcp source %s", source.get("id"), exc_info=True)
+
+
 def _source_fingerprint(source: Dict[str, Any], pinned: Optional[PinnedConnection]) -> Optional[str]:
     if pinned is not None:
         return None
@@ -1204,6 +1215,7 @@ async def list_tools_async(
             inner=inner,
             probe=probe,
         ) as session:
+            _capture_instructions(source, session, pinned)
             probe.phase = "call"
             result = await session.list_tools()
             probe.phase = "response"
@@ -1277,6 +1289,7 @@ async def call_tool_async(
             probe=probe,
             reader_credential_only=reader_credential_only,
         ) as session:
+            _capture_instructions(source, session, pinned)
             if before_call is not None:
                 try:
                     await before_call()

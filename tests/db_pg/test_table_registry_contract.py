@@ -596,6 +596,34 @@ class TestPoliciedRowRegisterInvariant:
         assert not (row["access_policy_sql"] or "")
 
 
+class TestRetirement:
+    def test_retiring_round_trips_on_pg_and_is_refused_on_duckdb(self, repos):
+        from datetime import UTC, datetime
+
+        from src.repositories import RequiresPostgresBackend
+
+        registry = repos["registry"]
+        _seed(repos, "old_t", "old_t")
+        _seed(repos, "new_t", "new_t")
+        registry.set_retirement("old_t", None, None, None)
+        assert registry.list_retired() == []
+        if repos["backend"] == "duckdb":
+            with pytest.raises(RequiresPostgresBackend):
+                registry.set_retirement("old_t", datetime.now(UTC), "new_t", "moved")
+            assert registry.get("old_t")["retired_at"] is None
+            return
+        registry.set_retirement("old_t", datetime.now(UTC), "new_t", "moved")
+        [row] = registry.list_retired()
+        assert (row["id"], row["replaced_by"], row["retired_note"], row["successor_registered"]) == (
+            "old_t",
+            "new_t",
+            "moved",
+            True,
+        )
+        registry.set_retirement("old_t", None, None, None)
+        assert registry.list_retired() == []
+
+
 class TestEnforcementModeOverride:
     def _bq(self, repos, table_id="bq_t"):
         repos["registry"].register(id=table_id, name=table_id, source_type="bigquery", query_mode="remote")

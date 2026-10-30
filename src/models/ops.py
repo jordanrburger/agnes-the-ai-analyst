@@ -82,6 +82,9 @@ class TableRegistry(Base):
     # auto-drafting session. NULL = no draft pending for this table.
     semantic_draft_pending_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     enforcement_mode: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replaced_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         Index("ix_table_registry_source_type", "source_type"),

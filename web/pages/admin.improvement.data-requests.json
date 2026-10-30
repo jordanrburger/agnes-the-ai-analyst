@@ -1,0 +1,20 @@
+{
+  "path": "/admin/improvement/data-requests",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Data requests",
+    "chrome": "admin",
+    "guard": "cant_answer_reports",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page behind the cant_answer_reports switch: Data Requests live in Postgres-only tables, so on this DuckDB-backed gate server the guard redirects home. Covered by its route test under web/src/routes/admin/improvement/."
+  }
+}

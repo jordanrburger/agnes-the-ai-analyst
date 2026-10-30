@@ -712,7 +712,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
                 binding = await run_in_threadpool(
                     preview_binding, provider_type=provider_type, subject=subject, tenant_id=realm, email=email
                 )
-            return _render_test_result(request, cfg, error, email, subject, realm, binding)
+            return _render_test_result(request, user["id"], cfg, error, email, subject, realm, binding)
 
         if error:
             return RedirectResponse(url=login_error_url(error, request.session.get("login_next")))
@@ -778,8 +778,12 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
 
 
+TEST_RESULT_SESSION_KEY = "sso_test_result"
+
+
 def _render_test_result(
     request: Request,
+    admin_id: str,
     cfg: dict,
     error: str | None,
     email: str,
@@ -787,31 +791,26 @@ def _render_test_result(
     realm: str,
     binding: dict | None,
 ):
-    """The admin test sign-in's result page: resolved claims, the
-    domain-allowlist verdict, and the :func:`preview_binding` prediction of
-    what a real sign-in would do — computed read-only (no ``ensure_user``,
-    no identity write, no cookie)."""
-    from app.web.router import _build_context, templates
-
     binding = binding or {}
     preset = sso_presets.PRESET_INFO[sso_presets.preset_of(cfg)]
     domain = email.split("@")[-1] if email and "@" in email else ""
-    ctx = _build_context(
-        request,
-        result_error=error,
-        resolved_email=email,
-        resolved_oid=subject,
-        resolved_tid=realm,
-        preset=preset.name,
-        preset_label=preset.label,
-        subject_claim=preset.subject_claim,
-        realm_claim=preset.realm_claim,
-        domain=domain,
-        domain_allowed=bool(domain and domain in cfg.get("allowed_email_domains", [])),
-        allowed_domains=cfg.get("allowed_email_domains", []),
-        display_name=cfg.get("display_name", ""),
-        binding_outcome=binding.get("outcome"),
-        binding_refusal=binding.get("refusal"),
-        binding_account_email=binding.get("account_email"),
-    )
-    return templates.TemplateResponse(request, "sso_test_result.html", ctx)
+    allowed_domains = list(cfg.get("allowed_email_domains", []))
+    request.session[TEST_RESULT_SESSION_KEY] = {
+        "admin_id": admin_id,
+        "error": error,
+        "email": email,
+        "subject": subject,
+        "realm": realm,
+        "preset": preset.name,
+        "preset_label": preset.label,
+        "subject_claim": preset.subject_claim,
+        "realm_claim": preset.realm_claim,
+        "domain": domain,
+        "domain_allowed": bool(domain and domain in allowed_domains),
+        "allowed_domains": allowed_domains,
+        "display_name": cfg.get("display_name", ""),
+        "binding_outcome": binding.get("outcome"),
+        "binding_refusal": binding.get("refusal"),
+        "binding_account_email": binding.get("account_email"),
+    }
+    return RedirectResponse(url="/admin/sso/test-result", status_code=303)

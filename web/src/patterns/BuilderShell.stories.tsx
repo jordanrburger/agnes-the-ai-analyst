@@ -70,7 +70,9 @@ function Demo({
   blocked = false,
   saved = false,
   packages = PACKAGES,
+  streaming = false,
 }: {
+  streaming?: boolean
   failing?: boolean
   engine?: string
   blocked?: boolean
@@ -80,7 +82,13 @@ function Demo({
   const [draft, setDraft] = useState<Draft>({ name: '', description: '' })
   const conversation = useBuilderConversation<Draft, Partial<Draft>>({
     draft,
-    send: (request) => reply(request, failing, engine),
+    send: (request, _signal, stream) =>
+      streaming
+        ? new Promise((resolve, reject) => {
+            stream(`Naming it **${request.draft.name || request.message}**`)
+            setTimeout(() => reply(request, failing, engine).then(resolve, reject), 1500)
+          })
+        : reply(request, failing, engine),
     onPatch: (patch) => setDraft((current) => ({ ...current, ...patch })),
     suggestions: ['A model of our orders'],
   })
@@ -124,7 +132,7 @@ function Demo({
           <BuilderSection number={1} title="Model" summary={draft.name || 'Not named yet'}>
             <pre>{JSON.stringify(draft, null, 2)}</pre>
           </BuilderSection>
-          <BuilderSection number={2} title="Datasets" summary="1 dataset">
+          <BuilderSection number={2} title="Datasets" note="what it reads" summary="1 dataset">
             <BuilderItem title="Dataset 1">
               <p>orders</p>
             </BuilderItem>
@@ -149,6 +157,8 @@ export const Default: Story = {}
 export const StubEngine: Story = { args: { engine: 'stub' } }
 
 export const Failing: Story = { args: { failing: true } }
+
+export const Streaming: Story = { args: { streaming: true } }
 
 export const Narrow: Story = {
   decorators: [
@@ -209,3 +219,30 @@ function PreviewDemo() {
 }
 
 export const Preview: StoryObj<typeof PreviewDemo> = { render: () => <PreviewDemo /> }
+
+function ChatDemo() {
+  return (
+    <BuilderShell
+      header={{ title: 'Weekly report', back: { href: '/workflows', label: 'Workflows' } }}
+      chatLabel="Designer chat"
+      chat={
+        <iframe
+          title="Designer chat"
+          srcDoc="<p style='font-family:sans-serif;padding:16px'>The page's own conversation runs here.</p>"
+          style={{ border: 0, width: '100%', height: '100%', display: 'block' }}
+        />
+      }
+      configLabel="Diagram"
+      configHint="drawn from the saved version"
+      config={
+        <BuilderSection number={1} title="Steps" summary="2 steps">
+          <BuilderItem title="Read issues">
+            <p>Every Monday</p>
+          </BuilderItem>
+        </BuilderSection>
+      }
+    />
+  )
+}
+
+export const PageSuppliedChat: StoryObj<typeof ChatDemo> = { render: () => <ChatDemo /> }

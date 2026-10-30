@@ -96,6 +96,8 @@ from app.chat.artifact_chat import validate_bound_session as validate_companion_
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
+from app.chat.workflow_designer import check_session as check_designer_session
+from app.chat.workflow_designer import is_designer_session
 from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
@@ -2035,8 +2037,11 @@ def _build_workspace_archive_once(
     # is a plain chat, which a companion may never become. Refused when the
     # binding no longer holds, refused when there is no tree to carry its
     # persona; both reach the engine as a fatal status, never as silence.
-    companion = is_artifact_bound(session)
-    if companion:
+    designer = session is not None and is_designer_session(session)
+    companion = is_artifact_bound(session) or designer
+    if designer:
+        check_designer_session(session)
+    elif companion:
         validate_companion_session(session, owner)
     root, override_active = _workspace_source()
     if not root.is_dir():

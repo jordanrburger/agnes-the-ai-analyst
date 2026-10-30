@@ -61,7 +61,12 @@ def requery(c) -> None:
     dc.expect(
         c.post(
             f"/api/artifacts/{art['id']}/versions",
-            json={"base_version": art["head_version"], "html": pages.SALES_HTML, "queries": queries},
+            json={
+                "base_version": art["head_version"],
+                "require_head": False,
+                "html": pages.SALES_HTML,
+                "queries": queries,
+            },
         ),
         200,
         201,
@@ -90,6 +95,7 @@ def new_version(c) -> None:
             f"/api/artifacts/{art['id']}/versions",
             json={
                 "base_version": art["head_version"],
+                "require_head": False,
                 "markdown": pages.travel_policy(revision),
                 "note": f"Daily allowance raised (revision {revision})",
             },

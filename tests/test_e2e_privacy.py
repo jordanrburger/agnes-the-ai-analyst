@@ -56,7 +56,7 @@ def _stub_push(monkeypatch, workspace, files) -> None:
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
     # `_server_accepts_gzip()`'s health-check probe calls `api_get` as a name
     # bound in push.py's own module scope — patching `get_server_url` above
     # does not sandbox it, so without this the probe makes a REAL network

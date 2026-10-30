@@ -4,7 +4,10 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.utils import LocalParquetIndex
 
 REMOTE_TABLE = "remote_table"
 PROVENANCE_UNKNOWN = "provenance_unknown"
@@ -24,11 +27,13 @@ def _aware(value: Any) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def table_files(row: dict[str, Any]) -> list[list[Any]] | None:
+def table_files(row: dict[str, Any], *, parquet_index: LocalParquetIndex | None = None) -> list[list[Any]] | None:
     from app.utils import resolve_local_layout_target
 
     try:
-        target = resolve_local_layout_target(str(row.get("name") or row.get("id")), row.get("source_type"))
+        target = resolve_local_layout_target(
+            str(row.get("name") or row.get("id")), row.get("source_type"), parquet_index=parquet_index
+        )
         if target is None:
             return None
         paths = [target] if target.is_file() else sorted(target.rglob("*.parquet"))
@@ -55,6 +60,7 @@ def read_versions(
     *,
     fetch_state: Callable[[str], dict[str, Any] | None] | None = None,
 ) -> dict[str, dict[str, Any]]:
+    from app.utils import LocalParquetIndex
     from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
     if fetch_state is None:
@@ -63,6 +69,7 @@ def read_versions(
         fetch_state = sync_state_repo().get_table_state
     by_id = {str(row.get("id") or ""): row for row in registry_rows}
     found: dict[str, dict[str, Any]] = {}
+    parquet_index = LocalParquetIndex()
     for table_id in dict.fromkeys(str(t) for t in table_ids):
         row = by_id.get(table_id)
         if row is None:
@@ -80,7 +87,7 @@ def read_versions(
         if not version or as_of is None:
             found[table_id] = _unresolved(table_id, PROVENANCE_UNKNOWN)
             continue
-        files = table_files(row)
+        files = table_files(row, parquet_index=parquet_index)
         if not files or max(f[3] for f in files) > int(as_of.timestamp() * 1_000_000_000):
             found[table_id] = _unresolved(table_id, PROVENANCE_UNKNOWN)
             continue

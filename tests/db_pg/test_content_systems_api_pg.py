@@ -72,6 +72,19 @@ def test_unknown_and_malformed_refs(state_backend, seeded_app_both):
 
 
 @pytest.mark.pg_only
+def test_the_page_model_opens_a_slug_on_its_latest_version(state_backend, seeded_app_both):
+    c, tok = _client(state_backend, seeded_app_both)
+    page = c.get("/api/content-systems/data-report/page", headers=tok)
+    assert page.status_code == 200, page.text
+    body = page.json()
+    assert body["ref"].startswith("agnes/data-report@")
+    assert body["builtin"] is True and body["content_kind"] == "structure"
+    assert body["example"] and body["latest_ref"] is None
+    assert body["back_href"] == "/artifacts?view=content-systems&sel=data-report"
+    assert c.get("/api/content-systems/no-such-thing/page", headers=tok).status_code == 404
+
+
+@pytest.mark.pg_only
 def test_check_reports_structure_and_fences_the_checklist(state_backend, seeded_app_both):
     c, tok = _client(state_backend, seeded_app_both)
     resp = c.post(

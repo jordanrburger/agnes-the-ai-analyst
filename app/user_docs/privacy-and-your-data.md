@@ -8,8 +8,7 @@ order: 10
 {{ brand }} is self-hosted: this instance serves your organization alone and
 runs on a server that someone operates, either your organization on its own
 infrastructure or a company that hosts it for you. This page covers what the
-product records about your work, who can see it, and what you control. For the
-short version, see [Where your data goes](/how-it-works#privacy). The public
+product records about your work, who can see it, and what you control. The public
 statement for this instance is at [/privacy](/privacy).
 
 ## You only see what you have been given
@@ -41,6 +40,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
+| A shadow run of an agent run: its answer and how it compared with the real answer | Only when an admin turns on shadow runs, which repeat some read-only runs of agents on tools only on other models; see [Running an agent without a sandbox](/documentation/agents#running-an-agent-without-a-sandbox) | Not shown to people; admins |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
 | How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, never account ids, email addresses or message text | Only when maintainer access is turned on for this instance; see [What the people who run the instance can see](#what-the-people-who-run-the-instance-can-see) | Not shown to people; admins see the setting in [Instance settings](/admin/server-config) |
 | The same operating numbers, written once a day to a Storage bucket the operator chose, never account ids, email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
@@ -212,7 +212,8 @@ that only a **super admin** can hand out:
 - **Transcript access** to read other people's conversations and what is
   derived from them (session transcripts and their summaries, other people's
   agent runs, opening {{ brand }} as another person).
-- **Audit log access** to read the audit trail of everyone.
+- **Audit log access** to read the audit trail of everyone, except the entries
+  recording what went into a person's own memory, which only that person sees.
 
 A Content admin without them still sees how {{ brand }} is used (sessions,
 tokens, cost, tools, adoption), and everyone still reads their own audit
@@ -234,7 +235,8 @@ instance uses it.
 If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by the tokens their
 sessions used in the selected period, then by their prompt count, then by
-their active days. Each person's team there is either their groups or, when
+their active days. A prompt is a message the person typed to an agent; tool
+results and messages the agent or its app add on their own do not count. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
 directory your admin imported. The team totals there never single anyone
 out: a team with fewer than 5 people is not listed on its own, its people

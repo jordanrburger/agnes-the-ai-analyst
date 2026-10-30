@@ -271,6 +271,7 @@ _POSTING_TOOLS = frozenset(
         "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "agent_schedule_list",
     )
 )
 

@@ -11,9 +11,9 @@ import {
   ThinkingIndicator,
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, type LeaveCopy } from './leaveGuard'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { ProseBlock } from './ProseView'
@@ -33,13 +33,14 @@ export type {
 export { builderErrorText, useBuilderConversation } from './builder'
 
 const BUILDER_STACK_QUERY = '(max-width: 960px)'
-
 interface BuilderShellBase {
   header: PageHeaderProps
   config: ReactNode
   configLabel: string
   configHint?: string
+  configAside?: ReactNode
   dirty?: boolean
+  leave?: LeaveCopy
   tabParam?: string
   blocked?: BuilderBlocked
 }
@@ -51,6 +52,8 @@ export interface BuilderConversationLead {
   notes?: ReactNode
   approvals?: ReactNode
   preview?: never
+  chat?: never
+  chatLabel?: never
 }
 
 export interface BuilderPreview {
@@ -66,12 +69,26 @@ export interface BuilderPreviewLead {
   placeholder?: never
   notes?: never
   approvals?: never
+  chat?: never
+  chatLabel?: never
 }
 
-export type BuilderShellProps = BuilderShellBase & (BuilderConversationLead | BuilderPreviewLead)
+export interface BuilderChatLead {
+  chat: ReactNode
+  chatLabel: string
+  conversation?: never
+  preview?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
 
-export type BuilderShellContent = Omit<BuilderShellBase, 'header'> &
-  (BuilderConversationLead | BuilderPreviewLead)
+type BuilderLead = BuilderConversationLead | BuilderPreviewLead | BuilderChatLead
+
+export type BuilderShellProps = BuilderShellBase & BuilderLead
+
+export type BuilderShellContent = Omit<BuilderShellBase, 'header'> & BuilderLead
 
 export interface BuilderBlocked {
   message: ReactNode
@@ -99,10 +116,29 @@ function Conversation({
   approvals,
 }: Omit<BuilderConversationLead, 'preview'>) {
   const [value, setValue] = useState('')
-  const { messages, suggestions, engine, pending, error, ask, stop } = conversation
+  const { messages, suggestions, engine, pending, streaming, error, ask, stop } = conversation
+  const log = useRef<HTMLDivElement | null>(null)
+  const following = useRef(true)
+  const send = (text: string) => {
+    following.current = true
+    ask(text)
+  }
+  useLayoutEffect(() => {
+    const pane = log.current
+    if (pane && following.current) pane.scrollTop = pane.scrollHeight
+  }, [streaming, messages.length, pending])
   return (
     <section className="builder-shell__chat" aria-label="Conversation">
-      <div className="builder-shell__messages" role="log" aria-live="polite">
+      <div
+        ref={log}
+        className="builder-shell__messages"
+        role="log"
+        aria-live="polite"
+        onScroll={() => {
+          const pane = log.current
+          if (pane) following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
+        }}
+      >
         <MessageBubble variant="assistant">
           <ProseBlock source={intro} />
         </MessageBubble>
@@ -111,7 +147,13 @@ function Conversation({
             {message.role === 'user' ? message.text : <ProseBlock source={message.text} />}
           </MessageBubble>
         ))}
-        {pending && <ThinkingIndicator label="Working on it" />}
+        {pending && streaming ? (
+          <MessageBubble variant="assistant">
+            <ProseBlock source={streaming} />
+          </MessageBubble>
+        ) : (
+          pending && <ThinkingIndicator label="Working on it" />
+        )}
         {approvals}
       </div>
       <div className="builder-shell__composer">
@@ -131,16 +173,17 @@ function Conversation({
                 label={suggestion}
                 variant="bubble"
                 icon={<></>}
-                onClick={() => ask(suggestion)}
+                onClick={() => send(suggestion)}
               />
             ))}
           </div>
         )}
         <PromptInput
+          className="builder-shell__prompt"
           value={value}
           onValueChange={setValue}
           onSend={(text) => {
-            ask(text)
+            send(text)
             setValue('')
           }}
           onAbort={stop}
@@ -157,8 +200,12 @@ function Conversation({
 export interface BuilderSectionProps {
   number: number
   title: string
+  note?: string
   summary?: ReactNode
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  id?: string
   actions?: ReactNode
   children: ReactNode
 }
@@ -166,20 +213,30 @@ export interface BuilderSectionProps {
 export function BuilderSection({
   number,
   title,
+  note,
   summary,
   defaultOpen = true,
+  open: controlled,
+  onOpenChange,
+  id,
   actions,
   children,
 }: BuilderSectionProps) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [own, setOwn] = useState(defaultOpen)
+  const open = controlled ?? own
+  const setOpen = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
+    <Collapsible open={open} onOpenChange={setOpen} className="builder-section" id={id}>
       <div className="builder-section__head">
         <Collapsible.Trigger className="builder-section__toggle">
-          <span className="builder-section__number" aria-hidden>
-            {number}
-          </span>
-          <h3>{title}</h3>
+          <span className="builder-section__number">{number}</span>
+          <h3>
+            {title}
+            {note && <span className="builder-section__note"> {note}</span>}
+          </h3>
           {summary && <span className="builder-section__summary">{summary}</span>}
           <ChevronRight className="builder-section__chevron" aria-hidden />
         </Collapsible.Trigger>
@@ -356,56 +413,79 @@ function Pane({
 }
 
 export function BuilderShell(props: BuilderShellProps) {
-  const { header, config, configLabel, configHint, dirty = false, tabParam, blocked } = props
+  const {
+    header,
+    config,
+    configLabel,
+    configHint,
+    configAside,
+    dirty = false,
+    leave,
+    tabParam,
+    blocked,
+  } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
   if (blocked)
     return (
       <div className="builder-shell">
         <PageHeader {...header} />
         <Blocked blocked={blocked} />
-        <LeaveGuard dirty={dirty} tabParam={tabParam} />
+        <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
       </div>
     )
-  const lead = props.preview ? (
-    <Pane label={props.preview.label} hint={props.preview.hint}>
-      {props.preview.children}
-    </Pane>
-  ) : (
-    <Conversation
-      conversation={props.conversation}
-      intro={props.intro}
-      placeholder={props.placeholder}
-      notes={props.notes}
-      approvals={props.approvals}
-    />
-  )
+  const lead =
+    props.chatLabel !== undefined ? (
+      <section
+        className="builder-shell__chat builder-shell__chat--framed"
+        aria-label={props.chatLabel}
+      >
+        {props.chat}
+      </section>
+    ) : props.preview ? (
+      <Pane label={props.preview.label} hint={props.preview.hint}>
+        {props.preview.children}
+      </Pane>
+    ) : (
+      <Conversation
+        conversation={props.conversation}
+        intro={props.intro}
+        placeholder={props.placeholder}
+        notes={props.notes}
+        approvals={props.approvals}
+      />
+    )
   const pane = (
     <Pane
       label={configLabel}
       hint={configHint}
-      progress={props.conversation && <Progress conversation={props.conversation} />}
+      progress={props.conversation ? <Progress conversation={props.conversation} /> : configAside}
     >
       {config}
     </Pane>
   )
+  const chatVariant = props.chatLabel !== undefined
+  const body = stacked ? (
+    <div className="builder-shell__stack">
+      {lead}
+      {pane}
+    </div>
+  ) : (
+    <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
+      <ResizablePanel defaultSize="42" minSize="28">
+        {lead}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel minSize="30">{pane}</ResizablePanel>
+    </ResizablePanelGroup>
+  )
+  const classes = ['builder-shell']
+  if (chatVariant) classes.push('builder-shell--chat')
+  if (chatVariant && !stacked) classes.push('builder-shell--pinned')
   return (
-    <div className="builder-shell">
+    <div className={classes.join(' ')}>
       <PageHeader {...header} />
-      {stacked ? (
-        <div className="builder-shell__stack">
-          {lead}
-          {pane}
-        </div>
-      ) : (
-        <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
-          <ResizablePanel defaultSize="42" minSize="28">
-            {lead}
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel minSize="30">{pane}</ResizablePanel>
-        </ResizablePanelGroup>
-      )}
-      <LeaveGuard dirty={dirty} tabParam={tabParam} />
+      {chatVariant ? <div className="builder-shell__body">{body}</div> : body}
+      <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
     </div>
   )
 }

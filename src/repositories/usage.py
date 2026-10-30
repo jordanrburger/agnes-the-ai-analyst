@@ -49,13 +49,24 @@ def _activity_params(since: datetime, user_id: str | None = None) -> dict:
 
 
 _ACTIVITY_ROLLUP = """
+    per_session AS (
+        SELECT user_id, session, BOOL_OR(counted) AS counted, SUM(tokens) AS tokens, SUM(prompts) AS prompts
+        FROM active
+        GROUP BY user_id, session
+    ),
+    day_counts AS (
+        SELECT user_id, COUNT(*) AS active_days
+        FROM (SELECT DISTINCT user_id, day FROM active WHERE counted) d
+        GROUP BY user_id
+    ),
     days AS (
         SELECT
             user_id,
-            COUNT(DISTINCT day) AS active_days,
-            COUNT(DISTINCT session) AS sessions,
-            COALESCE(SUM(tokens), 0) AS tokens
-        FROM active
+            SUM(CASE WHEN counted THEN 1 ELSE 0 END) AS sessions,
+            COALESCE(SUM(tokens), 0) AS tokens,
+            COALESCE(SUM(prompts), 0) AS prompts,
+            SUM(CASE WHEN prompts > 0 THEN 1 ELSE 0 END) AS prompted_sessions
+        FROM per_session
         GROUP BY user_id
     ),
     tools AS (
@@ -65,36 +76,25 @@ _ACTIVITY_ROLLUP = """
             SELECT user_id, session, MAX(distinct_tools) AS distinct_tools FROM owned GROUP BY user_id, session
         ) o ON o.user_id = a.user_id AND o.session = a.session
         GROUP BY a.user_id
-    ),
-    started AS (
-        SELECT
-            user_id,
-            COALESCE(SUM(user_messages), 0) AS prompts,
-            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions
-        FROM summaries
-        WHERE in_window
-        GROUP BY user_id
     )
     SELECT
-        COALESCE(d.user_id, p.user_id) AS user_id,
-        COALESCE(d.active_days, 0) AS active_days,
-        COALESCE(d.sessions, 0) AS sessions,
-        COALESCE(p.prompts, 0) AS prompts,
-        COALESCE(p.prompted_sessions, 0) AS prompted_sessions,
+        d.user_id,
+        COALESCE(c.active_days, 0) AS active_days,
+        d.sessions,
+        d.prompts,
+        d.prompted_sessions,
         COALESCE(t.tools_used, 0) AS tools_used,
-        COALESCE(d.tokens, 0) AS tokens
+        d.tokens
     FROM days d
-    FULL OUTER JOIN started p ON p.user_id = d.user_id
-    LEFT JOIN tools t ON t.user_id = COALESCE(d.user_id, p.user_id)
+    LEFT JOIN day_counts c ON c.user_id = d.user_id
+    LEFT JOIN tools t ON t.user_id = d.user_id
     ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC
 """
 
 _ACTIVITY_BY_DAY = """
-    SELECT COALESCE(a.day, p.day) AS day, COALESCE(a.sessions, 0), COALESCE(p.prompts, 0)
-    FROM (SELECT day, COUNT(DISTINCT session) AS sessions FROM active GROUP BY day) a
-    FULL OUTER JOIN (
-        SELECT start_day AS day, SUM(user_messages) AS prompts FROM summaries WHERE in_window GROUP BY start_day
-    ) p ON p.day = a.day
+    SELECT day, COUNT(DISTINCT CASE WHEN counted THEN session END), COALESCE(SUM(prompts), 0)
+    FROM active
+    GROUP BY day
     ORDER BY 1
 """
 
@@ -123,7 +123,9 @@ _ACTIVE_FROM_TOKEN_GROUPS = """active AS (
                 user_id,
                 session,
                 day,
-                input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens
+                basis <> 'prompt' AS counted,
+                input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens,
+                prompts
             FROM token_groups
         )"""
 
@@ -138,7 +140,12 @@ _TOKEN_GROUPS = """
         SUM(input_tokens),
         SUM(output_tokens),
         SUM(cache_read_tokens),
-        SUM(cache_creation_tokens)
+        SUM(cache_creation_tokens),
+        SUM(long_prompt_input_tokens),
+        SUM(long_prompt_output_tokens),
+        SUM(long_prompt_cache_read_tokens),
+        SUM(long_prompt_cache_creation_tokens),
+        SUM(prompts)
     FROM token_groups
     GROUP BY user_id, session, day, model, basis
     ORDER BY user_id, session, day, basis, model
@@ -158,6 +165,13 @@ def _token_group_rows(rows: Sequence) -> list[dict]:
             "output": int(r[7] or 0),
             "cache_read": int(r[8] or 0),
             "cache_creation": int(r[9] or 0),
+            "long_prompt": {
+                "input": int(r[10] or 0),
+                "output": int(r[11] or 0),
+                "cache_read": int(r[12] or 0),
+                "cache_creation": int(r[13] or 0),
+            },
+            "prompts": int(r[14] or 0),
         }
         for r in rows
     ]
@@ -299,12 +313,17 @@ class UsageRepository:
                 CASE WHEN priced THEN input_tokens ELSE 0 END AS input_tokens,
                 CASE WHEN priced THEN output_tokens ELSE 0 END AS output_tokens,
                 CASE WHEN priced THEN cache_read_tokens ELSE 0 END AS cache_read_tokens,
-                CASE WHEN priced THEN cache_creation_tokens ELSE 0 END AS cache_creation_tokens
+                CASE WHEN priced THEN cache_creation_tokens ELSE 0 END AS cache_creation_tokens,
+                0 AS long_prompt_input_tokens,
+                0 AS long_prompt_output_tokens,
+                0 AS long_prompt_cache_read_tokens,
+                0 AS long_prompt_cache_creation_tokens,
+                CASE WHEN priced THEN COALESCE(user_messages, 0) ELSE 0 END AS prompts
             FROM span_days
         ),
         {active},
         active_sessions AS (
-            SELECT DISTINCT user_id, session FROM active
+            SELECT DISTINCT user_id, session FROM active WHERE counted
         )
     """
 
@@ -351,7 +370,7 @@ class UsageRepository:
         ctes, params = self._active_session_days(since, user_id)
         return _activity_rows(self.conn.execute(f"WITH {ctes}, {_ACTIVITY_ROLLUP}", params).fetchall())
 
-    def summary_activity_by_day(self, user_id: str, since: datetime) -> list[dict]:
+    def summary_activity_by_day(self, user_id: str | None, since: datetime) -> list[dict]:
         """Sessions active and prompts on each day of ``[since, now)`` for one
         user: sessions by the rule of :meth:`summary_active_days_by_user`,
         prompts on the day their session started. Days with neither are
@@ -363,9 +382,12 @@ class UsageRepository:
         """Percentile latency per audit action over the window. Uses
         approx_quantile; on failure falls back to pulling raw durations and
         computing percentiles in Python."""
+        from src.audit_events import OWNER_ONLY_ACTIONS
+
+        owner_only = sorted(OWNER_ONLY_ACTIONS)
         try:
             rows = self.conn.execute(
-                """SELECT action,
+                f"""SELECT action,
                           approx_quantile(duration_ms, 0.5)  AS p50,
                           approx_quantile(duration_ms, 0.95) AS p95,
                           approx_quantile(duration_ms, 0.99) AS p99,
@@ -373,9 +395,10 @@ class UsageRepository:
                           COUNT(*) AS n
                    FROM audit_log
                    WHERE timestamp >= ? AND duration_ms IS NOT NULL AND duration_ms > 0
+                     AND action NOT IN ({",".join("?" for _ in owner_only)})
                    GROUP BY action HAVING n >= 5
                    ORDER BY p95 DESC LIMIT ?""",
-                [cutoff, limit],
+                [cutoff, *owner_only, limit],
             ).fetchall()
             return [
                 {
@@ -994,20 +1017,69 @@ class UsageRepository:
         )
 
     def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> list[dict]:
+        return self.sessions_page(filters, sort_col=sort_col, direction=direction, limit=limit, offset=offset)[0]
+
+    def sessions_page(
+        self,
+        filters: dict,
+        *,
+        sort_col: str,
+        direction: str,
+        limit: int,
+        offset: int = 0,
+        after: tuple | None = None,
+    ) -> tuple[list[dict], tuple | None]:
         where_sql, params = self._sessions_where(filters)
         col = self._SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
+        if after is None:
+            fetched = self._session_rows(
+                where_sql,
+                params,
+                col=col,
+                order=f"{col} {direction} NULLS LAST, session_file",
+                limit=limit + 1,
+                offset=offset,
+            )
+        else:
+            value, last_file = after
+            cmp = "<" if direction == "DESC" else ">"
+            fetched = []
+            if value is not None:
+                fetched = self._session_rows(
+                    f"{where_sql} AND {col} {cmp}= ? AND ({col} {cmp} ? OR session_file > ?)",
+                    [*params, value, value, last_file],
+                    col=col,
+                    order=f"{col} {direction}, session_file",
+                    limit=limit + 1,
+                )
+            if len(fetched) <= limit:
+                tail, tail_params = (" AND session_file > ?", [last_file]) if value is None else ("", [])
+                fetched += self._session_rows(
+                    f"{where_sql} AND {col} IS NULL{tail}",
+                    [*params, *tail_params],
+                    col=col,
+                    order="session_file",
+                    limit=limit + 1 - len(fetched),
+                )
+        page = fetched[:limit]
+        next_key = (page[-1][1], page[-1][0]["session_file"]) if len(fetched) > limit else None
+        return [row for row, _ in page], next_key
+
+    def _session_rows(
+        self, where_sql: str, params: list, *, col: str, order: str, limit: int, offset: int = 0
+    ) -> list[tuple[dict, Any]]:
         rows = self.conn.execute(
-            f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total
+            f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total, {col} AS sort_value
                FROM usage_session_summary WHERE {where_sql}
-               ORDER BY {col} {direction} NULLS LAST, session_file
+               ORDER BY {order}
                LIMIT ? OFFSET ?""",
-            params + [limit, offset],
+            [*params, limit, offset],
         ).fetchall()
         # `tool_calls_total` rides along as a DERIVED column — which columns
         # add up to "all tool calls" depends on the row's processor version
         # (see `_CALLS_SUM`), and no client should re-derive that.
-        return [dict(zip([*self._SESSION_COLS, "tool_calls_total"], r, strict=False)) for r in rows]
+        return [(dict(zip([*self._SESSION_COLS, "tool_calls_total"], r[:-1], strict=True)), r[-1]) for r in rows]
 
     def sessions_kpis(self, filters: dict) -> dict:
         where_sql, params = self._sessions_where(filters)
@@ -1171,6 +1243,9 @@ class UsageRepository:
                 "cache_read_tokens": int(r[4] or 0),
                 "cache_creation_tokens": int(r[5] or 0),
                 "measured_sessions": int(r[6] or 0),
+                "long_prompt": dict.fromkeys(
+                    ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"), 0
+                ),
             }
             for r in rows
         ]
@@ -1512,7 +1587,8 @@ class UsageRepository:
                        COUNT(*),
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
-                       COALESCE(SUM({self._CALLS_SUM}), 0)
+                       COALESCE(SUM({self._CALLS_SUM}), 0),
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
                     AND {self.REAL_SESSION_PREDICATE}
@@ -1527,6 +1603,7 @@ class UsageRepository:
                 "prompts": int(r[4] or 0),
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
+                "unattributed_prompts": int(r[7] or 0),
             }
             for r in rows
         }
@@ -1665,7 +1742,8 @@ class UsageRepository:
                        COUNT(*),
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
-                       COALESCE(SUM({self._CALLS_SUM}), 0)
+                       COALESCE(SUM({self._CALLS_SUM}), 0),
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
                     AND (user_id = ? OR username = ?)
@@ -1681,6 +1759,7 @@ class UsageRepository:
                 "prompts": int(r[4] or 0),
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
+                "unattributed_prompts": int(r[7] or 0),
             }
             for r in rows
         }
@@ -2750,9 +2829,12 @@ def _merge_frequency(raw_rows: list, identity_keys: dict[str, str]) -> list[dict
 
 def _slow_actions_from_raw(raw_rows: list, limit: int) -> list[dict]:
     """Compute p50/p95/p99/max per action from (action, duration_ms) rows."""
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
     action_durations: dict[str, list[float]] = {}
     for action, duration_ms in raw_rows:
-        action_durations.setdefault(action, []).append(float(duration_ms))
+        if action not in OWNER_ONLY_ACTIONS:
+            action_durations.setdefault(action, []).append(float(duration_ms))
     out = []
     for action, vals in action_durations.items():
         if len(vals) < 5:

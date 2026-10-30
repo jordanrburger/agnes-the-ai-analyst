@@ -358,6 +358,10 @@ def _strip_body(body: Any) -> Any:
         out["fork"] = {name: _strip_body(branch) for name, branch in out["fork"].items()}
     if isinstance(out.get("for"), dict):
         out["for"] = {**out["for"], "do": _strip_steps(out["for"].get("do"))} if "do" in out["for"] else out["for"]
+    if isinstance(out.get("rework"), dict):
+        out["rework"] = (
+            {**out["rework"], "do": _strip_steps(out["rework"].get("do"))} if "do" in out["rework"] else out["rework"]
+        )
     return out
 
 

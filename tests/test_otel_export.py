@@ -1343,3 +1343,171 @@ def test_a_blank_vault_row_pauses_export(runtime_otel):
     runtime_otel[0]["endpoint"] = "https://collector.example"
     runtime_otel[0]["headers"] = "   "
     assert otel.collector() is None
+
+
+class _RowsEngine:
+    def __init__(self, rows):
+        self.rows = rows
+        self.connects = 0
+
+    def run_span_rows(self, _ids):
+        self.connects += 1
+        return self.rows
+
+    def step_span_rows(self, _ids):
+        self.connects += 1
+        return self.rows
+
+
+def _workflow_run_row(**over):
+    from datetime import UTC, datetime
+
+    row = {
+        "id": "wfr_1",
+        "root_run_id": "wfr_1",
+        "parent_run_id": None,
+        "depth": 0,
+        "artifact_id": "art_1",
+        "version_number": 3,
+        "trigger_kind": "manual",
+        "mode": "live",
+        "state": "failed",
+        "started_at": datetime(2026, 10, 1, 8, 0, 0, 123456, tzinfo=UTC),
+        "finished_at": datetime(2026, 10, 1, 8, 30, 5, 654321, tzinfo=UTC),
+        "goal": "secret goal",
+        "error": "secret error",
+        "output": {"x": "secret output"},
+    }
+    row.update(over)
+    return row
+
+
+@pytest.fixture
+def workflows_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+
+
+def test_workflow_run_span_carries_only_allowlisted_attributes(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    telemetry.runs_finished(_RowsEngine([_workflow_run_row()]), ["wfr_1"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.name == "workflow.run"
+    assert set(span.attributes) == {
+        "agnes.kind",
+        "agnes.workflow.run_id",
+        "agnes.workflow.artifact_id",
+        "agnes.workflow.version",
+        "agnes.workflow.root_run_id",
+        "agnes.workflow.depth",
+        "agnes.workflow.trigger_kind",
+        "agnes.workflow.mode",
+        "agnes.workflow.state",
+        "agnes.workflow.duration_ms",
+    }
+    assert span.status.status_code.name == "ERROR"
+    assert span.status.description is None
+    assert not any("secret" in str(v) for v in span.attributes.values())
+
+
+def test_workflow_span_is_backdated_to_the_database_times(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    row = _workflow_run_row()
+    telemetry.runs_finished(_RowsEngine([row]), ["wfr_1"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.start_time == 1_790_841_600_123_456_000
+    assert span.end_time == 1_790_843_405_654_321_000
+    assert span.attributes["agnes.workflow.duration_ms"] == 1805530
+
+
+def test_a_run_cancelled_before_it_started_is_a_zero_length_span(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    row = _workflow_run_row(state="cancelled", started_at=None)
+    telemetry.runs_finished(_RowsEngine([row]), ["wfr_1"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.start_time == span.end_time
+    assert span.attributes["agnes.workflow.state"] == "cancelled"
+    assert span.attributes["agnes.workflow.duration_ms"] == 0
+    assert span.status.status_code.name == "OK"
+
+
+def test_internal_marker_steps_emit_no_span(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    base = {**_workflow_run_row(), "run_id": "wfr_1", "attempts": 1, "agent_run_id": None}
+    rows = [
+        {**base, "id": "wfs_1", "step_path": "__input"},
+        {**base, "id": "wfs_2", "step_path": "round:iter"},
+        {**base, "id": "wfs_3", "step_path": "draft"},
+    ]
+    telemetry.steps_finished(_RowsEngine(rows), ["wfs_1", "wfs_2", "wfs_3"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.name == "workflow.step"
+    assert span.attributes["agnes.workflow.step_path"] == "draft"
+
+
+def test_a_failing_exporter_never_breaks_the_workflow(otel_exporter, monkeypatch, workflows_on):
+    from src.workflows.engine import telemetry
+
+    def boom(*_a, **_k):
+        raise RuntimeError("collector down")
+
+    monkeypatch.setattr(otel, "tracer", boom)
+    telemetry.runs_finished(_RowsEngine([_workflow_run_row()]), ["wfr_1"])
+    telemetry.steps_finished(_RowsEngine([]), ["wfs_1"])
+    assert otel_exporter.get_finished_spans() == ()
+
+
+def test_nothing_is_emitted_or_queried_while_otlp_is_not_configured():
+    from src.workflows.engine import telemetry
+
+    otel.shutdown_otel()
+    engine = _RowsEngine([_workflow_run_row()])
+    telemetry.runs_finished(engine, ["wfr_1"])
+    telemetry.steps_finished(engine, ["wfs_1"])
+    assert engine.connects == 0
+
+
+def test_nothing_is_emitted_while_the_workflows_switch_is_off(otel_exporter, monkeypatch):
+    from src.workflows.engine import telemetry
+
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    engine = _RowsEngine([_workflow_run_row(state="cancelled")])
+    telemetry.runs_finished(engine, ["wfr_1"])
+    assert engine.connects == 0
+    assert otel_exporter.get_finished_spans() == ()
+
+
+def test_an_action_step_finished_through_the_receipt_emits_one_step_span(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.workflows.engine.executors import SendResult
+    from src.workflows.engine.walk import Walk
+
+    emitted = []
+    repo = SimpleNamespace(step_spans=emitted.append)
+
+    def record_result(*_a, in_txn, **_k):
+        in_txn(object(), {"id": "rcpt_1"})
+        return {"id": "rcpt_1"}
+
+    walk = object.__new__(Walk)
+    walk.info = SimpleNamespace(run={"mode": "test", "root_run_id": "wfr_1"})
+    walk.co = SimpleNamespace(
+        engine=repo, dispatcher=SimpleNamespace(record_result=record_result), fence=None, last_output={}
+    )
+    monkeypatch.setattr(Walk, "repo_finish_in", lambda *_a, **_k: True)
+    contract = SimpleNamespace(effect="write", name="x.y")
+    result = walk.record(
+        {},
+        {"id": "wfs_1"},
+        contract,
+        None,
+        {"id": "att_1", "invocation_id": "inv_1"},
+        SendResult(outcome="accepted"),
+        1,
+    )
+    assert result is None
+    assert emitted == [["wfs_1"]]

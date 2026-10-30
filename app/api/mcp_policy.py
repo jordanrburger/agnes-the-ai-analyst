@@ -270,7 +270,7 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
     try:
         from src.repositories import agents_repo
 
-        agent = agents_repo().get_by_id(str(agent_id))
+        agent = agents_repo().get_by_id(str(agent_id), include_managed=True)
         if agent and agent.get("is_default") and str(agent.get("owner_user_id")) == base.user_id:
             return base
     except Exception:
@@ -335,7 +335,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
         agent_id = getattr(session, "agent_id", None)
         if not agent_id:
             return None
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if not agent or agent.get("deleted_at") is not None:
             return None
         if str(agent.get("owner_user_id")) != str(user_id):

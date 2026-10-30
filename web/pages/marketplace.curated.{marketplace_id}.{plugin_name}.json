@@ -1,0 +1,20 @@
+{
+  "path": "/marketplace/curated/{marketplace_id}/{plugin_name}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Marketplace",
+    "chrome": "app",
+    "admin": false,
+    "entity": "curated_plugin",
+    "detail_back": "plugin",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "marketplace-curated"
+  }
+}

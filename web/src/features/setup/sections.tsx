@@ -53,9 +53,8 @@ function signedInQuickInstall(setup: SetupInstall, brand: string, script: string
             One click copies the setup script to your clipboard. Paste the result into Claude Code
             to finish. The script reads your login token from <code>~/.agnes/token</code> and this
             page doesn't create it — save one from step 1 of{' '}
-            <a href="/how-it-works#cli">the install guide</a> first. That step stays available
-            whether or not you have onboarded already, so it is also the way to set up a second
-            machine.
+            <a href="/home#cli">the install guide</a> first. That step stays available whether or
+            not you have onboarded already, so it is also the way to set up a second machine.
           </p>
           <CopyValue
             label="Setup a new Claude Code"
@@ -127,7 +126,7 @@ function tokenSection(): DetailSection {
         <p>
           Tokens let the CLI, CI jobs, and Claude Code talk to the server without a browser session.
           For a normal Claude Code install you do not need this page: step 1 of{' '}
-          <a href="/how-it-works#cli">the install guide</a> mints a token and saves it to{' '}
+          <a href="/home#cli">the install guide</a> mints a token and saves it to{' '}
           <code>~/.agnes/token</code> in one click. Mint one by hand here when you want a second
           token for CI, or a shell-scoped one for the commands below.
         </p>

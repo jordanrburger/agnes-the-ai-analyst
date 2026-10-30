@@ -10,7 +10,7 @@ from app.api.artifacts import _actor, _service, _translate
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
-from app.instance_config import get_agent_workflows_enabled
+from app import instance_config
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.workflows import service as workflows
@@ -18,7 +18,7 @@ from src.workflows.validator import ValidationResult
 
 
 def require_workflows_enabled(user: Any = Depends(get_current_user)) -> None:
-    if not get_agent_workflows_enabled():
+    if not instance_config.get_agent_workflows_enabled():
         raise HTTPException(status_code=404, detail={"error": "feature_disabled"})
     pub_access.ensure_artifacts_enabled()
 
@@ -93,6 +93,14 @@ class WorkflowSaved(BaseModel):
     warnings: list[IssueOut]
 
 
+class VersionRestore(BaseModel):
+    base_version: int = Field(ge=1, description="The head version you looked at; a newer head refuses the restore.")
+
+
+class WorkflowRestored(WorkflowSaved):
+    restored_from: int
+
+
 class WorkflowListItem(BaseModel):
     artifact_id: str
     title: str | None = None
@@ -119,12 +127,22 @@ class DriftOut(BaseModel):
     current: str | None = None
 
 
+class LastActivationOut(BaseModel):
+    activation_id: str
+    activated_at: datetime
+    activated_by: str
+    note: str | None = None
+    state: str
+
+
 class WorkflowVersionOut(BaseModel):
     version_number: int
     digest: str
     created_by: str | None = None
+    restored_from: int | None = None
     created_at: datetime
     contract_drift: list[DriftOut]
+    last_activation: LastActivationOut | None = None
     definition: dict[str, Any] | None = None
     yaml: str | None = None
 
@@ -148,8 +166,12 @@ class WorkflowShow(BaseModel):
     active_activation_id: str | None = None
     needs_reactivation: bool = False
     deputy_view: bool = False
+    can_manage: bool = False
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
+    undo_target: int | None = Field(
+        default=None, description="The version the head's \"Back to version\" goes to; null when there is none."
+    )
     version: WorkflowVersionOut | None = None
 
 
@@ -279,6 +301,8 @@ def show_workflow(
         "active_authority_epoch": active_epoch,
         "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
+        "can_manage": level is not None and pub_access.at_least(level, "manage"),
+        "undo_target": workflows.undo_target(pub["id"]) if level is not None else None,
     }
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
@@ -312,6 +336,41 @@ def add_version(body: VersionCreate, ctx: Any = Depends(_require_manage), svc: A
         action="workflow.version.create",
         resource=pub["id"],
         params={"version": saved["version_number"], "digest": saved["digest"]},
+    )
+    return saved
+
+
+@router.post("/{artifact_id}/versions/{version}/restore", status_code=201, response_model=WorkflowRestored)
+def restore_version(
+    artifact_id: str,
+    version: int,
+    body: VersionRestore,
+    ctx: Any = Depends(_require_manage),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Save an older version's definition as a new version. An Editor does it; the active version does not change."""
+    user, pub, level = ctx
+    try:
+        saved = workflows.restore_version(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            version_number=version,
+            base_version=body.base_version,
+            artifacts_service=svc,
+        )
+    except workflows.NotAWorkflow as exc:
+        raise _not_a_workflow() from exc
+    except workflows.VersionNotFound as exc:
+        raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
+    except workflows.DefinitionInvalid as exc:
+        raise _invalid(exc.result) from exc
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="workflow.version.restore",
+        resource=pub["id"],
+        params={"version": saved["version_number"], "restored_from": version, "digest": saved["digest"]},
     )
     return saved
 

@@ -52,3 +52,9 @@ def sees_proposal(curated: set[str] | None, proposal: dict[str, Any]) -> bool:
 
 def memory_review_reachable(user: dict) -> bool:
     return delivery_enabled() and memory_reviewer_visible(user)
+
+
+def curator_tools_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("memory_curator_tools"))

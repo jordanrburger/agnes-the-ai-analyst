@@ -24,6 +24,7 @@ _turn = st.tuples(
     st.integers(0, 120_000),
     st.integers(0, 5_000),
     st.booleans(),
+    st.one_of(st.none(), st.integers(0, 2)),
 )
 _session = st.fixed_dictionaries(
     {
@@ -36,6 +37,7 @@ _session = st.fixed_dictionaries(
         "recording": st.sampled_from(("full", "partial", "none")),
         "turn_user": st.sampled_from(("owner", "null")),
         "chat": st.sampled_from((None, "a", "b")),
+        "prompts": st.integers(0, 4),
     }
 )
 _orphan = st.tuples(st.sampled_from(USERS), st.integers(0, 40), st.sampled_from(MODELS), st.integers(1, 9_000))
@@ -77,7 +79,7 @@ def _seed(backend: str, sessions: list[dict], orphans: list[tuple]) -> None:
         started = min(now, now - timedelta(days=s["days_ago"]) + timedelta(hours=s["hour"]))
         ended = min(now, started + timedelta(days=s["length"]))
         recorded = []
-        for k, (offset, hour, model, input_tokens, output_tokens, placed) in enumerate(s["turns"]):
+        for k, (offset, hour, model, input_tokens, output_tokens, placed, prompts) in enumerate(s["turns"]):
             at = min(ended, started + timedelta(days=min(offset, s["length"]), hours=hour))
             recorded.append(
                 {
@@ -89,6 +91,7 @@ def _seed(backend: str, sessions: list[dict], orphans: list[tuple]) -> None:
                     "input_tokens": input_tokens,
                     "output_tokens": output_tokens,
                     "occurred_at": at if placed else None,
+                    "prompts": prompts,
                 }
             )
         input_total = sum(t["input_tokens"] for t in recorded)
@@ -103,7 +106,7 @@ def _seed(backend: str, sessions: list[dict], orphans: list[tuple]) -> None:
                 "user_id": s["user"],
                 "started_at": started,
                 "ended_at": ended,
-                "user_messages": 1,
+                "user_messages": s["prompts"],
                 "primary_model": s["model"],
                 "input_tokens": input_total,
                 "output_tokens": output_total,
@@ -144,7 +147,11 @@ def _assert_surfaces_agree() -> dict:
             mine = usage_stats.summed_cost([usage[user]])
             assert mine == pytest.approx(view["cost_usd"], abs=USD)
             assert usage_stats.cost_usd_for_user(user, period) == pytest.approx(view["cost_usd"], abs=USD)
-            seen[user, period] = view
+            prompts = strip[0]["prompts"] if strip else 0
+            by_day = repo.summary_activity_by_day(user, since)
+            assert prompts == sum(d["prompts"] for d in by_day) == usage[user]["prompts"], (user, period)
+            assert prompts == board.get(user, {"prompts": 0})["prompts"], (user, period)
+            seen[user, period] = view, by_day
         instance = usage_stats.cost_usd_for_user(None, period)
         assert instance == pytest.approx(usage_stats.summed_cost(usage.values()), abs=USD * len(USERS))
     return seen
@@ -171,6 +178,8 @@ def test_every_surface_reports_the_same_tokens_and_cost(backend, sessions, orpha
     rolled_up = _assert_surfaces_agree()
     if backend == "pg":
         _drop_rollup()
+        assert _assert_surfaces_agree() == rolled_up
+        usage_turns_repo().rebuild_turn_days()
         assert _assert_surfaces_agree() == rolled_up
 
 

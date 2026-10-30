@@ -151,7 +151,7 @@ def _reject_token_placeholder(content: str) -> None:
     """400 when install-prompt content references the retired ``{token}``.
 
     The renderer stopped substituting `{token}` when the PAT handoff moved
-    to the install guide's own login-token step (/how-it-works#cli, and
+    to the install guide's own login-token step (/home#cli, and
     /home's step 4): the token is saved to ~/.agnes/token before the prompt
     is generated, and the prompt body must stay token-free. Content still
     carrying the placeholder would emit the literal string `{token}` and

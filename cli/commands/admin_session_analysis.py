@@ -291,11 +291,12 @@ def taxonomy_refit(as_json: bool = typer.Option(False, "--json")):
 
 
 findings_app = typer.Typer(
-    help="Topic Findings: Conversation Topics and Categories that need attention.", no_args_is_help=True
+    help="Topic Findings: Conversation Topics, Categories and agents that need attention.", no_args_is_help=True
 )
 session_analysis_app.add_typer(findings_app, name="findings")
 
-_FINDING_KINDS = ("low_success", "recurring_missing_knowledge", "repeated_teaching")
+_FINDING_KINDS = ("low_success", "recurring_missing_knowledge", "repeated_teaching", "agent_low_success")
+_FINDING_LEVELS = ("topic", "category", "agent")
 _FINDING_STATUSES = ("open", "acted", "dismissed", "resolved")
 _FINDING_LIST_HINT = "Run `agnes admin session-analysis findings list` to see finding ids."
 
@@ -307,14 +308,25 @@ def _check_choices(values: list[str] | None, allowed: tuple[str, ...], what: str
             raise typer.Exit(2)
 
 
+def _qualification_summary(finding: dict) -> str | None:
+    qualification = finding.get("qualification")
+    if not qualification:
+        return None
+    if qualification.get("qualifies"):
+        return "qualifies for an Instruction Proposal"
+    failed = [rule for rule, ok in (qualification.get("rules") or {}).items() if not ok]
+    waiting = qualification.get("waiting_on") or []
+    detail = f"; waiting on {', '.join(p[:8] for p in waiting)}" if waiting else ""
+    return f"does not qualify yet: {', '.join(failed)}{detail}"
+
+
 def _finding_summary(finding: dict) -> str:
     metrics = finding.get("metrics") or {}
     kind = finding.get("kind")
-    if kind == "low_success":
+    if kind in ("low_success", "agent_low_success"):
         rate, instance = metrics.get("success_rate"), metrics.get("instance_success_rate")
-        detail = (
-            f"{rate:.0%} succeeded vs {instance:.0%} instance-wide" if rate is not None and instance is not None else ""
-        )
+        where = "the rest of the instance on the same Topics" if kind == "agent_low_success" else "instance-wide"
+        detail = f"{rate:.0%} succeeded vs {instance:.0%} {where}" if rate is not None and instance is not None else ""
     elif kind == "recurring_missing_knowledge":
         detail = (
             f"{metrics.get('knowledge_missing', 0)} knowledge_missing signals from {metrics.get('users', 0)} people"
@@ -331,16 +343,17 @@ def findings_list(
         None, "--status", help=f"Repeatable: {', '.join(_FINDING_STATUSES)}. Default: open and acted."
     ),
     kind: list[str] | None = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_FINDING_KINDS)}."),
-    level: str | None = typer.Option(None, "--level", help="topic or category."),
+    level: str | None = typer.Option(None, "--level", help="topic, category or agent."),
     node: str | None = typer.Option(None, "--node", help="Only findings on this node (id or prefix)."),
+    agent: str | None = typer.Option(None, "--agent", help="Only findings about this agent (id)."),
     limit: int = typer.Option(200, "--limit", min=1, max=1000),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List Topic Findings, newest first, with the sample conversations behind each."""
     _check_choices(status, _FINDING_STATUSES, "status")
     _check_choices(kind, _FINDING_KINDS, "kind")
-    if level is not None and level not in ("topic", "category"):
-        typer.echo(f"Unknown level {level!r}: expected topic or category", err=True)
+    if level is not None and level not in _FINDING_LEVELS:
+        typer.echo(f"Unknown level {level!r}: expected {', '.join(_FINDING_LEVELS)}", err=True)
         raise typer.Exit(2)
     params: dict = {"limit": limit, "status": status or ["open", "acted"]}
     if kind:
@@ -349,6 +362,8 @@ def findings_list(
         params["level"] = level
     if node:
         params["node_id"] = _resolve(node)
+    if agent:
+        params["agent_id"] = agent
     resp = api_get(f"{_ROOT}/findings", params=params)
     if resp.status_code != 200:
         _fail(resp, "list Topic Findings")
@@ -363,11 +378,15 @@ def findings_list(
     if not findings:
         typer.echo("No Topic Findings match.")
     for finding in findings:
-        name = _plain(finding.get("node_name")) or "(unnamed)"
+        subject = finding.get("node_id") or finding.get("agent_id") or ""
+        name = _plain(finding.get("node_name") or finding.get("agent_name")) or "(unnamed)"
         typer.echo(
             f"{finding['id'][:8]}  {finding['kind']:<27} {finding['status']:<9} "
-            f"{finding['level']} {finding['node_id'][:8]} {name}  {_plain(_finding_summary(finding))}"
+            f"{finding['level']} {subject[:8]} {name}  {_plain(_finding_summary(finding))}"
         )
+        qualification = _qualification_summary(finding)
+        if qualification:
+            typer.echo(f"    {qualification}")
         for key in finding.get("evidence") or []:
             typer.echo(f"    {_plain(key)}")
 
@@ -404,4 +423,8 @@ def findings_dismiss(
     if as_json:
         _echo_json(data)
         return
-    typer.echo(f"Dismissed: {data['id'][:8]} {data['kind']} on {_plain(data.get('node_name')) or data['node_id'][:8]}")
+    subject = (
+        _plain(data.get("node_name") or data.get("agent_name"))
+        or (data.get("node_id") or data.get("agent_id") or "")[:8]
+    )
+    typer.echo(f"Dismissed: {data['id'][:8]} {data['kind']} on {subject}")

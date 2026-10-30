@@ -30,7 +30,11 @@ export interface BuilderTurnReply<P> {
 
 export interface BuilderConversationOptions<D, P> {
   draft: D
-  send: (request: BuilderTurnRequest<D>, signal: AbortSignal) => Promise<BuilderTurnReply<P>>
+  send: (
+    request: BuilderTurnRequest<D>,
+    signal: AbortSignal,
+    stream: (text: string) => void,
+  ) => Promise<BuilderTurnReply<P>>
   onPatch: (patch: P) => void
   suggestions?: string[]
 }
@@ -41,6 +45,7 @@ export interface BuilderConversation {
   engine: string | null
   slots: BuilderSlot[]
   pending: boolean
+  streaming?: string
   error: string | null
   ask: (text: string) => void
   stop: () => void
@@ -72,6 +77,7 @@ export function useBuilderConversation<D, P>({
   const [engine, setEngine] = useState<string | null>(null)
   const [slots, setSlots] = useState<BuilderSlot[]>([])
   const [pending, setPending] = useState(false)
+  const [streaming, setStreaming] = useState('')
   const [error, setError] = useState<string | null>(null)
   const latest = useRef({ draft, messages, send, onPatch })
   latest.current = { draft, messages, send, onPatch }
@@ -86,8 +92,11 @@ export function useBuilderConversation<D, P>({
     setMessages([...history, { role: 'user', text: message }])
     setSuggestions([])
     setError(null)
+    setStreaming('')
     setPending(true)
-    post({ message, history: answered(history), draft: current }, controller.signal)
+    post({ message, history: answered(history), draft: current }, controller.signal, (partial) => {
+      if (!controller.signal.aborted) setStreaming(partial)
+    })
       .then((turn) => {
         if (controller.signal.aborted) return
         latest.current.onPatch(turn.patch)
@@ -103,6 +112,7 @@ export function useBuilderConversation<D, P>({
       .finally(() => {
         if (inflight.current !== controller) return
         inflight.current = null
+        setStreaming('')
         setPending(false)
       })
   }, [])
@@ -110,8 +120,9 @@ export function useBuilderConversation<D, P>({
   const stop = useCallback(() => {
     inflight.current?.abort()
     inflight.current = null
+    setStreaming('')
     setPending(false)
   }, [])
 
-  return { messages, suggestions, engine, slots, pending, error, ask, stop }
+  return { messages, suggestions, engine, slots, pending, streaming, error, ask, stop }
 }

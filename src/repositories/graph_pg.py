@@ -59,7 +59,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src import url_safety
 from src.db_pg import exceeded_statement_bound
-from src.graph_read_bounds import library_read_bound
+from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.sharepoint_access import acl_facets
 from src.sharepoint_access.scope import ReadScope, Sql, merge_params
@@ -2834,7 +2834,7 @@ class GraphPgRepository:
 
         # `.begin()` (not `.connect()`) so `SET LOCAL` applies to the
         # queries that follow in the same transaction.
-        with self._engine.begin() as conn:
+        with read_timeout_hint("evidence read", "facts_claims_timeout"), self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             kind = self._subject_kind(conn, subject_id)
             if kind is None:
@@ -3078,7 +3078,7 @@ class GraphPgRepository:
 
         truncated = {"result": False, "extension": False, "claims": False}
 
-        with self._engine.begin() as conn:
+        with read_timeout_hint("edge read", "facts_edges_timeout"), self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows, truncated["result"] = self._edge_rows(
                 conn,

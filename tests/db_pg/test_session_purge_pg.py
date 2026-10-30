@@ -13,6 +13,7 @@ from src import session_purge
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
 from src.repositories import (
+    agent_run_shadows_repo,
     agent_runs_repo,
     agents_repo,
     client_sessions_repo,
@@ -158,6 +159,49 @@ def _seed_run(run_id: str, *, session_id: str | None, owner: str = OWNER, trigge
     )
 
 
+def _seed_shadow(chat_id: str) -> None:
+    if agents_repo().get_by_id("ag_shadow") is None:
+        agents_repo().create(id="ag_shadow", owner_user_id=OWNER, name="Shadowed", slug="shadowed")
+    counters = (
+        "real_llm_calls",
+        "real_tool_calls",
+        "real_input_tokens",
+        "real_output_tokens",
+        "real_cache_read_tokens",
+        "real_cache_creation_tokens",
+        "real_duration_ms",
+        "llm_calls",
+        "tool_calls",
+        "write_attempts",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_creation_tokens",
+        "executor_cost_usd",
+        "review_cost_usd",
+        "judge_cost_usd",
+        "duration_ms",
+        "review_duration_ms",
+        "reviews",
+    )
+    agent_run_shadows_repo().insert(
+        {
+            **dict.fromkeys(counters, 0),
+            "id": f"shadow-{chat_id}",
+            "comparison_id": f"cmp-{chat_id}",
+            "agent_id": "ag_shadow",
+            "session_id": chat_id,
+            "turn_id": f"turn-{chat_id}",
+            "real_model": "claude-opus-5-5",
+            "arm": "claude-haiku-5-5+review",
+            "executor_model": "claude-haiku-5-5",
+            "status": "completed",
+            "revised": False,
+            "answer": "ACME pipeline is healthy",
+        }
+    )
+
+
 def _seed_llm_usage(row_id: str, *, session_id: str | None, user_id: str = OWNER, caller: str | None = None) -> None:
     llm_usage_repo().insert_batch(
         [
@@ -275,6 +319,7 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
         _seed_facet("analyst", chat_id)
         _seed_run(f"run-{chat_id}", session_id=chat_id)
         _seed_llm_usage(f"lu-{chat_id}", session_id=chat_id)
+        _seed_shadow(chat_id)
         agents_repo().record_scope_snapshot(
             id=f"snap-{chat_id}",
             session_id=chat_id,
@@ -305,6 +350,9 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
     assert _count(pg_engine_with_schema, "llm_usage", "id = 'lu-c1' AND input_tokens = 100 AND user_id IS NULL") == 1
     assert json.loads(agents_repo().list_scope_snapshots("c1")[0]["effective_scope"]) == {"tables": "all"}
     assert json.loads(agents_repo().list_scope_snapshots("c2")[0]["effective_scope"])["caller_user_id"] == OWNER
+    assert agent_run_shadows_repo().list_for_turn("turn-c1") == []
+    assert len(agent_run_shadows_repo().list_for_turn("turn-c2")) == 1
+    assert report.agent_run_shadows == 1
     assert report.transcript_files == 2
     assert report.usage_events == 1
 
@@ -334,7 +382,10 @@ def _seed_signal(source: str, thread_id: str) -> None:
 
 
 def _signal_threads() -> set[tuple[str, str]]:
-    return {(row["source"], row["thread_id"]) for row in memory_signals_repo().list_signals(limit=50, reader=MemoryReader.organisation())}
+    return {
+        (row["source"], row["thread_id"])
+        for row in memory_signals_repo().list_signals(limit=50, reader=MemoryReader.organisation())
+    }
 
 
 def test_purging_a_chat_takes_its_memory_signals(store):
@@ -508,9 +559,53 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         id="snap-other", session_id="c9", agent_id="a1", effective_scope=json.dumps({"caller_user_id": OTHER})
     )
 
+    from src.repositories import improvement_proposals_repo, memory_items_repo, memory_signals_repo
+
+    promoted = (("mil_own", OWNER), ("mil_other", OTHER))
+    with memory_items_repo().transaction() as conn:
+        for link_id, user_id in promoted:
+            memory_signals_repo().record_promotion(
+                link_id=link_id,
+                user_id=user_id,
+                subject="report",
+                statement=f"The report is sent on Mondays, says {user_id}.",
+                pii_findings=[],
+                agent_id=None,
+                conn=conn,
+            )
+    improvement_proposals_repo().create(
+        action="create",
+        subject="report",
+        payload={"title": "report", "statement": "The report is sent on Mondays.", "entities": [], "domain_ids": []},
+        evidence=[
+            {
+                "evidence_kind": "promotion",
+                "source": "promotion",
+                "thread_id": f"promotion:{link_id}",
+                "user_id": user_id,
+                "statement": "The report is sent on Mondays.",
+                "confirmed_by_user": True,
+            }
+            for link_id, user_id in promoted
+        ],
+    )
+
     report = session_purge.purge_user(OWNER, "alice@example.com", ["c1"])
 
     assert report.failed == []
+    for user_id, left in ((OWNER, 0), (OTHER, 1)):
+        assert (
+            _count(pg_engine_with_schema, "memory_signals", "source = 'promotion' AND user_id = :u", u=user_id) == left
+        )
+        assert (
+            _count(
+                pg_engine_with_schema,
+                "improvement_proposal_evidence",
+                "evidence_kind = 'promotion' AND user_id = :u",
+                u=user_id,
+            )
+            == left
+        )
     assert report.client_sessions == 1
     assert report.agent_scope_snapshots == 1
     assert json.loads(agents_repo().list_scope_snapshots("c1")[0]["effective_scope"]) == {}

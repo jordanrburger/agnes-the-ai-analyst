@@ -8,6 +8,8 @@ export type HomeStats = components['schemas']['HomeStatsResponse']
 export type StatsWindow = HomeStats['window']
 export type SetupCode = components['schemas']['SetupCodeResponse']
 export type OnboardedSource = components['schemas']['OnboardedRequest']['source']
+export type MacosAppRelease = components['schemas']['MacosAppRelease']
+export type MacosAppVariant = components['schemas']['MacosAppVariant']
 
 export function homeApi(api: ApiClient) {
   return {
@@ -17,6 +19,8 @@ export function homeApi(api: ApiClient) {
     setOnboarded: (onboarded: boolean, source: OnboardedSource) =>
       unwrap(api.POST('/api/me/onboarded', { body: { onboarded, source } })),
     onboardingStatus: () => unwrap(api.GET('/api/me/onboarding-status')),
+    markUseAnywhere: () => unwrap(api.POST('/api/me/journey/use-anywhere')),
+    macosApp: (): Promise<MacosAppRelease> => unwrap(api.GET('/api/desktop/macos/latest')),
     setupCode: (): Promise<SetupCode> => unwrap(api.POST('/api/me/setup-code')),
     mintLoginToken: (name: string): Promise<string> =>
       unwrap(

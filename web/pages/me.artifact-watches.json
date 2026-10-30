@@ -1,7 +1,15 @@
 {
   "path": "/me/artifact-watches",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "My watches",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

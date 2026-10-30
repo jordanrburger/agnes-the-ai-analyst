@@ -82,20 +82,21 @@ _prefer_http_proxy_over_unusable_socks()
 
 import typer
 
-# Force UTF-8 on Windows stdout/stderr at import time. The default Windows
-# console codepage (cp1250 on cs-CZ, cp1252 on en-US, …) cannot encode the
-# Braille spinner glyphs Rich uses for `agnes pull` progress, nor the
-# em-dash / accented chars that show up in skill markdown via
-# `agnes skills list`. Both crash with UnicodeEncodeError /
-# UnicodeDecodeError before any command-level code runs. `reconfigure` is
-# a no-op on non-TextIOWrapper streams (pytest capture, pipes wrapped by
-# other tooling) — swallow the AttributeError there.
-if sys.platform == "win32":
+
+def _force_utf8_stdio() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError):
         pass
+    try:
+        sys.stdin.reconfigure(encoding="utf-8-sig")
+    except (AttributeError, OSError):
+        pass
+
+
+if sys.platform == "win32":
+    _force_utf8_stdio()
 
 from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
@@ -108,6 +109,7 @@ from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
 from cli.commands.certification_request import certification_request_app
+from cli.commands.report import report_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.version import version_app
@@ -594,6 +596,7 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(report_app, name="report", rich_help_panel=_PANEL_DATA_QUERIES)
 app.command("schema", help="Show column metadata for a table", rich_help_panel=_PANEL_DATA_QUERIES)(schema)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
@@ -792,6 +795,16 @@ def main() -> None:
         raise
     except (KeyboardInterrupt, SystemExit):
         raise
+    except UnicodeDecodeError as exc:
+        from cli.lib.user_input import bad_byte
+
+        log = _log_traceback(exc, context="text that is not UTF-8")
+        typer.echo(
+            f"Error: text that is not UTF-8 ({bad_byte(exc)}); if you passed a file or "
+            f"piped input, save it as UTF-8 and try again. Details logged to {log}.",
+            err=True,
+        )
+        sys.exit(1)
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
         if isinstance(exc, ModuleNotFoundError):
             from typer.main import get_command

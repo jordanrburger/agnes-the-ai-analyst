@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -66,6 +67,44 @@ def stringify(value: Any) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+TRUSTED_ROOTS = frozenset({"bindings", "run"})
+UNTRUSTED_RUN_KEYS = frozenset({"input"})
+
+
+def is_trusted(reference: Reference) -> bool:
+    if reference.root not in TRUSTED_ROOTS:
+        return False
+    return not (reference.root == "run" and reference.path and reference.path[0] in UNTRUSTED_RUN_KEYS)
+
+
+def resolve_untrusted(value: Any, scope: Scope) -> tuple[Any, list[str]]:
+    values: list[str] = []
+
+    def place(match: re.Match[str]) -> str:
+        reference = parse_reference(match.group(0))
+        found = stringify(scope.lookup(reference))
+        if is_trusted(reference):
+            return found
+        values.append(found)
+        return f"[value {len(values)}]"
+
+    def walk(item: Any) -> Any:
+        if isinstance(item, str):
+            return REFERENCE_PATTERN.sub(place, item)
+        if isinstance(item, dict):
+            return {key: walk(inner) for key, inner in item.items()}
+        if isinstance(item, list):
+            return [walk(inner) for inner in item]
+        return item
+
+    return walk(value), values
+
+
+def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
+    resolved, values = resolve_untrusted(text, scope)
+    return resolved, values
 
 
 def resolve(value: Any, scope: Scope) -> Any:

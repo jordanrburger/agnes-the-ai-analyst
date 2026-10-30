@@ -29,7 +29,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import validate_mcp_param_headers
-from mcp.types import CallToolResult, ListToolsResult, ToolAnnotations
+from mcp.types import CallToolResult, InitializeResult, ListToolsResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
 from starlette.concurrency import run_in_threadpool
 
@@ -69,6 +69,7 @@ _SDK_LIST_TOOLS_ATTR = "_agnes_sdk_list_tools"
 _SDK_CALL_TOOL_ATTR = "_agnes_sdk_call_tool"
 _TOOLS_LIST_FILTER_ATTR = "_agnes_tools_list_filter"
 _UNAUDITED_CALL_TOOL_ATTR = "_agnes_unaudited_call_tool"
+_INSTRUCTION_METHODS = frozenset({"initialize", "server/discover"})
 
 
 class PassthroughRefusal(RuntimeError):
@@ -702,6 +703,17 @@ def install_passthrough(
             logger.exception("passthrough tools/list failed; listing no passthrough tools")
             return []
 
+    def _source_instructions() -> str:
+        from src import mcp_source_instructions
+
+        if not mcp_source_instructions.enabled():
+            return ""
+        caller_agent_id = caller_agent_fn() if caller_agent_fn else None
+        catalog = passthrough_catalog(_is_foundation)
+        rows = _visible_catalog_rows(catalog, _caller(), caller_agent_id)
+        names = {sid: str(source.get("name") or sid) for sid, source in catalog.sources.items()}
+        return mcp_source_instructions.block_for(mcp_source_instructions.visible_sources(rows, names, prefixed=False))
+
     def _list(all_tools: list[Any]) -> list[Any]:
         return _foundation_visible(
             all_tools,
@@ -754,6 +766,8 @@ def install_passthrough(
 
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
+        if ctx.method in _INSTRUCTION_METHODS:
+            return await _add_source_instructions(result)
         if ctx.method != "tools/list":
             return result
 
@@ -777,6 +791,22 @@ def install_passthrough(
             for tool in await asyncio.to_thread(_hide, [SimpleNamespace(name=entry.get("name")) for entry in listed])
         }
         return {**result, "tools": [entry for entry in listed if entry.get("name") in keep]}
+
+    async def _add_source_instructions(result: Any) -> Any:
+        from src.mcp_source_instructions import with_source_block
+
+        try:
+            block = await asyncio.to_thread(_source_instructions)
+        except Exception:
+            logger.exception("MCP Source instructions could not be composed; initializing without them")
+            return result
+        if not block:
+            return result
+        if isinstance(result, InitializeResult):
+            return result.model_copy(update={"instructions": with_source_block(result.instructions, block)})
+        if isinstance(result, dict):
+            return {**result, "instructions": with_source_block(result.get("instructions"), block)}
+        return result
 
     previous_filter = mcp_instance.__dict__.get(_TOOLS_LIST_FILTER_ATTR)
     if previous_filter in mcp_instance.middleware:
@@ -826,6 +856,7 @@ def install_tool_call_audit(
 
     async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind
+        from src.audit_events import OWNER_ONLY_TOOLS
         from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
         set_client_kind("mcp")
@@ -837,7 +868,7 @@ def install_tool_call_audit(
             driven_by = getattr(caller, "caller_user_id", None)
         except Exception:
             caller_user_id = None
-        if not caller_user_id:
+        if not caller_user_id or name in OWNER_ONLY_TOOLS:
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
@@ -928,8 +959,11 @@ def _record_tool_called(
     user_agent: str | None,
 ) -> None:
     try:
+        from app.api.mcp_streamable import _current_chat_turn_id
         from src.product_events import emit as product_events
 
+        if not product_events.enabled():
+            return
         ok = result_marker == "success"
         product_events.record(
             "tool.called",
@@ -946,6 +980,7 @@ def _record_tool_called(
                 "args_hash": args_hash,
                 "driven_by": hashlib.sha256(str(driven_by).encode("utf-8")).hexdigest()[:16] if driven_by else None,
                 "user_agent": (user_agent or "")[:120] or None,
+                "turn_id": _current_chat_turn_id(),
             },
         )
     except Exception:

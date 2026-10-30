@@ -265,6 +265,12 @@ def _company_decisions_enabled() -> bool:
         return False
 
 
+def _cant_answer_reports_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("cant_answer_reports"))
+
+
 def _chief_of_staff_enabled() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
@@ -392,7 +398,7 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
         rows = [r for r in rows if r.get("id") in allowed_set]
     if not rows:
         return empty
-    sources = collection_sources()
+    sources = collection_sources(count_scope)
     try:
         counts = corpus_files_repo().count_by_corpus(count_scope)
     except Exception:  # noqa: BLE001 — a count is decoration here, never a reason to fail
@@ -486,6 +492,7 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
+        "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),

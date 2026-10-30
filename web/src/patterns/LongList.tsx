@@ -35,6 +35,8 @@ export interface LongListProps<T> {
   matches: (row: T, term: string) => boolean
   initialCount?: number
   searchFrom?: number
+  expanded?: boolean
+  onExpandedChange?: (expanded: boolean) => void
   children: (visible: T[], state: 'ready' | 'nothing_found') => ReactNode
 }
 
@@ -45,12 +47,19 @@ export function LongList<T>({
   matches,
   initialCount = 25,
   searchFrom = 10,
+  expanded,
+  onExpandedChange,
   children,
 }: LongListProps<T>) {
   const [ownTerm, setTerm] = useState('')
   const controlled = controlledTerm !== undefined
   const term = controlled ? controlledTerm : ownTerm
-  const [showAll, setShowAll] = useState(false)
+  const [ownShowAll, setOwnShowAll] = useState(false)
+  const showAll = expanded ?? ownShowAll
+  const setShowAll = (next: boolean) => {
+    setOwnShowAll(next)
+    onExpandedChange?.(next)
+  }
   const top = useRef<HTMLDivElement>(null)
   const searching = term.trim() !== ''
   const found = searching ? rows.filter((row) => matches(row, term.trim())) : rows
@@ -64,7 +73,7 @@ export function LongList<T>({
           {found.length.toLocaleString('en-US')} of {rows.length.toLocaleString('en-US')}
         </span>
       )}
-      {!controlled && rows.length > searchFrom && (
+      {!controlled && (rows.length > searchFrom || searching) && (
         <div className="long-list__toolbar">
           <SearchInput
             type="search"

@@ -70,9 +70,16 @@ def handover_in(
     epoch = repo.handover_in(conn, artifact_id, new_owner_user_id, expected_owner)
     if not epoch:
         return {}
+    from src.repositories.workflow_event_webhooks_pg import drop_for_handover_in
+
+    drop_for_handover_in(conn, artifact_id)
+    from src.repositories.workflow_triggers_pg import drop_for_handover_in as drop_trigger_in
+
+    drop_trigger_in(conn, artifact_id)
     return {
         "authority_epoch": epoch,
         "approvals_voided": authority.void_open_approvals_in(conn, artifact_id, roots),
+        "tasks_voided": authority.void_open_tasks_in(conn, artifact_id, roots),
         "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
         "deputies_removed": authority.clear_deputies_in(conn, artifact_id),
     }

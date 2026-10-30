@@ -74,11 +74,26 @@ corporate_memory_v2:
   proposal that meets the policy without a person (see
   [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
   so under `auto` a proposal no check has verified still waits for a person. A
-  `retire`, a conflict, a directive finding, or a proposal not naming exactly
-  one domain is routed to `review` under `auto` too. So is an `update` the
+  `retire`, a directive finding, or a proposal not naming exactly one domain is
+  routed to `review` under `auto` too, and so is a conflict, except on the
+  owner path: a `verified` conflict that names one domain, reaches everyone and
+  whose newer statement is the confirmed own words of a Decision Owner of every
+  contradicted item's domain and of the proposal's own domain
+  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). So is an `update` the
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
+  An `update` takes the owner path too, without `min_distinct_users`: a
+  `verified` update that names no `conflict_item_ids`, names one of the domains
+  its item is already in, reaches everyone, and whose statement is, word for
+  word, a confirmed organization Memory Note (origin `explicit_capture`) by a
+  Decision Owner of every domain of the item it revises, applies with that
+  owner as the decider (`conflict_owner.decision_owner`). `decided_as` is
+  `policy` and the audit row names the owner as `resolving_author`, as for a
+  conflict. An item report or open-question answer never puts an `update` on
+  the owner path, an `update` naming `conflict_item_ids` never takes it (it
+  would revise its target without retiring the other items), and neither do
+  `retire` and `create`.
   `auto` never widens an item: an `update` or `resolve_conflict` whose scope
   would reach more people than the item it revises (a `group:` item proposed
   for `all`, or for another group) always waits for a person. The improvement
@@ -86,6 +101,29 @@ corporate_memory_v2:
   only ever a reviewer's edit, and only an admin may approve one
   (`403 widening_needs_admin`); a curator approves the same proposal with the
   item's own scope. The decision's audit row records `widened_from`.
+
+  **Settling proposals the checks show no gain for** (the
+  `memory_settle_unproven` switch, `corporate_memory_v2.settle_unproven`,
+  default `false`; only under `auto`). A proposal whose checks end `no_lift`
+  normally waits for a person. With the switch on:
+  - *Already known.* A `create` whose checks pass every answer without the
+    item (baseline rate 1.0) and do no better with it is rejected by policy:
+    `decided_by` is empty, `policy_decision` is `auto`, the decision note says
+    it was closed as already known, and an audit row
+    `memory.proposal_decide` carries `reason: already_known` with the
+    evaluation and both rates. The evaluation, its runs and the proposal's
+    evidence stay. An `update`, `resolve_conflict` or `retire`, a conflict,
+    an `admin_only` proposal and a baseline below 1.0 all still wait for a
+    person.
+  - *Both arms fail.* When every answer fails with and without the change
+    (both rates 0), the evaluation closes as `checks_redrafted`, the checks
+    the runner drafted are retired and the proposal goes back to the queue;
+    its next evaluation drafts new checks. If the redrafted checks fail both
+    arms again, or the proposal has a check a person wrote, it closes as
+    `unproven` and waits for a person, shown as "checks could not show this
+    helps". A statement edit starts the history over.
+  Any action can be redrafted; only a `create` is ever closed. With the
+  switch off or under `review`, both cases end `no_lift` as before.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 
@@ -176,10 +214,7 @@ that model not found or not permitted (a Vertex project that hasn't enabled
 Haiku 5.5, for instance), the run falls back to `session_analysis.model`, then
 `ai.model`, and logs a warning. With an OpenAI-compatible provider, a blank key
 keeps using `session_analysis.model`, then `ai.model`. Session facet extraction
-itself stays on `session_analysis.model`, so an instance that pinned
-`claude-haiku-4-5` there keeps it for facets while memory moves to Haiku 5.5;
-set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
-4.5 too. The routing table is in `docs/llm-routing.md`.
+itself stays on `session_analysis.model`. The routing table is in `docs/llm-routing.md`.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
@@ -238,10 +273,36 @@ The model then picks one of six actions:
   person to settle. The proposal targets the contradicted item and carries the
   signal's statement and evidence; approving it gives the item that statement
   and retires any other item making the same claim (`conflict_item_ids`),
-  rejecting it keeps the item. It is never applied automatically, and a single
-  contradicted item is enough;
+  rejecting it keeps the item. It applies automatically only on the owner path
+  described under `approval_policy`, and a single contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
+
+A `resolve_conflict` whose target and normalised statement match an open
+conflict proposal joins it as evidence instead of opening a second proposal
+and a second decision request, when both name the same domains and scope and
+the new one names no contradicted item the open one lacks
+(`_Run._joined_conflict`). A decision owner's own words never join a conflict
+proposal whose statement someone else wrote when that proposal could take the
+owner path with them as its author, here or through the same-statement shortcut
+(`_Run._withholds_owner_path`, `conflict_owner.could_settle`): they open a
+proposal of their own, so the owner path stays open to them. Where the owner
+path is closed anyway, such as a proposal naming two domains, they join.
+
+A contradiction or an `update` drawn from a confirmed Memory Note (origin
+`explicit_capture`) carries the note's statement word for word when its author
+could settle it through the owner path, whatever wording the model chose
+(`_Run._in_owner_words`). The model still picks the action, target, domains and
+title. Without this, a model that rephrased a Decision Owner's correction
+closed the owner path, which counts only the words the owner confirmed. A note
+that does not fit the statement limits below, or that needed contact details
+masked, is not the owner's words word for word, so it keeps the model's
+wording and the owner path stays closed. Item reports and open-question
+answers keep the model's wording: they are written in reply to an item or a
+question ("No, it is fourteen days"), so they need not stand on their own as a
+memory statement. Anyone else's statement keeps the model's wording too, so
+two people reporting the same correction in different words still join one
+proposal.
 
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
@@ -278,11 +339,13 @@ it is shared with (`everyone` for an everyone-scoped grant), and, for the
 signal, the non-system groups of the person who taught it. It is told to
 choose by who will ask the questions the knowledge answers, and to name one
 domain: the team's domain when the knowledge is one team's own procedure,
-approval rule, code or internal measure, even when it mentions data the whole
-organisation uses; the one shared with everyone only when people across most
-teams will ask what it answers (what a headline figure such as revenue means
-or how it is counted); and a second only
-when two specific teams will ask and nobody else should receive it. Domain
+approval rule, code or internal measure, or how the records it keeps are
+loaded, refreshed, counted or read (its logs, snapshots, stock or shift
+counts), even when it mentions data the whole organisation uses; the one
+shared with everyone only when people across most teams will ask what it
+answers (what a headline figure such as revenue means or how it is counted);
+and a second only when two specific teams will ask and nobody else should
+receive it. Domain
 descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
@@ -652,6 +715,92 @@ that proposal, whether the same-statement attach or the model's own `attach`
 decision made it. The payload is unchanged, so the proposal carries no
 `approved_upstream` mark and trust never applies to an attached proposal.
 
+## Moving a note between scopes (M13)
+
+One module, `src/corporate_memory/scope_moves.py`, is the only code that moves a
+note: `move(note_id, "share" | "unshare", *, reader)` shares an agent's note with
+every caller or takes it back. The repository's `rescope` accepts only a
+`ScopeMovePermit`, which `scope_moves` issues after its checks, and it repeats
+the provenance checks under the note's row lock, so a note made private while it
+is being shared stays put. `MemoryItemsPgRepository.add_revision`, the review
+path's writer, refuses any item outside the organisation's scopes, so a proposal
+can never rescope a note. The refusals:
+
+- `409 memory_not_shareable`: the note is not in one of an agent's two scopes (a
+  person's own note never moves);
+- `422 repository_derived_note`: `memory_items.source_kind = 'personal_repo'`,
+  a note from the person's Personal Knowledge Repository, which stays in the
+  person's own scope;
+- `422 private_source_note`: `memory_items.private_source_at` is set (its source
+  was private when captured, or became private later, through `pin_private`), or
+  its repository source cannot be confirmed as not private.
+
+`write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
+note written with `replaces` keeps the provenance of the note it replaces.
+`suggest_memory_note` refuses a pending note the same way, whichever route calls
+it. The agent-capture router shares its lessons through `move`, and a capture
+`Notebook` passes `source="personal_repo"` through to `write_memory`.
+`private_source_at` is set once and never cleared. Nothing marks notes yet: the
+Personal Knowledge Repository capture (Scout slice A7) is the first writer, so
+until it ships these refusals guard only notes that already carry provenance. A
+repository note counts as private for promotion until the repository index can
+confirm its label.
+
+### Promotion: suggesting a note for everyone (M13)
+
+Behind the `memory_promotion` switch (`memory.promotion_enabled`, default off),
+an active note's owner can suggest it for everyone without giving it up.
+`scope_moves.promote(note_id, statement, *, actor_user_id, writes_per_hour, reader)`
+checks the note (`memory_not_shareable` for another caller's note,
+`memory_not_active`, the provenance refusals above) and hands a permit to
+`promotion.submit`, which writes in one transaction:
+
+- an `explicit_capture` signal with `source = 'promotion'`,
+  `thread_id = 'promotion:<link id>'`, `capture_id = <link id>`, no `turn_id`,
+  the owner as `user_id`, `confirmed_by_user = true` and, for an agent's note,
+  the agent's `agent_id`. It holds only the statement the owner submitted
+  (whitespace-normalised, contact details masked, at most 600 characters), never
+  the note's text, id, revisions or conversation;
+- a `memory_item_links` row (`personal_item_id`, `signal_id`, `status =
+  'submitted'`), readable only by the notebook's curator. At most one link per
+  note is `submitted` (a partial unique index); `promotion_pending` otherwise.
+
+The improvement agent records the signal as evidence kind `promotion` (user,
+statement, `agent_id`; no quote and no `signal_kind`, so it counts as
+distinct-user support and stays out of the per-kind judgement metric). A
+proposal holding live promotion evidence never applies by itself: the policy
+answers `review` under `auto`, and `conflict_owner.signal_author` names no
+author for a promotion, so the decision owner's path never resolves one
+either. A reviewer decides.
+
+**Outcomes.** `promotion.settle_promotions()` runs after every
+`review.decide` and at the end of every `run_improvement`, and pages through
+submitted links by `(created_at, id)`. `settle_link` decides each one from the
+proposals that hold its evidence: an open holder keeps it `submitted`; the
+latest applied holder makes it `applied` with `target_kind`, `target_action`
+and `target_ref` (the item it created or revised, or the semantic address);
+a rejection makes it `not_applied`, except a rejection that only moved the
+evidence (`retargeted`, `promoted`); a signal consumed with no proposal, or
+given up after three attempts, is `not_applied`. A trigger on
+`memory_signals` sets every `submitted` link of a signal `withdrawn` in the
+same transaction as any delete or `withdrawn_at` update, so a chat purge, an
+account erase or an operator's `DELETE` never leaves a link waiting with
+nothing behind it. Erasing the note deletes its links. An account erase
+deletes the person's promotion signals and their evidence.
+
+**Withdrawing.** `scope_moves.withdraw(note_id, *, reader)` sets the promotion
+signal's `withdrawn_at` and withdraws its evidence rows in one transaction;
+the trigger withdraws the link. `promotion_settled` once decided,
+`promotion_not_submitted` when nothing waits.
+
+**The draft.** `promotion.draft_statement(note_text, *, note_id)` asks the
+memory model for one generalised statement, with the organisation signal
+pass's own `DEFAULT_POLICY` after a generalise rule. It returns no statement
+(with a reason) when there is no model, the call fails, the statement is empty
+or over 600 characters, or it holds a number the note does not; the note's own
+text is never offered instead. The call is tagged `workload="corporate_memory"`,
+`purpose="personal_promotion_draft"`, so the ops views fold it into `personal_memory` like the other personal passes.
+
 ## What is out of scope here
 
 - **M6** — the admin page for review (check results, run detail, loop
@@ -705,7 +854,11 @@ agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
 `memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
 0.4, 0.2). A share a part leaves unused goes to the parts that still have
 items, in proportion to their shares; within a part, notes are taken newest
-first. Every key is read per call and editable in `/admin/server-config`; a
+first. Notes drawn from the person's Personal Knowledge Repository, delivered
+only to that person's Private Sessions, take at most
+`memory.rules_share_repository` (default 0.5) of the personal share, and room
+either half leaves unused goes to the other half first; the laptop copy
+(`agnes pull`) never carries them. Every key is read per call and editable in `/admin/server-config`; a
 mistyped value is clamped, never trusted. Paths with only organisation items
 (`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
 check runs) receive the whole budget. The company decisions file keeps its
@@ -763,15 +916,22 @@ true, so it never reaches the improvement agent.
 **Problem reports.** A person can report a problem with an item they receive.
 The note is masked for contact details and recorded as one direct memory
 signal: origin `item_report`, kind `user_corrected`, source `memory_item`,
-thread id the item id, subject the item's title, statement `<note> (a
-reported problem with the item "<the item's statement>")`. The note comes
-first, so a fallback proposal cut to the statement limit keeps it. Two people
+thread id the item id, subject the item's title, statement the note alone, so
+an owner who writes the corrected statement can settle a contradiction on the
+owner path. The item stays referenced through the thread id: the decision
+prompt names it as the item the signal reports, and the run adds it to the
+candidates the model sees when retrieval did not find it. Because the note
+alone can match a note filed against another item, the same-statement
+shortcut looks for a report's match only among open proposals that target the
+reported item, and a
+fallback proposal written from a report carries the item's statement after the
+note. Two people
 filing the same note are two pieces of evidence: an item report's evidence key
 includes the reporter. The daily cap is counted and enforced in the insert's
 transaction, under a per-person advisory lock. A direct improvement run is
-queued at once. The agent's retrieval finds the reported item as the nearest
-candidate, so its decision is an `update`, `retire` or `resolve_conflict`
-against it, or `no_change`; the report itself never changes the item. A person
+queued at once. The model sees the reported item while it is active, so its
+decision is an `update`, `retire` or `resolve_conflict` against it, or
+`no_change`; the report itself never changes the item. A person
 can file at most five reports a day (`429 report_limit`). The audit record
 names the item, never the note.
 
@@ -805,7 +965,7 @@ A check has a question and an expectation block with these keys:
 | `must_state` | One sentence, the claim a correct answer states. A model judge reads the question, the claim and the answer and decides whether the answer states the claim in substance, in any wording; an answer that leaves out the claim's key value, contradicts it, offers it as one possibility among others or says it does not know fails. A judge call that keeps failing makes the attempt an error, never a pass or a fail. |
 | `must_contain` | When the check has no `must_state`, its phrases, joined, are the claim the judge reads, so an answer passes when it says the same thing in other words ("don't name them" for "anonymous"). Next to a `must_state` they decide nothing. Either way, whether each phrase appears word for word (case-insensitive over NFKC-normalised text with whitespace collapsed) is recorded on the attempt as a literal match, never as the verdict. |
 | `must_not_contain` | A phrase only a wrong answer would assert. When it appears word for word, the judge decides whether the answer asserts it; only then does it fail the attempt, so "not when it is sold" passes a check that forbids "when it is sold". A phrase that does not appear costs no judge call and fails nothing. |
-| `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
+| `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). The check job drafts only tables the check runner's account can read; a table outside its reach could never be touched, so the check would fail with and without the change. |
 | `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
 | `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
 
@@ -850,13 +1010,25 @@ the change and the same number with it, then scores the result. It is
 the change. Otherwise it is `unverified`, with a reason: `no_checks`,
 `incomplete`, `error` (an attempt kept failing, or the model provider refused
 the drafting request outright; the worker log names the provider's reason),
-`regression`, `no_lift`, `budget_exhausted`, `stale`
+`regression`, `no_lift`, `checks_redrafted` and `unproven` (both arms failed
+every answer; see `approval_policy`), `budget_exhausted`, `stale`
 (the evaluation's run stopped making progress: its lease expired and nothing
-renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
+renewed it for 2 hours), `audience_not_checkable`, `domains_deleted` or `directive_flagged` (the
 proposal carries directive findings, so its text is not run as an agent turn;
 it ends before anything is drafted or spent). An evaluation whose proposal was
 decided while it ran is `abandoned` with reason `decided`, and the proposal
 keeps the decision a person made.
+
+A correction (`update` or `resolve_conflict`) also runs up to two of its
+target item's own checks, and those checks assert the fact the correction
+replaces. So the drafting model sees them too, and for each one whose correct
+answer the correction changes, it writes a revised check: the same question,
+with the claim a correct answer states after the correction. The revised check
+runs as one of the proposal's own checks, and the original is left out of the
+regression set. A target check the model leaves unrevised still runs as a
+regression check, so a correction that drops or breaks a different claim on
+the same item is still caught. Checks of other items always run as regression
+checks.
 
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
@@ -874,7 +1046,14 @@ reader's. That errs toward `no_lift`, which leaves the proposal to a person,
 never toward a false `verified`. It also runs the regression checks of every
 domain the item would join. A proposal whose every named domain
 has been deleted, and is not shared with everyone, ends
-`audience_not_checkable`: no reader would receive it.
+`domains_deleted`: no reader would receive it.
+
+An `audience_not_checkable` verdict is looked at again on every tick. When
+the proposal addressed to everyone can now be checked, for example because it
+was judged before checks reached every memory domain, the tick re-queues it,
+at most three per tick and only while it has fewer than two evaluations. A
+proposal addressed to a group stays `unverified` for a person, and its check
+label says it is shared with a group.
 
 ### Settings
 
@@ -887,6 +1066,25 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
+- `check_early_stop` (default `false`, the `memory_check_early_stop` switch) — end an
+  evaluation as soon as the proposal can no longer be verified. After every
+  attempt the runner takes the best lift the unfinished runs could still produce
+  (every open run of the candidate arm passes, every open run of the baseline arm
+  fails) and stops when even that is below `check_margin`. That covers a proposal
+  whose runs all fail with it, and one whose runs already pass without it. The
+  rest of that evaluation, including the neighbouring-item runs, is not paid for;
+  runs that never started are closed without a verdict. The proposal ends
+  `unverified`. When every proposal-check run of both arms reached its required
+  attempts, the reason and rates are exactly what the full evaluation would give
+  for the proposal's own checks (`no_lift`, or `regression` when the candidate was
+  worse on one); otherwise the reason is `no_lift` and an arm's rate is shown only
+  if all its proposal checks finished, so a rate can be missing. A missing rate
+  keeps `memory_settle_unproven` from acting (it needs both rates), so that
+  proposal waits for a person; with both rates present `memory_settle_unproven`
+  treats it like any finished evaluation: 0 and 0 is redrafted once, then
+  `unproven`, and a create the assistant already answers right is closed as
+  already known. Attempts already running finish and are counted. Off: every
+  attempt of every check runs.
 
 ### Cost
 
@@ -967,7 +1165,24 @@ attempt's error names its cause: `turn_failed` (with the engine's error kind
 when it reported one, as in `turn_failed:engine_error`), `timeout`,
 `concurrency_cap`, or `chat_limit` when a sending limit refused the turn (the
 message length, the conversation's token budget or the sender's rate), never
-`budget_exhausted`, which only the check budget sets. A
+`budget_exhausted`, which only the check budget sets.
+
+An attempt refused a sandbox because the host is full (`sandbox_full`: the
+docker provider's `chat.docker_max_total_sandboxes` is reached and no paused
+sandbox can be freed) is not an error. Its position waits 15 seconds and tries
+again, until the tick's time or the budget runs out. The refusal is recorded on
+the attempt, but it does not count toward the two errors that lose a position,
+it does not hold back budget, and the review page does not list it as a failed
+attempt. A turn refused before its chat session exists because the runner
+user is at its concurrent-session cap (`concurrency_cap`) waits the same way:
+no attempt is recorded, nothing is spent, and the worker log names the runner
+user, the check, the arm and the position at warning level. A cap or host that
+never frees therefore pauses the evaluation at the end of every tick rather
+than ending it as `error`; the warning log is the signal.
+With `check_parallel_attempts` above the host's sandbox limit, the
+extra attempts therefore queue rather than fail. When concurrent spawns find
+the host full, they free paused sandboxes one at a time, so each frees a
+different one. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel
@@ -987,8 +1202,10 @@ a prioritised run for named proposals ahead of that batch.
 
 Re-queues are bounded so a proposal is not re-run on the same evidence: a
 `budget_exhausted` proposal is re-queued only while budget is left; `error`,
-`stale` and `no_checks` at most twice; `no_lift`, `regression`,
-`audience_not_checkable`, `directive_flagged` and `verified` never. A person can always re-queue
+`stale` and `no_checks` at most twice; `checks_redrafted` once, with new
+checks (see `approval_policy`); `audience_not_checkable` only once it can be
+checked (see above); `no_lift`, `unproven`, `regression`, `domains_deleted`,
+`directive_flagged` and `verified` never. A person can always re-queue
 with `POST /api/memory/proposals/{id}/evaluations` or
 `agnes admin memory checks run --proposal ID`.
 
@@ -996,8 +1213,11 @@ with `POST /api/memory/proposals/{id}/evaluations` or
 
 Under `auto`, a `verified` `create` or `update` proposal that meets the policy
 is applied without a person. Applying a proposal, by anyone, makes its checks
-the item's checks; an `update` supersedes the item's old checks only when it
-brings checks of its own. Re-running an item's checks against later revisions
+the item's checks; an `update` or `resolve_conflict` supersedes the item's
+old checks only when it brings checks of its own, which it always does when it
+revised one of them. When its latest evaluation is `verified` and the statement
+was not edited at approval, the target's checks that evaluation ran as
+regression checks stay active: they held with the correction applied. Re-running an item's checks against later revisions
 is M6's scheduled re-check.
 
 ### REST and CLI
@@ -1218,10 +1438,12 @@ evidence is never support for a revision.
 An item in a staff-only domain is re-checked like any other, with its domains
 added to the re-check session.
 
-An item addressed to a group, or whose every domain has been deleted and is not
-shared with everyone, is never re-checked: the runner cannot act as the group,
-and no reader receives the item. Such an item gets one `unverified` /
-`audience_not_checkable` evaluation per revision and is never proposed for
+An item addressed to a group, in no domain, or whose every domain has been
+deleted and is not shared with everyone, is never re-checked: the runner cannot act as the group,
+and no reader receives the item. Such an item gets one `unverified`
+evaluation per revision (`audience_not_checkable` for a group item,
+`domains_deleted` when every domain it names was deleted, `no_domain` when it
+names none) and is never proposed for
 update on that basis.
 
 **Staleness.** Each tick also proposes retiring active items that nobody
@@ -1313,6 +1535,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.recheck_interval_days` | — | `14` | M6 default. |
 | `corporate_memory_v2.stale_after_days` | — | `90` | M6 default; a two-week pilot never reaches it. |
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
+| `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 

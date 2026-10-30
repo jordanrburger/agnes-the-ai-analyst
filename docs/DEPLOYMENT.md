@@ -536,7 +536,7 @@ All three run the same `Caddyfile` and the same `tls` compose profile; nothing e
 
 #### What the mode does to the analyst install prompt
 
-The install prompt on `/home` (and `/setup`) adapts to the served certificate on its own — there is no switch to flip. `app/web/setup_instructions.py` renders a leading **"0) Trust the Agnes TLS certificate"** step only when `app/web/router.py`'s `_read_agnes_ca_pem` decides the client needs a trust bootstrap. That helper reads the fullchain at `AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`) and returns the PEM only when the chain cannot be proven publicly trusted:
+The install prompt on `/home` (and `/setup`) adapts to the served certificate on its own — there is no switch to flip. `app/web/setup_instructions.py` renders a leading **"0) Trust the Agnes TLS certificate"** step only when `app/web/tls_trust.py`'s `read_agnes_ca_pem` decides the client needs a trust bootstrap. That helper reads the fullchain at `AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`) and returns the PEM only when the chain cannot be proven publicly trusted:
 
 - **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in its own storage — the `caddy_data` volume on the plain compose chain, the host directory `/data/caddy` on a Terraform-deployed VM), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
 - **Corporate CA (mode B) or self-signed** — the leaf is self-signed, or the chain terminates in a root no public trust store carries, so the PEM is inlined and the trust block is emitted automatically.
@@ -1018,7 +1018,7 @@ supported responses, pick one:
      complete "Claude as my assistant" experience despite being VPN-only,
      expose `/api/mcp/http*` and `/.well-known/*` instead — the same
      general, OAuth-authenticated MCP connector already documented as the
-     normal manual-connector flow at `/how-it-works#connect` (any signed-in
+     normal manual-connector flow at `/home#connect` (any signed-in
      user, full RBAC access as that user). This is the option that actually
      shows up in Claude Desktop/Claude.ai's own connector settings (Option
      A's plain REST endpoint does not); once connected, the signed-in user
@@ -1032,7 +1032,7 @@ supported responses, pick one:
    set `mcp.connector_ui_enabled: false` in `instance.yaml` (or
    `AGNES_MCP_CONNECTOR_UI_ENABLED=0`) — see [`CONFIGURATION.md`](CONFIGURATION.md).
    This hides the user-facing install instructions (`/me/ai-connector`,
-   `/mcp-connect`, the MCP tab of `/how-it-works#connect`, and their nav
+   `/mcp-connect`, the MCP tab of `/home#connect`, and their nav
    entries) so users on a private-network-only instance are never shown a
    setup path that cannot work for them. **UI only** — the MCP endpoints
    themselves keep serving in-network clients exactly as before; this does
