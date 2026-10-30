@@ -70,6 +70,7 @@
   ]);
 
   const _NAVIGATION_TAGS = new Set(["a", "area"]);
+  const _NON_FRAGMENT_CSS_URL_RE = /url\s*\(\s*['"]?\s*(?!#)/i;
 
   function _isOffOrigin(value) {
     try {
@@ -108,6 +109,8 @@
         } else if (name === "srcset") {
           el.removeAttribute(attr.name);
         } else if (name === "style" && /url\s*\(|expression|javascript:/i.test(value)) {
+          el.removeAttribute(attr.name);
+        } else if (_NON_FRAGMENT_CSS_URL_RE.test(value)) {
           el.removeAttribute(attr.name);
         }
       }

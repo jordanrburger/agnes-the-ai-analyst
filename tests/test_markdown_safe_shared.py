@@ -237,7 +237,7 @@ def test_an_image_from_another_host_is_not_loaded():
 console.log(JSON.stringify({
   md: AgnesMarkdown.render('![p](https://evil.example.com/px.png?leak=1)'),
   relative: AgnesMarkdown.render('![q](//evil.example.com/px.png)'),
-  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/></svg>'),
+  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/><rect fill="url(https://evil.example.com/p.svg#g)" filter="url( https://evil.example.com/f.svg#f)"/><path clip-path="url(#c1)"/></svg>'),
   own: AgnesMarkdown.render('![c](/api/files/c.png) ![d](https://agnes.test/d.png) [l](https://example.com/x)'),
 }));
 """
@@ -245,6 +245,7 @@ console.log(JSON.stringify({
     assert "evil.example.com" not in out["md"] and 'alt="p"' in out["md"], out["md"]
     assert "evil.example.com" not in out["relative"], out["relative"]
     assert "evil.example.com" not in out["raw"], out["raw"]
+    assert 'clip-path="url(#c1)"' in out["raw"], "a chart's same-document reference must stay"
     assert 'src="/api/files/c.png"' in out["own"] and 'src="https://agnes.test/d.png"' in out["own"]
     assert 'href="https://example.com/x"' in out["own"], "a link to another host stays a link"
 
