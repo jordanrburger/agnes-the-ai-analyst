@@ -879,15 +879,13 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
 
-    def oldest_ids(
-        self, status: str, *, limit: int, reader: MemoryReader, target_kind: str = TARGET_KIND_MEMORY
-    ) -> list[str]:
+    def oldest_verified_ids(self, *, limit: int, reader: MemoryReader) -> list[str]:
         proposals = self._proposals
         stmt = (
             sa.select(proposals.c.id)
             .where(
-                proposals.c.target_kind == target_kind,
-                proposals.c.status == status,
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status == STATUS_VERIFIED,
                 reader.proposal_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)

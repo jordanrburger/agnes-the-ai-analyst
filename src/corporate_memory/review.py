@@ -30,7 +30,6 @@ from src.repositories.improvement_proposals_pg import (
     STATUS_APPLIED,
     STATUS_EVALUATING,
     STATUS_REJECTED,
-    STATUS_VERIFIED,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
 )
@@ -710,8 +709,8 @@ def sweep_verified() -> dict[str, int]:
     stats = {"considered": 0, "applied": 0}
     if not may_auto_apply(get_memory_config()):
         return stats
-    waiting = improvement_proposals_repo().oldest_ids(
-        STATUS_VERIFIED, limit=AUTO_APPLY_SWEEP_SCAN, reader=MemoryReader.organisation()
+    waiting = improvement_proposals_repo().oldest_verified_ids(
+        limit=AUTO_APPLY_SWEEP_SCAN, reader=MemoryReader.organisation()
     )
     for proposal_id in waiting:
         if stats["applied"] >= AUTO_APPLY_SWEEP_LIMIT:
