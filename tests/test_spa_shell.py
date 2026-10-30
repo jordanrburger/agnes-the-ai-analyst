@@ -1416,9 +1416,9 @@ def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: py
 def test_route_entry_carries_the_resolved_detail_back(
     monkeypatch: pytest.MonkeyPatch, named: bool, expected: dict[str, str]
 ) -> None:
-    import app.web.router as web_router
+    import app.web.route_helpers as route_helpers
 
-    monkeypatch.setattr(web_router, "get_named_browse_destinations_enabled", lambda: named)
+    monkeypatch.setattr(route_helpers, "get_named_browse_destinations_enabled", lambda: named)
     detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
     plain = spa.SpaRoute(path="/me", spa=True)
     by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}

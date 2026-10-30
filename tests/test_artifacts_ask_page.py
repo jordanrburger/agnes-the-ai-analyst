@@ -38,7 +38,7 @@ def _real_read_rule(monkeypatch, fake_repo):
 
 @pytest.fixture
 def on_pg(monkeypatch):
-    monkeypatch.setattr("app.web.router._bound_artifact_chat_supported", lambda: True)
+    monkeypatch.setattr("app.web.route_helpers.bound_artifact_chat_supported", lambda: True)
 
 
 @pytest.fixture
@@ -147,7 +147,7 @@ def test_the_ref_is_percent_encoded_in_the_redirect(web_client, owner_headers, f
 def test_on_the_duckdb_backend_ask_opens_the_unbound_discuss_conversation(
     web_client, owner_headers, fake_service, chat_on, monkeypatch
 ):
-    monkeypatch.setattr("app.web.router._bound_artifact_chat_supported", lambda: False)
+    monkeypatch.setattr("app.web.route_helpers.bound_artifact_chat_supported", lambda: False)
     pub = _ask_pub(fake_service)
     r = _get(web_client, f"/artifacts/{pub['share_id']}/ask?v=1", owner_headers)
     assert r.status_code == 302
@@ -189,6 +189,6 @@ def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_he
 
 
 def test_the_version_bound_is_the_version_columns():
-    from app.web.router import ARTIFACT_VERSION_MAX
+    from app.web.artifact_page_state import ARTIFACT_VERSION_MAX
 
     assert ARTIFACT_VERSION_MAX == 2**31 - 1

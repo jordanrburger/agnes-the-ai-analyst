@@ -1780,12 +1780,12 @@ async def list_my_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     rows = repo.list_for_user(reporter_id, status=st, limit=lim)
-    from app.web.router import _support_tracker_categorizes
+    from app.web.route_helpers import support_tracker_categorizes
 
     envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
     rubric = active_rubric()
     queue = rubric is not None and scope_for(user, rubric) is not None
-    return {**envelope, "categorizes": _support_tracker_categorizes(), "responder_queue": queue}
+    return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": queue}
 
 
 @router.get("/api/issues/assigned", response_model=IssueQueueEnvelope)
@@ -1808,7 +1808,7 @@ async def list_assigned_issues(
     scope = scope_for(user, rubric)
     if scope is None:
         raise _err(403, "not_a_responder", "You are in no group that responds to issue reports.")
-    from app.web.router import _support_tracker_categorizes
+    from app.web.route_helpers import support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     withheld, pages = _withheld_surface(user), _withheld_pages(user)
@@ -1817,7 +1817,7 @@ async def list_assigned_issues(
         repo.count_for_responders(scope, status=st, exclude_surface=withheld, exclude_pages=pages),
         lim,
     )
-    return {**envelope, "categorizes": _support_tracker_categorizes(), "responder_queue": True}
+    return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": True}
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -1941,7 +1941,7 @@ async def list_issue_queue(
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only)."""
-    from app.web.router import _support_mirror_gap, _support_tracker_categorizes
+    from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     withheld = _withheld_surface(_admin)
@@ -1953,8 +1953,8 @@ async def list_issue_queue(
     )
     return {
         **envelope,
-        "categorizes": _support_tracker_categorizes(),
-        "mirror_gap": [{"name": name, "why": why} for name, why in _support_mirror_gap()],
+        "categorizes": support_tracker_categorizes(),
+        "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }
 
 
