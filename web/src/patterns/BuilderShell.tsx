@@ -179,6 +179,7 @@ function Conversation({
           </div>
         )}
         <PromptInput
+          className="builder-shell__prompt"
           value={value}
           onValueChange={setValue}
           onSend={(text) => {

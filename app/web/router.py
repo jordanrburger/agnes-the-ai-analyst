@@ -37,7 +37,6 @@ from app.instance_config import (
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
-    get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
     get_hidden_login_features,
@@ -63,7 +62,6 @@ from app.instance_config import (
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
-    get_onboarding_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_rail_library_bands_enabled,
@@ -99,6 +97,20 @@ from app.services.package_overview import (
 )
 from app.web import vocabulary
 from app.web.look import look_mode, look_next
+from app.web.nav_availability import (
+    agent_conversations_nav_enabled,
+    agent_topics_nav_enabled,
+    artifacts_nav_enabled,
+    chat_channels_nav_enabled,
+    chat_user_memory_nav_enabled,
+    company_decisions_available,
+    issue_reporting_available,
+    notifications_nav_enabled,
+    onboarding_enabled,
+    personal_agent_conversation_agent_id,
+    personal_agent_nav_enabled,
+    workflows_available,
+)
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -482,136 +494,15 @@ def _agent_attention_count(user: dict | None) -> int:
     return agent_attention_count(user["id"])
 
 
-def _notifications_nav_enabled(user: dict | None) -> bool:
-    if not user:
-        return False
-    from src.repositories import use_pg
-
-    return use_pg()
-
-
 def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     from app.notifications import admin_signal_count, bell_counts, bell_label, with_agents
 
-    if not user or not _notifications_nav_enabled(user):
+    if not user or not notifications_nav_enabled(user):
         return {"label": bell_label({})}
     counts = bell_counts(user["id"])
     if agents is not None:
         counts = with_agents(counts, agents, admin_signal_count(user, wait=False))
     return {**counts, "label": bell_label(counts)}
-
-
-def _personal_agent_nav_enabled(user: dict | None) -> bool:
-    from src.personal_agent.audience import personal_agent_eligible
-    from src.repositories import use_pg
-
-    if not isinstance(user, dict) or not (_artifacts_nav_enabled() and use_pg()):
-        return False
-    try:
-        return personal_agent_eligible(str(user["id"]))
-    except Exception:
-        logger.warning("personal agent nav visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _agent_conversations_nav_enabled(user: dict | None) -> bool:
-    from app.chat.agent_conversations import conversations_enabled
-    from app.instance_config import get_agent_profiles_enabled
-    from src.repositories import use_pg
-
-    if not isinstance(user, dict) or not (get_agent_profiles_enabled() and use_pg()):
-        return False
-    try:
-        return conversations_enabled()
-    except Exception:
-        logger.warning("agent conversations visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _agent_topics_nav_enabled(user: dict | None) -> bool:
-    from app.chat.agent_conversations import topics_enabled
-
-    if not _agent_conversations_nav_enabled(user):
-        return False
-    try:
-        return topics_enabled()
-    except Exception:
-        logger.warning("agent topics visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _chat_channels_nav_enabled(user: dict | None) -> bool:
-    from src.chat_channels.config import channels_enabled
-
-    if not _agent_conversations_nav_enabled(user):
-        return False
-    try:
-        return channels_enabled()
-    except Exception:
-        logger.warning("chat channels visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
-    from src.repositories import personal_agents_repo
-
-    if not _agent_conversations_nav_enabled(user) or not _personal_agent_nav_enabled(user):
-        return None
-    try:
-        binding = personal_agents_repo().get(str(user["id"]))
-    except Exception:
-        logger.warning("personal agent conversation target could not be resolved", exc_info=True)
-        return None
-    if binding is None or binding.get("state") != "active":
-        return None
-    return str(binding["agent_id"])
-
-
-def _artifacts_nav_enabled() -> bool:
-    """Whether the "Artifacts" rail entry should render (plan Task 11).
-
-    Same read-live-not-cached rule as `_data_apps_nav_enabled` above: an
-    admin flipping `artifacts.enabled` via /admin/server-config or the
-    env var takes effect without a process restart, and the three
-    `/artifacts*` page routes redirect to `/` on the same condition —
-    this only decides whether the ENTRY POINT is drawn.
-    """
-    try:
-        from app.instance_config import artifacts_config
-
-        return bool(artifacts_config().get("enabled"))
-    except Exception:
-        return False
-
-
-def _chat_user_memory_nav_enabled(user: dict | None) -> bool:
-    from app.chat.user_memory import user_memory_page_visible
-
-    return user_memory_page_visible(user, resync=False)
-
-
-def _issue_reporting_available() -> bool:
-    """Whether the "Report a problem" rail/user-menu entry and dialog should
-    render.
-
-    Off by default (TCRD-396): the feature shipped ahead of an agreed support
-    channel and was never finished, so it went out to every instance with no
-    way to withhold it. `issue_reports` (the switch, `app/switches.py`)
-    follows the same shape as `news` /
-    `store_moderation` / the other admin-cleanup switches: OFF everywhere
-    until an admin opts an instance in via `/admin/server-config`, live, no
-    restart. Issue reports (``issue_reports``/``issue_comments``, the TABLES)
-    remain a Postgres-only pair (A3 PG-first ratchet) underneath — both
-    conditions must hold, so a DuckDB-backed instance still shows no button
-    even if it opts in."""
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    try:
-        pg = bool(use_pg())
-    except Exception:
-        pg = False
-    return bool(switch_value("issue_reports")) and pg
 
 
 def _cant_answer_reports_available() -> bool:
@@ -621,37 +512,6 @@ def _cant_answer_reports_available() -> bool:
         return available()
     except Exception:
         return False
-
-
-def _company_decisions_available() -> bool:
-    from src.repositories import use_pg
-
-    try:
-        pg = bool(use_pg())
-    except Exception:
-        pg = False
-    return get_company_decisions_enabled() and pg
-
-
-def _workflows_available() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
-
-    return get_agent_workflows_enabled() and _artifacts_enabled() and _app_state_is_pg()
-
-
-def _app_state_is_pg() -> bool:
-    from src.repositories import use_pg
-
-    try:
-        return bool(use_pg())
-    except Exception:
-        return False
-
-
-def _artifacts_enabled() -> bool:
-    from app.instance_config import artifacts_config
-
-    return bool(artifacts_config().get("enabled"))
 
 
 def _support_tracker_categorizes() -> bool:
@@ -673,8 +533,7 @@ def _support_tracker_categorizes() -> bool:
     already stored. An operator who retires the tracker turns the push off,
     and every category it wrote stays on its rows — hiding the column then
     would take real, still-true data off the page. So: a tracker can still
-    push, OR something already has one. Read live, same reasoning as
-    ``_issue_reporting_available``.
+    push, OR something already has one.
     """
     try:
         from app import support_config
@@ -815,43 +674,7 @@ def _look_next_global(ctx) -> bool:
 templates.env.globals["look_next"] = _look_next_global
 
 
-def _onboarding_enabled() -> bool:
-    """Whether the unattended onboarding layer renders at all
-    (``features.onboarding_enabled``, the ``onboarding`` switch).
-
-    A Jinja global for the same reason `data_apps_enabled` above is: the three
-    surfaces it gates live in `_app_rail.html` and `_app_scripts.html`, shared
-    by both context builders (`_build_context` for `base.html`, `_chrome_ctx`
-    for `base_ds.html`/`base_page.html`), so threading it per-route would gate
-    one layout and miss the other.
-
-    Off hides the checklist card, its popover, the profile menu's "Start over
-    onboarding" entry, and stamps `window._agOnboardingEnabled = false` — which
-    is what stops `tour.js` launching or resuming a tour and
-    `chat_onboarding.js` painting the checklist. Nothing server-side is
-    disabled: `/api/chat/journey` keeps recording steps, so flipping the switch
-    back on resumes each user where they were.
-
-    Delegates to `instance_config.get_onboarding_enabled` rather than reading
-    the switch itself: `/api/admin/config-surface` resolves the same knob
-    through that function, and a second read path here is how the pages and
-    the operator-facing inventory come to disagree.
-
-    Re-read per call (not cached at import) so an admin flipping it in
-    /admin/server-config takes effect without a process restart — and so the
-    env-var override the tests set applies immediately.
-
-    True on any failure: onboarding is the pre-switch behaviour, and a config
-    read that throws must not silently retire a surface every instance has.
-    """
-    try:
-        return get_onboarding_enabled()
-    except Exception:
-        logger.warning("rail: onboarding switch unreadable — leaving onboarding on", exc_info=True)
-        return True
-
-
-templates.env.globals["onboarding_enabled"] = _onboarding_enabled
+templates.env.globals["onboarding_enabled"] = onboarding_enabled
 
 
 def _is_paper_theme() -> bool:
@@ -1184,7 +1007,7 @@ def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None =
     context so every detail template resolves it the same way, including the
     ones rendered from a minimal context.
     """
-    if kind == "data_app" and _artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
+    if kind == "data_app" and artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
         return {"href": "/artifacts?kind=App", "label": "Artifacts"}
     rail = _RAIL_DETAIL_BACK.get(kind) if get_plugins_destination_enabled() else _RAIL_DETAIL_BACK_LIBRARY.get(kind)
     rail = rail or _RAIL_DETAIL_BACK.get(kind)
@@ -2194,106 +2017,6 @@ def _is_default_agent(agent_id: str) -> bool:
     return bool(opened and opened.get("is_default"))
 
 
-# Entry points: "My agents" in the user dropdown
-# (`app/web/templates/_app_rail.html`) plus a Cmd/Ctrl-K palette entry — a
-# per-user resource list, so deliberately not primary nav and not the admin
-# mega-menu (instance-level agent authoring is Studio's /admin/studio/agent).
-# Both links are guarded by `tests/test_web_nav_agents.py`; don't drop them.
-# Kept as a comment rather than a docstring: FastAPI copies docstrings into the
-# OpenAPI description, and internal nav notes don't belong in the public schema.
-@router.get(f"{LEGACY_MIRROR_PREFIX}/agents/build", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/agents/build", response_class=HTMLResponse)
-async def agents_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Agents — build a focused assistant out of the caller's own stack.
-
-    Two panes: a conversation that fills the configuration in
-    (``POST /api/agents/{id}/builder/turn``) and the configuration itself,
-    hand-editable throughout. Agents persist server-side in the ``agents``
-    registry behind ``/api/agents``.
-
-    The builder's ingredient lists are REAL and RBAC-scoped:
-    ``knowledge_sources_for`` resolves the caller's own data packages, memory
-    domains and artifact collections — the same list the builder assistant is
-    given as its candidate set, so it can never offer access the picker does
-    not — and capabilities hydrate client-side from
-    ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins)."""
-    if not get_agent_profiles_enabled():
-        return _feature_off_page(request, user, "agent_profiles") or RedirectResponse("/", status_code=302)
-
-    open_id = request.query_params.get("open")
-    builder_only = request.url.path in ("/agents/build", f"{LEGACY_MIRROR_PREFIX}/agents/build")
-    if builder_only and open_id:
-        if await run_in_threadpool(_is_default_agent, open_id):
-            return RedirectResponse("/chat", status_code=307)
-
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-    from app.services.agent_ingredients import knowledge_sources_for
-
-    knowledge_sources = knowledge_sources_for(user)
-    # The same predicate `require_agent_runtime_principal` answers 403
-    # `chat_access_denied` with (`app/api/agent_runtime.py`) — `can_access`,
-    # not the rail's stricter `has_explicit_grant` — so the page warns exactly
-    # the people the runtime would refuse, and no one else.
-    # "Enabled" is not "running": startup can leave `chat_config.enabled` true
-    # while `chat_manager` is None after a provider/secret/runtime failure, and
-    # every chat call then answers 503 `chat_disabled` (`app/api/chat.py::
-    # _get_manager`). But the manager is only expected HERE when this process
-    # holds the gateway role: in a role-split deployment the API replicas serve
-    # this page while the reverse proxy sends `/api/chat/*` to the gateway
-    # (deploy/caddy/Caddyfile.mtier), so an absent local manager there means
-    # "chat lives elsewhere", not "chat is down". Same split `app/main.py`
-    # applies when it decides whether to start the manager at all.
-    from app.api.chat import chat_is_available
-
-    chat_enabled = chat_is_available(request.app)
-    can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
-
-    # The builder's Triggers section warns when the public fire route is off:
-    # no API reports the flag (the management routes work either way), and
-    # without the warning an owner would hand a sender a URL that 404s.
-    from app.chat.tool_runtime import tools_runtime_available
-    from app.instance_config import get_agent_inbound_triggers_enabled
-    from app.services.agent_activity import attention_by_agent
-    from app.services.agent_builder_page import (
-        agent_template_prefill,
-        attached_knowledge_names,
-        daily_spend_limit,
-        wallet_spending,
-    )
-
-    ctx = _build_context(
-        request,
-        user=user,
-        knowledge_sources=knowledge_sources,
-        chat_enabled=chat_enabled,
-        can_chat_here=can_chat_here,
-        active_tab="agents",
-        inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
-        tools_runtime=tools_runtime_available(),
-        # Which cards to mark "N schedules need you" — the rail badge's number,
-        # split by agent (decision D2 of the scheduled-agents UX plan: the
-        # badge lands here, so this page has to show where the problem is).
-        agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
-        daily_spend_limit=daily_spend_limit(request.app, user.get("email") or ""),
-        wallet_spending=wallet_spending(user["id"]),
-        voice_state=_voice_page_state(),
-        builder_only=builder_only,
-        template_prefill=await run_in_threadpool(agent_template_prefill, request.query_params.get("template"), user),
-        attached_knowledge_names=await run_in_threadpool(
-            attached_knowledge_names, user["id"], {str(k.get("id")) for k in knowledge_sources}
-        ),
-        report_actions_enabled=_report_actions_enabled(),
-        standing_instructions_enabled=_standing_instructions_enabled(),
-        agent_artifact_reach=_agent_artifact_reach_enabled(),
-        instruction_history_enabled=_instruction_history_enabled(),
-    )
-    return templates.TemplateResponse(request, "agents.html", ctx)
-
-
 def _instruction_history_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2640,7 +2363,7 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
         # the endpoint itself (`POST /api/collections/{id}/files/{fid}/
         # publish`) re-checks read access, this only decides whether the
         # button is worth drawing.
-        artifacts_enabled=_artifacts_nav_enabled(),
+        artifacts_enabled=artifacts_nav_enabled(),
         artifact_public_links=_artifact_public_links_enabled(),
     )
 
@@ -3567,14 +3290,14 @@ def _agent_panel_nav_enabled() -> bool:
 def rail_capabilities(user: dict | None) -> dict[str, bool]:
     return {
         "can_agent_panel": _agent_panel_nav_enabled(),
-        "can_agent_conversations": bool(_agent_conversations_nav_enabled(user)),
-        "can_agent_topics": bool(_agent_topics_nav_enabled(user)),
-        "can_chat_channels": bool(_chat_channels_nav_enabled(user)),
-        "can_notifications": bool(_notifications_nav_enabled(user)),
-        "can_personal_agent": bool(_personal_agent_nav_enabled(user)),
-        "can_artifacts": bool(_artifacts_nav_enabled()),
+        "can_agent_conversations": bool(agent_conversations_nav_enabled(user)),
+        "can_agent_topics": bool(agent_topics_nav_enabled(user)),
+        "can_chat_channels": bool(chat_channels_nav_enabled(user)),
+        "can_notifications": bool(notifications_nav_enabled(user)),
+        "can_personal_agent": bool(personal_agent_nav_enabled(user)),
+        "can_artifacts": bool(artifacts_nav_enabled()),
         "can_wallet": bool(_wallet_nav_enabled(user)),
-        "can_user_memory": bool(_chat_user_memory_nav_enabled(user)),
+        "can_user_memory": bool(chat_user_memory_nav_enabled(user)),
         "can_review_memory": _memory_review_nav_enabled(user),
     }
 
@@ -3677,11 +3400,11 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_data_apps": _data_apps_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
-        "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
+        "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
-        "can_report_issue": _issue_reporting_available(),
+        "can_report_issue": issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
         "can_cant_answer_reports": _cant_answer_reports_available(),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
@@ -3703,8 +3426,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
-        "can_company_decisions": _company_decisions_available(),
-        "can_workflows": _workflows_available(),
+        "can_company_decisions": company_decisions_available(),
+        "can_workflows": workflows_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -3731,17 +3454,14 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
 
 def _feature_off_page(request: Request, user: dict | None, guard: str) -> Response | None:
     from app.web.feature_off import feature_off, off_payload
-    from app.web.spa import support_parts
+    from app.web.spa import render_state_shell
 
     off = feature_off(guard, user, request.url.path) if look_next(request) else None
     if off is None:
         return None
-    ctx = _chrome_ctx(request, user)
-    ctx.update(
-        off=off_payload(off, user, request.url.path),
-        ask_href=next((part["href"] for part in support_parts() if part["href"]), None),
-    )
-    return templates.TemplateResponse(request, "feature_off.html", ctx, status_code=404)
+    payload = off_payload(off, user, request.url.path)
+    chrome = "admin" if request.url.path.startswith("/admin") else "app"
+    return render_state_shell(request, user, str(payload["name"]), chrome=chrome, off_page=payload)
 
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
@@ -3754,7 +3474,7 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
-    if not _artifacts_nav_enabled():
+    if not artifacts_nav_enabled():
         return _feature_off_page(request, user, "artifacts") or RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
@@ -9681,7 +9401,7 @@ async def _catch_all_404(request: Request, full_path: str):
     the toolbar bails out of injection when ``matched_route(request)`` is None
     (the case on truly unrouted paths). The actual rendering is delegated to
     ``app.main._html_auth_redirect_handler`` via the raised ``HTTPException``,
-    which routes API paths to JSON and HTML paths to the ``error.html``
-    template.
+    which routes API paths to JSON and HTML paths to the SPA
+    error page.
     """
     raise HTTPException(status_code=404, detail="Page not found")

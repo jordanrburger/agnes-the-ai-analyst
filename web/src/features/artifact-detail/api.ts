@@ -20,6 +20,7 @@ export type DecisionDraft = components['schemas']['DecisionDraft']
 export type Outcome = DecisionCreate['outcome']
 export type SettingsUpdate = components['schemas']['SettingsUpdate']
 export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
+export type SharedGroup = components['schemas']['ArtifactSharedGroup']
 export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
@@ -37,6 +38,10 @@ export type DataManifest = components['schemas']['ArtifactDataResponse']
 export type DataQuery = components['schemas']['ArtifactDataQuery']
 export type CodeReview = components['schemas']['ArtifactCodeReview']
 export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
+export type ShareState = components['schemas']['ShareStateResponse']
+export type ShareTarget = components['schemas']['ShareTargetResponse']
+export type ShareUser = components['schemas']['ShareUser']
+export type PersonMatch = components['schemas']['ArtifactPersonMatch']
 
 const ACCESS_REQUEST_PAGE = 100
 
@@ -59,6 +64,8 @@ export const KEYS = {
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
   data: (id: string) => ['artifact-detail', id, 'data'] as const,
+  share: (id: string) => ['artifact-detail', id, 'share'] as const,
+  shareGroups: ['artifact-detail', 'share-groups'] as const,
   codeReview: (id: string) => ['artifact-detail', id, 'code-review'] as const,
   watches: (id: string) => ['artifact-detail', id, 'watches'] as const,
 }
@@ -171,6 +178,36 @@ export const artifactDetailApi = (api: ApiClient) => ({
     unwrap(api.POST('/api/artifacts/{artifact_id}/code-review/rerun', { ...path(id), body: null })),
   decideCodeReview: (id: string, body: CodeReviewDecision): Promise<CodeReview> =>
     unwrap(api.POST('/api/admin/artifacts/{artifact_id}/code-review', { ...path(id), body })),
+  shareState: (id: string): Promise<ShareState> =>
+    unwrap(
+      api.GET('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+      }),
+    ),
+  shareGroups: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
+  setPeople: (id: string, users: ShareUser[]) =>
+    unwrap(
+      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body: { users, confirm_broad_share: false },
+      }),
+    ),
+  removeGroup: (id: string, groupId: string) =>
+    unwrap(
+      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body: { remove_group_ids: [groupId], confirm_broad_share: false },
+      }),
+    ),
+  searchPeople: async (q: string): Promise<PersonMatch[]> =>
+    (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q, limit: 10 } } }))).data,
+  setVisibility: (id: string, visibility: 'instance' | 'public', password?: string) =>
+    unwrap(
+      api.PUT('/api/artifacts/{artifact_id}/visibility', {
+        ...path(id),
+        body: password ? { visibility, password } : { visibility },
+      }),
+    ),
   updateSettings: (id: string, body: SettingsUpdate) =>
     unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body })),
   rename: (id: string, title: string) =>

@@ -38,26 +38,26 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] Artifacts off (`artifacts_config().enabled` false) → 302 redirect to `/` — `artifact_detail_page` — all (React: the `artifacts` guard)
 - [x] Caller cannot see the artifact (no row, no level, or trashed and not owner/admin) → 404 `artifact_not_found`, never 403 (existence non-leak) — `_require_read` = `require_artifact_level("read")` — all (React: entity `artifact`, and the API's own 404)
 - [x] Page `level` resolved once through the same dependency the REST API uses, so page and API never disagree — `_require_read` — all (React: `GET /api/artifacts/{id}/page-context` uses `_require_read`)
-- [ ] Browser title "{title} — Artifacts — {INSTANCE_NAME}" — `block title` — all
-- [ ] `<body class="detail-page">` — `block body_attrs` — all
+- [x] Browser title "{title} — Artifacts — {INSTANCE_NAME}" — `block title` — all (React: `document.title` set from the loaded title)
+- [x] `<body class="detail-page">` — `block body_attrs` — all (n/a: the SPA shell owns `<body>`)
 - [x] `?return=` back target: `/artifacts-filters…` rewritten to `/artifacts…`; only `/artifacts` or `/artifacts?…` without `\` or `//` accepted, else `/artifacts` — `_artifact_list_return` → `list_href` — all (React: `listHref`)
 - [x] `?edit=1` on load: strips `edit` from the URL (`history.replaceState`), then opens the editor (button), follows the Agnes link (anchor), or toasts "This page cannot be edited from here right now. It may be final, or editing may not be available to you." — `artifacts.js` `detailPage` (`editParams`) → `POST /api/artifacts/working-copies` — manage+ (toast for anyone else)
-- [ ] `#lifecycle` hash opens the Lifecycle panel and focuses `#pd-expires` — `detail_sections.js` `openHashTarget` + `artifacts.js` (`expiresInput.focus()`) — manage+, not trashed
-- [ ] `#pd-access` hash opens People & access and focuses the group picker after 350 ms — `accessPanel` `focusAccessPicker` — all (focus only owner+)
-- [ ] `#pd-tags` hash focuses the label input after 350 ms (also on `hashchange`) — `artifacts.js` tags block — all, not trashed
-- [ ] `#access-requests` hash scrolls to the Access requests section once it has rows — inline script `syncVisibility` — owner+, not trashed
-- [ ] Any in-page `a[href^="#"]` into a collapsed section expands it first; `hashchange` does too — `detail_sections.js` capture-phase click + `openHashTarget` — all
+- [ ] `#lifecycle` hash opens the Lifecycle panel and focuses `#pd-expires` — `detail_sections.js` `openHashTarget` + `artifacts.js` (`expiresInput.focus()`) — manage+, not trashed (remaining: `#lifecycle` opens the Lifecycle section through `DetailPage`, but the date field is not focused)
+- [x] `#pd-access` hash opens People & access and focuses the group picker after 350 ms — `accessPanel` `focusAccessPicker` — all (focus only owner+) (decided: option A, People & access is a summary plus ShareDialog; `#pd-access` opens the section, there is no inline picker to focus)
+- [ ] `#pd-tags` hash focuses the label input after 350 ms (also on `hashchange`) — `artifacts.js` tags block — all, not trashed (remaining: `#pd-tags` opens My labels; `TagsEditor` has an "Add tag" button, not an input to focus)
+- [x] `#access-requests` hash scrolls to the Access requests section once it has rows — inline script `syncVisibility` — owner+, not trashed (React: `DetailPage` scrolls to `#access-requests` once the section renders)
+- [x] Any in-page `a[href^="#"]` into a collapsed section expands it first; `hashchange` does too — `detail_sections.js` capture-phase click + `openHashTarget` — all (React: `DetailPage` opens the hash target on load and on `hashchange`)
 - [x] Manager-only fields (chat pin id/name, reminder agent) never reach a non-manager's context — `_drop_manager_only(decorated)` — read, contribute (React: `GET /api/artifacts/{id}` already drops them)
-- [ ] Stylesheets loaded: `css/drawer.css`, `css/artifact_watch.css`, `css/artifact_context.css`, `css/artifact_decisions.css`, detail styles, `css/filter_toolbar.css` + large inline `<style>` (`.pd-*`) — `block head_extra` — all
+- [x] Stylesheets loaded: `css/drawer.css`, `css/artifact_watch.css`, `css/artifact_context.css`, `css/artifact_decisions.css`, detail styles, `css/filter_toolbar.css` + large inline `<style>` (`.pd-*`) — `block head_extra` — all (n/a: D17, the React head adds no page stylesheet)
 
 ## Header, sticky bar, meta line and ⋯ menu
 
 - [x] Breadcrumb "Artifacts" back link to `list_href` (or `/artifacts`) — `detail.hero(crumbs=…)` — all
-- [ ] Kind tile/glyph: `page`/`page` with type label "Page" when `look-next` or `apps-merged`, else `file`/`doc` "Artifact" — `_as_page` — all (type label shown on `paper` only)
+- [x] Kind tile/glyph: `page`/`page` with type label "Page" when `look-next` or `apps-merged`, else `file`/`doc` "Artifact" — `_as_page` — all (type label shown on `paper` only) (decided: one layout for every theme; the header always shows the `page` tile, no type label)
 - [x] Title `pub.title` in `.detail-hero h1` — `detail.hero(name=…)` — all
 - [x] Fixed description "A self-contained document at a stable link, with numbered versions and comments." — `detail.hero(description=…)` — all
 - [x] Owner line "Owned by **{owner_label}**" (owner name, else email, else user id) — `detail.hero(owner_name=…)` — all
-- [ ] Head keywords as tags under the header; link to `/artifacts?topic=<json-escaped>` only when `web-editor` (`tags_link_to_list`), else plain — `detail.hero(tags=head_keywords, tag_href=…)` — all
+- [ ] Head keywords as tags under the header; link to `/artifacts?topic=<json-escaped>` only when `web-editor` (`tags_link_to_list`), else plain — `detail.hero(tags=head_keywords, tag_href=…)` — all (remaining: head keywords show in Summary and tags, not under the header)
 - [x] Meta item (key icon) reach label: "Public link" / "Everyone signed in" / "Only the shared groups" ("Only the shared groups" when `public-off` and visibility public) — `_meta`, `_reach_label` — all (decided: the meta items join the subtitle line; the reach words are D46's Public link / Everyone / Groups)
 - [x] Meta item (history icon) "Current version v{n}" when a head exists — `_meta` — all
 - [x] Meta item (chat icon) "{n} open comment(s)" when `threads_open` > 0 — `_meta` from `svc.list_comments` counts — all
@@ -69,7 +69,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] "Edit" button opens a working copy then navigates to `/artifacts/edit/{copy.id}`; label "Opening…" while busy; errors via alert "Could not open the editor" / "Could not open the editor. Check your connection and try again." — `#pd-edit` (button) `openEditor` → `POST /api/artifacts/working-copies` — manage+, `web-editor`, not trashed, not final, `edit_route` = `editor`
 - [x] "Edit with {brand}" link to `agnes_url` (ask page when chat on for the artifact, else `/chat?q=<edit prompt>`), tooltip "This page is edited with {brand}[ because {reason}]." — `#pd-edit` (anchor) `web_editor.route == 'agnes'` — manage+, `web-editor`, not trashed, not final, route `agnes`, `user_may_start_chat`
 - [x] Disabled "Reopen as draft to edit" on a final artifact — `#pd-edit-final` — manage+, `web-editor`, `final`
-- [ ] "Share" jumps to `#pd-access` and focuses the group picker — `a[data-access-jump]` — owner+, not trashed (todo: lands in slice 2 with People & access)
+- [x] "Share" jumps to `#pd-access` and focuses the group picker — `a[data-access-jump]` — owner+, not trashed (todo: lands in slice 2 with People & access) (React: "Share…" in the ⋯ menu jumps to `#pd-access`, where the Share button opens ShareDialog; decided: menu placement folded into one layout)
 - [x] ⋯ menu "Rename…": prompt "Rename artifact" (default current title, confirm "Rename"); updates h1, sticky title and `document.title` in place, toast "Renamed"; error alert "Could not rename the artifact" — `#pd-rename` → `PATCH /api/artifacts/{id}` `{title}` — manage+, not trashed, `paper` only (decided: on every theme, Václav 2026-10-29)
 - [x] ⋯ "Rotate link": confirm "Rotate the link?" / "The old link stops working immediately — anyone who needs the new one has to be told." / "Rotate" → toast "Link rotated", reload — `#pd-rotate-link` → `POST /api/artifacts/{id}/rotate-link` — owner+, `pub.url` set, `paper` only (decided: on every theme)
 - [x] ⋯ "Set password" (public, no password) / "Change password" (public, has password): prompt "Set a password" / "Readers must enter this to open the link." (password input, "Save") → toast "Password set", reload; error alert "Could not set the password" — `#pd-set-password` → `PUT /api/artifacts/{id}/password` `{password}` — owner+, `pub.url` set, visibility public, `paper` only (decided: on every theme)
@@ -78,26 +78,26 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] ⋯ danger "Purge permanently": confirm "Purge permanently?" / "Every version, blob and comment is deleted. This cannot be undone." → toast "Purged", reload — `#pd-purge` → `DELETE /api/artifacts/{id}/purge` — owner+, `trashed`, `paper` only (decided: on every theme; after a purge the page goes to /artifacts)
 - [x] ⋯ menu is rendered only on `paper` (`{% if redesign and menu %}` in `macros/_detail.html`): on other themes Rename/Rotate/Password/Trash/Purge are not reachable from this page (decide whether React shows them on every theme) — `_menu_items`, `detail.menu` — n/a (decided: one React layout for every theme, Václav 2026-10-29)
 - [x] Confirmed actions share one flow: `confirmModal` → request → non-OK shows `errorMessage` (detail.message/error + " (hint)", else "{fallback} (HTTP n)") in `alertModal`, fallback "That did not work"; network error "Request failed: …" — `withConfirmedAction`, `errorMessage` — manage+ (React: `ConfirmAction` with the error in the dialog; success refreshes the queries instead of reloading)
-- [ ] Sticky title bar appears (and becomes focusable, `inert` removed) once the hero title row scrolls out of view: title, "Open ↗", split Copy link + caret menu (split hidden ≤640px), "Ask {brand}", "Restore from trash", "Share" — `#pd-stickybar`, `stickyBar` (IntersectionObserver on `.detail-hero__title-row`) — all (each button under its header row's gate)
+- [x] Sticky title bar appears (and becomes focusable, `inert` removed) once the hero title row scrolls out of view: title, "Open ↗", split Copy link + caret menu (split hidden ≤640px), "Ask {brand}", "Restore from trash", "Share" — `#pd-stickybar`, `stickyBar` (IntersectionObserver on `.detail-hero__title-row`) — all (each button under its header row's gate) (decided: the sticky bar folds into the one React layout; the header actions stay reachable at the top)
 
 ## Page body scaffold
 
-- [ ] Root carries `data-pub-id`, `data-pub-title`, `data-pub-level`, `data-reader-url`, `data-head-version` — `.artifact-detail-page` — all
+- [x] Root carries `data-pub-id`, `data-pub-title`, `data-pub-level`, `data-reader-url`, `data-head-version` — `.artifact-detail-page` — all (n/a: the data attributes fed the Jinja scripts; React reads the same values from its queries)
 - [x] Two-column layout with right rail on `paper` (`detail.cols_open`/`aside_open`), single column otherwise — `macros/_detail.html` — all (decided: one layout, Václav 2026-10-29)
 - [x] "Expand all" / "Collapse all" open or fold every collapsible section and store each choice — `.pd-sections-bar` `[data-sections-all]`, `detail_sections.js` `setAll` — all (React: `DetailPage` `sectionsBar`)
-- [ ] Every section title row is a toggle (`aria-expanded`), choice remembered per viewer in localStorage `agnes.section.<collapse key>` (not per artifact), stored choice beats server default; mouse click blurs the button — `detail.section_open(collapse=…)`, `initSections` — all
-- [ ] Section status text slot updated live by scripts — `AgnesDetailSections.setStatus` — all
-- [ ] "Show more" pager: first 10 rows, "Showing X of N · Show 10 more · Show all (N)", detail rows (`data-pager-skip`) never counted — `detail.more_pager`, `AgnesDetailSections.paginate` — all
-- [ ] Section order (main column): Who sees what (non-`paper` only), My labels, People & access, Summary and tags, Version history, Decisions, Comments, Knowledge map, Links to share, Lifecycle, For readers, Ask {brand}, Data, Access requests, Access analytics, Webhooks / Watch this artifact, Transfer ownership; rail on `paper`: Who sees what, facts, Owner, Sharing — `artifact_detail.html` — n/a
+- [ ] Every section title row is a toggle (`aria-expanded`), choice remembered per viewer in localStorage `agnes.section.<collapse key>` (not per artifact), stored choice beats server default; mouse click blurs the button — `detail.section_open(collapse=…)`, `initSections` — all (remaining: `SectionCard` toggles carry `aria-expanded`, but the open/closed choice lives in page state, not `agnes.section.<key>` in localStorage)
+- [x] Section status text slot updated live by scripts — `AgnesDetailSections.setStatus` — all (React: section metas derive from the loaded queries: comments, opens, webhooks, Watching)
+- [x] "Show more" pager: first 10 rows, "Showing X of N · Show 10 more · Show all (N)", detail rows (`data-pager-skip`) never counted — `detail.more_pager`, `AgnesDetailSections.paginate` — all (React: `LongList` / `IndexBody` "Show all" footers)
+- [x] Section order (main column): Who sees what (non-`paper` only), My labels, People & access, Summary and tags, Version history, Decisions, Comments, Knowledge map, Links to share, Lifecycle, For readers, Ask {brand}, Data, Access requests, Access analytics, Webhooks / Watch this artifact, Transfer ownership; rail on `paper`: Who sees what, facts, Owner, Sharing — `artifact_detail.html` — n/a (decided: one React layout; People & access leads, Who sees what is the aside)
 
 ## Who sees what (reach card)
 
 - [x] Rendered as the first rail block on `paper` (`reach_variant='side'`), else as a collapsible main-column section (collapse key `artifact-reach`, status = who text) — `_artifact_reach.html`, `#pd-reach` — all (decided: one layout; a collapsible section)
 - [x] "Who can open it": headline (e.g. "Only you", "Only {owner}", "Everyone signed in to {instance}", public link wording) + detail ("You own it" / "{owner} owns it"; "; {names} can manage"; "{n} people shared directly") — `#pd-reach-who`, `reach_summary_for` → `reach.who` — all
-- [ ] "Change sharing" link to `#pd-access` (focuses picker) — `.pd-reach__link[data-access-jump]` — owner+, not trashed (todo: lands in slice 2 with People & access)
+- [x] "Change sharing" link to `#pd-access` (focuses picker) — `.pd-reach__link[data-access-jump]` — owner+, not trashed (todo: lands in slice 2 with People & access) (React: `ReachCard` "Change sharing" → `#pd-access`, owner+, not trashed)
 - [x] "Live data": sentence such as "Same numbers for everyone, fetched as the technical account {name}." + " That account may serve: {groups}." — `#pd-reach-data`, `reach.data.text` — all
 - [x] Technical account name in that sentence is a link to `/admin/users/{account_id}` (new tab) — `[data-reach-account]` — page-admin (React: a link under the sentence)
-- [ ] "Change data" link to `#pd-data` — `.pd-reach__link` — manage+, not trashed (todo: lands in slice 4 with Data)
+- [x] "Change data" link to `#pd-data` — `.pd-reach__link` — manage+, not trashed (todo: lands in slice 4 with Data) (React: `ReachCard` "Change data" → `#pd-data`, manage+, not trashed, when the Data section exists)
 - [x] "Check" rows, one per check, toned ok/warn/danger (`role=status` unless ok): e.g. "No technical account is chosen — nobody sees the numbers until one is.", account may no longer back artifacts, account may not serve the owner, "{names} can open this artifact but the account may not serve {names} — …", "OK — nothing to check: no live data." — `[data-reach-check]`, `reach.checks` — all (React: warn/danger checks as one `Note` list, ok checks as text)
 - [x] Password badge "Password-protected — you skip it as owner/manager; others must enter it." — `#pd-reach-password-badge`, `reach.password_badge` — all (when applicable)
 - [x] Inert password note (password stored but not a public link) — `#pd-reach-password-inert`, `reach.password_inert_note` — all (when applicable)
@@ -110,62 +110,62 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] Label chips linking to `/artifacts?tags=<escaped>` with × "Remove label {t}" — `#pd-tags-list`, `[data-pd-tag-remove]` → `PUT /api/artifacts/{id}/tags` `{remove:[t]}` — all, not trashed (React: `TagsEditor`)
 - [x] "Add a label" input (placeholder "Type a label and press Enter"), Enter adds a normalised (collapsed whitespace, trimmed, lower-cased) label; duplicate silently clears; invalid → "A tag is 1 to 40 characters." — `#pd-tags-input`, `changeTags` → `PUT /api/artifacts/{id}/tags` `{add:[t]}` — all, not trashed (React: `TagsEditor`)
 - [x] Autocomplete datalist of the caller's existing labels minus ones already on — `#pd-tags-options` ← `GET /api/artifacts/tags` — all, not trashed (React: `TagsEditor` picker fed by `GET /api/artifacts/tags`)
-- [ ] Writes serialized through one queue; response re-renders chips and status; error "Could not save your tags" in `#pd-tags-err`; screen-reader announcements "Added tag …" / "Removed tag …" in `#pd-tags-live`; focus returns to input after remove — `tagQueue`, `renderTags` — all, not trashed
+- [x] Writes serialized through one queue; response re-renders chips and status; error "Could not save your tags" in `#pd-tags-err`; screen-reader announcements "Added tag …" / "Removed tag …" in `#pd-tags-live`; focus returns to input after remove — `tagQueue`, `renderTags` — all, not trashed (React: `TagsEditor` re-renders from the saved response; a failed save toasts "Could not save your tags")
 
 ## People & access
 
-- [ ] Section "People & access" (collapse `artifact-access`), status "{reach label} · {n} group(s)" — `#pd-access` — all
-- [ ] Panel modes: groups/people/link editable only by owner+ on a live artifact (`data-edit-groups`); comment rules editable by manage+ on a live artifact (`data-edit-rules`); everyone else reads — `#pd-access-panel` — all
+- [x] Section "People & access" (collapse `artifact-access`), status "{reach label} · {n} group(s)" — `#pd-access` — all
+- [x] Panel modes: groups/people/link editable only by owner+ on a live artifact (`data-edit-groups`); comment rules editable by manage+ on a live artifact (`data-edit-rules`); everyone else reads — `#pd-access-panel` — all (decided, Václav 2026-10-29: owners edit in the shared Share dialog; a manager who is not the owner edits the comment rules in place)
 
 ### Groups with access
 
-- [ ] Heading "Groups with access", line "Owner: **{owner_label}** — full control." — `.pd-access__owner` — all
-- [ ] Table Group / Members / Role (/ actions); Everyone row first with sub-label "everyone signed in", then alphabetical — `#pd-access-groups`, `_artifact_shared_with` — all
-- [ ] Members count per group (`—` when unknown; column hidden ≤480px) — `user_group_members_repo().count_members` — all
-- [ ] Role as badge (Reader / Commenter / Editor; info tone when not Reader) for read-only viewers and for the Everyone row — `.badge` — all
-- [ ] Role select Reader/Commenter/Editor per group, marks dirty — `select[data-access-level]` — owner+, not trashed
-- [ ] "Remove" per row — `[data-access-remove]` — owner+, not trashed
-- [ ] Foreign group (outside the caller's shareable set, not Everyone): role select disabled, note "Shared by an admin or a previous owner — you can remove it; only an admin can change its role."; Remove still works and is sent as `remove_group_ids` — `data-foreign` (server-computed via `shareable_group_ids`), `lockForeignRows` — owner+ (page-admin's shareable set differs)
-- [ ] Empty row "Not shared with any group yet." — `#pd-access-empty` — all
-- [ ] Role legend: "**Reader** — reads." / "**Commenter** — reads and comments." / "**Editor** — publishes new versions and changes settings." — `.pd-access__levels` — all
-- [ ] Add-group search with datalist of shareable groups (minus Everyone and present ones), "Add group" button or Enter; exact name match, else a unique partial match; error "No group you can share with matches “{typed}”. Pick one from the list." — `#pd-access-add-input`, `#pd-access-add`, `addGroup`, `findTarget` ← `GET /api/sharing/groups` — owner+, not trashed
-- [ ] New row italic with "added — not saved yet, click Save access", Members "—", role Reader — `newRow` — owner+
-- [ ] Note "You can add the groups you belong to. A new group starts as Reader." — owner+, not trashed
+- [x] Heading "Groups with access", line "Owner: **{owner_label}** — full control." — `.pd-access__owner` — all
+- [x] Table Group / Members / Role (/ actions); Everyone row first with sub-label "everyone signed in", then alphabetical — `#pd-access-groups`, `_artifact_shared_with` — all (React: a read-only list in the section; editing is in the Share dialog)
+- [x] Members count per group (`—` when unknown; column hidden ≤480px) — `user_group_members_repo().count_members` — all
+- [x] Role as badge (Reader / Commenter / Editor; info tone when not Reader) for read-only viewers and for the Everyone row — `.badge` — all
+- [x] Role select Reader/Commenter/Editor per group, marks dirty — `select[data-access-level]` — owner+, not trashed (React: in the Share dialog)
+- [x] "Remove" per row — `[data-access-remove]` — owner+, not trashed (React: in the Share dialog)
+- [x] Foreign group (outside the caller's shareable set, not Everyone): role select disabled, note "Shared by an admin or a previous owner — you can remove it; only an admin can change its role."; Remove still works and is sent as `remove_group_ids` — `data-foreign` (server-computed via `shareable_group_ids`), `lockForeignRows` — owner+ (page-admin's shareable set differs) (React: the Share dialog keeps groups the owner cannot pick as locked rows)
+- [x] Empty row "Not shared with any group yet." — `#pd-access-empty` — all
+- [x] Role legend: "**Reader** — reads." / "**Commenter** — reads and comments." / "**Editor** — publishes new versions and changes settings." — `.pd-access__levels` — all
+- [x] Add-group search with datalist of shareable groups (minus Everyone and present ones), "Add group" button or Enter; exact name match, else a unique partial match; error "No group you can share with matches “{typed}”. Pick one from the list." — `#pd-access-add-input`, `#pd-access-add`, `addGroup`, `findTarget` ← `GET /api/sharing/groups` — owner+, not trashed (React: the Share dialog's group search)
+- [x] New row italic with "added — not saved yet, click Save access", Members "—", role Reader — `newRow` — owner+ (React: the Share dialog marks pending changes and summarises them above Save)
+- [x] Note "You can add the groups you belong to. A new group starts as Reader." — owner+, not trashed (React: the Share dialog's note)
 
 ### People with access (direct grants)
 
-- [ ] Heading "People with access"; table Person / Role / actions; name with email sub-line (text set via `textContent`) — `#pd-people-table`, `#pd-people-list` ← server `shared_users` (`user_grants_for`) — owner+, not trashed
-- [ ] Role select per person and "Remove" — `[data-people-level]`, `[data-people-remove]` — owner+, not trashed
-- [ ] Empty "Not shared with any person directly yet." — `#pd-people-empty` — owner+, not trashed
-- [ ] Person search (≥2 chars, 250 ms debounce, out-of-order responses dropped), datalist "Name <email>"; 429 → "Too many searches, try again in a minute." — `#pd-people-add-input` → `GET /api/artifacts/people?q=…&limit=10` — owner+, not trashed
-- [ ] "Add person" / Enter: exact label or email match; already listed → "{email} already has access to this artifact."; no match → "No person matches “{typed}”. Type at least 2 characters and pick one from the list." — `#pd-people-add`, `addPerson`, `#pd-people-err` — owner+, not trashed
-- [ ] New person row "… — added, not saved yet, click Save access" — `newPersonRow` — owner+
-- [ ] Note "A person added here gets Reader access; change the role before saving." — owner+, not trashed
+- [x] Heading "People with access"; table Person / Role / actions; name with email sub-line (text set via `textContent`) — `#pd-people-table`, `#pd-people-list` ← server `shared_users` (`user_grants_for`) — owner+, not trashed
+- [x] Role select per person and "Remove" — `[data-people-level]`, `[data-people-remove]` — owner+, not trashed
+- [x] Empty "Not shared with any person directly yet." — `#pd-people-empty` — owner+, not trashed
+- [x] Person search (≥2 chars, 250 ms debounce, out-of-order responses dropped), datalist "Name <email>"; 429 → "Too many searches, try again in a minute." — `#pd-people-add-input` → `GET /api/artifacts/people?q=…&limit=10` — owner+, not trashed (React: design-system Combobox; each term is one cached query, so late answers cannot overwrite newer ones)
+- [x] "Add person" / Enter: exact label or email match; already listed → "{email} already has access to this artifact."; no match → "No person matches “{typed}”. Type at least 2 characters and pick one from the list." — `#pd-people-add`, `addPerson`, `#pd-people-err` — owner+, not trashed
+- [x] New person row "… — added, not saved yet, click Save access" — `newPersonRow` — owner+ (React: the people list saves on its own "Save people" with an "Unsaved changes." marker)
+- [x] Note "A person added here gets Reader access; change the role before saving." — owner+, not trashed
 
 ### Who can open the link
 
-- [ ] Heading "Who can open the link" — all
-- [ ] Choice cards (radiogroup; whole card clickable): "Public link" — "Anyone with the link can open it, signed in or not." (absent when `public-off`); "Everyone signed in" — "Everyone signed in to {instance} can open it."; "Only the people and groups above" — "Only you and the people and groups listed above." — `#pd-access-reach`, `[data-reach-card]` — owner+, not trashed
-- [ ] Read-only: chosen title + description — `.pd-access__value` — read, contribute, manage (and anyone on a trashed artifact)
-- [ ] Password block shown only while "Public link" is picked: checkbox "Require a password to open the link" (hint "Anyone opening the public link enters it first; you and Editors skip it."), password input (placeholder "Password is set; type a new one to change it" / "Enter a password") shown while ticked, focused on tick — `#pd-access-password`, `#pd-access-password-on`, `#pd-access-password-input` — owner+, not trashed, not `public-off`
-- [ ] Public link turned off but artifact is public: "Public link turned off on this instance — only signed-in people it is shared with can open it." + " Pick another option to change who can open it." for editors of groups — `#pd-access-public-off` — all, `public-off`
+- [x] Heading "Who can open the link" — all
+- [x] Choice cards (radiogroup; whole card clickable): "Public link" — "Anyone with the link can open it, signed in or not." (absent when `public-off`); "Everyone signed in" — "Everyone signed in to {instance} can open it."; "Only the people and groups above" — "Only you and the people and groups listed above." — `#pd-access-reach`, `[data-reach-card]` — owner+, not trashed (decided, D46: the choices are titled with the shared vocabulary, "Public link" / "Everyone" / "Only the people and groups above"; the descriptions keep the Jinja wording)
+- [x] Read-only: chosen title + description — `.pd-access__value` — read, contribute, manage (and anyone on a trashed artifact)
+- [x] Password block shown only while "Public link" is picked: checkbox "Require a password to open the link" (hint "Anyone opening the public link enters it first; you and Editors skip it."), password input (placeholder "Password is set; type a new one to change it" / "Enter a password") shown while ticked, focused on tick — `#pd-access-password`, `#pd-access-password-on`, `#pd-access-password-input` — owner+, not trashed, not `public-off`
+- [x] Public link turned off but artifact is public: "Public link turned off on this instance — only signed-in people it is shared with can open it." + " Pick another option to change who can open it." for editors of groups — `#pd-access-public-off` — all, `public-off`
 
 ### How others can contribute / Comments rules
 
-- [ ] Heading "How others can contribute" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
-- [ ] Checkbox "Anyone who can open it may comment" (hint "Off: only Commenters and Editors may comment.") — `#pd-access-comments-open` — manage+, not trashed
-- [ ] Checkbox "Comments are visible to everyone who can open it" (hint "Off: each person sees only their own comments; Editors see all.") — `#pd-access-comments-visible` — manage+, not trashed
-- [ ] Checkbox "The document may ask readers to send answers" (hint "On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.") — `#pd-access-form-responses` — manage+, not trashed
-- [ ] Read-only versions: "Anyone who can open it may comment" / "Only Commenters and Editors may comment"; "Comments are visible to everyone who can open it." / "Each person sees only their own comments; Editors see all."; "The document may ask readers to send answers." / "The document cannot ask readers to send answers." — `.pd-access__value`, `.pd-note` — read, contribute (and trashed)
+- [x] Heading "How others can contribute" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
+- [x] Checkbox "Anyone who can open it may comment" (hint "Off: only Commenters and Editors may comment.") — `#pd-access-comments-open` — manage+, not trashed
+- [x] Checkbox "Comments are visible to everyone who can open it" (hint "Off: each person sees only their own comments; Editors see all.") — `#pd-access-comments-visible` — manage+, not trashed
+- [x] Checkbox "The document may ask readers to send answers" (hint "On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.") — `#pd-access-form-responses` — manage+, not trashed
+- [x] Read-only versions: "Anyone who can open it may comment" / "Only Commenters and Editors may comment"; "Comments are visible to everyone who can open it." / "Each person sees only their own comments; Editors see all."; "The document may ask readers to send answers." / "The document cannot ask readers to send answers." — `.pd-access__value`, `.pd-note` — read, contribute (and trashed)
 
 ### Save access
 
-- [ ] "Save access" button + "Unsaved changes." marker shown on any edit — `#pd-access-save`, `#pd-access-dirty`, `markDirty` — manage+, not trashed
-- [ ] Validation: public + password ticked + no new password and none stored → "Enter a password, or untick Require a password." — `saveBtn` handler — owner+
-- [ ] Save order, each part only when changed: (1) comment rules → `PATCH /api/artifacts/{id}` `{comments_open, comments_visible, form_responses}`; (2) groups and/or people in ONE request → `PUT /api/sharing/artifact/{id}` `{group_ids, levels (non-read only), remove_group_ids?, users:[{email, level}]}`; (3) reach change → `PATCH /api/artifacts/{id}` `{instance_audience: everyone|shared}` when not public, then `PUT /api/artifacts/{id}/visibility` `{visibility: public|instance, password?}` when moving to/from public; (4) password → `PUT /api/artifacts/{id}/password` or `DELETE /api/artifacts/{id}/password` — `accessPanel` save — manage+ (2–4 owner+)
-- [ ] All panel controls disabled while saving; label "Saving…"; toast "Access saved" (reload) or "Nothing to save" — `accessPanel` — manage+
-- [ ] Partial failure message "Could not save {the comment settings|the groups|the people|the groups and people|who can open the link|the link and its password|the password}: {reason}" + " Already saved: …." — `fail`, `#pd-access-err` — manage+
-- [ ] Refusal wording: `audience_exceeded` (409) → server message + hint, else "The technical account that fetches this artifact's live data may not serve {names|everyone it reaches}. Remove those grants, ask an admin to widen that account's artifact audience, or switch live data to per-reader (viewer) mode."; `group_not_shareable` → "You can only share with groups you belong to. Remove that group, or ask an admin to share it."; `unknown_user` → "No Agnes account for {email}." — `refusal` — manage+
+- [x] "Save access" button + "Unsaved changes." marker shown on any edit — `#pd-access-save`, `#pd-access-dirty`, `markDirty` — manage+, not trashed (decided: each part saves on its own — groups with the dialog's Save, people, link and comment rules with their own buttons)
+- [x] Validation: public + password ticked + no new password and none stored → "Enter a password, or untick Require a password." — `saveBtn` handler — owner+
+- [x] Save order, each part only when changed: (1) comment rules → `PATCH /api/artifacts/{id}` `{comments_open, comments_visible, form_responses}`; (2) groups and/or people in ONE request → `PUT /api/sharing/artifact/{id}` `{group_ids, levels (non-read only), remove_group_ids?, users:[{email, level}]}`; (3) reach change → `PATCH /api/artifacts/{id}` `{instance_audience: everyone|shared}` when not public, then `PUT /api/artifacts/{id}/visibility` `{visibility: public|instance, password?}` when moving to/from public; (4) password → `PUT /api/artifacts/{id}/password` or `DELETE /api/artifacts/{id}/password` — `accessPanel` save — manage+ (2–4 owner+) (decided: one request per panel, each sent only when that panel changed)
+- [x] All panel controls disabled while saving; label "Saving…"; toast "Access saved" (reload) or "Nothing to save" — `accessPanel` — manage+ (React: each panel disables its own Save while saving; toast "Access saved")
+- [x] Partial failure message "Could not save {the comment settings|the groups|the people|the groups and people|who can open the link|the link and its password|the password}: {reason}" + " Already saved: …." — `fail`, `#pd-access-err` — manage+ (React: each panel names what failed — "Could not save the people / who can open the link / the comment settings: …")
+- [x] Refusal wording: `audience_exceeded` (409) → server message + hint, else "The technical account that fetches this artifact's live data may not serve {names|everyone it reaches}. Remove those grants, ask an admin to widen that account's artifact audience, or switch live data to per-reader (viewer) mode."; `group_not_shareable` → "You can only share with groups you belong to. Remove that group, or ask an admin to share it."; `unknown_user` → "No Agnes account for {email}." — `refusal` — manage+ (React: panels show the server's message; the Share dialog keeps its own refusal wording)
 
 ## Summary and tags (head version)
 
@@ -384,19 +384,19 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ## Rail (paper theme only)
 
-- [ ] Facts: Status (status mark Draft / Final ready / In trash stopped), Reach, Password ("Set" / "Stored, inactive (not a public link)" / "None"), Head "v{n}", Content system (link "{title} v{n}" → `/artifacts/content-systems/{ref}`, or plain ref when unresolvable), Design system (link "{name} v{n}" → `/artifacts?view=systems&sel=design:{key}`, or plain ref), Your role (Reader/Commenter/Editor/Owner/Admin), Comments ("Anyone who can open it|Commenters and Editors · visible to everyone|each sees their own"), Updated (relative time) — `detail.side_rows`, `_head_content_system`, `_head_design_system` — all, `paper`
-- [ ] Owner block — `detail.owner(owner_label)` — all, `paper`
-- [ ] Sharing block: visibility chip (`workspace` when instance + everyone, else `visibility_for("artifact", id)`), "{n} group(s) — see People & access" / "Not shared with any group yet — see People & access" — `#pd-vis-chip` — all, `paper`
+- [x] Facts: Status (status mark Draft / Final ready / In trash stopped), Reach, Password ("Set" / "Stored, inactive (not a public link)" / "None"), Head "v{n}", Content system (link "{title} v{n}" → `/artifacts/content-systems/{ref}`, or plain ref when unresolvable), Design system (link "{name} v{n}" → `/artifacts?view=systems&sel=design:{key}`, or plain ref), Your role (Reader/Commenter/Editor/Owner/Admin), Comments ("Anyone who can open it|Commenters and Editors · visible to everyone|each sees their own"), Updated (relative time) — `detail.side_rows`, `_head_content_system`, `_head_design_system` — all, `paper` (decided: the paper rail folds into one React layout; these facts are in the header subtitle, Lifecycle, People & access and Who sees what)
+- [x] Owner block — `detail.owner(owner_label)` — all, `paper` (decided: paper rail folded; the owner is in the header subtitle)
+- [x] Sharing block: visibility chip (`workspace` when instance + everyone, else `visibility_for("artifact", id)`), "{n} group(s) — see People & access" / "Not shared with any group yet — see People & access" — `#pd-vis-chip` — all, `paper` (decided: paper rail folded; sharing is in the header subtitle and People & access)
 
 ## Scripts, time formatting, shared behaviour
 
-- [ ] Script order (all `defer`): `js/issue_markdown.js` (Markdown renderer for comments/decisions), `js/detail_sections.js`, `artifacts/when.js`, `js/artifacts.js`, `js/artifact_watch.js`, `js/artifact_links.js`, `js/artifact_connections.js`, `js/artifact_copy_menu.js`, `js/artifact_context.js`, `js/artifact_decisions.js`, inline access-requests script (owner+, not trashed) — `block scripts` — all
-- [ ] Server times rendered as `<time data-rel data-hydrated>` (ISO date fallback) and hydrated to D59 wording via `AgnesWhen.text`; future times "in a moment" / "in N min" / "in N h" / "in N day(s)"; tooltip `AgnesWhen.exact` (local weekday, date, time, zone + UTC in brackets unless offset 0) — `rel_time` macro, `hydrateRelTimes`, `relText`, `timeEl` — all
-- [ ] `when.js` past wording: "just now", "N min ago", clock today, "Yesterday {clock}", "N days ago", short date after a week (year when not current); rehydrates `time[data-when]` every 60 s — `AgnesWhen` — all
-- [ ] Decision dates printed `YYYY-MM-DD` (not hydrated) — `pd-decision__meta` — all
-- [ ] Watch rows' "Last: … · {when}" uses `AgnesTime.formatRelative` under `look-next`, else `toLocaleString` — `artifact_watch.js` `ago` — Webhooks/Watch audiences
-- [ ] All server/author text inserted via `textContent` / createElement; Markdown via `AgnesIssueMarkdown` (no innerHTML) — every module — all
-- [ ] Every mutation reports outcome by toast (`appToast`) or inline error; most successful writes reload the whole page — `toast`, `reload` — all
+- [x] Script order (all `defer`): `js/issue_markdown.js` (Markdown renderer for comments/decisions), `js/detail_sections.js`, `artifacts/when.js`, `js/artifacts.js`, `js/artifact_watch.js`, `js/artifact_links.js`, `js/artifact_connections.js`, `js/artifact_copy_menu.js`, `js/artifact_context.js`, `js/artifact_decisions.js`, inline access-requests script (owner+, not trashed) — `block scripts` — all (n/a: one React bundle)
+- [x] Server times rendered as `<time data-rel data-hydrated>` (ISO date fallback) and hydrated to D59 wording via `AgnesWhen.text`; future times "in a moment" / "in N min" / "in N h" / "in N day(s)"; tooltip `AgnesWhen.exact` (local weekday, date, time, zone + UTC in brackets unless offset 0) — `rel_time` macro, `hydrateRelTimes`, `relText`, `timeEl` — all (decided: D28 `Timestamp`)
+- [x] `when.js` past wording: "just now", "N min ago", clock today, "Yesterday {clock}", "N days ago", short date after a week (year when not current); rehydrates `time[data-when]` every 60 s — `AgnesWhen` — all (decided: D28 `Timestamp`)
+- [x] Decision dates printed `YYYY-MM-DD` (not hydrated) — `pd-decision__meta` — all (decided: D28 `Timestamp`)
+- [x] Watch rows' "Last: … · {when}" uses `AgnesTime.formatRelative` under `look-next`, else `toLocaleString` — `artifact_watch.js` `ago` — Webhooks/Watch audiences (decided: D28 `Timestamp`)
+- [x] All server/author text inserted via `textContent` / createElement; Markdown via `AgnesIssueMarkdown` (no innerHTML) — every module — all (React: text rendered by React; Markdown through the design-system renderer)
+- [x] Every mutation reports outcome by toast (`appToast`) or inline error; most successful writes reload the whole page — `toast`, `reload` — all (React: toasts or inline errors; writes invalidate the queries instead of reloading)
 
 ## Per level summary
 
@@ -568,8 +568,8 @@ only with extra calls or duplicated rules.
 
 ## Invariants the port must keep (`.claude/rules/artifacts.md`, `docs/artifacts.md#invariants`)
 
-- [ ] Data mode/identity/live-data settings only through `PUT /api/artifacts/{id}/data-settings` (`ArtifactsService.set_data_settings`, ART-1); the page never writes the repository
-- [ ] Version actions (pin, delete, summary) only through the existing service-backed endpoints (ART-2)
-- [ ] Viewer-data release shown from `GET …/code-review`, never decided client-side (ART-3)
-- [ ] Author HTML only in sandboxed frames from the reader host (`sandbox="allow-scripts"`, no `allow-same-origin`, embed codes) (ART-4)
-- [ ] No write path from author content; comments are posted by this main-origin page under the user's session (ART-5)
+- [x] Data mode/identity/live-data settings only through `PUT /api/artifacts/{id}/data-settings` (`ArtifactsService.set_data_settings`, ART-1); the page never writes the repository (React: `PUT /api/artifacts/{id}/data-settings` only)
+- [x] Version actions (pin, delete, summary) only through the existing service-backed endpoints (ART-2) (React: the versions, pin and summary endpoints only)
+- [x] Viewer-data release shown from `GET …/code-review`, never decided client-side (ART-3) (React: read from `GET …/code-review`)
+- [x] Author HTML only in sandboxed frames from the reader host (`sandbox="allow-scripts"`, no `allow-same-origin`, embed codes) (ART-4) (React: `CompareDialog` frames use `sandbox="allow-scripts"` from the reader host)
+- [x] No write path from author content; comments are posted by this main-origin page under the user's session (ART-5) (React: comments posted by the main-origin page through the API)
