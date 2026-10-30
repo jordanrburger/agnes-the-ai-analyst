@@ -461,7 +461,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
     "/api/admin/issues/{issue_id}/unlink-external": ("admin issue unlink", "issue_unlink_external"),
     "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
-    "/api/issues/{issue_id}/resolve": ("issue resolve", "assigned_issue_resolve"),
+    "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)

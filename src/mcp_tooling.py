@@ -1098,7 +1098,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "issue_comment": "Add Issue Comment",
     "issue_reply": "Add Issue Reply",
     "issue_resolve": "Close Issue Report",
-    "assigned_issue_resolve": "Close Assigned Issue Report",
+    "resolve_assigned_issue": "Close Assigned Issue Report",
     "issue_reassign": "Reassign Issue Report",
     # An agent run's generated output files (TEAG-234) — "files" and
     # "download" are bare nouns/verbs the derived-title scheme alone

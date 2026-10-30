@@ -1146,7 +1146,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_resolve",
     "issue_unlink_external",
     "assigned_issues_list",
-    "assigned_issue_resolve",
+    "resolve_assigned_issue",
     "issue_reassign",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
@@ -8347,7 +8347,7 @@ def register_foundation_tools(
             return ensure_output_size(r.json(), "assigned_issues_list", hint="lower `limit` or filter by status")
 
     @tool(read_only=False)
-    async def assigned_issue_resolve(issue_id: str, resolution_note: str | None = None) -> dict:
+    async def resolve_assigned_issue(issue_id: str, resolution_note: str | None = None) -> dict:
         """Resolve an issue report assigned to a responder group the caller is in.
 
         Args:

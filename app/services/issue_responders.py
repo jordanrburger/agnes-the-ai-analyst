@@ -108,7 +108,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
 def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
     if not group_id:
         return []
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from app.auth.super_admin import holds_right
     from app.resource_types import ResourceType
     from src.issue_privacy import issue_right
@@ -119,7 +119,7 @@ def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
     out: list[str] = []
     for member in user_group_members_repo().list_members_for_group(group_id):
         member_id = str(member["id"])
-        if member.get("active") is False or not is_person(member) or is_user_admin(member_id):
+        if member.get("active") is False or not is_person(member) or admin_reach(member_id):
             continue
         if right is not None and not holds_right(member_id, ResourceType(right)):
             continue

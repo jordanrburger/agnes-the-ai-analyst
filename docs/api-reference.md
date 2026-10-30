@@ -5158,7 +5158,7 @@ the report, and an admin, also gets its staff-only `triage` block on `GET
 /api/issues/{issue_id}`. All answer `404` while the `issue_responders`
 switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
 `agnes issue resolve`, `agnes issue reassign`. MCP (HTTP server only, like
-the admin queue tools): `assigned_issues_list`, `assigned_issue_resolve`,
+the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
 `issue_reassign`. See `docs/issue-reporting.md` (Responder
 queues).
 

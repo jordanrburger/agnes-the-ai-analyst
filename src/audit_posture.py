@@ -3435,7 +3435,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
     "assigned_issues_list": "issue.responder_queue_read",
-    "assigned_issue_resolve": "issue.resolved",
+    "resolve_assigned_issue": "issue.resolved",
     "issue_reassign": "issue.reassigned",
     # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the
     # underlying REST routes each tool self-calls (HTTP_POSTURE /
