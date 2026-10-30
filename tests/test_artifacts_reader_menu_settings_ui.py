@@ -105,10 +105,10 @@ def _items(web_client, pub: dict, headers: dict) -> dict[str, dict]:
 # key is added to READER_MENU_ITEMS without a label here).
 # ---------------------------------------------------------------------------
 def test_reader_menu_item_meta_covers_every_item():
-    from app.web.router import _READER_MENU_ITEM_META
+    from app.web.artifact_page_state import READER_MENU_ITEM_META
 
-    assert set(_READER_MENU_ITEM_META) == set(READER_MENU_ITEMS)
-    for key, (group, label) in _READER_MENU_ITEM_META.items():
+    assert set(READER_MENU_ITEM_META) == set(READER_MENU_ITEMS)
+    for key, (group, label) in READER_MENU_ITEM_META.items():
         assert group in ("primary", "read", "ai", "footer")
         assert label.strip()
 
