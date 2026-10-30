@@ -3746,17 +3746,14 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
 
 def _feature_off_page(request: Request, user: dict | None, guard: str) -> Response | None:
     from app.web.feature_off import feature_off, off_payload
-    from app.web.spa import support_parts
+    from app.web.spa import render_state_shell
 
     off = feature_off(guard, user, request.url.path) if look_next(request) else None
     if off is None:
         return None
-    ctx = _chrome_ctx(request, user)
-    ctx.update(
-        off=off_payload(off, user, request.url.path),
-        ask_href=next((part["href"] for part in support_parts() if part["href"]), None),
-    )
-    return templates.TemplateResponse(request, "feature_off.html", ctx, status_code=404)
+    payload = off_payload(off, user, request.url.path)
+    chrome = "admin" if request.url.path.startswith("/admin") else "app"
+    return render_state_shell(request, user, str(payload["name"]), chrome=chrome, off_page=payload)
 
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
@@ -9698,7 +9695,7 @@ async def _catch_all_404(request: Request, full_path: str):
     the toolbar bails out of injection when ``matched_route(request)`` is None
     (the case on truly unrouted paths). The actual rendering is delegated to
     ``app.main._html_auth_redirect_handler`` via the raised ``HTTPException``,
-    which routes API paths to JSON and HTML paths to the ``error.html``
-    template.
+    which routes API paths to JSON and HTML paths to the SPA
+    error page.
     """
     raise HTTPException(status_code=404, detail="Page not found")
