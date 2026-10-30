@@ -489,7 +489,6 @@ _COHORT: dict[str, tuple[str, str]] = {
         "data_app_deployment_unapprove",
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
-    "/api/data-apps/tags": ("app tags", "data_apps_list"),
     "/api/data-apps/{slug}/tags": ("app tag", "data_app_tag"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
@@ -1396,6 +1395,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/data-apps/tags": (
+        "the label counts behind the Artifacts list's My labels folders; the CLI reads them with `agnes app tags` "
+        "and an agent reads its own labels as `my_tags` on `data_apps_list`"
+    ),
     "/api/marketplace/flea/{entity_id}/viewer": (
         "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
         "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "

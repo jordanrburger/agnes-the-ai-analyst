@@ -22,7 +22,9 @@ async function labelCounts(api: ApiClient): Promise<TagCount[]> {
   ])
   const counts = new Map<string, number>()
   for (const { tag, count } of [...apps, ...pages]) counts.set(tag, (counts.get(tag) ?? 0) + count)
-  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => a.tag.localeCompare(b.tag))
+  return [...counts]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => a.tag.localeCompare(b.tag))
 }
 
 export function LabelsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
@@ -38,8 +40,8 @@ export function LabelsSection({ api, app }: { api: ApiClient; app: DataAppDetail
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Only you see your labels. They are the same labels you put on pages, so one label keeps
-        pages and apps in one folder.
+        Only you see your labels. They are the same labels you put on pages, so one label covers
+        pages and apps together.
       </p>
       <TagsEditor
         value={labels}

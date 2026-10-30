@@ -2327,6 +2327,13 @@ def _labels_gate() -> None:
         raise HTTPException(status_code=404, detail="data_app_labels_disabled")
 
 
+def _my_tags_for(person_id: str, app_ids: list[str]) -> dict[str, list[str]] | None:
+    try:
+        return data_app_user_tags_repo().tags_for(person_id, app_ids)
+    except RequiresPostgresBackend:
+        return None
+
+
 def _person_id(user: Any) -> str | None:
     try:
         return require_person(user)
@@ -2347,6 +2354,7 @@ async def list_data_apps(
     wanted_tag: str | None = None
     if tag:
         _labels_gate()
+        require_person(user)
         try:
             wanted_tag = normalize_tag(tag)
         except InvalidTag as exc:
@@ -2433,13 +2441,14 @@ async def list_data_apps(
     person_id = _person_id(user) if _labels_enabled() else None
     if person_id:
         app_ids = [a["id"] for a in result]
-        mine_tags = await run_in_threadpool(lambda: data_app_user_tags_repo().tags_for(person_id, app_ids))
-        for app in result:
-            app["my_tags"] = mine_tags.get(app["id"], [])
-        if wanted_tag:
-            result = [app for app in result if wanted_tag in app["my_tags"]]
-    elif wanted_tag:
-        result = []
+        mine_tags = await run_in_threadpool(_my_tags_for, person_id, app_ids)
+        if mine_tags is not None:
+            for app in result:
+                app["my_tags"] = mine_tags.get(app["id"], [])
+            if wanted_tag:
+                result = [app for app in result if wanted_tag in app["my_tags"]]
+        elif wanted_tag:
+            raise HTTPException(status_code=501, detail="postgres_backend_required")
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
     for app in result:
         app["cover_url"] = _cover_url(app["slug"], covers.get(app["id"]), cfg)
@@ -3117,8 +3126,9 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     person_id = _person_id(user) if _labels_enabled() else None
     if person_id:
-        mine_tags = await run_in_threadpool(lambda: data_app_user_tags_repo().tags_for(person_id, [row["id"]]))
-        out["my_tags"] = mine_tags.get(row["id"], [])
+        mine_tags = await run_in_threadpool(_my_tags_for, person_id, [row["id"]])
+        if mine_tags is not None:
+            out["my_tags"] = mine_tags.get(row["id"], [])
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
@@ -3342,7 +3352,7 @@ async def _deploy_locked(
                     limits=tables_service.TableLimits.from_config(_effective_config()),
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
                 logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
                 tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
 

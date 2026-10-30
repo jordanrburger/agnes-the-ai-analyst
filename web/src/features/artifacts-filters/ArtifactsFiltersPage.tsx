@@ -191,7 +191,7 @@ function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number
   const labellable = rows.every((row) => !row.app || bulkEligible('tag', row))
   if (appsChecked === rows.length)
     return labellable
-      ? 'Apps can only be labelled together yet. Open one to change it.'
+      ? 'Apps can only be labelled in bulk. Open one for other changes.'
       : "Apps can't be changed together yet. Open one to change it."
   return labellable
     ? `${plural(appsChecked, 'app')} selected: only adding a label changes apps, the other actions change pages only.`

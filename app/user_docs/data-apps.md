@@ -152,7 +152,7 @@ can label it. A label is trimmed and lower-cased, 1 to 40 characters, and an
 app takes at most 20 of yours.
 
 In the Artifacts list, tick apps and use **Add my label** on the bar, just as
-for pages. A label on an app and the same label on a page are one folder: the
+for pages. A label on an app and the same label on a page are the same label: the
 **My labels** filter and its counts include both. From a terminal use
 `agnes app tag`, and from an agent the `data_app_tag` tool.
 

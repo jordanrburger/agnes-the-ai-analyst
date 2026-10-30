@@ -10456,8 +10456,8 @@ def register_foundation_tools(
     ) -> dict:
         """Set YOUR private labels (My labels) on a data app you can view — only you see them.
 
-        Labels are personal folders shared with Artifacts: the same label on an app and on a page is one
-        folder. A label is trimmed and lower-cased, 1-40 characters, at most 20 per app. Viewing the app is
+        Labels are shared with Artifacts: the same label on an app and on a page is the same
+        label. A label is trimmed and lower-cased, 1-40 characters, at most 20 per app. Viewing the app is
         enough; you do not need to be able to change it.
 
         Args:
