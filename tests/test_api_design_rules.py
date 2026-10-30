@@ -21,6 +21,12 @@ _HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 
 @pytest.fixture(scope="module")
 def spec():
+    from app.instance_config import get_value
+
+    if get_value("plugins", "admin_routers", default=[]):
+        from app.main import create_app
+
+        return create_app().openapi()
     return json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
 
 
