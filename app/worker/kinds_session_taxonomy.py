@@ -118,10 +118,9 @@ def _model(policy: NamingPolicy) -> str:
 
 
 def build_naming_extractor(policy: NamingPolicy) -> Any:
-    from app.worker.kinds_session_facets import resolve_ai_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from app.worker.kinds_session_facets import session_analysis_extractor
 
-    return create_extractor_from_env_or_config(resolve_ai_config(_model(policy) or None))
+    return session_analysis_extractor(_model(policy) or None, "session_taxonomy")
 
 
 @dataclass

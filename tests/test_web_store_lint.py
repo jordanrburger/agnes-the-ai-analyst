@@ -40,18 +40,15 @@ class TestLintIsReachable:
 
     def test_the_submissions_queue_links_the_lint_page(self, web_client):  # noqa: F811
         _, admin_cookies = _make_admin(web_client, "admin@x.com")
-        resp = web_client.get(
-            "/admin/store/submissions", cookies=admin_cookies, headers={"Accept": "text/html"}
-        )
+        resp = web_client.get("/admin/store/submissions", cookies=admin_cookies, headers={"Accept": "text/html"})
         assert resp.status_code == 200, resp.text
-        assert '/admin/store/lint' in resp.text, (
+        assert "/admin/store/lint" in resp.text, (
             "the Submissions queue no longer links /admin/store/lint — that link is the "
             "lint page's only door (see ADMIN_NAV_OFFNAV in app/web/admin_nav.py)"
         )
 
 
 class TestAdminLintPage:
-
     def test_admin_lists_seeded_findings_through_the_api(self, web_client):  # noqa: F811
         _, cookies = _create_user(web_client, "alice@x.com")
         entity_id = _publish(web_client, cookies).json()["id"]
@@ -90,11 +87,7 @@ class TestOwnerFindings:
         entity_id = _publish(web_client, cookies).json()["id"]
         _seed_finding(entity_id, message="Owner-visible advisory message.", rule_id="SL010")
 
-        resp = web_client.get(
-            f"/marketplace/flea/{entity_id}/edit",
-            cookies=cookies,
-            headers={"Accept": "text/html"},
-        )
+        resp = web_client.get(f"/api/marketplace/flea/{entity_id}/edit", cookies=cookies)
         assert resp.status_code == 200, resp.text
-        assert "Owner-visible advisory message." in resp.text
-        assert "/docs/skill-guidelines#sl010" in resp.text
+        findings = {f["message"]: f["doc_url"] for f in resp.json()["lint_findings"]}
+        assert findings["Owner-visible advisory message."].endswith("/docs/skill-guidelines#sl010")

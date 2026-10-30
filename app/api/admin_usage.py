@@ -33,9 +33,25 @@ from connectors.llm.exceptions import (
     LLMRefusalError,
     LLMTimeoutError,
 )
-from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
+from connectors.llm.factory import (
+    CURRENT_CLAUDE_MODELS,
+    _load_ai_config_or_none,
+    create_vertex_extractor,
+    vertex_config_or_none,
+)
+from connectors.llm.routing import (
+    CLAUDE_ONLY_WORKLOADS,
+    TIERS,
+    context_window,
+    resolve_route,
+    resolve_target,
+    resolve_tier,
+    routing_enabled,
+    tier_of,
+)
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
+from src.llm_pricing import known_model
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.usage_events import collect_server_events
 from src.repositories import (
@@ -823,6 +839,156 @@ def llm_cost(
     )
 
     return {"window": window, "by": by, "groups": groups, "totals": totals, "notes": notes}
+
+
+class LlmRouteRow(BaseModel):
+    workload: str
+    purpose: str | None
+    model: str
+    cascade_model: str | None
+    source: str
+    observed_models: list[str]
+    calls: int
+    cost_usd: float
+    format_failures: int
+    max_input_tokens: int
+    warnings: list[str]
+
+
+class LlmRoutesResponse(BaseModel):
+    enabled: bool
+    window: str
+    tiers: dict[str, str]
+    routes: list[LlmRouteRow]
+
+
+def _string_map(ai: dict, name: str) -> dict[str, str]:
+    value = ai.get(name)
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v.strip() for k, v in value.items() if isinstance(v, str) and v.strip()}
+
+
+def _split_route_key(key: str) -> tuple[str, str | None]:
+    workload, _, purpose = key.partition("/")
+    return workload, purpose or None
+
+
+def _config_warnings(ai: dict) -> dict[str, list[str]]:
+    routes = _string_map(ai, "routes")
+    cascades = _string_map(ai, "cascades")
+    tiers = _string_map(ai, "tiers")
+    gateway = ai.get("provider") == "openai_compat"
+    found: dict[str, list[str]] = {}
+    for key in sorted(set(routes) | set(cascades)):
+        codes: list[str] = []
+        if key in cascades and key not in routes:
+            codes.append("cascade_without_route")
+        if gateway:
+            for target in (routes.get(key), cascades.get(key)):
+                tier = tier_of(target) if target else None
+                if tier and tier not in tiers:
+                    codes.append("tier_unset_on_gateway")
+                    break
+        if _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS and any(
+            target and not resolve_target(target, ai).startswith("claude-")
+            for target in (routes.get(key), cascades.get(key))
+        ):
+            codes.append("claude_only_non_claude")
+        found[key] = codes
+    return found
+
+
+def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) -> list[dict[str, Any]]:
+    by_target: dict[tuple[str, str | None], dict[str, Any]] = {
+        (s["workload"], s["purpose"]): {**s, "warnings": []} for s in stats
+    }
+    seen_workloads = {workload for workload, _ in by_target}
+    for key, codes in _config_warnings(ai).items():
+        workload, purpose = _split_route_key(key)
+        target = (workload, purpose)
+        seen = target in by_target if purpose else workload in seen_workloads
+        if target not in by_target and (not seen or codes):
+            by_target[target] = {
+                "workload": workload,
+                "purpose": purpose,
+                "calls": 0,
+                "cost_usd": 0.0,
+                "max_input_tokens": 0,
+                "format_failures": 0,
+                "models": [],
+                "warnings": [],
+            }
+        if not seen:
+            by_target[target]["warnings"].append("unseen_purpose")
+        if target in by_target:
+            by_target[target]["warnings"].extend(codes)
+
+    rows: list[dict[str, Any]] = []
+    for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
+        decision = resolve_route(workload, purpose, ai_config=ai, enabled=enabled)
+        warnings = list(row["warnings"])
+        observed = list(row["models"])
+        checked = list(dict.fromkeys([decision.model, *observed]))
+        unpriced = [m for m in [*checked, decision.cascade_model] if m]
+        if any(not known_model(m) and m not in CURRENT_CLAUDE_MODELS for m in unpriced):
+            warnings.append("unknown_model")
+        if any((w := context_window(m)) is not None and row["max_input_tokens"] > w for m in checked):
+            warnings.append("context_window")
+        rows.append(
+            {
+                "workload": workload,
+                "purpose": purpose,
+                "model": decision.model,
+                "cascade_model": decision.cascade_model,
+                "source": decision.source,
+                "observed_models": observed,
+                "calls": row["calls"],
+                "cost_usd": round(row["cost_usd"], 6),
+                "format_failures": row["format_failures"],
+                "max_input_tokens": row["max_input_tokens"],
+                "warnings": warnings,
+            }
+        )
+    return rows
+
+
+@router.get("/llm-routes", response_model=LlmRoutesResponse)
+def llm_routes(
+    window: str = Query("7d", description="1d|7d|30d|all"),
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_llm_calls_repo),
+):
+    """Which model each LLM workload and purpose routes to, why, and what it
+    cost in the window — the configured route beside the measured calls, with
+    a warning for each route that looks wrong. Postgres-backed instances only
+    (typed 501 otherwise).
+    """
+    if not routing_enabled():
+        raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
+    if window not in _CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
+    days = _CHAT_COST_WINDOWS[window]
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
+
+    ai = _load_ai_config_or_none() or {}
+    enabled = routing_enabled()
+    rows = build_llm_routes(repo.route_stats(since=since), ai, enabled=enabled)
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.llm_routes",
+        params={"window": window, "route_count": len(rows)},
+        result="success",
+        client_kind="web",
+    )
+
+    return {
+        "enabled": enabled,
+        "window": window,
+        "tiers": {tier: resolve_tier(tier, ai) for tier in TIERS},
+        "routes": rows,
+    }
 
 
 @router.get("/llm-calls")

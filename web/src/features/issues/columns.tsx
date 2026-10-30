@@ -8,7 +8,7 @@ export function issueRef(row: IssueQueueRow): string {
 }
 
 export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
-  return basePath + '?report=' + encodeURIComponent(row.id)
+  return basePath + (basePath.includes('?') ? '&' : '?') + 'report=' + encodeURIComponent(row.id)
 }
 
 export type IssueViewer = 'admin' | 'reporter'

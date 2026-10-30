@@ -19,6 +19,52 @@ cutover (see *Prior art*).
 **Picks up:** the open half of RFC #683 ("model selection per task"), closed
 on 2026-07-07 with the routing policy undecided.
 
+## Built in slice 1 (2026-10-29)
+
+Where the build settled or departed from this draft. Where the two differ,
+this section wins; operator reference is
+[`docs/llm-routing.md`](../../llm-routing.md#model-routing-llm_model_routing).
+
+- **Routes and cascades are maps,** `ai.routes` and `ai.cascades`, keyed
+  `workload` or `workload/purpose`, not a list of entries with `tier`,
+  `model` and `cascade` fields. A value is a tier name or a model id.
+- **Tiers fall back to `MODEL_TIERS`.** An unset `ai.tiers` entry resolves to
+  today's `haiku`, `sonnet` or `opus` model. This replaced slice 0's change
+  of the fleet-wide default.
+- **Switch-off default-tier rule (R13).** With the switch off, a call site's
+  default tier still resolves, through `MODEL_TIERS` only and after the legacy
+  key, so the one site that declares a tier (auto-titles, `light`) resolves
+  exactly as before. `ai.tiers` is ignored while the switch is off.
+- **Resolved once per extractor.** `create_routed_extractor` resolves the
+  route when it builds the extractor; long-lived callers build per turn, run
+  or batch.
+- **Span attribute `agnes.route_source`** records why a model was chosen
+  (`agent_pin`, `route:<key>`, `legacy`, `default_tier:<tier>`, `ai.model`,
+  `default`); it is a span attribute only, not a ledger column.
+- **Warnings in the view, not refusals on save,** for what depends on the
+  ledger or on other settings: unseen purpose, unknown model, context window,
+  a cascade without a route, a tier unset on a gateway. Save refuses the
+  structural errors (unknown tier, bad key, unknown workload, empty target,
+  Claude-only workload, non-Claude model with the runtime off, a tier unset on
+  a gateway, a cascade without a route).
+- **Read surface:** `GET /api/admin/telemetry/llm-routes` and
+  `agnes admin telemetry llm-routes`, with `observed_models` beside the
+  configured model. Escalations are counted from the ledger's failure rows
+  (`format_failures`), not from a new column.
+- **Memory per-purpose dispatcher (R12).** Corporate memory resolves each
+  purpose once per run through a small dispatcher that reads the call's
+  purpose, used only when the switch is on and a `corporate_memory/*` route or
+  cascade exists; a match takes over with no fallback, otherwise memory builds
+  as before.
+- **Guardrails second opinion (R14).** It runs one tier above the model the
+  first review used, on the effective ladder, and is never routed; a route
+  for `store_guardrails/llm_review_second_opinion` is dropped until slice 4.
+- **Approver pin (R11).** A workflow approver's own model is passed as the
+  agent pin, so no route overrides it; an approver without one follows the
+  default chain.
+- **Vocabulary:** `home` and `voice_summary` were added to `WORKLOADS`, keeping
+  the existing ledger labels.
+
 ## Problem
 
 Agnes makes server-side LLM calls from about 25 places (builders, session
@@ -453,7 +499,8 @@ model, every tier resolves to it and routing is a no-op.
 
 ## Open rulings
 
-1. **Legacy key versus route.** Above, an explicit `ai.routes` entry beats a
+1. **Legacy key versus route.** Slice 1 built "an explicit route beats a
+   legacy key". Above, an explicit `ai.routes` entry beats a
    feature's own key. The alternative: the feature key wins, and routes
    only fill gaps. That is safer for instances with tuned keys, but leaves
    two places to look.
