@@ -1001,7 +1001,9 @@ class LLMDetector:
             ],
             "messages": [{"role": "user", "content": _USER_TEMPLATE.format(chunk=chunk)}],
         }
-        if self._send_temperature:
+        if model.startswith("claude-"):
+            kwargs["thinking"] = {"type": "disabled"}
+        elif self._send_temperature:
             kwargs["temperature"] = 0
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label

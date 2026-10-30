@@ -3101,11 +3101,12 @@ def _config_row(
 
 def _ner_model_row() -> Dict[str, Any]:
     from app.instance_config import get_value
+    from src.anonymization_ner import FALLBACK_MODEL
 
     raw = get_value("extraction", "model", default=None)
     if raw:
         return _config_row("NER model", ("extraction", "model"), default=None, value=raw)
-    row = _config_row("NER model", (), default="claude-haiku-5-5")
+    row = _config_row("NER model", (), default=FALLBACK_MODEL)
     row["note"] = "nothing configured — the built-in fallback. Set extraction.model to pin one."
     return row
 
