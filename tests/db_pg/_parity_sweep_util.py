@@ -78,7 +78,8 @@ def _seeded_client_app(*, fresh: bool):
     if fresh:
         return create_app()
     if "app" not in _shared_app:
-        app = create_app()
+        with _clone_db.outside_item_timeout():
+            app = create_app()
         _shared_app.update(app=app, pristine=dict(app.state._state))
         return app
     app = _shared_app["app"]
