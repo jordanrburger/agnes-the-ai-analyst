@@ -1391,6 +1391,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # cycle between the two modules.
     from app.api.semantic_models import readable_semantic_model_rows
     from app.instance_config import get_data_apps_config
+    from app.library_page import data_apps_nav_enabled
     from app.resource_types import ResourceType
     from app.services.artefact_access import (
         VISIBILITY_LABELS,
@@ -1404,7 +1405,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _LIBRARY_ENTITY_FACET_LIMIT,
         _LIBRARY_FOLDER_PEEK,
         _catalog_card_upload,
-        _data_apps_nav_enabled,
         _entity_facet_spec,
         _entity_facet_token,
         _facts_repo_if_available,
@@ -2518,7 +2518,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the surface.
     _attach_marketplace_usage(items)
 
-    if _data_apps_nav_enabled() and _sweep_needed("data_app"):
+    if data_apps_nav_enabled() and _sweep_needed("data_app"):
         from app.api.data_apps import _serialize as _da_serialize
         from src.repositories import data_apps_repo
 
@@ -2629,7 +2629,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except Exception as e:
             _lost("apps", e)
 
-    if _data_apps_nav_enabled() and _sweep_needed("data_app_table"):
+    if data_apps_nav_enabled() and _sweep_needed("data_app_table"):
         try:
             from app.services.library_app_tables import example_query, visible_app_tables
 

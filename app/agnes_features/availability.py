@@ -69,17 +69,17 @@ def _agent_profiles(_ctx: CapabilityContext) -> FeatureAvailability:
 
 
 def _artifacts(_ctx: CapabilityContext) -> FeatureAvailability:
-    from app.web.router import _artifacts_enabled
+    from app.web.nav_availability import artifacts_enabled
 
-    if not _artifacts_enabled():
+    if not artifacts_enabled():
         return FeatureAvailability.OFF_OPERATOR
     return _flag(_postgres_active(), FeatureAvailability.NOT_ON_THIS_INSTANCE)
 
 
 def _data_apps(_ctx: CapabilityContext) -> FeatureAvailability:
-    from app.web.router import _data_apps_nav_enabled
+    from app.library_page import data_apps_nav_enabled
 
-    return _flag(bool(_data_apps_nav_enabled()), FeatureAvailability.OFF_OPERATOR)
+    return _flag(bool(data_apps_nav_enabled()), FeatureAvailability.OFF_OPERATOR)
 
 
 def _chat_user_memory(_ctx: CapabilityContext) -> FeatureAvailability:
