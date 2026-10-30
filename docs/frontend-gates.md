@@ -130,7 +130,7 @@ The gate server's app-state is Postgres, so the Postgres-only pages
 (Artifacts, the wallet, decisions, Improvement, the inbox and the rest) are
 gated like any other. `start` boots the Postgres bundled with the `dev` extra
 (`pixeltable-pgserver`, the one `tests/db_pg` uses) in
-`output/pg-<port>`, recreates the database `agnes_gates_<port>` on it, and
+`output/data-<port>.pg`, recreates the database `agnes_gates_<port>` on it, and
 `stop` stops it; no Docker and no system Postgres are needed, in CI or
 locally. To use a server of your own instead, set `AGNES_GATES_PG_URL` to a
 URL of a role that may drop and create that database. The `instance.yaml` it

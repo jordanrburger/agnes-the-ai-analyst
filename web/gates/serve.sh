@@ -366,7 +366,7 @@ YAML
 
 GATES_DB="agnes_gates_$PORT"
 
-PG_DATA="$OUT/pg-$PORT"
+PG_DATA="$DATA.pg"
 
 start_pgserver() {
   mkdir -p "$PG_DATA"
