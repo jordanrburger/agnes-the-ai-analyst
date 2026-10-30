@@ -313,28 +313,60 @@ class LlmCallsPgRepository:
             params["since"] = since
         where = " AND ".join(clauses)
         sql = (
-            "SELECT workload, purpose, COUNT(*) AS calls, "
+            "SELECT workload, purpose, COALESCE(model_response, model_requested) AS model, "
+            "COUNT(*) AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
+            "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
+            "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
+            "COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens, "
             "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
             "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
-            "AS format_failures, "
-            "array_remove(array_agg(DISTINCT COALESCE(model_response, model_requested)), NULL) AS models "
-            f"FROM llm_calls WHERE {where} GROUP BY workload, purpose ORDER BY workload, purpose"
+            "AS format_failures "
+            f"FROM llm_calls WHERE {where} "
+            "GROUP BY workload, purpose, COALESCE(model_response, model_requested) "
+            "ORDER BY workload, purpose, model"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
-        return [
-            {
-                "workload": r["workload"],
-                "purpose": r["purpose"],
-                "calls": int(r["calls"]),
-                "cost_usd": float(r["cost_usd"]),
-                "max_input_tokens": int(r["max_input_tokens"]),
-                "format_failures": int(r["format_failures"]),
-                "models": sorted(r["models"] or []),
-            }
-            for r in rows
-        ]
+        folded: dict[tuple[str, str | None], dict[str, Any]] = {}
+        for r in rows:
+            entry = folded.setdefault(
+                (r["workload"], r["purpose"]),
+                {
+                    "workload": r["workload"],
+                    "purpose": r["purpose"],
+                    "calls": 0,
+                    "ok_calls": 0,
+                    "cost_usd": 0.0,
+                    "max_input_tokens": 0,
+                    "format_failures": 0,
+                    "models": [],
+                    "by_model": [],
+                },
+            )
+            entry["calls"] += int(r["calls"])
+            entry["ok_calls"] += int(r["ok_calls"])
+            entry["cost_usd"] += float(r["cost_usd"])
+            entry["max_input_tokens"] = max(entry["max_input_tokens"], int(r["max_input_tokens"]))
+            entry["format_failures"] += int(r["format_failures"])
+            if r["model"] is not None:
+                entry["models"].append(r["model"])
+                entry["by_model"].append(
+                    {
+                        "model": r["model"],
+                        "ok_calls": int(r["ok_calls"]),
+                        "input_tokens": int(r["input_tokens"]),
+                        "output_tokens": int(r["output_tokens"]),
+                        "cache_read_tokens": int(r["cache_read_tokens"]),
+                        "cache_creation_tokens": int(r["cache_creation_tokens"]),
+                        "cost_usd": float(r["cost_usd"]),
+                    }
+                )
+        for entry in folded.values():
+            entry["models"].sort()
+        return list(folded.values())
 
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears

@@ -51,7 +51,7 @@ from connectors.llm.routing import (
 )
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
-from src.llm_pricing import known_model
+from src.llm_pricing import aggregate_cost_usd, known_model
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.usage_events import collect_server_events
 from src.repositories import (
@@ -860,8 +860,13 @@ class LlmRouteRow(BaseModel):
     source: str
     observed_models: list[str]
     calls: int
+    ok_calls: int
     cost_usd: float
     format_failures: int
+    escalations: int
+    escalation_rate: float | None
+    cost_per_call_usd: float | None
+    cascade_only_cost_per_call_usd: float | None
     max_input_tokens: int
     warnings: list[str]
 
@@ -924,10 +929,12 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
                 "workload": workload,
                 "purpose": purpose,
                 "calls": 0,
+                "ok_calls": 0,
                 "cost_usd": 0.0,
                 "max_input_tokens": 0,
                 "format_failures": 0,
                 "models": [],
+                "by_model": [],
                 "warnings": [],
             }
         if not seen:
@@ -946,6 +953,27 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
             warnings.append("unknown_model")
         if any((w := context_window(m)) is not None and row["max_input_tokens"] > w for m in checked):
             warnings.append("context_window")
+        ok_calls = row["ok_calls"]
+        by_model = {m["model"]: m for m in row["by_model"]}
+        cascade = decision.cascade_model if decision.cascade_model not in (None, decision.model) else None
+        escalations = by_model[cascade]["ok_calls"] if cascade in by_model else 0
+        cost_per_call = round(row["cost_usd"] / ok_calls, 6) if ok_calls else None
+        cascade_only = None
+        if cascade is not None and ok_calls:
+            primary = by_model.get(decision.model, {})
+            cascade_only = round(
+                aggregate_cost_usd(
+                    model=cascade,
+                    input_tokens=primary.get("input_tokens", 0),
+                    output_tokens=primary.get("output_tokens", 0),
+                    cache_read_tokens=primary.get("cache_read_tokens", 0),
+                    cache_creation_tokens=primary.get("cache_creation_tokens", 0),
+                )
+                / ok_calls,
+                6,
+            )
+        if cost_per_call is not None and cascade_only is not None and cost_per_call > cascade_only:
+            warnings.append("cascade_costs_more")
         rows.append(
             {
                 "workload": workload,
@@ -955,8 +983,13 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
                 "source": decision.source,
                 "observed_models": observed,
                 "calls": row["calls"],
+                "ok_calls": ok_calls,
                 "cost_usd": round(row["cost_usd"], 6),
                 "format_failures": row["format_failures"],
+                "escalations": escalations,
+                "escalation_rate": round(escalations / ok_calls, 6) if ok_calls else None,
+                "cost_per_call_usd": cost_per_call,
+                "cascade_only_cost_per_call_usd": cascade_only,
                 "max_input_tokens": row["max_input_tokens"],
                 "warnings": warnings,
             }

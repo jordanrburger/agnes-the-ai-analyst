@@ -1654,11 +1654,16 @@ window, use `GET /export`.
 
   `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` (default `7d`)
   shows, per workload and purpose, the model each LLM call routes to, why
-  (`source`), the optional `cascade_model`, and the calls, cost, format
-  failures and largest prompt measured in the window. A row carries
+  (`source`), the optional `cascade_model`, and the calls, completed calls
+  (`ok_calls`), cost, format failures and largest prompt measured in the
+  window, plus `escalations` (successful calls on the cascade model),
+  `escalation_rate`, `cost_per_call_usd` and
+  `cascade_only_cost_per_call_usd` (null without a cascade or without a
+  completed call). A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route`,
-  `tier_unset_on_gateway` and `claude_only_non_claude`. `model` and `source` are what the routing
+  `tier_unset_on_gateway`, `claude_only_non_claude` and
+  `cascade_costs_more`. `model` and `source` are what the routing
   config resolves to, while `observed_models` is what the ledger recorded,
   which can differ where a feature still uses its own model setting.
   Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while

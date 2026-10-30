@@ -150,3 +150,58 @@ def test_llm_routes_lists_observed_models(seeded_app_both):
     assert row["model"] == "claude-sonnet-5"
     assert row["source"] == "ai.model"
     assert row["observed_models"] == ["claude-haiku-4-5"]
+
+
+def test_routes_counts_escalations_and_cost_per_call(seeded_app_both):
+    _pg_only(seeded_app_both)
+    ai = {
+        "routes": {"session_analysis/session_facets": "claude-haiku-5-5"},
+        "cascades": {"session_analysis/session_facets": "claude-sonnet-5-5"},
+    }
+    rows = [("session_analysis", "session_facets", "claude-haiku-5-5", 10_000, "ok", None)] * 10
+    rows += [("session_analysis", "session_facets", "claude-haiku-5-5", 10_000, "error", "LLMFormatError")] * 2
+    rows += [("session_analysis", "session_facets", "claude-sonnet-5-5", 10_000, "ok", None)] * 2
+    _seed(*rows)
+    row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
+    assert (row["ok_calls"], row["escalations"]) == (12, 2)
+    assert row["escalation_rate"] == pytest.approx(2 / 12, abs=1e-6)
+    assert row["cost_per_call_usd"] == pytest.approx(row["cost_usd"] / 12, abs=1e-6)
+    assert row["cascade_only_cost_per_call_usd"] is not None
+    assert "cascade_costs_more" not in row["warnings"]
+
+
+def test_routes_without_successful_calls_has_no_ratios(seeded_app_both):
+    _pg_only(seeded_app_both)
+    ai = {
+        "routes": {"session_analysis/session_facets": "light"},
+        "cascades": {"session_analysis/session_facets": "standard"},
+    }
+    _seed(("session_analysis", "session_facets", "claude-haiku-5-5", 100, "error", "LLMFormatError"))
+    row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
+    assert row["ok_calls"] == 0
+    assert row["escalation_rate"] is None and row["cost_per_call_usd"] is None
+    assert row["cascade_only_cost_per_call_usd"] is None
+
+
+def test_routes_warns_when_the_cascade_costs_more_than_its_model_alone(seeded_app_both):
+    _pg_only(seeded_app_both)
+    ai = {
+        "routes": {"session_analysis/session_facets": "claude-sonnet-5-5"},
+        "cascades": {"session_analysis/session_facets": "claude-haiku-5-5"},
+    }
+    rows = [("session_analysis", "session_facets", "claude-sonnet-5-5", 10_000, "error", "LLMFormatError")] * 8
+    rows += [("session_analysis", "session_facets", "claude-sonnet-5-5", 10_000, "ok", None)] * 2
+    rows += [("session_analysis", "session_facets", "claude-haiku-5-5", 10_000, "ok", None)] * 8
+    _seed(*rows)
+    row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
+    assert row["cost_per_call_usd"] > row["cascade_only_cost_per_call_usd"]
+    assert "cascade_costs_more" in row["warnings"]
+
+
+def test_routes_without_a_cascade_have_no_cascade_cost(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("builder", "turn", "claude-sonnet-5", 100, "ok", None))
+    row = _row(_routes(seeded_app_both), "builder", "turn")
+    assert (row["ok_calls"], row["escalations"]) == (1, 0)
+    assert row["escalation_rate"] == 0
+    assert row["cascade_only_cost_per_call_usd"] is None

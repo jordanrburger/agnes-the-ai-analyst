@@ -433,7 +433,10 @@ def llm_routes(
         typer.echo("  (no LLM calls recorded and no routes configured)")
         return
     typer.echo("")
-    typer.echo(f"  {'route':<38} {'model':<61} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8}  warnings")
+    typer.echo(
+        f"  {'route':<38} {'model':<61} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8} "
+        f"{'esc %':>6} {'$/call':>9} {'$/call casc.':>12}  warnings"
+    )
     for r in routes:
         key = r["workload"] + (f"/{r['purpose']}" if r.get("purpose") else "")
         model = r["model"] + (f" -> {r['cascade_model']}" if r.get("cascade_model") else "")
@@ -442,9 +445,19 @@ def llm_routes(
             model += f" (used: {', '.join(observed)})"
         typer.echo(
             f"  {key[:37]:<38} {model[:60]:<61} {str(r.get('source', ''))[:29]:<30} "
-            f"{r.get('calls', 0):>6} ${r.get('cost_usd', 0):>9.4f} {r.get('format_failures', 0):>8}  "
+            f"{r.get('calls', 0):>6} ${r.get('cost_usd', 0):>9.4f} {r.get('format_failures', 0):>8} "
+            f"{_pct_cell(r.get('escalation_rate')):>6} {_usd_cell(r.get('cost_per_call_usd')):>9} "
+            f"{_usd_cell(r.get('cascade_only_cost_per_call_usd')):>12}  "
             f"{', '.join(r.get('warnings') or []) or '-'}"
         )
+
+
+def _pct_cell(value: object) -> str:
+    return f"{value:.1%}" if isinstance(value, (int, float)) else "-"
+
+
+def _usd_cell(value: object) -> str:
+    return f"${value:.4f}" if isinstance(value, (int, float)) else "-"
 
 
 def _share_text(value: object) -> str:
