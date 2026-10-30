@@ -576,8 +576,15 @@ sum of the two.
 
 - **Claude-only workloads.** `auto_title`, `readiness`, `extraction`, `ocr`,
   `vision`, `anonymization` and `store_guardrails` call the Anthropic SDK
-  directly and accept only a Claude model or a tier. They take their model id
-  from the route but get no cascade.
+  directly, on every provider including `openai_compat`, and accept only a
+  Claude model. Except `readiness`, they take their model id from the route
+  (or, for `auto_title`, from its default tier `light`) but get no cascade.
+  The readiness probe is not migrated: it follows `chat.llm` whatever the
+  routes say. With the switch on, a Claude-only call whose resolved model or
+  cascade does not start with `claude-` (a route to another model, or a tier
+  whose `ai.tiers` model is not Claude) drops that decision, resolves as with
+  the switch off and logs one warning naming the workload, the key and the
+  rejected model.
 - **Corporate memory.** One memory run makes several kinds of call. With the
   switch on and at least one `corporate_memory/<purpose>` route or cascade
   set, the memory client resolves each purpose on its own (for example
@@ -588,13 +595,21 @@ sum of the two.
   route overrides it. An approver with no model of its own follows the default
   chain.
 - **Guardrails second opinion.** The store guardrails first review is routed
-  as `store_guardrails`. The second opinion runs one tier above the model the
-  first review actually used, on the ladder `light`, `standard`, `heavy`
-  resolved through `ai.tiers` over `MODEL_TIERS` (with the switch off, through
-  `MODEL_TIERS` alone). It is never routed, so a `store_guardrails` route
-  moves the first review and the second opinion follows it up. If the first
-  model is not on the ladder, the second opinion uses its configured
-  second-opinion model as before. The audit records the model that ran.
+  as `store_guardrails` (purpose `llm_review`). The second opinion overrides
+  the first verdict, so it may never be weaker. With the switch on it runs on
+  the most expensive, by input price in `src/llm_pricing.py`, of: the tier one
+  above the model the first review actually used (on the ladder `light`,
+  `standard`, `heavy` resolved through `ai.tiers` over `MODEL_TIERS`), the
+  configured second-opinion model (one `MODEL_TIERS` step above the
+  configured review model), and the first review's model itself. A tie goes to
+  the earlier in that order; a model with no price is left out, and if none
+  has a price the configured second-opinion model runs. With the switch off,
+  the configured second-opinion model runs, as before. The second opinion is
+  never routed: a `store_guardrails/llm_review_second_opinion` key is refused
+  on save. A verdict records the model the first review ran on as its
+  `review_model`, and an earlier verdict is reused only when that matches the
+  model the first review would run on now. The audit records the model that
+  ran.
 - **Gateways.** With `ai.provider: openai_compat`, the resolver still falls
   back to `MODEL_TIERS` for a tier that `ai.tiers` leaves unset, and those are
   Claude ids a gateway cannot serve. Two checks catch it: a save that names
@@ -611,10 +626,10 @@ codes, whichever switch state:
 | Code | Refused when |
 |---|---|
 | `ai_tier_unknown` | `ai.tiers` names something other than `light`, `standard`, `heavy` (or an alias), or is not a map |
-| `ai_route_bad_key` | a route or cascade key is not `workload` or `workload/purpose` with non-blank parts, or the section is not a map |
+| `ai_route_bad_key` | a route or cascade key is not `workload` or `workload/purpose` with non-blank parts, has spaces around a part, is `store_guardrails/llm_review_second_opinion` (derived from the first review, never routed), or the section is not a map |
 | `ai_route_unknown_workload` | the key's workload is not in `WORKLOADS` |
 | `ai_route_empty_target` | a route, cascade or tier value is blank |
-| `ai_route_claude_only_workload` | a Claude-only workload is given a model that is not a Claude id or a tier (not checked on `openai_compat`) |
+| `ai_route_claude_only_workload` | a Claude-only route or cascade resolves to a model that is not a Claude id (a tier counts by its model in `ai.tiers`, else `MODEL_TIERS`), or an `ai.tiers` value that is not Claude would land on a Claude-only route or cascade that names that tier; checked on every provider |
 | `ai_route_not_claude_runtime_off` | a non-Claude model is given while `inprocess_llm_runtime` is off (not checked on `openai_compat`) |
 | `ai_route_tier_unset_on_gateway` | on `openai_compat`, a route or cascade names a tier that has no model in `ai.tiers` |
 | `ai_cascade_without_route` | a cascade key has no route under the same key |
@@ -648,5 +663,6 @@ other settings:
 | `unseen_purpose` | a route or cascade names a workload and purpose the ledger has no call for in the window, often a typo |
 | `cascade_without_route` | a cascade has no route under its key, so it never runs |
 | `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
+| `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
 | `unknown_model` | the model, an observed model or the cascade model has no price in the price table and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |

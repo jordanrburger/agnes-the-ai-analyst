@@ -1653,8 +1653,8 @@ window, use `GET /export`.
   (`source`), the optional `cascade_model`, and the calls, cost, format
   failures and largest prompt measured in the window. A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
-  `unknown_model`, `context_window`, `cascade_without_route` and
-  `tier_unset_on_gateway`. `model` and `source` are what the routing
+  `unknown_model`, `context_window`, `cascade_without_route`,
+  `tier_unset_on_gateway` and `claude_only_non_claude`. `model` and `source` are what the routing
   config resolves to, while `observed_models` is what the ledger recorded,
   which can differ where a feature still uses its own model setting.
   Admin-only, Postgres-backed only, mirrored by

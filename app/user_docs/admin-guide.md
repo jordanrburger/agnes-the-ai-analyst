@@ -659,8 +659,10 @@ in a sandbox are not routed; an agent's own model setting always wins.
 `agnes admin telemetry llm-routes` (optionally `--window 1d|7d|30d|all`, and
 `--json`) lists each kind of call with the model it now routes to, why, the
 models actually used in the window, the calls, cost and failed answers, and any
-warning, such as a route that no call has used (a typo) or a model whose
-context window is smaller than the largest input it was sent.
+warning, such as a route that no call has used (a typo), a model whose
+context window is smaller than the largest input it was sent, or a route for a
+workload that only works with Claude whose model is not Claude (that call
+ignores the route).
 
 ## SharePoint read model
 
