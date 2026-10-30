@@ -75,6 +75,7 @@ from src.net import ssrf_safe_client
 from src.observability import content_policy as _content_policy
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
+from src.observability.llm_error_reason import classify_error_reason
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
@@ -1359,6 +1360,19 @@ _MAX_ERROR_TYPE_LEN = 64
 _ERROR_TYPE_TOKEN = re.compile(r"^[a-z][a-z0-9_]{0,%d}$" % (_MAX_ERROR_TYPE_LEN - 1))
 
 
+def _upstream_error_envelope(body: bytes | None) -> dict[str, Any] | None:
+    if not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    error = parsed.get("error")
+    return error if isinstance(error, dict) else None
+
+
 def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     """The provider's own name for why it refused, or ``None``.
 
@@ -1376,26 +1390,22 @@ def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     caller falls back to the status code, which is what every error row
     carried before.
     """
-    if not body:
-        return None
-    try:
-        parsed = json.loads(body)
-    except (ValueError, TypeError, RecursionError):
-        # RecursionError: the decoder recurses per nesting level, and a body
-        # of thousands of nested arrays is as unreadable as HTML — the
-        # provider's status must still be forwarded and recorded, not turned
-        # into a broker 500 with no row.
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    error = parsed.get("error")
-    if not isinstance(error, dict):
+    error = _upstream_error_envelope(body)
+    if error is None:
         return None
     name = error.get("type")
     if not isinstance(name, str):
         return None
     name = name.strip()
     return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
+
+
+def _upstream_error_reason(body: bytes | None, status_code: int | None, error_type: str | None) -> str:
+    error = _upstream_error_envelope(body)
+    message = error.get("message") if error is not None else None
+    return classify_error_reason(
+        message if isinstance(message, str) else None, http_status=status_code, error_type=error_type
+    )
 
 
 _LOGGABLE_MODEL = re.compile(r"[A-Za-z0-9._@:/-]{1,128}")
@@ -1424,6 +1434,7 @@ def _record_completion(
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
     upstream_error_type: Optional[str] = None,
+    upstream_error_reason: str | None = None,
     stream_ended_by: Optional[str] = None,
     bytes_forwarded: Optional[int] = None,
 ) -> Optional[LlmCallRecord]:
@@ -1500,6 +1511,14 @@ def _record_completion(
                 )
             ),
             http_status=status_code,
+            error_reason=(
+                upstream_error_reason
+                or classify_error_reason(
+                    None, http_status=status_code, error_type=upstream_error_type or stream_error_type
+                )
+                if failed
+                else None
+            ),
             prompt_chars=summary.prompt_chars,
             completion_chars=summary.completion_chars,
             stop_reason=summary.stop_reason,
@@ -2581,6 +2600,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # above is 2xx-only), so this is the one place a refusal is read.
     refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
     if completion_context is not None:
+        refusal_reason = (
+            _upstream_error_reason(resp.content, resp.status_code, refusal) if resp.status_code >= 400 else None
+        )
         summary = _otel.describe_completion(
             request_body=raw_body,
             response_body=resp.content,
@@ -2596,6 +2618,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             latency_ms=int((time.monotonic() - forward_started) * 1000),
             summary=summary,
             upstream_error_type=refusal,
+            upstream_error_reason=refusal_reason,
         )
     if otel_span is not None:
         _otel.end_completion_span(

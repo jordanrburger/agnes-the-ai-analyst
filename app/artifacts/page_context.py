@@ -138,10 +138,10 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled, artifacts_config, get_instance_brand_short
     from app.switches import switch_value
-    from app.web.router import _artifact_shared_with, _summary_ai_available
+    from app.web.artifact_page_state import artifact_shared_with, summary_ai_available
 
     owner_label = _owner_label(pub)
-    shared_with = _artifact_shared_with(svc.repo, pub["id"])
+    shared_with = artifact_shared_with(svc.repo, pub["id"])
     reach = reach_summary_for(
         pub,
         svc=svc,
@@ -163,7 +163,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         "threads_open": int(comments["counts"].get("open") or 0),
         "my_tags": _my_tags(user, pub),
         "can_edit_summary": _can_edit_summary(svc, pub, actor),
-        "summary_ai_available": _summary_ai_available(),
+        "summary_ai_available": summary_ai_available(),
         "tags_link_to_list": bool(switch_value("artifact_web_editor")),
         "public_links": artifacts_config().get("external_access") != "deny",
         "ask_url": _ask_url(request, user, pub),
@@ -179,7 +179,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
 
 def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bool, brand: str) -> dict:
     from app.api.artifacts import _drop_manager_only
-    from app.web.router import _chat_questions_limits, _reader_menu_items_context
+    from app.web.artifact_page_state import chat_questions_limits, reader_menu_items_context
 
     decorated = svc._decorated(pub)
     if not at_least(level, "manage"):
@@ -190,24 +190,24 @@ def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bo
         "remind_agent_ref": _remind_agent_ref(pub, level),
         "author_slides": _author_slides(svc, pub, level),
         "chat_agent_options": _chat_agent_options(user, decorated, level, chat_switch),
-        "chat_questions_limits": _chat_questions_limits(),
+        "chat_questions_limits": chat_questions_limits(),
         "reader_menu_items": [
             {k: item[k] for k in ("key", "group", "group_label", "label", "hint", "checked")}
-            for item in _reader_menu_items_context(decorated, brand)
+            for item in reader_menu_items_context(decorated, brand)
         ],
         "data_panel": _data_panel(svc, user, pub),
     }
 
 
 def _shared_groups(shared_with: list[dict]) -> list[dict]:
-    from app.web.router import _group_member_count
+    from app.web.artifact_page_state import group_member_count
 
     rows = []
     for row in shared_with:
         members = None
         if not row.get("is_everyone"):
             try:
-                members = _group_member_count(row["id"])
+                members = group_member_count(row["id"])
             except Exception:
                 members = None
         rows.append(
@@ -224,12 +224,12 @@ def _shared_groups(shared_with: list[dict]) -> list[dict]:
 
 def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
     from app.auth.elevation import admin_reach
-    from app.web.router import (
-        _ARTIFACT_CADENCE_CHOICES,
-        _any_remote_table_registered,
-        _artifact_backing_accounts,
-        _artifact_unoffered_service_accounts,
-        _mark_unreadable_tables,
+    from app.web.artifact_page_state import (
+        ARTIFACT_CADENCE_CHOICES,
+        any_remote_table_registered,
+        artifact_backing_accounts,
+        artifact_unoffered_service_accounts,
+        mark_unreadable_tables,
     )
     from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
 
@@ -237,8 +237,8 @@ def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
         settings = svc.data_settings(pub["id"])
     except Exception:
         settings = None
-    accounts = _artifact_backing_accounts()
-    _mark_unreadable_tables(accounts, svc, pub)
+    accounts = artifact_backing_accounts()
+    mark_unreadable_tables(accounts, svc, pub)
     page_admin = admin_reach(user, rolling_out=True)
     return {
         "settings": settings,
@@ -251,12 +251,12 @@ def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
             }
             for a in accounts
         ],
-        "other_service_accounts": _artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
-        "remote_tables_available": _any_remote_table_registered(),
+        "other_service_accounts": artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
+        "remote_tables_available": any_remote_table_registered(),
         "viewer_authors": {
             "approved": is_approved_author(human_id(user)),
             "group": AUTHORS_GROUP,
             "group_id": authors_group_id() if page_admin else None,
         },
-        "cadence_choices": [{"seconds": s, "label": label} for s, label in _ARTIFACT_CADENCE_CHOICES],
+        "cadence_choices": [{"seconds": s, "label": label} for s, label in ARTIFACT_CADENCE_CHOICES],
     }

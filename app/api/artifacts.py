@@ -870,7 +870,7 @@ def get_artifact_ask_context(
     user: Any = Depends(get_current_user),
 ) -> dict:
     """What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is."""
-    from app.web.router import artifact_ask_refusal, artifact_ask_target
+    from app.web.artifact_page_state import artifact_ask_refusal, artifact_ask_target
 
     pub, _number = artifact_ask_target(artifact_id, user, v)
     return artifact_ask_refusal(request, user, pub)

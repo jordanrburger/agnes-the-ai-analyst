@@ -132,6 +132,7 @@ class LlmCallRecord:
     stop_reason: str | None
     stream_complete: bool | None
     response_truncated: bool | None = None
+    error_reason: str | None = None
 
     def to_row(self) -> dict[str, Any]:
         """The ledger row — column names are the field names, one to one."""
@@ -176,6 +177,7 @@ def build_record(
     batch: bool = False,
     created_at: datetime | None = None,
     external_rates: bool = False,
+    error_reason: str | None = None,
 ) -> LlmCallRecord:
     """Build (and price) the record for one call.
 
@@ -231,6 +233,7 @@ def build_record(
         stop_reason=stop_reason,
         stream_complete=stream_complete,
         response_truncated=response_truncated,
+        error_reason=error_reason or ("other" if status == "error" else None),
         **tokens,
     )
 

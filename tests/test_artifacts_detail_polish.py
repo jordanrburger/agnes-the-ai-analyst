@@ -16,14 +16,14 @@ from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
 
 
 def _with_account(monkeypatch, *, unoffered: int):
-    from app.web import router as web_router
+    from app.web import artifact_page_state
 
     monkeypatch.setattr(
-        web_router,
-        "_artifact_backing_accounts",
+        artifact_page_state,
+        "artifact_backing_accounts",
         lambda: [{"id": "svc1", "name": "svc-finance", "email": "svc@example.com", "audience_names": ["Finance"]}],
     )
-    monkeypatch.setattr(web_router, "_artifact_unoffered_service_accounts", lambda offered: unoffered)
+    monkeypatch.setattr(artifact_page_state, "artifact_unoffered_service_accounts", lambda offered: unoffered)
 
 
 def test_non_admin_manager_sees_the_account_but_no_admin_links(web_client, owner_headers, fake_service, monkeypatch):  # noqa: F811

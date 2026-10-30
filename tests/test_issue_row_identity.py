@@ -171,28 +171,28 @@ class TestRetiringATrackerDoesNotHideWhatItAlreadyWrote:
     """
 
     def test_a_configured_tracker_alone_is_enough(self, monkeypatch):
-        from app.web.router import _support_tracker_categorizes
+        from app.web.route_helpers import support_tracker_categorizes
 
         monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "push-secret-for-tests-" + "x" * 16)
         # No repo call needed, so a backend that cannot answer is irrelevant.
         monkeypatch.setattr(
             "src.repositories.issue_reports_repo", lambda: (_ for _ in ()).throw(AssertionError("must not be asked"))
         )
-        assert _support_tracker_categorizes() is True
+        assert support_tracker_categorizes() is True
 
     def test_a_stored_category_alone_is_enough(self, monkeypatch):
         """The retired-tracker case: push off, categories still on the rows."""
-        from app.web.router import _support_tracker_categorizes
+        from app.web.route_helpers import support_tracker_categorizes
 
         monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
         monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
         monkeypatch.setattr(
             "src.repositories.issue_reports_repo", lambda: type("R", (), {"any_external_category": lambda self: True})()
         )
-        assert _support_tracker_categorizes() is True
+        assert support_tracker_categorizes() is True
 
     def test_neither_is_the_only_way_to_hide_the_column(self, monkeypatch):
-        from app.web.router import _support_tracker_categorizes
+        from app.web.route_helpers import support_tracker_categorizes
 
         monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
         monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
@@ -200,13 +200,13 @@ class TestRetiringATrackerDoesNotHideWhatItAlreadyWrote:
             "src.repositories.issue_reports_repo",
             lambda: type("R", (), {"any_external_category": lambda self: False})(),
         )
-        assert _support_tracker_categorizes() is False
+        assert support_tracker_categorizes() is False
 
     def test_an_unreadable_config_still_asks_what_is_stored(self, monkeypatch):
         """The two questions are independent. A config read that raised says
         nothing about the categories already on the rows, so it must not
         short-circuit to "no" the way a missing secret does."""
-        from app.web.router import _support_tracker_categorizes
+        from app.web.route_helpers import support_tracker_categorizes
 
         def _boom(*a, **k):
             raise RuntimeError("config unreadable")
@@ -215,17 +215,17 @@ class TestRetiringATrackerDoesNotHideWhatItAlreadyWrote:
         monkeypatch.setattr(
             "src.repositories.issue_reports_repo", lambda: type("R", (), {"any_external_category": lambda self: True})()
         )
-        assert _support_tracker_categorizes() is True
+        assert support_tracker_categorizes() is True
 
     def test_an_unreadable_backend_hides_the_column_rather_than_breaking_the_page(self, monkeypatch):
-        from app.web.router import _support_tracker_categorizes
+        from app.web.route_helpers import support_tracker_categorizes
 
         monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
         monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
         monkeypatch.setattr(
             "src.repositories.issue_reports_repo", lambda: (_ for _ in ()).throw(RuntimeError("no backend"))
         )
-        assert _support_tracker_categorizes() is False
+        assert support_tracker_categorizes() is False
 
 
 class TestTheGapIsOnlyReportedWhenItIsConfusing:
@@ -242,7 +242,7 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
         reached; and a repo read given the wrong cutover answers a different
         question while looking identical.
         """
-        from app.web import router
+        from app.web import route_helpers
 
         monkeypatch.setattr("app.support_config.outbound_gap", lambda: gap)
         monkeypatch.setattr("app.support_config.cutover_at", lambda: cutover)
@@ -256,7 +256,7 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
                 return count
 
         monkeypatch.setattr("src.repositories.issue_reports_repo", lambda: _Repo())
-        return router._support_mirror_gap(), calls
+        return route_helpers.support_mirror_gap(), calls
 
     def test_a_gap_with_reports_behind_it_is_reported(self, monkeypatch):
         answer, _ = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=4)
