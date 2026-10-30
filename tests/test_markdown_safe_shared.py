@@ -237,7 +237,7 @@ def test_an_image_from_another_host_is_not_loaded():
 console.log(JSON.stringify({
   md: AgnesMarkdown.render('![p](https://evil.example.com/px.png?leak=1)'),
   relative: AgnesMarkdown.render('![q](//evil.example.com/px.png)'),
-  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/><rect fill="url(https://evil.example.com/p.svg#g)" filter="url( https://evil.example.com/f.svg#f)"/><path clip-path="url(#c1)"/></svg>'),
+  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/><rect fill="url(https://evil.example.com/p.svg#g)" filter="url( https://evil.example.com/f.svg#f)"/><rect fill="\\75rl(https://evil.example.com/e.svg#e)"/><path clip-path="url(#c1)"/></svg><span style="background:\\75rl(https://evil.example.com/s.png)">s</span>'),
   own: AgnesMarkdown.render('![c](/api/files/c.png) ![d](https://agnes.test/d.png) [l](https://example.com/x)'),
 }));
 """
