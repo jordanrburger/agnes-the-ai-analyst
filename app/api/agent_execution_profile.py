@@ -82,6 +82,11 @@ class ExecutionProfileBody(BaseModel):
     run_budget_usd: float | None = Field(
         default=None, description="Per-run (chat session) USD cap enforced at the LLM broker."
     )
+    max_run_minutes: int | None = Field(
+        default=None,
+        description="How long one agent API, schedule or trigger run may take, in minutes, up to "
+        "agents.execution.max_run_minutes_ceiling; null = the instance default. Applies only while the scout_runtime switch is on.",
+    )
 
 
 class StoredExecutionProfile(BaseModel):
@@ -92,6 +97,7 @@ class StoredExecutionProfile(BaseModel):
     max_turns: int | None = None
     tool_timeout_s: int | None = None
     run_budget_usd: float | None = None
+    max_run_minutes: int | None = None
     updated_by: str | None = None
     updated_at: str | None = None
 
@@ -104,6 +110,7 @@ class EffectiveExecutionProfile(BaseModel):
     max_turns: int | None = None
     tool_timeout_s: int | None = None
     run_budget_usd: float | None = None
+    max_run_minutes: int | None = None
 
 
 class ExecutionPolicyOut(BaseModel):
@@ -113,6 +120,7 @@ class ExecutionPolicyOut(BaseModel):
     max_turns_ceiling: int
     tool_timeout_s_ceiling: int
     run_budget_usd_ceiling: float
+    max_run_minutes_ceiling: int
 
 
 class ExecutionProfileResponse(BaseModel):

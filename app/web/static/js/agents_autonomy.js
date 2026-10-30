@@ -385,7 +385,8 @@
       runtime: runtime,
       template: p.sandbox_template || '',
       hosts: (p.egress_allow || []).slice(), hostsDraft: '',
-      maxTurns: n(p.max_turns), toolTimeout: n(p.tool_timeout_s), budget: n(p.run_budget_usd)
+      maxTurns: n(p.max_turns), toolTimeout: n(p.tool_timeout_s), budget: n(p.run_budget_usd),
+      runMinutes: n(p.max_run_minutes)
     };
   }
 
@@ -1120,6 +1121,8 @@
           : 'Per tool call on the kai engine; a per-turn allowance on the native runner.') +
       num('budget', 'Run budget', f.budget, pol.run_budget_usd_ceiling, 'USD',
         'Per session: a scheduled or triggered run is one session; a chat shares it across its messages.') +
+      num('runMinutes', 'Run duration', f.runMinutes || '', pol.max_run_minutes_ceiling, 'minutes',
+        'How long one agent API, schedule or trigger run may take. Applies only while the agent runtime that enforces it is on.') +
       effectiveHtml() +
       '<div class="ag-sch-err" data-aa-err="execution"' + (e.msg ? '' : ' hidden') + '>' + esc(e.msg) + '</div>' +
       '<div data-aa-exec-foot>' + execFootHtml() + '</div>';
@@ -1145,7 +1148,7 @@
   }
 
   function execIsBlank(f) {
-    return !f.template && !f.hosts.length && !(f.hostsDraft || '').trim() && !f.maxTurns.trim() && !f.toolTimeout.trim() && !f.budget.trim();
+    return !f.template && !f.hosts.length && !(f.hostsDraft || '').trim() && !f.maxTurns.trim() && !f.toolTimeout.trim() && !f.budget.trim() && !(f.runMinutes || '').trim();
   }
 
   function execPending() {
@@ -1157,6 +1160,7 @@
     if ((f.runtime || e.runtime) !== e.runtime) return true;
     return f.template !== saved.template || f.maxTurns.trim() !== saved.maxTurns ||
       f.toolTimeout.trim() !== saved.toolTimeout || f.budget.trim() !== saved.budget ||
+      (f.runMinutes || '').trim() !== saved.runMinutes ||
       JSON.stringify(f.hosts) !== JSON.stringify(saved.hosts);
   }
 
@@ -1175,6 +1179,7 @@
     if ((p.sandbox_template || null) !== (eff.sandbox_template || null)) diffs.push('template → ' + (eff.sandbox_template || 'default image'));
     if ((p.egress_allow || []).length !== (eff.egress_allow || []).length) diffs.push('egress → ' + ((eff.egress_allow || []).join(', ') || 'none'));
     if (p.max_turns !== eff.max_turns) diffs.push('max turns → ' + eff.max_turns);
+    if ((p.max_run_minutes || null) !== (eff.max_run_minutes || null)) diffs.push('run duration → ' + eff.max_run_minutes + ' min');
     if (p.tool_timeout_s !== eff.tool_timeout_s) diffs.push('tool timeout → ' + eff.tool_timeout_s + 's');
     if (p.run_budget_usd != null && Number(p.run_budget_usd) !== Number(eff.run_budget_usd)) diffs.push('budget → ' + fmtCost(eff.run_budget_usd));
     if (!diffs.length) return '';
@@ -1589,11 +1594,13 @@
       var mt = parseOptionalNumber(f.maxTurns, true, 'Max turns');
       var tt = parseOptionalNumber(f.toolTimeout, true, 'Tool timeout');
       var rb = parseOptionalNumber(f.budget, false, 'Run budget');
-      var bad = mt.error || tt.error || rb.error;
+      var rm = parseOptionalNumber(f.runMinutes || '', true, 'Run duration');
+      var bad = mt.error || tt.error || rb.error || rm.error;
       if (bad) { e.msg = bad; refresh('execution'); return Promise.resolve(false); }
       body = {
         sandbox_template: f.template || null, egress_allow: f.hosts.slice(),
-        max_turns: mt.value, tool_timeout_s: tt.value, run_budget_usd: rb.value
+        max_turns: mt.value, tool_timeout_s: tt.value, run_budget_usd: rb.value,
+        max_run_minutes: rm.value
       };
     }
     e.busy = true; e.msg = ''; refresh('execution');

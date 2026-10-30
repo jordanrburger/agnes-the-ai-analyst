@@ -616,7 +616,7 @@ def _page_row(c: dict, used_by: Callable[[dict], list[dict] | None]) -> dict:
     return {**_build_wire(c), "used_by": used_by(c), "page": project_page_row(c)}
 
 
-LibraryDestinationKey = Literal["data_packages", "memory"]
+LibraryDestinationKey = Literal["data_packages", "memory", "marketplace"]
 
 
 def _destination_payload(destination: Any, user: dict) -> dict:

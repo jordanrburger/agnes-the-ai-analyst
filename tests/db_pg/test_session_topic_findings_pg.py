@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -137,6 +138,130 @@ def test_the_agent_tool_returns_findings_without_the_conversations_behind_them(w
     assert not any(key in text for key in ("inv0", "inv1", "inv2", "fc0", "evidence", "metrics", "u1"))
 
 
+@pytest.fixture
+def agent_world(seeded_app_both, monkeypatch, tmp_path):
+    if seeded_app_both["backend"] != "pg":
+        pytest.skip("Topic Findings are Postgres-only")
+    static = tmp_path / "config"
+    static.mkdir()
+    config = {
+        "instance": {"name": "Test"},
+        "features": {"agent_instruction_proposals": True},
+        "session_analysis": {
+            "enabled": True,
+            "findings": {"enabled": True, "agent": {"min_conversations": 3}},
+        },
+    }
+    (static / "instance.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setenv("CONFIG_DIR", str(static))
+    from config import loader
+
+    monkeypatch.setattr(loader, "CONFIG_DIR", Path(static))
+    from app.instance_config import reset_cache
+    from src.db_pg import get_engine
+
+    reset_cache()
+    engine = get_engine()
+    w = World(engine)
+    w.node("theme", "theme")
+    w.node("billing", "category", parent="theme")
+    w.node("invoices", "topic", parent="billing")
+    w.node("forecasts", "topic", parent="billing")
+    w.node("solo", "topic", parent="billing")
+    w.run({1: "invoices", 2: "forecasts", 3: "solo"})
+    w._exec("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('helper', 'admin1', 'Helper', 'helper')")
+
+    def conversation(thread, *, cluster, user, ok=True, failure=None, agent=None, session=None, days_ago=2):
+        w.conversation(thread, cluster=cluster, user=user, ok=ok, failure=failure, days_ago=days_ago)
+        w._exec("UPDATE session_facets SET agent_id = :a WHERE thread_id = :t", a=agent, t=thread)
+        if session == "deleted":
+            return
+        flags = {"private_since": None, "memory_off": False, "is_co_session": False, "channel_thread_id": None}
+        flags.update(session or {})
+        w._exec(
+            "INSERT INTO chat_sessions (id, user_email, surface, private_since, memory_off, is_co_session, "
+            "channel_thread_id) VALUES (:t, :e, 'web', :private_since, :memory_off, :is_co_session, :channel_thread_id)",
+            t=thread,
+            e=f"{user}@example.com",
+            **flags,
+        )
+
+    for i in range(8):
+        conversation(f"o_inv{i}", cluster=1, user=f"o{i}")
+        conversation(f"o_fc{i}", cluster=2, user=f"o{i}")
+    for person in ("a1", "a2", "a3"):
+        conversation(f"h_inv_{person}", cluster=1, user=person, ok=False, failure="misunderstanding", agent="helper")
+        conversation(f"h_fc_{person}", cluster=2, user=person, ok=False, failure="quality_issue", agent="helper")
+    hidden = {
+        "h_private": {"private_since": NOW},
+        "h_memory_off": {"memory_off": True},
+        "h_co_session": {"is_co_session": True},
+        "h_channel": {"channel_thread_id": "C1:1"},
+        "h_session_gone": "deleted",
+    }
+    conversation("h_solo", cluster=3, user="a1", ok=False, failure="misunderstanding", agent="helper")
+    w._exec(
+        "INSERT INTO improvement_proposals (id, action, status, subject, payload) "
+        "VALUES ('mem_solo', 'create', 'drafted', 's', '{}'::jsonb)"
+    )
+    w._exec(
+        "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, source, thread_id) "
+        "VALUES ('ev_solo', 'mem_solo', 'signal', 'k_solo', 'chat', 'h_solo')"
+    )
+    for thread, session in hidden.items():
+        conversation(
+            thread, cluster=1, user="a4", ok=False, failure="misunderstanding", agent="helper", session=session
+        )
+    return seeded_app_both, w
+
+
+def test_an_agent_finding_leaves_out_private_conversations_and_waits_for_a_proposal_on_its_evidence(
+    agent_world, monkeypatch
+):
+    world, w = agent_world
+    client, admin = world["client"], _auth(world["admin_token"])
+
+    assert _run()["agents"] == {"opened": 1, "held": 0, "resolved": 0, "qualified": 1}
+    body = client.get(ROOT, params={"level": "agent"}, headers=admin).json()
+    (finding,) = body["findings"]
+    assert (finding["agent_id"], finding["agent_name"], finding["node_id"], finding["level"]) == (
+        "helper",
+        "Helper",
+        None,
+        "agent",
+    )
+    assert finding["metrics"]["conversations"] == 6 and finding["metrics"]["failure_people"] == 3
+    assert sorted(finding["evidence"]) == sorted(
+        f"chat/h_{topic}_{person}" for topic in ("inv", "fc") for person in ("a1", "a2", "a3")
+    )
+    assert finding["qualification"]["qualifies"] is True
+    assert finding["qualification"]["instructions"] == "inline"
+
+    w._exec(
+        "INSERT INTO improvement_proposals (id, action, status, subject, payload) "
+        "VALUES ('mem1', 'create', 'drafted', 's', '{}'::jsonb)"
+    )
+    w._exec(
+        "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, source, thread_id) "
+        "VALUES ('ev1', 'mem1', 'signal', 'k1', 'chat', 'h_fc_a2')"
+    )
+    for i in range(4):
+        conversation_by_a5 = f"h_a5_{i}"
+        w.conversation(conversation_by_a5, cluster=2, user="a5", ok=False, failure="quality_issue", days_ago=1)
+        w._exec("UPDATE session_facets SET agent_id = 'helper' WHERE thread_id = :t", t=conversation_by_a5)
+        w._exec("INSERT INTO chat_sessions (id, user_email, surface) VALUES (:t, 'a5@x', 'web')", t=conversation_by_a5)
+    _run(NOW + timedelta(days=1))
+    held = client.get(ROOT, params={"agent_id": "helper"}, headers=admin).json()["findings"][0]
+    assert held["metrics"] == finding["metrics"]
+    assert held["qualification"]["qualifies"] is False
+    assert held["qualification"]["waiting_on"] == ["mem1"]
+    assert held["qualification"]["rules"]["many_people"] is False
+
+    monkeypatch.setattr("app.api.admin_session_taxonomy_findings.agent_findings_on", lambda: False)
+    assert client.get(ROOT, params={"level": "agent"}, headers=admin).json()["findings"] == []
+    assert client.post(f"{ROOT}/{finding['id']}/dismiss", headers=admin).status_code == 404
+
+
 def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed(world):
     from src.db_pg import get_engine
     from src.repositories import session_taxonomy_repo
@@ -175,3 +300,64 @@ def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed
         f for f in client.get(ROOT, params={"level": "topic"}, headers=admin).json()["findings"] if f["id"] == low["id"]
     )
     assert "chat/inv0" in low["evidence"] and "chat/inv0" not in later["evidence"]
+
+
+def test_a_conversation_made_private_reaches_no_other_session_analysis_or_memory_read(world, monkeypatch):
+    from src.corporate_memory.scope import MemoryReader
+    from src.db_pg import get_engine
+    from src.repositories import memory_open_questions_repo, session_facets_repo, session_topics_repo
+
+    w = World(get_engine())
+    w.ordinal = 100
+    w.conversation("inv_private", cluster=1, user="u9", ok=False, failure="misunderstanding")
+    w.signal("inv_private", "knowledge_missing")
+    w._exec(
+        "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES ('inv_private', 'u9@x', 'web', :t)",
+        t=NOW,
+    )
+    facets, topics = session_facets_repo(), session_topics_repo()
+    listing = {"source": None, "category": None, "succeeded": None}
+
+    assert "inv_private" not in {r["thread_id"] for r in facets.list_facets(**listing, limit=100, offset=0)}
+    assert facets.count_facets(**listing) == 15
+    assert facets.summary(None, None)["total"] == 15
+    assert facets.outcomes_for([("chat", "inv_private")]) == {}
+    since = NOW - timedelta(days=30)
+    assert "inv_private" not in {r["thread_id"] for r in facets.failing_conversations(["misunderstanding"], since)}
+    assert "inv_private" not in {r["thread_id"] for r in topics.sample_conversations("run1", 1, 50)}
+    assert topics.topic_source_breakdown("run1", visible_only=True)[1] == {"chat": 3}
+    assert topics.topic_source_breakdown("run1")[1] == {"chat": 4}
+
+    (question,) = memory_open_questions_repo().questions(prompt_version=4, reader=MemoryReader.organisation())
+    assert question["conversations"] == 3
+    assert "inv_private" not in {s["thread_id"] for s in question["samples"]}
+    assert facets.get("chat", "inv_private") is None
+
+    import app.api.admin_session_analysis as api
+
+    for gate in ("clustering_available", "embedding_capability"):
+        monkeypatch.setattr(api, gate, lambda: True)
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    w._exec(
+        "UPDATE session_topics SET medoid_source = 'chat', medoid_thread_id = 'inv_private', "
+        "provisional_name = 'a private label' WHERE run_id = 'run1' AND topic_id = 1"
+    )
+    client, admin = world["client"], _auth(world["admin_token"])
+    page = client.get("/api/admin/session-analysis/topics", headers=admin).json()
+    shown = next(t for t in page["topics"] if t["topic_id"] == 1)
+    assert (shown["size"], shown["medoid_thread_id"], shown["provisional_name"]) == (3, None, None)
+    assert page["drift"]["total"] == 15
+    members = client.get("/api/admin/session-analysis/topics/1", headers=admin).json()["conversations"]
+    assert "inv_private" not in {m["thread_id"] for m in members} and not any(m["is_medoid"] for m in members)
+
+    from app.worker.kinds_session_taxonomy import _name_topic
+
+    def never(**_kwargs):
+        raise AssertionError("named a Topic from no visible conversations")
+
+    skipped: list[str] = []
+    namer = SimpleNamespace(call=never, bump=lambda key, by=1: skipped.append(key))
+    topic = {"node_id": "invoices", "drifted": False, "name": None, "description": None}
+    assert _name_topic(namer, [], None, topic, [], with_category=False) is None
+    assert skipped == ["no_visible_samples"]

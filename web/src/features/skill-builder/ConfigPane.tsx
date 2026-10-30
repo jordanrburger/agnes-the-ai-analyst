@@ -25,13 +25,8 @@ export function ConfigPane({
   return (
     <>
       {noReview && !noReviewDismissed && (
-        <Note
-          role="alert"
-          tone="warn"
-          heading={NO_REVIEW_LEAD}
-          actions={[{ label: 'Got it', onClick: dismissNoReview }]}
-        >
-          {NO_REVIEW_BODY}
+        <Note role="alert" tone="warn" actions={[{ label: 'Got it', onClick: dismissNoReview }]}>
+          <strong>{NO_REVIEW_LEAD}</strong> {NO_REVIEW_BODY}
         </Note>
       )}
       <ProblemsNote builder={builder} />

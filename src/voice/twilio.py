@@ -77,11 +77,39 @@ CHIRP3_HD_PERSONAS = frozenset(
         "Zubenelgenubi",
     }
 )
+CHIRP3_HD_LOCALES = frozenset(
+    {
+        "ar-XA",
+        "cmn-CN",
+        "nl-NL",
+        "en-AU",
+        "en-GB",
+        "en-IN",
+        "en-US",
+        "fr-CA",
+        "fr-FR",
+        "de-DE",
+        "hi-IN",
+        "id-ID",
+        "it-IT",
+        "ja-JP",
+        "ko-KR",
+        "pl-PL",
+        "pt-BR",
+        "ru-RU",
+        "es-ES",
+        "es-US",
+        "ta-IN",
+        "th-TH",
+        "tr-TR",
+        "vi-VN",
+    }
+)
 _CHIRP3_HD_BY_KEY = {name.lower(): name for name in CHIRP3_HD_PERSONAS}
 
 
 def chirp3_hd_voice(voice_name: str | None, language: str) -> str | None:
-    if not voice_name or language not in SAY_VOICES:
+    if not voice_name or language not in CHIRP3_HD_LOCALES:
         return None
     if not switch_value("voice_say_voice_follow_agent"):
         return None

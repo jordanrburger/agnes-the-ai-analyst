@@ -1027,8 +1027,7 @@ def _download_chunk(
         if response.status_code == 200:
             raise _RangeNotHonored()
         response.raise_for_status()
-        mode = "ab" if resume else "wb"
-        with open(part_path, mode) as f:
+        with open(part_path, "ab" if resume else "wb") as f:
             for piece in response.iter_bytes(chunk_size=65536):
                 f.write(piece)
                 if progress_callback and piece:
@@ -1220,9 +1219,8 @@ def _download_single_stream(
                 resumed = resume and response.status_code == 206
                 if not resumed:
                     tmp_path.unlink(missing_ok=True)
-                mode = "ab" if resumed else "wb"
                 total = have if resumed else 0
-                with open(tmp_path, mode) as f:
+                with open(tmp_path, "ab" if resumed else "wb") as f:
                     for chunk in response.iter_bytes(chunk_size=65536):
                         f.write(chunk)
                         total += len(chunk)

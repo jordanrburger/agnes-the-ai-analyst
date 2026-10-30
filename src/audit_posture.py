@@ -61,6 +61,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/groups/{group_id}/members/{user_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memberships/{group_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memory": "memory.user_erase",
+    "POST /api/admin/memory/notes/screen": "memory.sensitive_notes_screen",
     "PATCH /api/admin/groups/{group_id}": "user_group.updated",
     "POST /api/admin/grants": "resource_grant.created",
     "POST /api/admin/grants/reconcile-everyone-scope": "resource_grant.everyone_scope_reconciled",
@@ -527,6 +528,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/notifications": "notification.delete_read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
+    "POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": "agent.memory.promotion_draft",
     "POST /api/v1/agents": "agent.create",
     "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
     "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
@@ -695,6 +697,9 @@ POSTURE: dict[str, str] = {
     "POST /api/me/knowledge-repository/lease": "knowledge_repository.lease_acquired",
     "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
     "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
+    "POST /api/broker/knowledge-repository/{path:path}": "knowledge_repository.fetched",
+    "POST /api/broker/knowledge-repository/lease": "knowledge_repository.lease_acquired",
+    "DELETE /api/broker/knowledge-repository/lease": "knowledge_repository.lease_released",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -795,6 +800,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/display-name": "user_display_name_updated",
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
+    "POST /api/me/journey/use-anywhere": "exempt:noise",
     "POST /api/me/setup-code": "setup_code_minted",
     "POST /api/me/sharepoint-access/membership-refresh": "sharepoint.membership_refresh_self",
     # -- app.api.memory --------------------------------------------------------
@@ -1374,6 +1380,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/super-admins": "exempt:ui_support",
     "GET /api/me/home/day/{kind}": "exempt:self",
     "GET /api/me/home/layout": "exempt:self",
+    "GET /api/page-data/settings": "exempt:ui_support",
+    "GET /api/page-data/memory-review": "exempt:ui_support",
+    "GET /api/page-data/artifacts": "exempt:ui_support",
+    "GET /api/page-data/chat": "exempt:ui_support",
+    "GET /api/page-data/personal-agent": "exempt:ui_support",
+    "GET /api/page-data/home": "exempt:ui_support",
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
     # -- app.api.activity --
@@ -1601,6 +1613,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/people": "wallet.people.read",
     "GET /api/v1/wallet/finance/people/{user_id}": "wallet.person.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
+    "GET /api/v1/wallet/merchants/{merchant_id}": "wallet.merchant.read",
     "GET /api/v1/wallet/notices": "wallet.notices.read",
     "GET /api/v1/wallet/notices/{notice_id}": "wallet.notice.read",
     "GET /api/v1/wallet/notice-settings": "wallet.notice_settings.read",
@@ -1704,6 +1717,7 @@ READ_POSTURE: dict[str, str] = {
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
+    "GET /api/v1/agent-schedule-proposals/schedules": "exempt:self",
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}/transcript": "agent_run.transcript_view",
@@ -1793,6 +1807,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/authoring-suggestions": "exempt:ui_support",
     "GET /api/studio/suggestions/mine": "exempt:self",
     "GET /api/studio/domains": "exempt:ui_support",
+    "GET /api/studio/domains/{slug}": "exempt:ui_support",
     # -- app.api.bq_metadata_refresh --
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --
@@ -1936,6 +1951,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/knowledge-repository/links": "knowledge_repository.links_read",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
     "GET /api/me/knowledge-repository/lease": "exempt:self",
+    "GET /api/broker/knowledge-repository/lease": "exempt:self",
+    "GET /api/broker/knowledge-repository/{path:path}": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2024,6 +2041,10 @@ READ_POSTURE: dict[str, str] = {
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/collections/{slug}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/facts": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/files/{file_id}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/files/{file_id}/graph": "exempt:ui_support",
     "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
     "GET /api/library/facets/{facet}": "exempt:ui_support",
     # -- app.api.marketplace --
@@ -2038,6 +2059,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:static",
     "GET /api/marketplace/flea/{entity_id}/detail": "exempt:ui_support",
     "GET /api/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:static",
+    "GET /api/marketplace/flea/{entity_id}/viewer": "exempt:ui_support",
     "GET /api/marketplace/items": "exempt:ui_support",
     # -- app.api.marketplaces --
     "GET /api/marketplaces": "exempt:ui_support",
@@ -2305,15 +2327,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
-    "GET /_legacy/admin/access": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
-    "GET /_legacy/admin/data-sources": "exempt:ui_support",
-    "GET /_legacy/data-packages": "exempt:ui_support",
     "GET /_legacy/me/artifact-watches": "exempt:ui_support",
-    "GET /_legacy/memory": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -2412,6 +2430,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
     "GET /_legacy/agents/build": "exempt:ui_support",
+    "GET /_legacy/artifacts/{artifact_id}": "exempt:ui_support",
+    "GET /_legacy/admin/studio/{domain}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
@@ -2442,7 +2468,9 @@ READ_POSTURE: dict[str, str] = {
     # posture as the index it extends.
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
+    "GET /_legacy/library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    "GET /_legacy/library/{slug}/f/{file_id}": "exempt:ui_support",
     # The file page's graph card (TEAG-237), split out like the collection
     # Facts section below and gated on the same file access as the page.
     "GET /library/{slug}/f/{file_id}/facts": "exempt:ui_support",
@@ -2518,6 +2546,7 @@ READ_POSTURE: dict[str, str] = {
     # as /library either way.
     "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
+    "GET /_legacy/memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /api/news": "exempt:ui_support",
@@ -2534,7 +2563,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
-    "GET /_legacy/skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
@@ -2556,6 +2584,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/page-context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
@@ -3339,6 +3368,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
+    "agent_schedule_list": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

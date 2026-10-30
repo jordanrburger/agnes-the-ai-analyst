@@ -139,10 +139,11 @@ def test_summary_counts_by_category_and_success(pg_engine_at_head, monkeypatch):
 
 def test_summary_respects_the_since_window(pg_engine_at_head, monkeypatch):
     repo = _make_repo(pg_engine_at_head, monkeypatch)
-    old = datetime.now(UTC) - timedelta(days=90)
+    now = datetime.now(UTC)
+    old, new = now - timedelta(days=90), now - timedelta(days=1)
     repo.upsert(_row("old", conversation_start=old, conversation_end=old))
-    repo.upsert(_row("new"))
-    out = repo.summary(since=datetime(2026, 8, 1, tzinfo=UTC), source=None)
+    repo.upsert(_row("new", conversation_start=new, conversation_end=new))
+    out = repo.summary(since=now - timedelta(days=30), source=None)
     assert out["total"] == 1
 
 

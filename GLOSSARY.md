@@ -161,6 +161,10 @@ _Avoid_: Merged model, overlay
 A named set of Documents a caller can be granted access to; the unit the Knowledge Graph's evidence is scoped by.
 _Avoid_: Corpus, file corpus
 
+**Collection Access Level**:
+What a Grant on a Collection lets its Group do: **Reader** finds, opens, searches and downloads its Documents and may ask for a Folder Reindex; **Editor** may also upload, replace, move, delete and re-ingest them. A Grant starts as Reader. The Collection's owner and admins always hold both, and a Grant to everyone can only be Reader.
+_Avoid_: Permission level, role, tier (an Audience Tier decides which version of a Claim a reader sees, not what they may change)
+
 **Document**:
 One file in a Collection, either uploaded by a person or brought in by Document Intake; a Collection fed by a Scope accepts no uploads.
 _Avoid_: File, corpus file, item, source document
@@ -522,7 +526,7 @@ The organization's shared knowledge about how to read its data — rules, caveat
 _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose, and so is the general version of an active Memory Note its owner suggests for everyone; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
 **Approved Upstream**:
@@ -586,7 +590,7 @@ Something people needed the organisation to have decided or written down, and it
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:
-A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained, but by less than the required improvement), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it.
+A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained less than the required improvement; when every answer failed both with and without the change, even after its checks were drafted again once, the reason reads *checks could not show this helps*), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it. A new item whose checks the assistant already passes without it, and no better with it, is *already known*: under automatic approval it can be rejected by the policy instead of waiting for a person.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
 
 **Memory Re-check**:
@@ -602,11 +606,11 @@ An agent's Memory Notes: those for everyone who runs it and those for each perso
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
 
 **Memory Note**:
-A Memory Item in a person's or an agent's scope, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active. In search results a note is labelled *your note* (the person's own) or *agent note* (the agent's), beside the organisation's items, labelled *organisation*.
+A Memory Item in a person's or an agent's scope, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active. In search results a note is labelled *your note* (the person's own) or *agent note* (the agent's), beside the organisation's items, labelled *organisation*. Where the instance turned it on, an active note's owner can suggest it for everyone without giving it up: only a general version of it, without names, which the owner approved, reaches the organisation's reviewers as a Memory Signal, and the note stays as it is, privately linked to the outcome.
 _Avoid_: Memory (for one item), fact, preference, Decision (a Company Decision is the organization's, never one agent's note)
 
 **User Memory**:
-A person's own Memory Notes, as their Private Conversations with their default agent and with the agents they own use them: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and still suggest a fact for everyone, and can start a single conversation without it. Only the person reads their notes; an admin sees how many there are and can erase them.
+A person's own Memory Notes, as their Private Conversations with their default agent and with the agents they own use them: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and still suggest a fact for everyone, and can start a single conversation without it. Only the person reads their notes; an admin sees how many there are, can erase them, and can screen the notes saved automatically for sensitive topics, which shows counts by category and by owner, never a note's text, and can take the flagged ones out of use for their owner to restore.
 _Avoid_: Personalization, profile, chat history, long-term memory
 
 **Conversation without memory**:
@@ -932,8 +936,12 @@ A conversation that only checks the agent is there, such as a greeting or "reply
 _Avoid_: Test (alone), noise, junk, spam
 
 **Topic Finding**:
-A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use.
+A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use. An **agent finding** is the same record about one named agent instead of a Topic: its conversations succeed well below the rest of the instance on the same Topics (agent low success). It records whether it qualifies for an Instruction Proposal, and never carries one person's conversations to the agent's owner.
 _Avoid_: Alert, insight, problem topic, finding (alone, which on the Improvement page also means a semantic-layer finding)
+
+**Instruction Proposal**:
+An Improvement Proposal whose target is one agent's own instructions: a small edit, drafted only when an agent finding shows the agent's behaviour, across several Topics and many people, is the problem, and the last resort after knowledge and skills. It changes text only, never the agent's scope, tools or sharing, and it is reviewed by the agent's owner (and an admin for a shared agent) before it applies.
+_Avoid_: Prompt proposal, system prompt change
 
 ## Home
 
@@ -1264,7 +1272,7 @@ A repeating run of one agent: a name, a cadence and a saved prompt. It runs as t
 _Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation
 
 **Schedule Proposal**:
-A recurring run an agent writes down for its owner after the owner asked for it in a web chat with that agent: the name, the cadence in the owner's local time, the time zone and the prompt, and nothing more. It does nothing by itself. The agent gives the owner a link; the schedule exists only after the owner presses Create schedule on that page in their own browser, and a proposal that is declined or left for a day is gone. Only the agent's owner can propose, and only while typing to the agent themselves; a scheduled, triggered, delegated or Slack run cannot.
+A change to an agent's schedules that the agent writes down for its owner after the owner asked for it in a web chat with that agent: create a schedule (its name, the cadence in the owner's local time, the time zone and the prompt), change one, pause it, resume it or delete it, shown as before and after. It does nothing by itself. The owner sees it on a card under the agent's reply (or a link to the same page) and the change happens only when the owner presses the card's button in their own browser; a proposal that is declined, replaced by a newer one for the same schedule, out of date because the schedule changed meanwhile, or left for a day is not applied. Only the agent's owner can propose, and only while typing to the agent themselves; a scheduled, triggered, delegated or Slack run cannot.
 _Avoid_: Draft schedule (a draft is an agent still being written), pending schedule, request (a request is an access request or an Agent Question), suggestion
 
 **Pause (agent)**:
@@ -1417,7 +1425,7 @@ The check, without a model, that everything an activated Workflow depends on exi
 _Avoid_: Health check, preflight
 
 **Test Run**:
-A Workflow Run that sends nothing and shows what would have been sent. _(not built yet)_
+A Workflow Run of the active Workflow Version that reads for real and sends nothing: every write is simulated, and the run detail shows for each write step what it would have sent and where.
 _Avoid_: Dry run, simulation
 
 **Workflow Approval**:

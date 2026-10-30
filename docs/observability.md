@@ -164,7 +164,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
 | `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
-| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
+| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off), except another person's personal-capture rows |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
@@ -803,6 +803,20 @@ the three purposes as one `personal_memory` group, so it gives cost and volume
 but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
 applies the same to ledger rows recorded before; spans an OTLP collector has
 already received are out of its reach.
+
+**Personal-capture audit rows.** The audit actions that record what went into a
+person's own memory (`OWNER_ONLY_ACTIONS` in `src/audit_events.py`:
+`memory.personal_capture` and `standing_instruction.capture`) are listed only to
+that person. `agnes_audit`, the Activity timeline with its facets and KPI cards
+and the per-person activity page leave out another person's rows; the "active
+users today" pulse and the usage summary's slow-actions list, whose rolling count
+would otherwise show when one happened, do not count them. An admin viewing as
+the person does not see them either. The rows carry the note id and its status,
+never the signal, the turns or the conversation, and on Postgres migration
+`0439_audit_capture_opaque` removes those ids from rows written before (DuckDB
+app-state is frozen and keeps them). A call to a tool in `OWNER_ONLY_TOOLS`
+(`remember_standing_instruction`) writes no `mcp.tool_call` or `chat.tool_call`
+row naming the tool: the capture route's own owner-only row is its audit.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501
@@ -1791,11 +1805,11 @@ catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
 
 | Family | Tables | What they hold |
 |---|---|---|
-| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, tokens, USD cost and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
+| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, the four token kinds (input, output, cache read, cache write), USD cost with its estimated cache share, provider, batch-priced calls and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
 | People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
 | Recent lists | `llm_errors_recent`, `llm_calls_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures and sessions, one row each, with opaque trace, span, session, correlation and job ids; no account, prompt or response |
 | Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
-| Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only; a person's own memory and agent notebooks are excluded, and no note text is carried |
+| Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_checks_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only, with the sample size and cost of each proposal's latest check and, per day, how many check evaluations ended with both arms at 0 %; a person's own memory and agent notebooks are excluded, and no note text is carried |
 
 Not available to a Maintainer: the memory embeddings status, the memory check
 budget and queue state, and per-topic impact attribution.
@@ -1848,7 +1862,7 @@ stale row, and the snapshot and list tables are upserted (the `_active` list is 
 watermark, so one failing table neither stops the others nor widens their
 windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the
-token is the vault row `ops_export/token`. Status: `agnes admin ops-export
+token is the vault row `ops_export/token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. Status: `agnes admin ops-export
 status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`

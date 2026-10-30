@@ -76,10 +76,10 @@ function usePluginsEraLibrary(): LibraryView {
     brand: bootstrap.instance.brand_short ?? bootstrap.instance.brand,
     branded: bootstrap.instance.has_logo ?? false,
     instanceName: bootstrap.instance.name,
-    onSearch: (next) =>
+    onSearch: (next, options) =>
       void navigate({
         search: (previous: RouteSearch) => nextSearch(next(validateSearch(previous))),
-        replace: true,
+        replace: !options?.push,
         resetScroll: false,
       }),
   })

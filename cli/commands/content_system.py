@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_get, api_post, api_put
+from cli.lib.user_input import read_user_text
 
 content_system_app = typer.Typer(
     help="Content systems: ways of composing and writing an artifact (outline, method, voice, checklist)",
@@ -43,7 +44,7 @@ def _fail(resp) -> None:
 
 def _read(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        return read_user_text(path)
     except OSError as exc:
         typer.echo(f"Could not read {path}: {exc}", err=True)
         raise typer.Exit(2) from exc

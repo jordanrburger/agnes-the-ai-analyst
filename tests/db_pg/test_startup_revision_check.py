@@ -522,6 +522,34 @@ def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair
     assert sa.inspect(pg_under_app).has_table("memory_open_questions")
 
 
+def test_ensure_repair_runs_a_revision_that_reads_its_alembic_config(pg_under_app):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+
+    stranded = "0435_usage_session_started_idx"
+    assert list(RENUMBERED_REVISION_REPAIRS[stranded]["apply"]) == ["0435_ops_memory_cost_columns"]
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0434_agent_max_run_minutes")
+    rev = ScriptDirectory.from_config(cfg).get_revision("0436_usage_session_started_idx")
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            rev.module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        stamped = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+    assert stamped == head
+    assert "ops_memory_checks_daily" in sa.inspect(pg_under_app).get_view_names()
+
+
 def test_assert_pg_at_head_raises_stranded_not_ahead_on_the_legacy_state(pg_under_app):
     """The un-repaired legacy state must raise the Part-2 STRANDED message,
     never the AHEAD one — and ``assert_pg_at_head()`` is the check-only

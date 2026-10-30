@@ -406,7 +406,7 @@ def apply_command(
         user_id=person,
         action="standing_instruction.capture",
         resource=f"agent:{agent_id}",
-        params={"session_id": str(session.id), "mode": "command", "changes": len(changes)},
+        params={"mode": "command", "changes": len(changes)},
     )
     return changes
 

@@ -470,6 +470,7 @@ extend-immutable-calls = [
     "fastapi.Form",
     "app.auth.access.require_resource_access",
     "app.auth.access.require_collection_access",
+    "app.auth.access.require_collection_edit",
     "app.auth.read_scope.require_collection_read",
     "app.auth.dependencies.require_session_or_user_pat",
     "app.api.me.OnboardedRequest",

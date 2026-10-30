@@ -18,7 +18,7 @@ once in your browser, and you're done.
 
 ## Where the setup guides live
 
-Open [How it works](/how-it-works#connect) and go to **Set up your tools**.
+Open [Home](/home#connect) and go to **Set up your tools**.
 The **Connect your AI tool** tab has everything you need:
 
 1. **Copy your connector URL.** It looks like
@@ -45,7 +45,7 @@ If you get a list back, the connection works.
 | ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
 
 These steps happen inside the other tool, so its menus may move between
-versions. The guide on [How it works](/how-it-works#connect) always has the
+versions. The guide on [Home](/home#connect) always has the
 current wording.
 
 **Claude.ai and Claude Desktop on Team or Enterprise plans:** only a workspace
@@ -71,7 +71,7 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
   the old one stops working until you paste the new config.
 
 You can also reach this page from the **Client can't complete the browser
-sign-in?** link under the tool guides on [How it works](/how-it-works#connect).
+sign-in?** link under the tool guides on [Home](/home#connect).
 
 ## What your assistant can do once connected
 
@@ -97,14 +97,13 @@ turned on. The main groups:
 Your admin may also have connected outside services to {{ brand }}. Their
 tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. When personal-data redaction is configured and the tool returns structured records, the assistant receives those redacted records in both channels instead of the original prose summary.
 
-To see exactly what your account can reach, open
-[How it works](/how-it-works#reference) and expand **Advanced & reference**.
-It lists the {{ brand }} tools, any extra tools from outside services, and the
-marketplace skills you have.
+To see exactly what your account can reach, ask your assistant to list its
+{{ brand }} tools once it is connected. The skills you have are in your
+[Library](/library).
 
-**Claude Desktop Cowork users:** the same **Advanced & reference** section
-has **Plugin packages**. These are downloadable zip files of the plugins you
-have access to, which you can upload as personal plugins in Cowork. For live
+**Claude Desktop Cowork users:** each plugin's page has **Download for Cowork**.
+It gives you a zip file of that plugin, which you can upload as a personal
+plugin in Cowork. For live
 data, use the connector.
 
 ## Reading BigQuery with your own Google account

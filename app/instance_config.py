@@ -15,6 +15,12 @@ from urllib.parse import unquote_to_bytes
 
 from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
+from src.session_analysis.agent_findings import (
+    MIN_TOPICS,
+    PRIVACY_MAX_PERSON_SHARE,
+    PRIVACY_MIN_PEOPLE,
+    AgentFindingThresholds,
+)
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
@@ -2893,7 +2899,7 @@ def get_mcp_source_url_strict() -> bool:
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/how-it-works#connect``, and their nav / command-palette
+    MCP tab of ``/home#connect``, and their nav / command-palette
     entries.
 
     On by default — upstream behavior is unchanged. An instance opts out
@@ -4250,6 +4256,7 @@ def get_memory_config() -> dict | None:
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
+        "settle_unproven": bool(switch_value("memory_settle_unproven")),
     }
 
 
@@ -4461,6 +4468,49 @@ def get_session_analysis_findings_config() -> FindingThresholds | None:
         for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items()
     }
     return FindingThresholds(**ints, **floats)
+
+
+AGENT_FINDINGS_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "min_conversations": (1, 100_000),
+    "min_users": (PRIVACY_MIN_PEOPLE, 10_000),
+    "min_topics": (MIN_TOPICS, 1_000),
+    "min_failures_per_topic": (1, 100_000),
+}
+AGENT_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
+    "gap_points": (1.0, 100.0),
+    "min_behavioral_share": (0.0, 1.0),
+    "max_person_share": (0.05, PRIVACY_MAX_PERSON_SHARE),
+}
+
+
+def get_agent_findings_config() -> AgentFindingThresholds | None:
+    findings = get_session_analysis_findings_config()
+    if findings is None:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value("agent_instruction_proposals"):
+        return None
+    defaults = AgentFindingThresholds()
+    ints = {
+        key: _clamped_int(
+            get_value("session_analysis", "findings", "agent", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in AGENT_FINDINGS_INT_BOUNDS.items()
+    }
+    floats = {
+        key: _clamped_float(
+            get_value("session_analysis", "findings", "agent", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in AGENT_FINDINGS_FLOAT_BOUNDS.items()
+    }
+    return AgentFindingThresholds(window_days=findings.window_days, **ints, **floats)
 
 
 def chat_message_max_chars() -> int:

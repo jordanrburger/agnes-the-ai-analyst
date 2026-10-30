@@ -301,24 +301,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
     three into dead ends — an operator rotating a credential from the Add-data
     wizard would be stopped by a refusal that page cannot answer."""
 
-    SURFACES = [
-        "app/web/templates/admin_data_sources.html",  # Snowflake + Databricks wizards
-    ]
-
-    @staticmethod
-    def _surface_text(template: str) -> str:
-        """The surface's own source — except `admin_data_sources.html`, most
-        of whose inline JS (including the Snowflake/Databricks wizard code
-        this guard checks) moved into extracted static files (perf
-        follow-up, 2026-09-03; see tests/_admin_data_sources_source.py)."""
-        from pathlib import Path
-
-        if template.endswith("admin_data_sources.html"):
-            from tests._admin_data_sources_source import read_admin_data_sources_source
-
-            return read_admin_data_sources_source()
-        return Path(template).read_text()
-
     def test_the_helper_is_loaded_on_every_page(self):
         from pathlib import Path
 

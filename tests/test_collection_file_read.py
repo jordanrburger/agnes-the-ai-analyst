@@ -520,7 +520,7 @@ class TestCliCatPagesThroughTheFile:
     def test_default_prints_the_whole_file_with_no_warning(self):
         fake, calls = self._server()
         with patch("cli.commands.collections.api_get_json", side_effect=fake):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1"])
+            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--raw"])
         assert r.exit_code == 0, r.output
         assert r.output.startswith(self.FULL), "pages must be concatenated verbatim"
         assert "truncated" not in r.output.lower(), "the whole file was printed; nothing to warn about"
@@ -529,7 +529,7 @@ class TestCliCatPagesThroughTheFile:
     def test_limit_larger_than_a_page_keeps_paging_up_to_the_limit(self):
         fake, calls = self._server()
         with patch("cli.commands.collections.api_get_json", side_effect=fake):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--limit", "4000"])
+            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--limit", "4000", "--raw"])
         assert r.exit_code == 0, r.output
         assert r.output.startswith(self.FULL[:4_000])
         assert self.FULL[:4_001] not in r.output

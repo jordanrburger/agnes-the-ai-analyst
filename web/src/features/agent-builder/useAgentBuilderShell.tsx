@@ -1,8 +1,14 @@
 import { Button, Tooltip, TooltipProvider } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction, StateView, type OverflowMenuItem } from '../../patterns'
+import {
+  ConfirmAction,
+  StateView,
+  type DetailPageProps,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { BuilderShellProps } from '../../patterns/BuilderShell'
 import type { LeaveCopy } from '../../patterns/leaveGuard'
@@ -10,8 +16,17 @@ import { toast } from '../../patterns/toast'
 import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import type { AboutInfo } from './aboutModel'
 import { agentBuilderApi } from './api'
+import { BuildPane } from './BuildPane'
+import { ChannelsSection } from './ChannelsSection'
+import { AutonomySections, sectionId } from './AutonomySections'
+import { AUTONOMY_KEYS, partialSaveToast } from './autonomyModel'
+import { BoundariesSection } from './BoundariesSection'
 import { ConfigPane } from './ConfigPane'
+import { plannedSurfaces } from './ingredients'
+import { InstructionHistorySection } from './InstructionHistorySection'
+import { LeadTabs, type LeadTab } from './LeadTabs'
 import {
   displayName,
   isSharedOrWaiting,
@@ -20,7 +35,24 @@ import {
   type BuilderAgent,
   type IndexRow,
 } from './model'
+import { PreviewPane } from './PreviewPane'
+import { SchedulesSection } from './SchedulesSection'
+import { StandingSection } from './StandingSection'
+import { RECIPIENT_NOTE, useAboutPage } from './useAboutPage'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
+import { useAutonomy, type AutonomyTarget } from './useAutonomy'
+import { useHiddenSection } from './useHiddenSection'
+import { ActionPolicySection } from './ActionPolicySection'
+import { InstructionsArtifactSection, instructionsHidden } from './InstructionsArtifactSection'
+import { SpendingSection } from './SpendingSection'
+import { VoiceSection } from './VoiceSection'
+import { moreKey, useMoreWork } from './useMoreWork'
+import { useBuilderVoice } from './useBuilderVoice'
+import { channelsHidden } from './channels'
+import { historyHidden } from './instructionHistory'
+import { useBuilderPreview } from './useBuilderPreview'
+import { useIngredientSections } from './useIngredientSections'
+import { useScheduleTemplate } from './useScheduleTemplate'
 
 const BACK = { href: '/agents', label: 'All agents' }
 
@@ -59,17 +91,158 @@ function ShareButton({ row, onClick }: { row: IndexRow | null; onClick: () => vo
   )
 }
 
+export interface AgentBuilderView {
+  shell: BuilderShellProps
+  about: DetailPageProps<AboutInfo> | null
+}
+
+const previewNote = (isNew: boolean) =>
+  isNew
+    ? 'A real session with this agent. Your first message saves it as a draft.'
+    : 'A real session with this agent, using the configuration on the right.'
+
 export function useAgentBuilderShell(
   api: ApiClient,
   search: BuilderSearch,
   isAdmin: boolean,
-): BuilderShellProps {
-  const builder = useAgentBuilder(api, search)
+): AgentBuilderView {
+  const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
+  const builder = useAgentBuilder(api, search, {
+    onCreated: (created) => afterCreate.current(created),
+  })
+  const scheduleTemplate = useScheduleTemplate(
+    api,
+    builder.load.kind === 'ready' ? builder.load.context : undefined,
+    builder.isNew,
+  )
+  useEffect(() => {
+    afterCreate.current = scheduleTemplate.onCreated
+  })
   const queryClient = useQueryClient()
   const [sharing, setSharing] = useState(false)
   const [templating, setTemplating] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const client = agentBuilderApi(api)
+  const ready = builder.load.kind === 'ready' ? builder.load : null
+  const recipient = !!ready && !builder.editable && !builder.isNew
+  const preview = useBuilderPreview(api, builder, recipient)
+  const about = useAboutPage(
+    api,
+    recipient && ready
+      ? {
+          agent: ready.agent,
+          row: ready.row,
+          context: ready.context,
+          status: headerStatus(ready.row, ready.agent),
+        }
+      : null,
+    preview,
+  )
+  const navigate = useNavigate()
+  const [focusKey, setFocusKey] = useState(0)
+  const tab: LeadTab = search.tab ?? 'build'
+  const setTab = (next: LeadTab) => {
+    if (next === 'preview') setFocusKey((key) => key + 1)
+    void navigate({
+      to: '/agents/build',
+      search: (prev: BuilderSearch) => ({
+        ...prev,
+        tab: next === 'preview' ? ('preview' as const) : undefined,
+      }),
+      replace: true,
+    })
+  }
+  const standingShown = !!ready?.context.switches.standing_instructions && !builder.isNew
+  const firstIngredient = standingShown ? 3 : 2
+  const ingredients = useIngredientSections(api, {
+    agent: ready?.agent ?? null,
+    row: ready?.row ?? null,
+    context: ready?.context ?? null,
+    isNew: builder.isNew,
+    readOnly: !builder.editable,
+    firstNumber: firstIngredient,
+    onEdit: builder.edit,
+  })
+  const target: AutonomyTarget | null =
+    ready && !builder.isNew && ready.agent.slug && ready.row?.ownership.kind !== 'shared'
+      ? { id: ready.agent.id, slug: ready.agent.slug }
+      : null
+  const autonomy = useAutonomy(
+    api,
+    target,
+    search.tool,
+    ready && !builder.isNew ? ready.agent.id : '',
+  )
+  const [openState, setOpenState] = useState<{ id: string; open: Record<string, boolean> }>({
+    id: '',
+    open: {},
+  })
+  const [moreChoice, setMoreChoice] = useState<{ id: string; open: boolean } | null>(null)
+  const [committing, setCommitting] = useState(false)
+  const [scrollTo, setScrollTo] = useState<string | null>(null)
+  const agentId = ready?.agent.id ?? ''
+  const openSections = openState.id === agentId ? openState.open : { approvals: !!search.tool }
+  const setOpenSections = (change: (was: Record<string, boolean>) => Record<string, boolean>) =>
+    setOpenState((was) => ({
+      id: agentId,
+      open: change(was.id === agentId ? was.open : { approvals: !!search.tool }),
+    }))
+  const moreOpen =
+    moreChoice?.id === agentId
+      ? moreChoice.open
+      : (isAdmin && !builder.isNew) ||
+        (!!ready && plannedSurfaces(ready.agent.surfaces) > 0) ||
+        autonomy.customized ||
+        !!search.tool
+  const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
+  useEffect(() => {
+    if (!scrollTo) return
+    document
+      .getElementById(sectionId(scrollTo))
+      ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    setScrollTo(null)
+  }, [scrollTo])
+  const channelsGone = useHiddenSection(['agent-builder', 'channels', agentId], channelsHidden)
+  const historyGone = useHiddenSection(
+    ['agent-builder', 'instruction-history', agentId],
+    historyHidden,
+  )
+  const ownerId = ready && !builder.isNew && ready.row?.ownership.kind === 'mine' ? agentId : null
+  const voiceOn = !!ready?.context.voice.available
+  const more = useMoreWork(api, ownerId, voiceOn)
+  const voiceBar = useBuilderVoice(api, voiceOn)
+  const instructionsGone = useHiddenSection(
+    moreKey(agentId, 'instruction-artifact'),
+    instructionsHidden,
+  )
+  const sectionWork = [...autonomy.pending, ...more.pending]
+  const saveAll = async () => {
+    if (builder.isNew) return builder.save()
+    const agentChanged = builder.dirty
+    if (agentChanged && !(await builder.save({ quiet: true }))) return null
+    setCommitting(true)
+    try {
+      if (agentChanged) await more.policy.reloadTools()
+      const failed = [...(await autonomy.commit()), ...(await more.commit())]
+      if (failed.length) {
+        setOpenSections((was) => ({
+          ...was,
+          ...Object.fromEntries(failed.map((section) => [section.key, true])),
+        }))
+        setMoreOpen(true)
+        setScrollTo(failed[0]?.key ?? null)
+        toast.error(partialSaveToast(failed, agentChanged || sectionWork.length > failed.length))
+        return null
+      }
+      builder.savedToast()
+      return true
+    } catch {
+      toast.error('Could not save. Try again.')
+      return null
+    } finally {
+      setCommitting(false)
+    }
+  }
   const saveTemplate = useMutation({
     mutationFn: async (draft: { name: string; description: string }) => {
       if (builder.load.kind !== 'ready') throw new Error('not loaded')
@@ -87,7 +260,7 @@ export function useAgentBuilderShell(
   })
 
   if (builder.load.kind !== 'ready') {
-    return {
+    const shell: BuilderShellProps = {
       header: { title: 'Agent', back: BACK },
       configLabel: 'Configuration',
       config: null,
@@ -101,10 +274,13 @@ export function useAgentBuilderShell(
         ? { config: <StateView state="loading" message="Loading agent…" /> }
         : {}),
     }
+    return { shell, about: null }
   }
 
-  const { agent, row } = builder.load
-  const { isNew, editable, saving } = builder
+  const { agent, row, context } = builder.load
+  const { isNew, editable } = builder
+  const saving = builder.saving || committing
+  const dirty = builder.dirty || sectionWork.length > 0
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
   const canShare =
@@ -122,18 +298,18 @@ export function useAgentBuilderShell(
     </Button>
   )
   const saveButton = isNew ? (
-    <Button variant="secondary" disabled={saving} onClick={() => void builder.save()}>
+    <Button variant="secondary" disabled={saving} onClick={() => void saveAll()}>
       {saving ? 'Saving…' : 'Save draft'}
     </Button>
   ) : (
     <Button
-      disabled={saving || !builder.dirty}
+      disabled={saving || !dirty}
       title={
-        builder.dirty
+        dirty
           ? 'Save your changes to this agent'
           : 'Nothing to save. Lists like Schedules and Triggers apply each change right away.'
       }
-      onClick={() => void builder.save()}
+      onClick={() => void saveAll()}
     >
       {saving ? 'Saving…' : 'Save'}
     </Button>
@@ -167,7 +343,7 @@ export function useAgentBuilderShell(
       ? row?.ownership.owner_name
         ? `Owned by ${row.ownership.owner_name}`
         : 'Shared with you'
-      : builder.dirty && !isNew
+      : dirty && !isNew
         ? 'Unsaved changes'
         : undefined,
     ...(editable
@@ -230,7 +406,36 @@ export function useAgentBuilderShell(
     </>
   )
 
-  return {
+  const mineOwner = owner && !isNew
+  const firstMore = firstIngredient + 4
+  const ownerSpending = !!target && mineOwner && !!context.wallet
+  const recipientSpending = !isNew && !!context.wallet && row?.ownership.kind === 'shared'
+  const spendingAgent = {
+    id: agent.id,
+    slug: agent.slug ?? '',
+    owner: mineOwner,
+    scoped: autonomy.facts.data?.scoped ?? false,
+  }
+  const chrome = (key: string, number: number) => ({
+    number,
+    id: sectionId(key),
+    open: !!openSections[key],
+    onOpenChange: (open: boolean) => setOpenSections((was) => ({ ...was, [key]: open })),
+  })
+  const voiceStart =
+    firstMore +
+    (target ? AUTONOMY_KEYS.length + (ownerSpending ? 1 : 0) : 0) +
+    (recipientSpending ? 1 : 0)
+  const instructionsShown = mineOwner && voiceOn && !instructionsGone
+  const voiceShown = mineOwner && voiceOn && !more.voice.hidden
+  const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
+  const afterAutonomy = policyNumber + (mineOwner ? 1 : 0)
+  const boundariesNumber = mineOwner
+    ? afterAutonomy +
+      (channelsGone ? 0 : 1) +
+      (context.switches.instruction_history && !historyGone ? 1 : 0)
+    : voiceStart
+  const shell: BuilderShellProps = {
     header,
     configLabel: 'Configuration',
     configHint: 'what this agent is, editable by hand',
@@ -239,15 +444,157 @@ export function useAgentBuilderShell(
         agent={agent}
         isNew={isNew}
         readOnly={!editable}
-        moreOpenByDefault={isAdmin && !isNew}
+        banner={voiceBar}
+        moreOpen={moreOpen}
+        onMoreOpenChange={setMoreOpen}
         onEdit={builder.edit}
+        sections={
+          <>
+            {standingShown && (
+              <StandingSection api={api} agentId={agent.id} owner={owner} number={2} />
+            )}
+            {ingredients.sections}
+            <SchedulesSection
+              number={firstIngredient + 2}
+              agentId={agent.id}
+              slug={agent.slug}
+              isNew={isNew}
+              draft={agent.status === 'draft'}
+              plugins={agent.plugins}
+              defaultOpen={
+                search.section === 'schedules' || !!search.schedule || !!search.newSchedule
+              }
+              template={scheduleTemplate.template}
+              api={api}
+              enabled={!isNew && row?.ownership.kind !== 'shared'}
+              link={{
+                schedule: search.schedule,
+                newSchedule: search.newSchedule,
+                focus: search.focus,
+              }}
+            />
+          </>
+        }
+        moreSections={
+          <>
+            {ingredients.moreSections}
+            {target && (
+              <AutonomySections
+                key={target.id}
+                autonomy={autonomy}
+                first={firstIngredient + 4}
+                open={{
+                  isOpen: (key) => !!openSections[key],
+                  setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+                }}
+                inboundEnabled={context.switches.inbound_triggers}
+                toolsRuntime={context.switches.tools_runtime}
+                afterExecution={
+                  ownerSpending && context.wallet
+                    ? (number) => (
+                        <SpendingSection
+                          chrome={chrome('spending', number)}
+                          client={more.client}
+                          agent={spendingAgent}
+                          wallet={context.wallet ?? { available: false }}
+                        />
+                      )
+                    : undefined
+                }
+              />
+            )}
+            {recipientSpending && context.wallet && (
+              <SpendingSection
+                key={agent.id}
+                chrome={chrome('spending', firstMore)}
+                client={more.client}
+                agent={spendingAgent}
+                wallet={context.wallet}
+              />
+            )}
+            {instructionsShown && (
+              <InstructionsArtifactSection
+                key={`instructions-${agent.id}`}
+                chrome={chrome('instructions', voiceStart)}
+                client={more.client}
+                agentId={agent.id}
+              />
+            )}
+            {voiceShown && (
+              <VoiceSection
+                chrome={chrome('voice', voiceStart + (instructionsShown ? 1 : 0))}
+                work={more}
+                ready={context.voice.ready}
+                agentName={agent.name}
+                slug={agent.slug ?? ''}
+              />
+            )}
+            {mineOwner && (
+              <ActionPolicySection
+                chrome={chrome('actionpolicy', policyNumber)}
+                work={more}
+                reportActions={context.switches.report_actions}
+              />
+            )}
+            {owner && !isNew && (
+              <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
+            )}
+            {owner && !isNew && context.switches.instruction_history && (
+              <InstructionHistorySection
+                api={api}
+                agentId={agent.id}
+                slug={agent.slug}
+                instructions={agent.instructions}
+                dirty={builder.dirty}
+                number={afterAutonomy + (channelsGone ? 0 : 1)}
+                onRestored={builder.adoptInstructions}
+              />
+            )}
+            <BoundariesSection
+              number={boundariesNumber}
+              facts={autonomy.facts.data}
+              limits={context.daily_limit}
+            />
+          </>
+        }
       >
         {dialogs}
       </ConfigPane>
     ),
-    dirty: builder.dirty,
+    dirty,
     leave: leaveCopy(isNew, agent.name.trim()),
-    chatLabel: 'Build',
-    chat: <StateView state="empty" message="The builder conversation comes in the next slice." />,
+    chatLabel: 'Conversation',
+    chat: (
+      <LeadTabs
+        tab={tab}
+        onTab={setTab}
+        build={
+          <BuildPane
+            api={api}
+            agent={agent}
+            isNew={isNew}
+            readOnly={!editable}
+            context={builder.load.context}
+            templateId={search.template}
+            save={builder.save}
+            apply={builder.apply}
+          />
+        }
+        preview={
+          <PreviewPane
+            controller={preview.controller}
+            brand={name}
+            emptyText={`Talk to ${name} the way your team will.`}
+            placeholder={`Ask ${name}…`}
+            greeting={preview.greeting}
+            note={recipient ? RECIPIENT_NOTE : previewNote(isNew)}
+            stale={preview.stale}
+            locked={agent.name.trim() ? null : 'Start by defining your agent.'}
+            focusKey={focusKey}
+          />
+        }
+      />
+    ),
   }
+  return { shell, about }
 }

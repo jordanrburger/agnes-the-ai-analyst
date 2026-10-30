@@ -17,11 +17,34 @@ export const FINDING_KIND_LABELS: Record<TopicFinding['kind'], string> = {
   low_success: 'Low success',
   recurring_missing_knowledge: 'Recurring missing knowledge',
   repeated_teaching: 'Repeated teaching',
+  agent_low_success: 'Agent low success',
 }
 
 const LEVEL_LABELS: Record<string, string> = {
   topic: 'Conversation Topic',
   category: 'Conversation Category',
+  agent: 'Agent',
+}
+
+type Rule = keyof NonNullable<TopicFinding['qualification']>['rules']
+
+const RULE_LABELS: Record<Rule, string> = {
+  across_topics: 'its failures sit in a single Topic',
+  not_explained: 'a knowledge or skill proposal on the same conversations comes first',
+  many_people: 'too few people, or one person holds more than a third of the failures',
+  editable: 'its instructions cannot be edited from here',
+}
+
+export function subjectName(row: TopicFinding): string {
+  return row.node_name ?? row.agent_name ?? 'Not named yet'
+}
+
+function qualificationSummary(row: TopicFinding): string {
+  const q = row.qualification
+  if (!q) return ''
+  if (q.qualifies) return ' It qualifies for an Instruction Proposal.'
+  const failed = (Object.keys(RULE_LABELS) as Rule[]).filter((rule) => !q.rules[rule])
+  return ` Not ready for an Instruction Proposal: ${failed.map((rule) => RULE_LABELS[rule]).join('; ')}.`
 }
 
 function percent(value: number | null | undefined): string {
@@ -34,6 +57,8 @@ function count(value: number | null | undefined): number {
 
 export function findingSummary(row: TopicFinding): string {
   const m = row.metrics
+  if (row.kind === 'agent_low_success')
+    return `${percent(m.success_rate)} succeeded, against ${percent(m.instance_success_rate)} for the rest of the instance on the same Topics; ${percent(m.behavioral_share)} of failures were misunderstandings, incomplete or poor answers.${qualificationSummary(row)}`
   if (row.kind === 'low_success')
     return `${percent(m.success_rate)} succeeded, against ${percent(m.instance_success_rate)} across the instance; ${percent(m.behavioral_share)} of failures were behavioural`
   if (row.kind === 'recurring_missing_knowledge')
@@ -42,7 +67,12 @@ export function findingSummary(row: TopicFinding): string {
 }
 
 export function findingSearchText(row: TopicFinding): string[] {
-  return [row.node_name ?? '', FINDING_KIND_LABELS[row.kind], LEVEL_LABELS[row.level] ?? row.level]
+  return [
+    row.node_name ?? '',
+    row.agent_name ?? '',
+    FINDING_KIND_LABELS[row.kind],
+    LEVEL_LABELS[row.level] ?? row.level,
+  ]
 }
 
 export const FINDING_COLUMNS: Column<TopicFinding>[] = [
@@ -51,7 +81,7 @@ export const FINDING_COLUMNS: Column<TopicFinding>[] = [
     header: 'Where',
     cell: (row) => (
       <>
-        {row.node_name ?? 'Not named yet'}{' '}
+        {subjectName(row)}{' '}
         <Badge variant="pill" color="gray-inverse">
           {LEVEL_LABELS[row.level] ?? row.level}
         </Badge>

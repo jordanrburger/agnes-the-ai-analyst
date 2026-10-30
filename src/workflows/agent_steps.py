@@ -30,6 +30,13 @@ RESERVATION_KIND = "step"
 TRIGGER_KIND = "event"
 KEY_PREFIX = "wfstep:"
 DEFAULT_BOUND_USD = Decimal(5)
+
+
+def step_reservation_bound(profile_run_budget_usd: Any, step_budget_usd: Any, ceiling: Decimal) -> Decimal:
+    candidates = [Decimal(str(v)) for v in (profile_run_budget_usd, step_budget_usd) if v is not None]
+    return min([*candidates, ceiling]) if candidates else min(DEFAULT_BOUND_USD, ceiling)
+
+
 TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancelled", "expired"})
 
 
@@ -322,13 +329,8 @@ class AgentStepExecutor:
         subject = users_repo().get_by_id(ctx.credential_subject_user_id or ctx.owner_user_id)
         if subject is None or not subject.get("email"):
             return StepBlocked("the credential subject has no active account")
-        candidates = [
-            Decimal(str(v))
-            for v in (limits.get("run_budget_usd"), (ctx.body.get("budget") or {}).get("usd"))
-            if v is not None
-        ]
         ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
-        bound = min([*candidates, ceiling]) if candidates else min(DEFAULT_BOUND_USD, ceiling)
+        bound = step_reservation_bound(limits.get("run_budget_usd"), (ctx.body.get("budget") or {}).get("usd"), ceiling)
         schema = ctx.body.get("output_schema")
         if not isinstance(schema, dict):
             return StepBlocked("an agent step needs an output_schema to run")

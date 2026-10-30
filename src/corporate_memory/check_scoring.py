@@ -10,10 +10,14 @@ REASONS = (
     "error",
     "regression",
     "no_lift",
+    "checks_redrafted",
+    "unproven",
     "budget_exhausted",
     "decided",
     "stale",
     "audience_not_checkable",
+    "domains_deleted",
+    "no_domain",
     "directive_flagged",
     "recheck_passed",
     "recheck_failed",
@@ -88,6 +92,16 @@ def got_worse(candidate_rate: float, baseline_rate: float) -> bool:
 
 def clears_margin(lift: float, margin: float) -> bool:
     return lift >= margin - _TOLERANCE
+
+
+def both_arms_failed(verdict: Verdict) -> bool:
+    return (
+        verdict.reason == "no_lift"
+        and verdict.baseline_rate is not None
+        and verdict.candidate_rate is not None
+        and verdict.baseline_rate <= _TOLERANCE
+        and verdict.candidate_rate <= _TOLERANCE
+    )
 
 
 def _pairs(results: Sequence[ArmResult]) -> dict[str, dict[str, ArmResult]]:
