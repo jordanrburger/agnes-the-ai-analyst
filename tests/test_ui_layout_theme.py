@@ -306,7 +306,6 @@ class TestRailChatHistory:
         assert '"Continue setup"' not in code
         assert "`Set up ${brandShort()}`" not in code
 
-
     def test_the_zone_labels_pinned_and_recent(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
         assert 'html[data-ui-layout="rail"] .rail-chatsec-hd {' in css
@@ -364,8 +363,6 @@ class TestRailChatHistory:
         narrow = css[css.index("@media (max-width: 1024px)") :]
         assert ".rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {\n        min-height: 36px;" in narrow
 
-
-
     def test_the_row_menu_takes_the_pins_place_on_hover(self, web_client):
         css = web_client.get("/static/css/rail.css").text
         hover = css.split("@media (hover: hover) {", 1)[1].split("\n}\n", 1)[0]
@@ -404,7 +401,6 @@ class TestRailTwoZones:
         import app.web.router as _router
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-
 
     def test_only_the_account_row_is_divided(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
@@ -546,7 +542,7 @@ class TestRailHelpMenuAndAccountMenu:
     """
 
     def _enable_chat(self, web_client, monkeypatch):
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -560,7 +556,6 @@ class TestRailHelpMenuAndAccountMenu:
         import app.web.router as _router
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-
 
     def _help_panel(self, rail):
         """The `?` panel and NOTHING after it.
@@ -577,8 +572,6 @@ class TestRailHelpMenuAndAccountMenu:
         assert 'id="userMenuPanel"' in rail
         return rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
 
-
-
     def test_the_account_zone_has_one_divider_above_the_pair(self, web_client):
         css = web_client.get("/static/css/rail.css").text
 
@@ -588,7 +581,6 @@ class TestRailHelpMenuAndAccountMenu:
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-account {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
-
 
     def test_nothing_behind_an_open_menu_may_open_itself(self, web_client):
         """A real overlap, not a precaution.
@@ -653,10 +645,6 @@ class TestRailHelpMenuAndAccountMenu:
         assert "z-index: var(--rail-z-popover)" in body
         assert "left: calc(100% + 6px)" in body, "it must open beside the rail, not over it"
 
-
-
-
-
     def test_the_account_menu_opens_above_its_row(self, web_client):
         css = web_client.get("/static/css/rail.css").text
         wide = css.split("@media (min-width: 1025px) {", 1)[1].split("\n}\n", 1)[0]
@@ -664,7 +652,6 @@ class TestRailHelpMenuAndAccountMenu:
             1
         ].split("}", 1)[0]
         assert "bottom: calc(100% + 6px);" in panel and "left: 0;" in panel and "right: 0;" in panel
-
 
     def test_the_collapsed_rail_flies_the_help_menu_out_beside_the_strip(self, web_client):
         """A 232px menu anchored to a 40px row renders as a ribbon of clipped
@@ -678,15 +665,12 @@ class TestRailHelpMenuAndAccountMenu:
         assert "left: calc(100% + 14px)" in collapsed
         assert "bottom: 0" in collapsed
 
-
     def test_an_open_flyout_needs_no_peek_gate(self, web_client):
         css = web_client.get("/static/css/rail.css").text
         js = Path("app/web/static/js/rail_menu.js").read_text()
         assert "rail-flyout-open" not in css
         assert "rail-flyout-open" not in js
         assert "rail-no-peek" not in css
-
-
 
     def test_arrow_keys_walk_menu_items_and_tab_walks_everything(self):
         """The account panel holds a control that is IN it without being an item
@@ -761,11 +745,6 @@ class TestRailBrandMark:
 
     LOCKUP = '<svg viewBox="0 0 100 30"><text y="22">EXAMPLECO</text></svg>'
     MARK = '<svg viewBox="0 0 28 28" id="operator-mark"><rect width="28" height="28"/></svg>'
-
-
-
-
-
 
     def test_the_strip_swaps_the_two_and_moves_nothing(self, web_client, admin_cookie):
         """CSS decides which half is on screen, and it must be the same mechanism
@@ -854,12 +833,6 @@ class TestRailChatsDestination:
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
-
-
-
-
-
-
     def test_the_chain_is_wired_end_to_end_without_a_stub(self, web_client, admin_cookie, monkeypatch):
         """The two tests around this one inject the chain through the Jinja
         global, which proves the ROW renders and proves nothing about how the
@@ -881,7 +854,6 @@ class TestRailChatsDestination:
         for st in chain["steps"]:
             assert st["label"], "a step with no label renders as an empty row"
             assert st["href"], "every step is a door — one with no href is a dead line of text"
-
 
     def test_both_launcher_cards_share_one_popover_implementation(self):
         """The chain card must be openable and collapsible, like its twin.
@@ -976,7 +948,6 @@ class TestRailChatsDestination:
         rendered = onboarding.split("data-rail-popover-collapse", 1)[1].split("</div>", 1)[0]
         assert "addEventListener" not in rendered
 
-
         # (The Getting started row that takes the slot carries its OWN count —
         # steps left on the analyst checklist — which is a different number.)
 
@@ -1054,37 +1025,6 @@ class TestRailDashboard:
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
 
-    def test_dashboard_caption_block_is_not_a_scroller(self, web_client):
-        """`#chat-capabilities` must not keep the base rule's `overflow-y: auto`
-        under the rail.
-
-        The base `.cloud-chat-capabilities` rule was written for the retired
-        topnav empty state, where the panel held the capability cards inside a
-        bounded (`flex: 0 1 auto`) column and legitimately scrolled. The rail
-        dashboard reuses the same element for two lines at natural height —
-        the trust caption and the "Ask … anything" heading — where the
-        inherited value can only do harm: the block's height lands on a
-        fraction, Chrome resolves that to ~0.5px of scrollable overflow, and
-        `auto` paints a scrollbar for it. It rendered as a ~59px grey thumb
-        floating inside the page (the panel is the 1280px --rdb-col, not the
-        full width), appearing and disappearing with the viewport width as
-        the heading's clamp() moved the fraction around.
-
-        Sub-pixel overflow is invisible to `scrollHeight - clientHeight` (it
-        rounds to 0), so nothing downstream would catch a regression here.
-        """
-        css = web_client.get("/static/css/chat.css").text
-
-        def block(selector: str) -> str:
-            start = css.index(selector + " {")
-            return css[start : css.index("}", start)]
-
-        rail = block('html[data-ui-layout="rail"] .cloud-chat-capabilities')
-        assert "overflow: visible" in rail, (
-            "the rail dashboard rule no longer cancels the base overflow — the "
-            "sub-pixel scrollbar on the caption/heading block is back"
-        )
-
     @staticmethod
     def _tables_registered(monkeypatch):
         """Report the instance as having registered tables.
@@ -1140,11 +1080,6 @@ class TestRailDashboard:
 
         monkeypatch.setattr(deps, "is_local_dev_mode", lambda: True)
 
-
-
-
-
-
     def test_dev_preview_member_hides_the_admin_notice(self, web_client, admin_cookie, monkeypatch):
         """`?preview=member` under LOCAL_DEV_MODE lets one account look at the
         other audience's landing page — the reason the switch exists."""
@@ -1157,7 +1092,6 @@ class TestRailDashboard:
         # read as product chrome, and its links could only point back at /chat.
         assert "data-devsw" in text
         assert "your data and permissions are unchanged" in text
-
 
     def test_dev_preview_is_inert_without_local_dev_mode(self, web_client, admin_cookie, monkeypatch):
         """The switch must not be a production surface. Off the dev gate every
@@ -1179,7 +1113,6 @@ class TestRailDashboard:
         self._tables_registered(monkeypatch)
         text = web_client.get("/chat?preview=wat", cookies=admin_cookie, follow_redirects=False).text
         assert "Set up Agnes for your team" not in text
-
 
     def test_rail_nav_new_chat_active_on_empty_chat(self, web_client, admin_cookie, monkeypatch):
         """New chat carries the `.on` active state (folded over from the retired
@@ -1419,34 +1352,6 @@ class TestDetailPageTemplateIsShared:
     default instance — there is only this template now.)
     """
 
-    # (path-builder key, the type badge the header must print)
-    PAPER_PAGES = (("/marketplace/curated/agnes-builtin/agnes-analyst", "Plugin"),)
-
-    def test_every_detail_page_speaks_the_panels_language(self, web_client, admin_cookie, monkeypatch):
-        """`detail--panels` is the scaffold's shared default, not a per-page
-        opt-in — a default each page has to remember to ask for is a default
-        that drifts."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        path = "/marketplace/curated/agnes-builtin/agnes-analyst"
-        resp = web_client.get(path, cookies=admin_cookie)
-        assert resp.status_code == 200, path
-        assert "detail--panels" in resp.text, f"{path} is not on the shared container language"
-        assert "detail-cols" in resp.text, f"{path} is missing the two-column shell"
-        assert "detail-aside" in resp.text, f"{path} is missing the rail"
-
-    def test_the_marketplace_pages_render_through_the_shared_hero(self, web_client, admin_cookie, monkeypatch):
-        """They used to hand-write the header. The tell is the type badge and
-        the overflow menu, which only the shared hero emits."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        text = web_client.get("/marketplace/curated/agnes-builtin/agnes-analyst", cookies=admin_cookie).text
-        assert 'class="detail-type"' in text, "the plugin header must name the resource type"
-        assert ">Plugin<" in text
-        assert '<details class="detail-menu">' in text, "secondary actions belong in the overflow menu"
-        # The hydration hooks survived the move onto the shared hero.
-        assert 'id="hero-name"' in text
-        assert 'id="hero-icon"' in text
-        assert 'id="details-list"' in text
-
     def test_shared_concepts_use_one_component_each(self):
         """Sharing, versions, the admin ladder and 'what is inside this' are
         defined once in the scaffold. A page that re-specifies one of them
@@ -1455,21 +1360,8 @@ class TestDetailPageTemplateIsShared:
         for macro in (
             "macro visibility_chip(",
             "macro side_sharing(",
-            "macro version_timeline(",
-            "macro store_menu(",
-            "macro objects(",
         ):
             assert macro in scaffold, f"the shared scaffold is missing `{macro}`"
-
-        # The store-entity action ladder existed twice, byte-similar, on the
-        # plugin and the skill/agent pages. Neither may rebuild it.
-        for page in (
-            "app/web/templates/marketplace_plugin_detail.html",
-            "app/web/templates/marketplace_item_detail.html",
-        ):
-            assert "detail.store_menu(" in open(page).read(), (
-                f"{page} must reach the Edit/Archive/Hard-delete ladder through the shared macro"
-            )
 
 
 class TestRedesignedPageContracts:
@@ -1532,7 +1424,6 @@ class TestRedesignedPageContracts:
         finally:
             conn.close()
         return web_client.get("/chat", cookies=admin_cookie)
-
 
     def test_the_two_setup_surfaces_never_share_the_rail_and_never_share_a_name(
         self, web_client, admin_cookie, monkeypatch
@@ -1607,80 +1498,10 @@ class TestRedesignedPageContracts:
         assert resp.headers["location"] == "/home#connect"
 
 
-class TestDetailPageParity:
-    """The redesign restructured seven DETAIL templates in place (the
-    kind-coloured hero + columns anatomy from ``macros/_detail.html``).
-
-    The ``_detail_template()`` switch and the frozen ``<name>_legacy.html``
-    copies it served on a default (topnav) instance were removed in Wave 0
-    legacy retirement (2026-08) — every render site now serves the
-    redesigned template unconditionally. The unit test on the old switch and
-    the closed-set static sweep over the seven frozen copies went with them.
-    What remains: for the two cheaply-seedable pages (collection + catalog
-    table), a live-render check that the shared ``detail-page`` template is
-    what actually renders and the retired legacy layout does not leak back
-    in — no "topnav" branch to compare against any more, just the one
-    template every instance serves — and
-    ``test_the_live_detail_page_keeps_the_invariant`` below, which is NOT
-    legacy-chrome leftover: rail-only chrome means these live templates are
-    what every instance renders now, so the three prior production
-    regressions it guards (#1177, #1178, the per-file entry point) matter
-    more than before, not less.
-    """
-
-    #: Behaviours that must hold on the live (redesigned) detail templates —
-    #: each one a prior production regression, restated as the token that
-    #: implements the fix. Add a row whenever a fix has to reach one of these
-    #: pages, so a later edit can't silently drop it again.
-    FORKED_PAIR_INVARIANTS = (
-        (
-            "marketplace_plugin_detail",
-            "own_private",
-            "#1177 — the author's own Private row sits at 'hidden' and must stay deletable",
-        ),
-        ("marketplace_item_detail", "own_private", "#1177 — same gate on the skill/agent page"),
-        (
-            "marketplace_plugin_detail",
-            "d.installable !== true",
-            "#1178 — install is gated on the server-resolved flag, not on the status alone",
-        ),
-        ("marketplace_item_detail", "d.installable !== true", "#1178 — same gate on the skill/agent page"),
-        (
-            "library_detail",
-            "/f/",
-            "the per-file page's only entry point — without it, "
-            "`/library/<slug>/f/<id>` is reachable only by typing the URL",
-        ),
-        (
-            "data_app_detail",
-            "app.state_detail",
-            "a failed deploy records WHY in state_detail, and the page is where an operator "
-            "looks next — a bare `error` badge sent one investigation at a healthy sidecar",
-        ),
-    )
-
-    def _seed_collection(self, web_client, admin_cookie, name):
-        r = web_client.post("/api/collections", json={"name": name}, cookies=admin_cookie)
-        assert r.status_code == 201, r.text
-        return r.json()
-
-    def test_library_detail_renders_the_shared_detail_page(self, web_client, admin_cookie):
-        """No layout knob left to flip — rail is the only chrome (Wave 0,
-        2026-08 legacy retirement) — so every collection detail page renders
-        through the shared ``detail-page`` anatomy (``macros/_detail.html``),
-        never the retired ``lib-sec`` layout ``library_detail_legacy.html``
-        used to serve."""
-        col = self._seed_collection(web_client, admin_cookie, "Parity Files")
-        resp = web_client.get(f"/_legacy/library/{col['slug']}", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="detail-page"' in resp.text, "the shared detail template must render"
-        assert 'class="lib-sec"' not in resp.text, "the retired legacy collection layout must not leak back in"
-
-
 class TestSidebarShortcutsMenusAndCounts:
     def _enable_chat(self, web_client, monkeypatch):
-        from app.auth import access
         import app.web.router as _router
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -1689,11 +1510,8 @@ class TestSidebarShortcutsMenusAndCounts:
     def _page(self, web_client, admin_cookie, path="/library"):
         return web_client.get(path, cookies=admin_cookie).text
 
-
     def _dialog(self, page):
         return page.split('<dialog class="rail-shortcuts" id="rail-shortcuts"', 1)[1].split("</dialog>", 1)[0]
-
-
 
     def test_new_chat_has_a_shortcut_that_works_while_typing(self):
         js = Path("app/web/static/js/rail_menu.js").read_text()

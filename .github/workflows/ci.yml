@@ -893,6 +893,17 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
+      - name: No two paths differ only in case
+        run: |
+          paths=$(git ls-files | awk -F/ '{p=$1; print p; for (i = 2; i <= NF; i++) { p = p "/" $i; print p }}' | sort -u | awk '{print tolower($0)}' | sort | uniq -d)
+          modules=$(git ls-files | grep -E '\.(m?[jt]sx?)$' | sed -E 's/\.(m?[jt]sx?)$//' | sort -u | awk '{k = tolower($0); if (k in seen && seen[k] != $0) print seen[k] " / " $0; else seen[k] = $0}')
+          clashes=$(printf '%s\n%s' "$paths" "$modules" | sed '/^$/d')
+          if [ -n "$clashes" ]; then
+            echo "::error::paths, or extensionless import paths, that differ only in case resolve to the wrong file on case-insensitive file systems (macOS, Windows); rename one of each:"
+            echo "$clashes"
+            exit 1
+          fi
+
       - name: Eject the merge-queue entry on the first failure
         if: (failure() || cancelled()) && github.event_name == 'merge_group'
         run: gh run cancel "$RUN_ID" --repo "$REPO" || true
@@ -1096,7 +1107,7 @@ jobs:
             exit 1
           fi
           if [ "${{ needs.lock-check.result }}" != "success" ]; then
-            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml; run 'uv lock' and commit it"
+            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml (run 'uv lock' and commit it), or two tracked paths differ only in case (rename one)"
             exit 1
           fi
           if [ "${{ needs.decide.outputs.scope }}" = "docs" ]; then

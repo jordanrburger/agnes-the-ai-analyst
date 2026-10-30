@@ -120,6 +120,7 @@ jobs:
     if: always() && needs.identity.result == 'success' && needs.identity.outputs.official == 'true'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/macos-app.yml
     with:
       ref: ${{ github.sha }}

@@ -661,7 +661,9 @@ async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, re
     if isinstance(result, HandedOff):
         return True
     if isinstance(result, Deferred):
-        deferred = await to_thread_drain_on_cancel(_jobs_repo().defer, job_id, lease_token, result.run_after)
+        deferred = await to_thread_drain_on_cancel(
+            _jobs_repo().defer, job_id, lease_token, result.run_after, payload=result.payload
+        )
         if not deferred:
             logger.warning("worker: deferring job %s (kind=%s) found its claim gone", job_id, kind_name)
         return True

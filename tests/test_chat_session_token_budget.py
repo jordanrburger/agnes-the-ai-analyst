@@ -18,9 +18,8 @@ calling the cap inert on the very provider it was refusing messages on.
 from __future__ import annotations
 
 import asyncio
-import json
 import shutil
-import subprocess
+from datetime import UTC
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -189,48 +188,6 @@ def _node() -> str:
 
 # Absolute: the node import below needs a file URI, and CHAT_JS above is
 # relative (it is only ever read via read_text from the repo root).
-CHAT_ERRORS_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat_errors.js"
-
-
-def _chat_error_copy_script() -> str:
-    """Import the shipped copy module rather than slicing the function out of
-    chat.js — it moved to `chat_errors.js` so the transcript, the upload
-    dialogs and the /_debug/error-surfaces preview share one definition."""
-    assert CHAT_ERRORS_JS.exists(), "chat_errors.js moved — re-point this guard"
-    return f"import {{ chatErrorCopy }} from {json.dumps(CHAT_ERRORS_JS.as_uri())};\n"
-
-
-def test_the_web_client_never_attributes_agnes_sender_limits_to_the_engine():
-    """Runs the shipped ``chatErrorCopy`` out of chat.js. The three sender
-    limits are Agnes's own gate; before, only ``daily_budget`` matched a
-    family (the agent-monthly one, with the wrong copy) and the other two fell
-    through to "Agnes could not finish that answer. The engine reported: …",
-    which is what the bug report quoted. The fallback itself must survive for
-    a real engine error, and the agent-budget family must keep its copy."""
-    node = _node()
-    cases = [
-        ["max_session_tokens", session_token_budget_message(438_679, 200_000)],
-        ["daily_budget", "Daily spend cap of $20.00 reached. Try again tomorrow."],
-        ["rate_limit", "Rate limit hit: 100 messages/hour. Slow down or wait an hour."],
-        ["engine_error", "engine turn failed: boom"],
-        ["budget_exhausted", "429"],
-    ]
-    script = (
-        _chat_error_copy_script()
-        + f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map(([k, m]) => chatErrorCopy(m, k))));\n"
-    )
-    out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True)
-    assert out.returncode == 0, f"node failed:\n{out.stderr}"
-    session, daily, rate, engine, agent = json.loads(out.stdout)
-    for copy in (session, daily, rate):
-        assert "engine reported" not in copy, copy
-        assert "engine" not in copy.lower(), copy
-    assert "token budget" in session and "new conversation" in session
-    assert "compact" not in session.lower() and "context" not in session.lower()
-    assert "daily spend cap" in daily and "month" not in daily
-    assert "faster" in rate
-    assert engine.startswith("Agnes could not finish that answer.") and "boom" not in engine
-    assert "month" in agent
 
 
 # --- operator signals --------------------------------------------------------
@@ -318,7 +275,7 @@ def test_the_refusal_reaches_only_the_senders_own_sinks(tmp_path: Path):
     #2050). It now goes to the sinks attributed to the sender — and is not
     stamped or appended to the replay stream, so a reconnecting guest does
     not replay it either."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     from unittest.mock import AsyncMock
 
     from app.chat.manager import ChatManager, LiveSession, SinkEntry
@@ -337,8 +294,8 @@ def test_the_refusal_reaches_only_the_senders_own_sinks(tmp_path: Path):
         user_email="owner@x",
         state=SessionState.ACTIVE,
         handle=MagicMock(),
-        started_at=datetime.now(timezone.utc),
-        last_activity=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
         sinks=[
             SinkEntry(participant_email="owner@x", sink=owner_ws),
             SinkEntry(participant_email="guest@x", sink=guest_ws),

@@ -128,14 +128,14 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         wallet_spending,
     )
     from app.services.agent_ingredients import knowledge_sources_for
-    from app.web.router import (
-        _agent_artifact_reach_enabled,
-        _agent_panel_nav_enabled,
-        _instruction_history_enabled,
-        _report_actions_enabled,
-        _standing_instructions_enabled,
-        _voice_page_state,
+    from app.web.page_flags import (
+        agent_artifact_reach_enabled,
+        instruction_history_enabled,
+        report_actions_enabled,
+        standing_instructions_enabled,
+        voice_page_state,
     )
+    from app.web.router import _agent_panel_nav_enabled
 
     knowledge = knowledge_sources_for(user)
     chat_enabled = chat_is_available(app)
@@ -151,10 +151,10 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         template_prefill=TemplatePrefill.model_validate(prefill) if prefill else None,
         attention_by_agent=attention_by_agent(user["id"]),
         switches=BuilderSwitches(
-            report_actions=_report_actions_enabled(),
-            standing_instructions=_standing_instructions_enabled(),
-            instruction_history=_instruction_history_enabled(),
-            artifact_reach=_agent_artifact_reach_enabled(),
+            report_actions=report_actions_enabled(),
+            standing_instructions=standing_instructions_enabled(),
+            instruction_history=instruction_history_enabled(),
+            artifact_reach=agent_artifact_reach_enabled(),
             inbound_triggers=get_agent_inbound_triggers_enabled(),
             tools_runtime=tools_runtime_available(),
             agent_panel=_agent_panel_nav_enabled(),
@@ -163,7 +163,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         daily_limit=DailySpendLimit.model_validate(d)
         if (d := daily_spend_limit(app, user.get("email") or ""))
         else None,
-        voice=VoiceState.model_validate(_voice_page_state()),
+        voice=VoiceState.model_validate(voice_page_state()),
     )
 
 

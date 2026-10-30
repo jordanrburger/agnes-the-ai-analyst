@@ -377,22 +377,18 @@ def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fa
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["/me/artifact-watches", "/_legacy/me/artifact-watches"])
-def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config, path):
+def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
     fake_config["enabled"] = False
-    r = web_client.get(path, headers=viewer_headers, follow_redirects=False)
+    r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/"
 
 
-def test_my_watches_page_serves_the_spa_shell_and_keeps_its_jinja_twin(web_client, viewer_headers, monkeypatch):
+def test_my_watches_page_serves_the_spa_shell(web_client, viewer_headers, monkeypatch):
     monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
     shell = web_client.get("/me/artifact-watches", headers=viewer_headers)
     assert shell.status_code == 200
     assert 'id="agnes-spa"' in shell.text
-    twin = web_client.get("/_legacy/me/artifact-watches", headers=viewer_headers)
-    assert twin.status_code == 200
-    assert 'id="aw-page"' in twin.text
 
 
 # ---------------------------------------------------------------------------
@@ -1243,20 +1239,16 @@ def test_artifact_settings_return_to_the_list_only(web_client, owner_headers, fa
         assert "evil.example" not in page
 
 
-def test_content_system_detail_renders_guide(web_client, owner_headers):
-    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+@pytest.mark.parametrize("path", ["/artifacts/content-systems/data-report", "/artifacts/content-systems/agnes/data-report@1"])
+def test_content_system_detail_serves_the_spa_shell(web_client, owner_headers, monkeypatch, path):
+    monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
+    r = web_client.get(path, headers=owner_headers)
     assert r.status_code == 200
-    assert "Guide" in r.text and "Sections" in r.text and "Checklist" in r.text
-    assert "--content-system agnes/data-report@" in r.text
+    assert 'id="agnes-spa"' in r.text
 
 
-def test_content_system_detail_by_ref(web_client, owner_headers):
-    r = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers)
-    assert r.status_code == 200
-    assert "--content-system agnes/data-report@1" in r.text
-
-
-def test_content_system_detail_unknown_is_404(web_client, owner_headers):
+def test_content_system_detail_unknown_is_404(web_client, owner_headers, monkeypatch):
+    monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
     assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
 
 

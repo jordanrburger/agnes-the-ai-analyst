@@ -1267,6 +1267,18 @@ _Avoid_: Background agent, bot, assistant (Agnes calls the thing a person talks 
 Where an agent's unattended runs (agent API calls, schedules, triggers, delegations) execute, chosen per agent by its owner: sandbox, the default, starts a Chat Sandbox per run; tools only runs it inside Agnes with just the Agnes tools the agent reaches, under the same authority, approvals, limits and records. Conversations always use a Chat Sandbox, and tools only exists only where the in-process LLM runtime is on.
 _Avoid_: Engine (the kai engine and the native runner are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
 
+**Run Review**:
+A check of an agent run's answer by a stronger model before it is delivered. The reviewer sees the task, every tool result and the proposed answer, and approves it or sends it back once with its reasons. Its model is set for the whole instance, never taken from the agent's own model. For now it runs only inside Shadow Runs.
+_Avoid_: Advisor (one that answers the agent's questions during a run), critic, judge (that is the Shadow Judge)
+
+**Shadow Run**:
+A repeat of a finished agent run on other models, made only to measure them: the same task, instructions and read-only tools, in the background. It is never delivered or shown to the run's user and counts against no agent's or person's budget, and the Shadow Judge compares its answer with the real one. An admin turns it on with a sample rate and a daily budget.
+_Avoid_: Test run (a workflow's test run is something else), dry run, replay, A/B test
+
+**Shadow Judge**:
+The model that compares a Shadow Run's answer with the real run's answer: first whether they give the same result, and when they differ, which one the evidence supports. Its verdict is same, both supported (each is right for the data its own run saw), real better, shadow better or neither.
+_Avoid_: Reviewer (that is the Run Review), grader, evaluator
+
 **Agent Schedule**:
 A repeating run of one agent: a name, a cadence and a saved prompt. It runs as the agent's owner, so it belongs to the owner alone: only the owner, in an interactive session, can switch it on or off, run it now, edit or delete it, and nobody the agent is shared with sees it. It is not a digest setting (when a personal agent summarises for its person) or a scheduled post in a Chat Channel (run on the channel's shared access); each of those has its own owner and its own settings.
 _Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation

@@ -1217,6 +1217,23 @@ FIELDS: dict[str, _Field] = {
         "type. Each one is an AI call, so this caps spend "
         "per run. 1 to 10000.",
     },
+    "session_analysis.quiet_window_enabled": {
+        "label": "Use a longer wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turn on to apply the wait below. Off: chat conversations are analysed after 5 quiet minutes.",
+        "control": "toggle",
+    },
+    "session_analysis.quiet_minutes": {
+        "label": "Wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long a chat conversation must be quiet before it is analysed. A longer wait merges "
+        "bursts of one conversation into one AI call. 5 to 1440.",
+    },
     "session_analysis.max_concurrent": {
         "label": "Parallel extractions",
         "area": "server",
@@ -3572,6 +3589,54 @@ FIELDS: dict[str, _Field] = {
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
         "control": "toggle",
     },
+    "features.llm_model_routing_enabled": {
+        "label": "Measure cheaper models on agent runs",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "Lets Agnes repeat a sample of agent runs that only read data in the background on other models and "
+        "compare the answers (shadow runs), once a sample rate and a daily budget are set. Nothing is shown to "
+        "people. Off by default.",
+        "control": "toggle",
+    },
+    "agent_review.reviewer_model": {
+        "label": "Run review model",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "The Claude model that checks an agent run's answer before it is delivered. Set here for the whole "
+        "instance, never taken from the agent's own model setting.",
+    },
+    "agent_review.shadow.sample_rate": {
+        "label": "Shadow run sample rate",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "Share of eligible agent runs, from 0 to 1, repeated as shadow runs. 0 turns them off.",
+    },
+    "agent_review.shadow.daily_budget_usd": {
+        "label": "Shadow run daily budget",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "Most all shadow runs, their reviews and the judge may spend in a UTC day. 0 turns them off.",
+    },
+    "agent_review.shadow.arms": {
+        "label": "Shadow run models",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "One shadow run per entry: a Claude model id, optionally followed by +review or +review@ and the "
+        "model id that reviews it.",
+    },
+    "agent_review.shadow.judge_model": {
+        "label": "Shadow run judge model",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "The Claude model that compares a shadow run's answer with the real one.",
+    },
     "ai.model": {
         "label": "AI model",
         "area": "ai",
@@ -4771,6 +4836,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.check_early_stop": {
+        "label": "Stop memory checks that cannot succeed",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
+        "remaining attempt. The proposal ends as unverified with the reason no lift.",
         "control": "toggle",
     },
     "corporate_memory_v2.settle_unproven": {

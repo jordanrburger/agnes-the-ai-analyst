@@ -472,33 +472,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/mcp-sources/{source_id}/edit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Mcp Builder Edit
-         * @description The same builder, opened on a source that already exists.
-         *
-         *     Registering used to be a builder and revising was a different surface —
-         *     the detail page's own form — so the connection, the tool curation and the
-         *     grants were entered in one vocabulary and changed in another. The detail
-         *     page stays what it is (the operations console: secrets, per-user
-         *     connections, OAuth registration, classification, materialize); what moved
-         *     here is the part the builder created, so it is edited where it was made.
-         */
-        get: operations["admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/scheduler-runs": {
         parameters: {
             query?: never;
@@ -514,36 +487,6 @@ export interface paths {
          *     pre-filtered view.
          */
         get: operations["admin_scheduler_runs_redirect_admin_scheduler_runs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/studio/{domain}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Studio
-         * @description Authoring-agent studio — available to all signed-in users while the
-         *     instance-level Studio toggle is on (off → redirect home).
-         *
-         *     A generic form-based builder with an embedded assistant panel. The domain
-         *     config (``app/web/studio.py``) drives the fields, the chat profile, and the
-         *     create endpoint, so all five authoring agents share one surface. Most
-         *     domains: admins create directly, non-admins submit a suggestion to the
-         *     moderation queue (the page renders the right action via ``is_admin``).
-         *     Domains with ``submit_directly=True`` (e.g. the Skill Builder) skip the
-         *     queue entirely — everyone posts straight to ``endpoint``, which runs its
-         *     own guardrail/review pipeline instead.
-         */
-        get: operations["studio_admin_studio__domain__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14226,6 +14169,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/ask-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Ask Context
+         * @description What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is.
+         */
+        get: operations["get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -18112,6 +18075,27 @@ export interface paths {
          *     writing agent reads it (fenced as untrusted unless ``raw=true``).
          */
         get: operations["get_content_system_api_content_systems__ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/content-systems/{ref}/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Content System Page
+         * @description The `/artifacts/content-systems/{ref}` page: one content system with its
+         *     worked example, showcase and links. A bare built-in slug opens its latest version.
+         */
+        get: operations["get_content_system_page_api_content_systems__ref__page_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -22585,6 +22569,28 @@ export interface paths {
          *     the Home numbers the page sends, and kept for the rest of the day.
          */
         post: operations["day_brief_api_me_home_day_brief_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/day/tasks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Issue Detail
+         * @description One of the caller's Linear issues in depth: description, how long it has
+         *     sat in its status, parent, blockers, linked pull requests and the newest
+         *     comments, read through the caller's own Linear connection.
+         */
+        get: operations["get_issue_detail_api_me_home_day_tasks__key__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -33277,23 +33283,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/artifacts/content-systems/{ref}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Artifacts Content System Detail Page */
-        get: operations["artifacts_content_system_detail_page_artifacts_content_systems__ref__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/artifacts/design-systems": {
         parameters: {
             query?: never;
@@ -34567,200 +34556,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/library/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Library Detail */
-        get: operations["library_detail_library__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/f/{file_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Library File Detail */
-        get: operations["library_file_detail_library__slug__f__file_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/f/{file_id}/facts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library File Graph Section
-         * @description The file page's "Knowledge graph" card (what the graph learned from
-         *     this file), fetched after paint (TEAG-237). The file-scoped twin of
-         *     `library_graph_section`, with the same contract: an EMPTY body when the
-         *     graph is off, the backend is DuckDB, the read fails, or there is nothing
-         *     to say about this file (an uploaded file the graph never looks at), so
-         *     the client removes the placeholder and no empty shell is left behind.
-         *
-         *     Same gate as the page (`_resolve_library_file`). A caller who reached the
-         *     file through its own share rather than its collection is told so to the
-         *     repository, which then reads this file's evidence (and only this file's)
-         *     for them — the decision recorded on TEAG-237.
-         *
-         *     Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
-         *     (`tests/test_event_loop_offload_guard.py`).
-         */
-        get: operations["library_file_graph_section_library__slug__f__file_id__facts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/facts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library Graph Section
-         * @description The Facts section of one collection's detail page, on its own.
-         *
-         *     Split out of `library_detail` because deriving it was 4.9s of that
-         *     route's 6.2s render on a 292k-file / 805k-fact collection (production
-         *     measurement, 2026-09-08, caught mid-render in `pg_stat_activity`) — the
-         *     page now paints without it and this fills it in, the same lazy shape
-         *     `/library/{slug}/peek` uses for a folder's file rows.
-         *
-         *     Returns an EMPTY body — never a heading with nothing under it — when the
-         *     facts flag is off, the backend is DuckDB, the caller can read no facts
-         *     here, or the read fails. The client removes the placeholder in that
-         *     case, so the resulting DOM matches what the inline version rendered:
-         *     no section at all.
-         *
-         *     `files_page`/`q`/`status` are carried only so the Facts pager this
-         *     renders links back to the page as the reader left it; they select
-         *     nothing here.
-         *
-         *     Same 404-for-missing-and-for-forbidden contract as `library_detail`, so
-         *     this route cannot be used to probe which collections exist.
-         *
-         *     Plain `def` for the same reason as `library_detail` and
-         *     `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
-         *     in the thread pool rather than on the single event loop.
-         */
-        get: operations["library_graph_section_library__slug__facts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/matching-files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library Matching File Rows
-         * @description The file rows of one collection that match ``q`` — as Library child rows.
-         *
-         *     Why this exists: the Library expands a folder to a PEEK of its files
-         *     (``_LIBRARY_FOLDER_PEEK``, fetched by `library_folder_peek_rows` above),
-         *     and its search box is live and client-side. A capped folder's peek is not
-         *     its whole contents, so a search naming a file outside the peek would
-         *     otherwise find the folder (its name/description matched, or an earlier
-         *     peek fetch is already in the DOM) and show nothing for it — the reader
-         *     had named a file and was handed a folder with no sign of it (#2141 item 2,
-         *     review). This route asks the SERVER for the matching rows instead, so the
-         *     match is the answer rather than a signpost to it.
-         *
-         *     RBAC: collection access, admins exempt — the same gate as
-         *     ``/library/{slug}``, because that is what this lists. Deliberately NOT the
-         *     wider per-file rule ``library_file_detail`` uses: a caller holding a grant
-         *     on one file inside a folder may open that file, and must not be able to
-         *     enumerate its siblings. 404 for missing AND for no-access, matching the
-         *     collection contract.
-         *
-         *     An empty ``q`` returns nothing: this route answers a search, and a blank
-         *     search is what the peek endpoint already answers.
-         */
-        get: operations["library_matching_file_rows_library__slug__matching_files_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/peek": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library Folder Peek Rows
-         * @description The first ``_LIBRARY_FOLDER_PEEK`` files of one collection, as Library
-         *     child rows — fetched lazily the first time the Library expands a folder
-         *     row.
-         *
-         *     Round 2 of the incident fix (2026-09-03): the index used to render this
-         *     same peek inline, hidden, for every folder at or under a size cap — which
-         *     bounded what RENDERED but not what the index FETCHED (a `list_for_corpus`
-         *     call per non-empty collection, however small) or embedded into the
-         *     folder's own row (a `data-search` value built from every one of those
-         *     filenames). On a live instance (~392 collections, active crawls) that
-         *     alone cost 19.6 MB of HTML whose live DOM, after the browser discarded
-         *     the markup's indentation, was 1.09 MB. The index card is now the
-         *     count/name/description alone (`library_page`); this route is the ONLY
-         *     place a folder's own files are read, and only on demand.
-         *
-         *     Same shape as `library_matching_file_rows` (renders through the same
-         *     macro and dict, same RBAC, same 404-for-missing-and-no-access contract)
-         *     — the two share `_library_child_row_context` and
-         *     `_library_child_rows_response` rather than a third copy of either.
-         *
-         *     Plain ``def``, not ``async def``: the body is purely blocking
-         *     ``file_corpora_repo``/`corpus_files_repo`` DB work with zero ``await``s,
-         *     so FastAPI dispatches it to the thread pool instead of running it on the
-         *     single event loop (Tier-1 convention, `tests/test_event_loop_offload_
-         *     guard.py`; Devin Review on #2173).
-         */
-        get: operations["library_folder_peek_rows_library__slug__peek_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/llms.txt": {
         parameters: {
             query?: never;
@@ -34843,112 +34638,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/marketplace/curated/{marketplace_id}/{plugin_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Curated Detail
-         * @description Server-renders only the shell — the page hydrates via
-         *     ``GET /api/marketplace/curated/{slug}/{plugin}`` which carries the
-         *     real RBAC guard. Direct URL access for users without the grant lands on
-         *     a shell that 403s on the first XHR; UX-level the page renders an empty
-         *     state and a back link.
-         */
-        get: operations["marketplace_curated_detail_marketplace_curated__marketplace_id___plugin_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Marketplace Curated Agent Detail */
-        get: operations["marketplace_curated_agent_detail_marketplace_curated__marketplace_id___plugin_name__agent__agent_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Marketplace Curated Skill Detail */
-        get: operations["marketplace_curated_skill_detail_marketplace_curated__marketplace_id___plugin_name__skill__skill_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Flea Detail
-         * @description Pick the right detail template based on the entity type:
-         *     plugins reuse the unified plugin layout; skills / agents render the
-         *     item-detail layout (matches curated nested skill / agent).
-         *
-         *     Visibility (v32+): non-owner non-admin gets 404 on any non-approved
-         *     entity. Owner + admin see the page with a quarantine banner + the
-         *     owner-actions strip (Edit / Delete with locked variants).
-         */
-        get: operations["marketplace_flea_detail_marketplace_flea__entity_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}/agent/{agent_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Flea Agent Detail
-         * @description Inner agent detail page for an agent nested inside a flea plugin.
-         *
-         *     Mirrors ``marketplace_flea_skill_detail``; kind="agent".
-         */
-        get: operations["marketplace_flea_agent_detail_marketplace_flea__entity_id__agent__agent_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/marketplace/flea/{entity_id}/edit": {
         parameters: {
             query?: never;
@@ -34968,31 +34657,6 @@ export interface paths {
          *     server-side).
          */
         get: operations["store_edit_marketplace_flea__entity_id__edit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}/skill/{skill_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Flea Skill Detail
-         * @description Inner skill detail page for a skill nested inside a flea plugin.
-         *
-         *     Mirrors ``marketplace_curated_skill_detail`` but uses the standalone
-         *     flea visibility gate (``_enforce_visibility``) — owner / admin see
-         *     quarantined entities, everyone else gets 404 (entity existence not
-         *     leaked).
-         */
-        get: operations["marketplace_flea_skill_detail_marketplace_flea__entity_id__skill__skill_name__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35039,29 +34703,6 @@ export interface paths {
          *     the surface being hidden, so it bounces home instead.
          */
         get: operations["me_ai_connector_page_me_ai_connector_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/artifact-watches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Me Artifact Watches Page
-         * @description A reader's artifact watches: their channels (Test, Pause, Remove),
-         *     every artifact they watch, and a form for a new channel. A static shell —
-         *     js/artifact_watch.js fetches everything from
-         *     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.
-         */
-        get: operations["me_artifact_watches_page_me_artifact_watches_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35155,27 +34796,6 @@ export interface paths {
          * @description Legacy redirect — ``/me/stats`` → ``/me/activity``.
          */
         get: operations["me_stats_redirect_me_stats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/memory/d/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Memory Domain Detail
-         * @description Per-domain drill-down: header, stack membership and the active memory
-         *     items in the domain that the caller receives.
-         */
-        get: operations["memory_domain_detail_memory_d__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -38764,6 +38384,21 @@ export interface components {
             status: "ok" | "warn" | "bad" | "off";
             /** Summary */
             summary: string;
+        };
+        /** ArtifactAskContext */
+        ArtifactAskContext: {
+            /**
+             * Back Url
+             * @description The artifact page, or its reader link for a caller admitted only by the public link.
+             */
+            back_url: string;
+            /**
+             * Discuss Url
+             * @description The artifact's Discuss conversation; null when the caller may not start a chat.
+             */
+            discuss_url?: string | null;
+            /** Title */
+            title: string;
         };
         /**
          * ArtifactAudienceRequest
@@ -45531,6 +45166,41 @@ export interface components {
             /** Content Systems */
             content_systems: components["schemas"]["ContentSystemSummary"][];
         };
+        /** ContentSystemPage */
+        ContentSystemPage: {
+            /** Back Href */
+            back_href: string;
+            /** Builtin */
+            builtin: boolean;
+            /** Content Kind */
+            content_kind: string;
+            /** Example */
+            example?: string | null;
+            /** Example Url */
+            example_url?: string | null;
+            /** Latest Link */
+            latest_link?: string | null;
+            /** Latest Ref */
+            latest_ref?: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Precedence Rules */
+            precedence_rules: string[];
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Ref */
+            ref: string;
+            /** Showcase */
+            showcase?: string | null;
+            /** Showcase Url */
+            showcase_url?: string | null;
+            /** Title */
+            title: string;
+        };
         /** ContentSystemSection */
         ContentSystemSection: {
             /** Id */
@@ -47840,6 +47510,11 @@ export interface components {
         /** DayFeed */
         DayFeed: {
             /**
+             * Backlog Count
+             * @description Assigned issues in Backlog: counted, not listed.
+             */
+            backlog_count?: number | null;
+            /**
              * Items
              * @default []
              */
@@ -47895,8 +47570,18 @@ export interface components {
             location?: string | null;
             /** Organizer */
             organizer?: string | null;
+            /**
+             * Priority
+             * @description Linear priority: 1 urgent, 2 high, 3 medium, 4 low.
+             */
+            priority?: number | null;
             /** Project */
             project?: string | null;
+            /**
+             * Stage
+             * @description Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching.
+             */
+            stage?: ("backlog" | "triage" | "todo" | "in_progress" | "in_review" | "blocked") | null;
             /**
              * Start
              * @description Meeting start, ISO 8601 with offset.
@@ -47908,6 +47593,8 @@ export interface components {
             status_name?: string | null;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -55019,6 +54706,80 @@ export interface components {
             /** Max Count */
             max_count: number;
         };
+        /** LinearIssueComment */
+        LinearIssueComment: {
+            /** Author */
+            author?: string | null;
+            /** Body */
+            body: string;
+            /** Created At */
+            created_at?: string | null;
+        };
+        /** LinearIssueDetail */
+        LinearIssueDetail: {
+            /**
+             * Blocked By
+             * @default []
+             */
+            blocked_by: components["schemas"]["LinearIssueRef"][];
+            /**
+             * Comment Count
+             * @description None when comments couldn't be read.
+             */
+            comment_count?: number | null;
+            /**
+             * Comments
+             * @description The newest comments first.
+             * @default []
+             */
+            comments: components["schemas"]["LinearIssueComment"][];
+            /**
+             * Description
+             * @description Markdown with Linear's own tags removed, clipped.
+             */
+            description?: string | null;
+            /**
+             * Links
+             * @description Pull requests and other attachments on the issue.
+             * @default []
+             */
+            links: components["schemas"]["LinearIssueLink"][];
+            /**
+             * More Comments
+             * @description Linear holds more comments than were counted.
+             * @default false
+             */
+            more_comments: boolean;
+            parent?: components["schemas"]["LinearIssueRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "not_connected" | "expired" | "unavailable" | "error";
+            /**
+             * Status Since
+             * @description When the issue entered its current status.
+             */
+            status_since?: string | null;
+        };
+        /** LinearIssueLink */
+        LinearIssueLink: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** LinearIssueRef */
+        LinearIssueRef: {
+            /** Key */
+            key: string;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+        };
         /** LinkedProjectionSummary */
         LinkedProjectionSummary: {
             /**
@@ -57895,6 +57656,8 @@ export interface components {
             five_tabs?: boolean | null;
             /** Metric Owner */
             metric_owner: boolean;
+            /** Questions */
+            questions?: boolean | null;
             /** Review Status */
             review_status?: boolean | null;
             /** Topic Findings */
@@ -75334,39 +75097,6 @@ export interface operations {
             };
         };
     };
-    admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_scheduler_runs_redirect_admin_scheduler_runs_get: {
         parameters: {
             query?: never;
@@ -75385,39 +75115,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    studio_admin_studio__domain__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                domain: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -103793,6 +103490,56 @@ export interface operations {
             };
         };
     };
+    get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get: {
+        parameters: {
+            query?: {
+                /** @description A published version to ask about (default: the head). */
+                v?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactAskContext"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_code_review_api_artifacts__artifact_id__code_review_get: {
         parameters: {
             query?: {
@@ -111742,6 +111489,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContentSystemDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_content_system_page_api_content_systems__ref__page_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemPage"];
                 };
             };
             /** @description Not authenticated */
@@ -120835,6 +120629,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DayBrief"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_issue_detail_api_me_home_day_tasks__key__get: {
+        parameters: {
+            query?: {
+                /** @description Skip the two-minute cache. */
+                fresh?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinearIssueDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -146373,39 +146217,6 @@ export interface operations {
             };
         };
     };
-    artifacts_content_system_detail_page_artifacts_content_systems__ref__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                ref: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     artifacts_design_systems_alias_artifacts_design_systems_get: {
         parameters: {
             query?: never;
@@ -148056,218 +147867,6 @@ export interface operations {
             };
         };
     };
-    library_detail_library__slug__get: {
-        parameters: {
-            query?: {
-                facts_page?: number;
-                files_page?: number;
-                q?: string | null;
-                status?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_file_detail_library__slug__f__file_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-                file_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_file_graph_section_library__slug__f__file_id__facts_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-                file_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_graph_section_library__slug__facts_get: {
-        parameters: {
-            query?: {
-                facts_page?: number;
-                files_page?: number;
-                q?: string | null;
-                status?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_matching_file_rows_library__slug__matching_files_get: {
-        parameters: {
-            query?: {
-                q?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_folder_peek_rows_library__slug__peek_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     llms_txt_llms_txt_get: {
         parameters: {
             query?: never;
@@ -148414,179 +148013,6 @@ export interface operations {
             };
         };
     };
-    marketplace_curated_detail_marketplace_curated__marketplace_id___plugin_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                marketplace_id: string;
-                plugin_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_curated_agent_detail_marketplace_curated__marketplace_id___plugin_name__agent__agent_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                marketplace_id: string;
-                plugin_name: string;
-                agent_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_curated_skill_detail_marketplace_curated__marketplace_id___plugin_name__skill__skill_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                marketplace_id: string;
-                plugin_name: string;
-                skill_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_flea_detail_marketplace_flea__entity_id__get: {
-        parameters: {
-            query?: {
-                from?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_flea_agent_detail_marketplace_flea__entity_id__agent__agent_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-                agent_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     store_edit_marketplace_flea__entity_id__edit_get: {
         parameters: {
             query?: never;
@@ -148595,40 +148021,6 @@ export interface operations {
             };
             path: {
                 entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_flea_skill_detail_marketplace_flea__entity_id__skill__skill_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-                skill_name: string;
             };
             cookie?: never;
         };
@@ -148686,37 +148078,6 @@ export interface operations {
         };
     };
     me_ai_connector_page_me_ai_connector_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    me_artifact_watches_page_me_artifact_watches_get: {
         parameters: {
             query?: never;
             header?: {
@@ -148834,39 +148195,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    memory_domain_detail_memory_d__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

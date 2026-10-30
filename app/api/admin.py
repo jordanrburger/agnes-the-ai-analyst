@@ -548,7 +548,7 @@ def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> No
         if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
             raise HTTPException(
                 status_code=422,
-                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-haiku-4-5",
+                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-sonnet-4-6",
             )
         if not isinstance(region, str) or not is_valid_vertex_region(region):
             raise HTTPException(
@@ -1112,6 +1112,8 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("issue_triage", "confidence_threshold")] = (float, 0.0, 1.0)
+    rules[("agent_review", "shadow", "sample_rate")] = (float, 0.0, 1.0)
+    rules[("agent_review", "shadow", "daily_budget_usd")] = (float, 0.0, None)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
@@ -1167,6 +1169,34 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
             continue
         span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
         raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
+
+
+def _validate_agent_review_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("agent_review")
+    if not isinstance(patch, dict):
+        return
+    from app.chat.run_shadow import is_claude_model, parse_arm
+
+    raw_shadow = patch.get("shadow")
+    shadow: dict[str, Any] = raw_shadow if isinstance(raw_shadow, dict) else {}
+    for key, value in (
+        ("reviewer_model", patch.get("reviewer_model")),
+        ("shadow.judge_model", shadow.get("judge_model")),
+    ):
+        if value not in (None, "") and not (isinstance(value, str) and is_claude_model(value)):
+            raise HTTPException(status_code=422, detail=f"agent_review.{key} must be a Claude model id, got {value!r}")
+    arms = shadow.get("arms")
+    if arms is None:
+        return
+    bad = [arm for arm in arms if parse_arm(arm) is None] if isinstance(arms, list) else [arms]
+    if bad:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "agent_review.shadow.arms entries must be a Claude model id, optionally followed by +review or "
+                f"+review@<Claude model id>, got {bad[0]!r}"
+            ),
+        )
 
 
 def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -3227,6 +3257,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "workflows",
     "knowledge",
     "agents",
+    "agent_review",
     "personal_agent",
     "agent_conversations",
     "autonomous_agent",
@@ -3498,6 +3529,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "push": "live",
     "data_apps": "live",
     "agents": "live",
+    "agent_review": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
     "autonomous_agent": "live",
@@ -4854,6 +4886,65 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "agent_review": {
+        "reviewer_model": {
+            "kind": "string",
+            "default": "claude-opus-5-5",
+            "hint": (
+                "The model that reviews an agent run's answer before it is delivered (a run review). It is set "
+                "here for the whole instance and never taken from the agent's own model setting. A Claude model "
+                "id. Used by the shadow runs' reviews while the llm_model_routing switch is on. Read on every review."
+            ),
+        },
+        "shadow": {
+            "kind": "object",
+            "hint": (
+                "Shadow runs: a sample of finished agent runs on the tools runtime that only read data is repeated in "
+                "the background on other models and compared with the real answer by a judge model. Nothing is "
+                "delivered or shown to the run's user. Runs only while the llm_model_routing switch is on and both "
+                "the sample rate and the daily budget are above 0."
+            ),
+            "fields": {
+                "sample_rate": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": (
+                        "Share of eligible agent runs (0 to 1) that get a shadow run. 0 = none. Read on every run, "
+                        "and a shadow run in progress stops at its next model call when it is set to 0."
+                    ),
+                },
+                "daily_budget_usd": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": (
+                        "Most USD all shadow runs, their reviews and judges may spend in a UTC day, counted from "
+                        "the llm_calls ledger. 0 = none. Shadow runs already in progress may go over it by their "
+                        "own spend. Read before every model call."
+                    ),
+                },
+                "arms": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": ["claude-haiku-5-5+review", "claude-sonnet-5-5"],
+                    "hint": (
+                        "The model setups each sampled run is repeated with, one shadow run per entry: a Claude "
+                        "model id, optionally followed by +review (reviewed by reviewer_model) or "
+                        "+review@<model id> (reviewed by that model). An entry with the agent's own model and no "
+                        "review is skipped. Read on every run."
+                    ),
+                },
+                "judge_model": {
+                    "kind": "string",
+                    "default": "claude-opus-5-5",
+                    "hint": (
+                        "The Claude model that compares a shadow run's answer with the real one: first whether they "
+                        "give the same result, and when they differ, which one the evidence supports. Read on every "
+                        "comparison."
+                    ),
+                },
+            },
+        },
+    },
     "personal_agent": {
         "model": {
             "kind": "string",
@@ -5648,6 +5739,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "corpus; the tighter of the two wins."
             ),
         },
+        "quiet_window_enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "quiet_window_enabled", False),
+            "hint": (
+                "Honour `quiet_minutes`. Off: chat conversations are analysed after the 5-minute wait, "
+                "whatever `quiet_minutes` says."
+            ),
+        },
+        "quiet_minutes": {
+            "kind": "int",
+            "default": _session_analysis_default("quiet_minutes"),
+            "hint": (
+                "How long a chat conversation must have had no new message before it is analysed. A "
+                "conversation that goes quiet and then continues is analysed again, one AI call each "
+                "time, so a longer wait merges bursts of one conversation into one call. Clamped "
+                "5-1440 minutes; the default is the 5-minute floor."
+            ),
+        },
         "max_concurrent": {
             "kind": "int",
             "default": _session_analysis_default("max_concurrent"),
@@ -6089,6 +6198,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
                 "approval_policy are not consulted. Everything else still waits for a person."
+            ),
+        },
+        "check_early_stop": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Stop a memory check once the proposal can no longer be verified, instead of running every "
+                "remaining attempt and the neighbouring-item checks."
             ),
         },
         "settle_unproven": {
@@ -6875,6 +6992,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
                 "openai. Turn on only once every API process and worker runs a release that carries it."
+            ),
+        },
+        "llm_model_routing_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "llm_model_routing_enabled", False),
+            "hint": (
+                "Per-task model routing. ON lets a sample of agent runs on the tools runtime that only read data be "
+                "repeated in the background on other models and compared with the real answer (shadow runs), once "
+                "agent_review.shadow sets a sample rate and a daily budget. Nothing is delivered or shown to the "
+                "run's user. OFF, or ON with nothing set there, changes nothing. Needs the in-process LLM runtime."
             ),
         },
         "otlp_store_first": {
@@ -8538,8 +8665,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": {},
                     "hint": (
                         "Per-model region, for a model the region above does not serve — the EU and US "
-                        "multi-regions serve only Claude 4.7 and newer, so on eu map claude-haiku-4-5 to "
-                        "europe-west1. Keys match any snapshot of the model. Applies to every server-side "
+                        "multi-regions serve only Claude 4.7 and newer, so map an older model to a region that "
+                        "serves it. Keys match any snapshot of the model. Applies to every server-side "
                         "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
                         "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
                         "stay on the chat region."
@@ -10139,6 +10266,7 @@ def update_server_config(
     # typo surfaces to the operator who made it.
     _validate_session_analysis_section(request.sections)
     _validate_bounded_numbers_in_patch(request.sections)
+    _validate_agent_review_section(request.sections)
     _validate_personal_agent_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
@@ -18256,7 +18384,7 @@ def configure_instance(
                 overlay["ai"] = {
                     "provider": "anthropic",
                     "api_key": "${ANTHROPIC_API_KEY}",
-                    "model": "claude-haiku-4-5-20251001",
+                    "model": "claude-haiku-5-5",
                     "structured_output": "auto",
                 }
                 changed_keys.add("ai")
@@ -18264,7 +18392,7 @@ def configure_instance(
                 overlay["ai"] = {
                     "provider": "anthropic",
                     "api_key": "${LLM_API_KEY}",
-                    "model": "claude-haiku-4-5-20251001",
+                    "model": "claude-haiku-5-5",
                     "structured_output": "auto",
                 }
                 changed_keys.add("ai")

@@ -214,10 +214,7 @@ that model not found or not permitted (a Vertex project that hasn't enabled
 Haiku 5.5, for instance), the run falls back to `session_analysis.model`, then
 `ai.model`, and logs a warning. With an OpenAI-compatible provider, a blank key
 keeps using `session_analysis.model`, then `ai.model`. Session facet extraction
-itself stays on `session_analysis.model`, so an instance that pinned
-`claude-haiku-4-5` there keeps it for facets while memory moves to Haiku 5.5;
-set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
-4.5 too. The routing table is in `docs/llm-routing.md`.
+itself stays on `session_analysis.model`. The routing table is in `docs/llm-routing.md`.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
@@ -1069,6 +1066,25 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
+- `check_early_stop` (default `false`, the `memory_check_early_stop` switch) — end an
+  evaluation as soon as the proposal can no longer be verified. After every
+  attempt the runner takes the best lift the unfinished runs could still produce
+  (every open run of the candidate arm passes, every open run of the baseline arm
+  fails) and stops when even that is below `check_margin`. That covers a proposal
+  whose runs all fail with it, and one whose runs already pass without it. The
+  rest of that evaluation, including the neighbouring-item runs, is not paid for;
+  runs that never started are closed without a verdict. The proposal ends
+  `unverified`. When every proposal-check run of both arms reached its required
+  attempts, the reason and rates are exactly what the full evaluation would give
+  for the proposal's own checks (`no_lift`, or `regression` when the candidate was
+  worse on one); otherwise the reason is `no_lift` and an arm's rate is shown only
+  if all its proposal checks finished, so a rate can be missing. A missing rate
+  keeps `memory_settle_unproven` from acting (it needs both rates), so that
+  proposal waits for a person; with both rates present `memory_settle_unproven`
+  treats it like any finished evaluation: 0 and 0 is redrafted once, then
+  `unproven`, and a create the assistant already answers right is closed as
+  already known. Attempts already running finish and are counted. Off: every
+  attempt of every check runs.
 
 ### Cost
 

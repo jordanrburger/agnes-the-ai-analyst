@@ -7,7 +7,7 @@ import {
   escapeHidden,
   hasHiddenChars,
   originPath,
-} from './approvalContent'
+} from './approvalModel'
 import { APPROVAL } from './testing/fixtures'
 import type { WorkflowApproval } from './types'
 

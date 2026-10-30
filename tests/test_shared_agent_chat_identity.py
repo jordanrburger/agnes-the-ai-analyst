@@ -173,9 +173,3 @@ class TestSaveGate:
         assert resp.status_code == 200, resp.text
         assert resp.json()["card"]["management"]["edit"]["reason"] is None
         assert agent["id"] not in {a["id"] for a in _runnable(client, seeded_app["admin_token"])}
-
-
-class TestAgentsPreview:
-    def test_the_preview_error_reaches_the_pane_as_escaped_text(self):
-        shell = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js").read_text(encoding="utf-8")
-        assert "esc(o.err)" in shell

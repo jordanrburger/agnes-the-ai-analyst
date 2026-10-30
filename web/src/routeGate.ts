@@ -18,6 +18,7 @@ type Answer = Promise<{ response: Response; data?: unknown }>
 interface EntityCheck {
   get: (api: ApiClient, p: Params, search: URLSearchParams) => Answer
   exists?: (data: unknown, p: Params) => boolean
+  allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
   searchKeys?: string[]
 }
@@ -40,6 +41,16 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     get: (api, p) =>
       api.GET('/api/artifacts/{artifact_id}', path({ artifact_id: p.artifact_id ?? '' })),
   },
+  artifact_ask: {
+    get: (api, p, search) =>
+      api.GET('/api/artifacts/{artifact_id}/ask-context', {
+        params: {
+          path: { artifact_id: p.artifact_id ?? '' },
+          query: { v: search.get('v') ?? undefined },
+        },
+      }),
+    searchKeys: ['v'],
+  },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
   },
@@ -50,6 +61,22 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   admin_mcp_source: {
     get: (api, p) =>
       api.GET('/api/admin/mcp-sources/{source_id}', path({ source_id: p.source_id ?? '' })),
+  },
+  admin_mcp_source_editable: {
+    get: (api, p) =>
+      api.GET('/api/admin/mcp-sources/{source_id}', path({ source_id: p.source_id ?? '' })),
+    allowed: (data) =>
+      !(data as { purchased_access_id?: string | null } | undefined)?.purchased_access_id,
+  },
+  content_system: {
+    get: (api, p) => {
+      const ref = p._splat ?? ''
+      return api.GET('/api/content-systems/{ref}/page', {
+        params: { path: { ref } },
+        pathSerializer: (pathname) =>
+          pathname.replace('{ref}', ref.split('/').map(encodeURIComponent).join('/')),
+      })
+    },
   },
   mcp_tool: {
     get: (api, p) => api.GET('/api/admin/mcp-tools/{tool_id}', path({ tool_id: p.tool_id ?? '' })),
@@ -76,6 +103,21 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   },
   data_package_by_slug: {
     get: (api, p) => api.GET('/api/data-packages/{slug}/detail', path({ slug: p.slug ?? '' })),
+  },
+  store_entity: {
+    get: (api, p) =>
+      api.GET('/api/marketplace/flea/{entity_id}/viewer', path({ entity_id: p.entity_id ?? '' })),
+  },
+  store_entity_inner: {
+    get: (api, p) =>
+      api.GET('/api/marketplace/flea/{entity_id}/viewer', path({ entity_id: p.entity_id ?? '' })),
+  },
+  curated_plugin: {
+    get: (api, p) =>
+      api.GET(
+        '/api/marketplace/curated/{marketplace_id}/{plugin_name}',
+        path({ marketplace_id: p.marketplace_id ?? '', plugin_name: p.plugin_name ?? '' }),
+      ),
   },
   store_submission: {
     get: (api, p) =>
@@ -332,6 +374,7 @@ export async function entityGate(
   try {
     const { response, data } = await check.get(api, params, search)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
+    if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
     return gateForStatus(
       response.status,
       check,
