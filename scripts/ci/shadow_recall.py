@@ -88,11 +88,14 @@ def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: froz
 
 def new_failures(runs: list[Run]) -> dict[str, set[str]]:
     broken: set[str] = set()
+    failing_at: dict[str, set[str]] = defaultdict(set)
     found: dict[str, set[str]] = {}
     for run in runs:
-        found[run.run_id] = run.failing - broken
+        found[run.run_id] = run.failing - broken - failing_at.get(run.base_sha, set())
         if run.event in SERIES_EVENTS:
             broken = set(run.failing)
+        if run.head_sha:
+            failing_at[run.head_sha] |= run.failing
     return found
 
 
@@ -168,6 +171,29 @@ def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
     except COVERAGE_ERRORS as error:
         return {"run_id": run_id, "error": f"{stage} ({type(error).__name__})"}
     return {"run_id": run_id, "scope": scope, "selected": selected, "nodes": nodes, "share": share}
+
+
+def has_commit(sha: str) -> bool:
+    try:
+        impacted_tests.run_git("cat-file", "-e", f"{sha}^{{commit}}", cwd=REPO)
+    except RuntimeError:
+        return False
+    return True
+
+
+def fetch_missing_commits(shas: set[str]) -> int:
+    missing = sorted(sha for sha in shas if sha and not has_commit(sha))
+    if not missing:
+        return 0
+    try:
+        impacted_tests.run_git("fetch", "--no-tags", "--quiet", "origin", *missing, cwd=REPO)
+    except RuntimeError:
+        for sha in missing:
+            try:
+                impacted_tests.run_git("fetch", "--no-tags", "--quiet", "origin", sha, cwd=REPO)
+            except RuntimeError:
+                continue
+    return sum(1 for sha in missing if has_commit(sha))
 
 
 def replay_coverage(jobs: list[tuple[str, str, str, str]], workers: int) -> list[dict[str, Any]]:
@@ -408,6 +434,7 @@ def build_report(
             for run in evaluable
             if run.run_id in chosen
         ]
+        fetch_missing_commits({sha for job in coverage_jobs for sha in job[1:3]})
         coverage_outputs = {out["run_id"]: out for out in replay_coverage(coverage_jobs, workers)}
     replayed = []
     for run, output in zip(kept, outputs, strict=True):

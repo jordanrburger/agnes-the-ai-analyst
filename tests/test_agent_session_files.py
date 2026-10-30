@@ -480,6 +480,40 @@ def test_a_link_minted_with_a_pat_dies_with_that_pat(e2e_env):
     assert not file_link_parent_alive(claims, owner)
 
 
+def _stored_pat(extra_claims: dict | None = None) -> tuple[str, str]:
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token("owner1", OWNER_EMAIL, token_id=token_id, typ="pat", extra_claims=extra_claims)
+    access_token_repo().create(
+        id=token_id,
+        user_id="owner1",
+        name=f"pat-{token_id[:8]}",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        expires_at=None,
+    )
+    return token_id, token
+
+
+def test_a_link_minted_with_a_rescoped_token_dies_with_the_first_pat(env):
+    from src.repositories import access_token_repo
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    first_id, _ = _stored_pat()
+    _, rescoped = _stored_pat({"scope": "cli-login", "parent_token_id": first_id})
+    minted = _mint(env, session_id, "outputs/deck.pptx", token=rescoped)
+    assert minted.status_code == 200, minted.text
+    anon = TestClient(env["app"])
+    link = _shared_path(minted.json()["url"])
+    assert anon.get(link).status_code == 200
+
+    access_token_repo().revoke(first_id)
+
+    assert anon.get(link).status_code == 404
+
+
 def test_a_link_minted_with_an_mcp_connector_token_dies_with_that_token(env):
     from src.repositories import oauth_clients_repo
     from tests.helpers.auth import mint_mcp_oauth_token

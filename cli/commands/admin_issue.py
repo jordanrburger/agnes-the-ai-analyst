@@ -10,6 +10,8 @@ report, across every reporter.
     admin issue reply ID TEXT    POST /api/issues/{id}/comments
     admin issue resolve ID       POST /api/admin/issues/{id}/resolve
     admin issue unlink ID        POST /api/admin/issues/{id}/unlink-external
+    admin issue rubric show      GET  /api/admin/issue-triage/rubric
+    admin issue rubric set FILE  PUT  /api/admin/issue-triage/rubric
 
 ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
 case-insensitive) — every subcommand accepts any of them, because one
@@ -19,14 +21,16 @@ resolver (`IssueReportsPgRepository.get`) serves every surface.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import typer
 
 from cli import issue_status_filter
-from cli.client import api_get, api_post
+from cli.client import api_get, api_post, api_put
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
+from cli.lib.user_input import decode_user_text
 from cli.query_hints import issue_not_found_hint
 
 admin_issue_app = typer.Typer(help="Issue reports from users: the queue, replies, resolution", no_args_is_help=True)
@@ -232,3 +236,60 @@ def unlink_external(
         typer.echo("  It stays resolved — unlinking does not reopen it.")
     else:
         typer.echo(f"  It resolves locally again: agnes admin issue resolve {row.get('number')}")
+
+
+_RUBRIC_PATH = "/api/admin/issue-triage/rubric"
+
+admin_issue_rubric_app = typer.Typer(
+    help="Who answers which issue reports: responders and coordinators.", no_args_is_help=True
+)
+admin_issue_app.add_typer(admin_issue_rubric_app, name="rubric")
+
+
+def _print_rubric(body: dict) -> None:
+    state = f"on since {body.get('enabled_at')}" if body.get("enabled") else "off"
+    typer.echo(f"Triage: {state}")
+    typer.echo(f"Coordinators group: {body.get('coordinators_group_id') or 'Admin (no group named)'}")
+    responders = body.get("responders") or []
+    if not responders:
+        typer.echo("No responders: every report goes to the coordinators.")
+        return
+    for r in responders:
+        where = "support tracker" if r.get("kind") == "support_tracker" else f"group {r.get('group_id')}"
+        typer.echo(f"{r.get('id'):<20} {where:<30} {r.get('name')}")
+
+
+def _emit_rubric(resp, as_json: bool) -> None:
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    _print_rubric(body)
+
+
+@admin_issue_rubric_app.command("show")
+def show_rubric(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show the issue triage rubric and whether it is on."""
+    _emit_rubric(api_get(_RUBRIC_PATH), as_json)
+
+
+@admin_issue_rubric_app.command("set")
+def set_rubric(
+    path: Path = typer.Argument(..., exists=True, dir_okay=False, help="JSON file with the whole rubric"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Replace the issue triage rubric with the one in a JSON file.
+
+    The file holds `responders` (each with `id`, `name`, `description`, `kind`
+    of `group` or `support_tracker`, and `group_id` for a group), an optional
+    `coordinators_group_id`, and `enabled`. Switching it on makes new reports
+    wait for triage; reports filed before that are sent as before.
+    """
+    try:
+        rubric = json.loads(decode_user_text(path))
+    except (OSError, ValueError) as e:
+        typer.echo(f"Could not read {path}: {e}", err=True)
+        raise typer.Exit(1) from e
+    _emit_rubric(api_put(_RUBRIC_PATH, json=rubric), as_json)

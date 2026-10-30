@@ -31,6 +31,7 @@ WORKLOADS: frozenset[str] = frozenset(
     {
         "chat",
         "agent_api",
+        "agent_review",
         "builder",
         "extraction",
         "corporate_memory",
@@ -50,12 +51,15 @@ WORKLOADS: frozenset[str] = frozenset(
         "wallet",
         "personal_agent",
         "chat_channels",
+        "issue_triage",
+        "home",
+        "voice_summary",
     }
 )
 
 
 PERSONAL_PURPOSES: frozenset[str] = frozenset(
-    {"personal_signal_pass", "personal_capture_gate", "personal_capture_covered"}
+    {"personal_signal_pass", "personal_capture_gate", "personal_capture_covered", "personal_promotion_draft"}
 )
 
 PERSONAL_MEMORY_PURPOSE = "personal_memory"
@@ -82,6 +86,7 @@ class LlmCallContext:
     agent_id: str | None = None
     job_id: str | None = None
     subject_id: str | None = None
+    route_source: str | None = None
 
     def __post_init__(self) -> None:
         if self.purpose not in PERSONAL_PURPOSES:

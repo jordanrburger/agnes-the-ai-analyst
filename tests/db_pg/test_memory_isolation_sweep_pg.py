@@ -13,7 +13,7 @@ from src.repositories.memory_items_pg import ItemFilter
 from tests.helpers.auth import mint_mcp_oauth_token
 from tests.test_memory_reader_guard import ERASURE, REPOSITORIES, WRITES, _public_methods
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 SECRET = "zz-private-marker-7f3a"
 
@@ -96,6 +96,17 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
             reader=owner_reader,
             source_session_id="t-secret",
         )
+    notes.create(
+        id="n_repository_secret",
+        scope="user:analyst1",
+        content=f"Repository: {SECRET}.",
+        status="active",
+        created_by="analyst1",
+        reader=MemoryReader.notebook_of_user("analyst1"),
+        source_kind="personal_repo",
+        source_ref={"path": "knowledge-base/topics/secret.md", "commit_sha": "c0ffee", "visibility_at_capture": "private"},
+        private_source=True,
+    )
     closed = user_groups_repo().create("Closed group", created_by="admin1")
     statement = f"The analyst keeps {SECRET} private."
     items = memory_items_repo()
@@ -301,7 +312,7 @@ def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_lap
     notes = [hit for hit in response.json()["results"] if hit.get("origin") in ("personal", "agent")]
     assert "n_personal" in {hit["id"] for hit in notes}
     assert {(hit["origin"], hit["origin_label"]) for hit in notes} == {("personal", "your note")}
-    assert {hit["id"] for hit in notes} <= {"n_personal", "mi_personal"}
+    assert {hit["id"] for hit in notes} <= {"n_personal", "mi_personal", "n_repository_secret"}
     with get_engine().connect() as conn:
         recorded = conn.execute(
             sa.text("SELECT count(*) FROM memory_item_usage WHERE source = :source AND thread_id = 'laptop-1'"),
@@ -311,6 +322,7 @@ def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_lap
 
     bundle = world.client.get("/api/memory/bundle", headers=world.analyst, params={"include": "personal"}).json()
     assert SECRET in bundle["personal"]["text"] and "n_caller" not in bundle["personal"]["text"]
+    assert "Repository:" not in bundle["personal"]["text"]
     assert "personal" not in world.client.get("/api/memory/bundle", headers=world.analyst).json()
     sandbox = mint_mcp_oauth_token("analyst1", "analyst@test.com", chat_session_id="t-secret")
     in_session = world.client.get(
@@ -353,7 +365,7 @@ def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_c
         return {"access_token": headers["Authorization"].removeprefix("Bearer ")}
 
     world.client.cookies.clear()
-    own_chat = world.client.get("/chat", cookies=as_cookie(world.analyst))
+    own_chat = world.client.get("/api/page-data/chat", cookies=as_cookie(world.analyst))
     assert own_chat.status_code == 200 and SECRET in own_chat.text
 
     ticket = view_as.ViewAsTicket(
@@ -362,7 +374,7 @@ def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_c
     monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
     admin = as_cookie(world.admin)
     world.client.cookies.clear()
-    viewed_chat = world.client.get("/chat", cookies=admin)
+    viewed_chat = world.client.get("/api/page-data/chat", cookies=admin)
     assert viewed_chat.status_code == 200 and SECRET not in viewed_chat.text
     notes = world.client.get("/api/me/memory/notes", cookies=admin)
     assert notes.status_code == 403 and notes.json()["detail"]["code"] == "view_as_not_allowed"
@@ -432,6 +444,7 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
     from src.repositories import (
         improvement_proposals_repo,
         memory_checks_repo,
+        memory_item_links_repo,
         memory_item_usage_repo,
         memory_items_repo,
         memory_notes_repo,
@@ -448,6 +461,7 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
         "MemoryChecksPgRepository": memory_checks_repo(),
         "MemoryItemUsagePgRepository": memory_item_usage_repo(),
         "MemoryOpenQuestionsPgRepository": memory_open_questions_repo(),
+        "MemoryItemLinksPgRepository": memory_item_links_repo(),
     }
     closed = next(g for g in user_groups_repo().list_all() if g["name"] == "Closed group")
     outsiders = (
@@ -505,3 +519,88 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
         MemoryReader.agent_run(NAMED_AGENT, ["analyst1"]),
     ):
         assert SECRET in repr(notes.list(reader=owner)), f"the owner reader {owner} no longer reads its own notes"
+
+
+REPOSITORY_MARKER = "zz-repository-marker-5c1d"
+
+
+def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons_own_agent(
+    isolation_world, monkeypatch
+):
+    from app import switches
+    from app.chat.session_memory import note_files, personal_notes_unbudgeted, searchable_notes, select_session_memory
+    from app.chat.types import Surface
+    from src.repositories import chat_session_participants_repo, chat_session_repo, memory_notes_repo, users_repo
+
+    world = isolation_world
+    capture = {"on": True}
+    real = switches.switch_value
+
+    def switch_value(name, *args, **kwargs):
+        if name in ("knowledge_repository", "knowledge_repository_capture"):
+            return capture["on"]
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(switches, "switch_value", switch_value)
+    memory_notes_repo().create(
+        id="n_repository",
+        scope="user:analyst1",
+        content=f"Repository: {REPOSITORY_MARKER}.",
+        status="active",
+        created_by="analyst1",
+        reader=MemoryReader.notebook_of_user("analyst1"),
+        source_kind="personal_repo",
+        source_ref={"path": "knowledge-base/topics/q3.md", "commit_sha": "c0ffee", "visibility_at_capture": "private"},
+        private_source=True,
+    )
+    owner = dict(users_repo().get_by_id("analyst1"))
+    outsider = dict(users_repo().get_by_id("outsider1"))
+    sessions = chat_session_repo()
+
+    def open_session(email, agent_id, *, origin="session", surface=Surface.WEB):
+        return sessions.create_session(user_email=email, surface=surface, agent_id=agent_id, origin=origin)
+
+    def received(session, person):
+        selection = select_session_memory(session, person)
+        rendered = repr([selection.personal, selection.agent, note_files(selection)])
+        found = repr(searchable_notes(person, chat_session_id=session.id, own=False))
+        return REPOSITORY_MARKER in rendered + found + repr(personal_notes_unbudgeted(session, person))
+
+    for agent_id in (world.agent["id"], NAMED_AGENT):
+        private = open_session("analyst@test.com", agent_id)
+        assert received(private, owner)
+        claimed = sessions.get_session(private.id)
+        assert claimed.private_since is not None and claimed.knowledge_repository_touched_at is not None
+
+    joined = open_session("analyst@test.com", world.agent["id"])
+    chat_session_participants_repo().add_session_participant(
+        session_id=joined.id, user_email="outsider@test.com", user_id="outsider1", role="participant"
+    )
+    shared = open_session("analyst@test.com", world.agent["id"])
+    assert sessions.mark_shared(shared.id, "shared", keep=())
+    refused = {
+        "a second person in the conversation": (joined, owner),
+        "a shared conversation": (shared, owner),
+        "a Slack direct message": (
+            open_session("analyst@test.com", world.agent["id"], origin="slack_dm", surface=Surface.SLACK_DM),
+            owner,
+        ),
+        "an agent-to-agent thread": (open_session("analyst@test.com", world.agent["id"], origin="cos_thread"), owner),
+        "a scheduled run": (open_session("analyst@test.com", NAMED_AGENT, origin="schedule"), owner),
+        "another person on the owner's agent": (open_session("outsider@test.com", NAMED_AGENT), outsider),
+    }
+    for case, (session, person) in refused.items():
+        assert not received(session, person), case
+        assert sessions.get_session(session.id).knowledge_repository_touched_at is None, case
+    for reader in (
+        MemoryReader.agent_shared(NAMED_AGENT),
+        MemoryReader.agent_run(NAMED_AGENT, ["analyst1"]),
+        MemoryReader.agent_run(NAMED_AGENT, ["outsider1"]),
+        MemoryReader.notebook_of_agent(NAMED_AGENT),
+    ):
+        assert REPOSITORY_MARKER not in repr(memory_notes_repo().list(reader=reader)), reader
+
+    capture["on"] = False
+    unswitched = open_session("analyst@test.com", world.agent["id"])
+    assert not received(unswitched, owner)
+    assert sessions.get_session(unswitched.id).knowledge_repository_touched_at is None

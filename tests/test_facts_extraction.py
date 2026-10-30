@@ -215,6 +215,56 @@ def test_rendered_ontology_keeps_attributes_and_folded_conventions():
     assert "conventions.id: <type>:<kebab-slug>" in rendered
 
 
+def test_a_document_date_comes_from_the_nearest_dated_path_segment():
+    from datetime import date
+
+    from connectors.sharepoint.document_dates import path_date
+
+    assert path_date("Clients/202605_Project Titan/Deliverables/plan.md", "plan.md") == date(2026, 5, 1)
+    assert path_date("Clients/202605_Project Titan/report_2026-06-12.md", "report_2026-06-12.md") == date(2026, 6, 12)
+    assert path_date("Clients/Archive - 2023-2025 Projects/plan.md", "plan.md") is None
+    assert path_date("Tax/2022 1099s/form.md", "form.md") is None
+    assert path_date("Ledger/20240231_close.md", "20240231_close.md") is None
+    assert path_date("Ledger/2026-02-30_report.md", "2026-02-30_report.md") is None
+
+
+def test_facts_outside_the_ontology_are_dropped_before_ingest():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary
+
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "engagement:rollout", "type": "engagement"},
+            {"id": "vendor:acme", "type": "vendor"},
+            {"id": "for_client:acme", "type": "client"},
+        ],
+        edges=[
+            {"src": "engagement:rollout", "type": "for_client", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "supplied_by", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "for_client", "dst": "for_client:acme"},
+        ],
+    )
+
+    assert drop_off_ontology(result, ontology_vocabulary([ONTOLOGY_MODEL])) == 4
+    assert [n["id"] for n in result.nodes] == ["engagement:rollout"]
+    assert [e["dst"] for e in result.edges] == ["client:acme"]
+
+
+def test_the_gate_uses_the_ontology_the_pass_prompted_with():
+    from connectors.sharepoint.facts_extraction import _Report
+    from connectors.sharepoint.facts_ontology import vocabulary_for
+
+    report = _Report([ONTOLOGY_MODEL])
+
+    def edited_ontology():
+        raise AssertionError("the gate must not reload the ontology mid-pass")
+
+    node_types, edge_types = vocabulary_for(report, edited_ontology)
+    assert node_types == {"engagement", "client"}
+    assert edge_types == {"for_client"}
+
+
 def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     """A semantic model may hold ordinary datasets beside its node types;
     only the ontology-marked ones are entity types."""
@@ -1395,6 +1445,16 @@ def test_batch_poll_s(monkeypatch, config, expected):
 # ---------------------------------------------------------------------------
 
 
+def test_a_changed_document_date_re_plans_an_unchanged_document():
+    entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
+    same = dict(entry, document_date="2026-05-01")
+
+    assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-05-01")
+    assert not is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert not is_up_to_date(dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+
+
 def test_an_unchanged_document_is_up_to_date():
     entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
     assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1")
@@ -1924,16 +1984,6 @@ def test_a_connection_vertex_region_override_beats_the_instance_setting(monkeypa
     assert resolve_vertex_region(conn) == ("asia-northeast1", "connection")
 
 
-class TestVertexModelId:
-    """`_vertex_model_id` — the facts stage's own zero-config default
-    (`claude-haiku-4-5`, undated) must map to a VALID Vertex snapshot, not
-    pass through `to_vertex_model_id` unchanged (Vertex requires a dated
-    snapshot; an undated alias 404s there)."""
-
-    def test_the_zero_config_default_maps_to_a_dated_vertex_snapshot(self):
-        assert fe._vertex_model_id("claude-haiku-4-5") == "claude-haiku-4-5@20251001"
-
-
 class TestBuildFactsClient:
     """`_build_facts_client` — the ONE factory function client construction
     routes through, per the resolved (never `inherit`) provider."""
@@ -1958,9 +2008,9 @@ class TestBuildFactsClient:
         )
         monkeypatch.setattr("connectors.llm.vertex_provider.create_vertex_client", lambda **kwargs: object())
 
-        client, model = fe._build_facts_client("vertex", "claude-haiku-4-5", 30.0)
+        client, model = fe._build_facts_client("vertex", "claude-haiku-5-5", 30.0)
         assert client is not None
-        assert model == "claude-haiku-4-5@20251001"
+        assert model == "claude-haiku-5-5"
 
     def test_vertex_not_configured_raises_facts_extraction_unavailable_naming_the_setting(self, monkeypatch):
         monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: None)

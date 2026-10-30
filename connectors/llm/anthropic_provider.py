@@ -145,7 +145,7 @@ class AnthropicExtractor:
 
         Args:
             api_key: Anthropic API key.
-            model: Model identifier (e.g., "claude-haiku-4-5-20251001").
+            model: Model identifier (e.g., "claude-haiku-5-5").
         """
         import anthropic  # deferred — see module __getattr__
 

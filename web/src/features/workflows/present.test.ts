@@ -1,80 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
 import {
-  buildFlow,
-  flowGraph,
   canResume,
   consentRequestsFor,
   countSteps,
+  fieldOriginFacts,
+  originText,
+  scheduleText,
   summarizeSteps,
+  triggerText,
   workflowState,
 } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
-
-function graphOf(definition: Parameters<typeof flowGraph>[0]) {
-  const { nodes, edges } = flowGraph(definition)
-  const byLabel = (label: string) => nodes.find((n) => n.label === label)!
-  const next = (from: string) => edges.filter((e) => e.from === from).map((e) => e.to)
-  const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
-    if (from === to) return true
-    if (seen.has(from)) return false
-    seen.add(from)
-    return next(from).some((n) => reaches(n, to, seen))
-  }
-  return { nodes, edges, byLabel, next, reaches }
-}
-
-describe('flowGraph', () => {
-  it('puts each step in the lane of what does the work', () => {
-    const g = graphOf(DEFINITION_V2)
-    expect(g.byLabel('Read').lane).toBe('agents')
-    expect(g.byLabel('Notify').lane).toBe('actions')
-    expect(g.byLabel('Ask').lane).toBe('people')
-    expect(g.byLabel('Decide?').lane).toBe('checks')
-  })
-
-  it('ends the workflow where a switch defaults to end, and where there is no default', () => {
-    const withEnd = graphOf(DEFINITION_V2)
-    const decide = withEnd.byLabel('Decide?').id
-    expect(withEnd.reaches(withEnd.byLabel('Ask').id, withEnd.byLabel('Notify').id)).toBe(true)
-    const end = withEnd.byLabel('End')
-    expect(withEnd.next(decide)).toContain(end.id)
-    expect(withEnd.next(end.id)).toEqual([])
-
-    const noDefault = graphOf({
-      do: [
-        { pick: { switch: [{ when: 'a == 1', do: [{ one: { agent: 'a' } }] }] } },
-        { after: { call: 'slack.post_message' } },
-      ],
-    })
-    const pick = noDefault.byLabel('Pick?').id
-    expect(noDefault.next(pick)).toContain(noDefault.byLabel('End').id)
-    expect(noDefault.next(pick)).not.toContain(noDefault.byLabel('After').id)
-    expect(noDefault.reaches(noDefault.byLabel('One').id, noDefault.byLabel('After').id)).toBe(true)
-  })
-
-  it('never lets a definition text break out of a label', () => {
-    const hostile = buildFlow({
-      do: [{ 'x"]; click n0 call alert(1)': { agent: 'a', task: '"> <script>' } }],
-    })
-    expect(hostile).not.toContain('<script>')
-    expect(hostile.split('\n').every((l) => (l.match(/"/g) ?? []).length % 2 === 0)).toBe(true)
-  })
-
-  it('joins the branches of a fork and sends a loop back to its start', () => {
-    const g = graphOf({
-      do: [
-        { fan: { fork: { left: { agent: 'a' }, right: { call: 'slack.post_message' } } } },
-        { again: { for: { max_iterations: 3, do: [{ work: { agent: 'b' } }] } } },
-        { last: { call: 'linear.create_comment' } },
-      ],
-    })
-    const head = g.nodes.find((n) => n.label.startsWith('Again'))!
-    expect(g.next(g.byLabel('Left').id)).toContain(head.id)
-    expect(g.next(g.byLabel('Right').id)).toContain(head.id)
-    expect(g.edges.some((e) => e.dashed && e.to === head.id)).toBe(true)
-    expect(g.reaches(head.id, g.byLabel('Last').id)).toBe(true)
-  })
-})
 
 describe('summarizeSteps', () => {
   const steps = summarizeSteps(DEFINITION_V2)
@@ -84,11 +21,209 @@ describe('summarizeSteps', () => {
     expect(steps[0]!.text).toBe(
       'Agent support-reviewer works on: Read the new comments and mark the real problems',
     )
-    expect(steps[3]!.text).toBe('Calls slack.post_message, approved by person')
+    expect(steps[3]!.text).toBe('Calls slack.post_message, approved by Person')
   })
 
   it('counts by kind', () => {
     expect(countSteps(steps)).toEqual({ steps: 4, agents: 1, actions: 1, people: 1 })
+  })
+})
+
+describe('a long agent task', () => {
+  const task = `Write a plain explanation. ${'Use the reviewer feedback. '.repeat(10)}End here.`
+  const [step] = summarizeSteps({ do: [{ draft: { agent: 'writer', task } }] } as never)
+
+  it('reads in full in the step panel and clipped in the step list', () => {
+    expect(step!.text).toContain('End here.')
+    expect(step!.line.endsWith('…')).toBe(true)
+  })
+
+  it('leaves the step list line of other steps whole', () => {
+    const branches = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [
+        `branch_with_a_long_name_${i}`,
+        [{ note: { call: 'slack.post_message' } }],
+      ]),
+    )
+    const [fork] = summarizeSteps({ do: [{ split: { fork: branches } }] } as never)
+    expect(fork!.line).toBe(fork!.text)
+  })
+})
+
+describe('step explanations', () => {
+  const definition = {
+    bindings: { reviewer: { person: 'petr@keboola.com' }, notes: { collection: 'team-notes' } },
+    do: [
+      {
+        ask: {
+          human: '$bindings.reviewer',
+          task: 'pick yes or no',
+          output_schema: { 'note?': 'string', verdict: ['yes', 'no'] },
+        },
+      },
+      { both: { call: 'agnes.query', input: { sql: 'select 1 from t' }, approval: 'none' } },
+      {
+        background: {
+          call: 'agnes.search_collection',
+          input: { query: 'project', top_k: 3, collection: '$bindings.notes' },
+          approval: 'none',
+        },
+      },
+      {
+        route: {
+          switch: [
+            { when: '$ask.output.verdict == "yes"', do: [{ both: { call: 'agnes.query' } }] },
+            { default: 'end' },
+          ],
+        },
+      },
+    ],
+  }
+  const steps = summarizeSteps(definition as never)
+  const find = (path: string) => steps.find((s) => s.path === path)!
+
+  it('says what a person step asks, who answers, where and what the answer holds', () => {
+    const ask = find('Ask')
+    expect(ask.details.map((d) => d.label)).toEqual(['Asks', 'Who answers', 'Where', 'Answer'])
+    expect(ask.details[0]!.text).toBe('pick yes or no')
+    expect(ask.details[1]!.text).toContain('petr@keboola.com')
+    expect(ask.details[2]!.text).toContain('Needs you')
+    expect(ask.details[3]!.text).toBe('verdict: yes or no; note (optional)')
+  })
+
+  it('shows the SQL of a data query and the search of a collection search', () => {
+    const query = find('Both')
+    expect(query.text).toContain('read-only')
+    expect(query.details).toEqual([{ label: 'Query', text: 'select 1 from t', code: true }])
+    const search = find('Background')
+    expect(search.details[0]).toEqual({
+      label: 'Collection',
+      text: 'team-notes',
+      collection: 'team-notes',
+    })
+    expect(search.text).toContain('project')
+    expect(search.text).toContain('top 3')
+  })
+
+  it('looks up only a collection its binding names', () => {
+    const unbound = summarizeSteps({
+      do: [{ look: { call: 'agnes.search_collection', input: { collection: '$bindings.x' } } }],
+    } as never)[0]!
+    expect(unbound.details[0]!.collection).toBeUndefined()
+  })
+
+  it('shows the domains and pages of a web read', () => {
+    const read = summarizeSteps({
+      bindings: { site: { web_domain: 'example.com' } },
+      do: [
+        {
+          pages: {
+            call: 'web.fetch',
+            input: {
+              domains: ['$bindings.site'],
+              urls: ['https://example.com/a', 'https://example.com/b'],
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(read.text).toContain('2 public web pages')
+    expect(read.details).toEqual([
+      { label: 'Domains', text: 'example.com' },
+      {
+        label: 'Pages',
+        text: 'https://example.com/a\nhttps://example.com/b',
+        lines: ['https://example.com/a', 'https://example.com/b'],
+      },
+    ])
+  })
+
+  it('describes a nested answer shape the way the shorthand compiler reads it', () => {
+    const nested = summarizeSteps({
+      do: [
+        {
+          ask: {
+            human: 'a@b.c',
+            output_schema: {
+              customer: { name: 'string' },
+              items: [{ sku: 'string', 'qty?': 'int' }],
+              tags: ['string'],
+              verdict: ['yes', 'no'],
+              'note?': 'string',
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(nested.details.find((d) => d.label === 'Answer')!.text).toBe(
+      'customer: {name}; items: list of {sku, qty (optional): whole number}; tags: list of text; verdict: yes or no; note (optional)',
+    )
+  })
+
+  it('reads a one-value list as a type only when the compiler does', () => {
+    const odd = summarizeSteps({
+      do: [
+        {
+          ask: { human: 'a@b.c', output_schema: { choice: [' string '], other: ['constructor'] } },
+        },
+      ],
+    } as never)[0]!
+    expect(odd.details.find((d) => d.label === 'Answer')!.text).toBe(
+      'choice:  string ; other: constructor',
+    )
+  })
+
+  it('names list and object inputs such as email recipients', () => {
+    const mail = summarizeSteps({
+      do: [
+        { send: { call: 'email.send', input: { to: ['ann@x.io', 'bob@x.io'], subject: 'Hi' } } },
+      ],
+    } as never)[0]!
+    const input = mail.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('ann@x.io, bob@x.io')
+    expect(input).toContain('Hi')
+  })
+
+  it('keeps every input of a call, clipping each long one', () => {
+    const long = 'x'.repeat(200)
+    const call = summarizeSteps({
+      do: [
+        { send: { call: 'slack.post_message', input: { channel: '#a', text: long, more: long } } },
+      ],
+    } as never)[0]!
+    const input = call.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('channel: #a')
+    expect(input).toContain('more:')
+    expect(input.length).toBeLessThan(200)
+  })
+
+  it('gives the step list a one-line summary that carries the cases of a switch', () => {
+    const route = find('Route')
+    expect(route.line).toContain('If Ask: verdict is yes → Both')
+    expect(route.line).toContain('Otherwise → the run ends')
+    expect(find('Ask').line).toBe(find('Ask').text)
+  })
+
+  it('reads a loop item in a switch condition as the current item', () => {
+    const looped = summarizeSteps({
+      do: [
+        {
+          each: {
+            for: {
+              as: 'item',
+              in: '$run.input.rows',
+              do: [{ pick: { switch: [{ when: '$item.active == true', do: [] }] } }],
+            },
+          },
+        },
+      ],
+    } as never).find((s) => s.path === 'Each › Pick')!
+    expect(looped.details[0]!.lines![0]).toContain('Current item')
+  })
+
+  it('lists the cases of a switch with their conditions and where they go', () => {
+    const cases = find('Route').details[0]!
+    expect(cases.lines).toEqual(['If Ask: verdict is yes → Both', 'Otherwise → the run ends'])
   })
 })
 
@@ -110,5 +245,212 @@ describe('canResume', () => {
     expect(canResume(paused, 'failure_threshold', 'deputy')).toBe(true)
     expect(canResume(paused, 'owner_request', 'none')).toBe(false)
     expect(canResume(workflowState({ active_version: 1 }), null, 'owner')).toBe(false)
+  })
+})
+
+describe('originText', () => {
+  it('says plainly where a value comes from and never calls a step state agent-written', () => {
+    expect(originText({ kind: 'fixed' })).toBe('fixed in the workflow')
+    expect(originText({ kind: 'binding', binding: 'support_channel' })).toBe(
+      "from the workflow's support channel setting",
+    )
+    expect(
+      originText({ kind: 'step', step: 'assess', path: ['output', 'quotes'], producer: 'agent' }),
+    ).toBe('written by the agent in step Assess (quotes)')
+    expect(originText({ kind: 'step', step: 'assess', path: ['state'], producer: 'agent' })).toBe(
+      'from the state of step Assess',
+    )
+    expect(originText({ kind: 'step', step: 'ask', path: ['output'], producer: 'person' })).toBe(
+      'answered by a person in step Ask',
+    )
+  })
+
+  it('tells the rework paths apart and marks what Agnes added', () => {
+    expect(originText({ kind: 'rework', path: ['feedback', 'reason'] })).toBe(
+      "from the reviewer's reason",
+    )
+    expect(originText({ kind: 'rework', path: ['feedback', 'payload'] })).toBe(
+      'from the rejected draft',
+    )
+    expect(originText({ kind: 'added', by: 'email_sender_binding' })).toBe(
+      "set by Agnes from the workflow's email sender",
+    )
+    expect(originText({ kind: 'unknown', root: 'x' })).toBe('where this comes from is not known')
+  })
+
+  it('matches rework paths by prefix and never reads inherited object keys', () => {
+    expect(originText({ kind: 'rework', path: ['feedback', 'payload', 'text'] })).toBe(
+      'from the rejected draft (text)',
+    )
+    expect(originText({ kind: 'rework', path: ['feedback', 'step'] })).toBe('the rejected step')
+    expect(originText({ kind: 'rework', path: ['iteration'] })).toBe('the rework round')
+    expect(originText({ kind: 'rework', path: ['max_repeats'] })).toBe('the rework repeat limit')
+    expect(originText({ kind: 'rework', path: ['toString'] })).toBe('from the rework feedback')
+    expect(originText({ kind: 'added', by: 'toString' })).toBe(
+      'added by Agnes when it prepared the action',
+    )
+    expect(originText({ kind: 'more_fields' })).toBe('More fields are not listed')
+  })
+
+  it('writes one fact per field', () => {
+    expect(
+      fieldOriginFacts([
+        {
+          field: 'text',
+          truncated: false,
+          sources: [{ kind: 'fixed' }, { kind: 'run_input', path: ['topic'] }],
+        },
+      ]),
+    ).toEqual([{ label: 'Text', value: 'fixed in the workflow; from the run input (topic)' }])
+  })
+
+  it('says a declared field left empty is not sent, without its declared sources', () => {
+    expect(
+      fieldOriginFacts([
+        { field: 'description', sent: false, truncated: false, sources: [{ kind: 'fixed' }] },
+      ]),
+    ).toEqual([{ label: 'Description', value: 'Not sent: it was left empty' }])
+  })
+})
+
+describe.each([
+  [{ form: { fields: [] } }, 'Starts when someone fills in its form'],
+  [{ webhook: true }, 'Starts when its webhook is called'],
+  [{ manual: true }, 'Starts when someone runs it'],
+])('triggerText %j', (trigger, expected) => {
+  it('names how the workflow starts', () => {
+    expect(triggerText({ trigger } as never)).toBe(expected)
+  })
+})
+
+describe.each([
+  ['every 15m', 'every 15 minutes (counted from activation)'],
+  ['every 1h', 'every hour (counted from activation)'],
+  ['every 3h', 'every 3 hours (counted from activation)'],
+  ['every 24h', 'every day (counted from activation)'],
+  ['every 168h', 'every week (counted from activation)'],
+  ['every 1m', 'every 1m'],
+  ['every 14m', 'every 14m'],
+  ['every 1 H', 'every 1 H'],
+  ['every  3h', 'every  3h'],
+  ['every 8784h', 'every 8784 hours (counted from activation)'],
+  ['every 8785h', 'every 8785h'],
+  ['CRON 0 7 * * 1', 'CRON 0 7 * * 1'],
+  ['cron  0 7 * * 1', 'cron  0 7 * * 1'],
+  ['cron 0 7 30 * *', 'on the schedule 0 7 30 * * (UTC)'],
+  ['cron */60 * * * *', 'every hour'],
+  ['cron */1 * * * *', 'every minute'],
+  ['cron 0 7 * * *', 'every day at 07:00 UTC'],
+  ['cron 30 9 * * 1', 'every Monday at 09:30 UTC'],
+  ['cron 0 0 * * 0', 'every Sunday at 00:00 UTC'],
+  ['cron 0 8 * * 1-5', 'every weekday (Mon-Fri) at 08:00 UTC'],
+  ['cron 0 6 15 * *', 'on day 15 of every month at 06:00 UTC'],
+  ['cron */15 * * * *', 'every 15 minutes'],
+  ['cron 20 * * * *', 'every hour at minute 20'],
+  ['cron */40 * * * *', 'on the schedule */40 * * * * (UTC)'],
+  ['cron */0 * * * *', 'on the schedule */0 * * * * (UTC)'],
+  ['cron 0 7 * * 7', 'on the schedule 0 7 * * 7 (UTC)'],
+  ['cron 0 7 * * MON', 'on the schedule 0 7 * * MON (UTC)'],
+  ['cron 0 7 * * 1,3', 'on the schedule 0 7 * * 1,3 (UTC)'],
+  ['cron 60 7 * * *', 'on the schedule 60 7 * * * (UTC)'],
+  ['cron 0 24 * * *', 'on the schedule 0 24 * * * (UTC)'],
+  ['cron 0 7 29 * *', 'on the schedule 0 7 29 * * (UTC)'],
+  ['cron 0 7 31 * *', 'on the schedule 0 7 31 * * (UTC)'],
+  ['cron 0 7 1 * 1', 'on the schedule 0 7 1 * 1 (UTC)'],
+  ['cron 0 7 * 6 *', 'on the schedule 0 7 * 6 * (UTC)'],
+  ['cron 0 7 * *', 'cron 0 7 * *'],
+])('scheduleText %s', (schedule, expected) => {
+  it('says the schedule in words or keeps it raw', () => {
+    expect(scheduleText(schedule)).toBe(expected)
+  })
+})
+
+describe('triggerText for schedules', () => {
+  it('starts the line with Runs', () => {
+    expect(triggerText({ trigger: { schedule: 'cron 0 7 * * 1' } } as never)).toBe(
+      'Runs every Monday at 07:00 UTC',
+    )
+    expect(triggerText({ trigger: { schedule: 'every 15m' } } as never)).toBe(
+      'Runs every 15 minutes (counted from activation)',
+    )
+  })
+
+  it('names the target version schedule in the activation consequence', () => {
+    const lines = activationConsequences(null, { trigger: { schedule: 'cron 0 7 * * 1' } }, null)
+    expect(lines).toContain('Scheduled runs (every Monday at 07:00 UTC) will use this version.')
+  })
+})
+
+describe.each([
+  [{ name: 'post_to_linear', change: 'added' }, 'New step: Post to Linear'],
+  [{ name: 'notify-slack', change: 'removed' }, 'Removed step: Notify Slack'],
+  [{ name: 'file_jira_ticket', change: 'changed' }, 'Changed step: File Jira ticket'],
+  [{ name: 'x', change: 'moved' }, 'X: moved'],
+  [{ name: 'send_gmail', change: 'added' }, 'New step: Send Gmail'],
+])('stepChangeText %j', (item, expected) => {
+  it('says what happened to the step in plain words', () => {
+    expect(stepChangeText(item)).toBe(expected)
+  })
+})
+
+describe('otherChangesText', () => {
+  it('names the settings as the page does', () => {
+    expect(otherChangesText(['trigger', 'max_budget'])).toBe(
+      'Other settings changed: Start, Max budget',
+    )
+  })
+})
+
+const SCHEDULED = { trigger: { schedule: 'every 3h' } }
+const HOOKED = { trigger: { webhook: true } }
+const MANUAL = { trigger: { manual: true } }
+
+describe.each([
+  [
+    'nothing active, schedule',
+    null,
+    SCHEDULED,
+    null,
+    [/Scheduled runs \(every 3 hours, counted from activation\) will use this version/],
+    [/Runs of version/],
+  ],
+  [
+    'nothing active, webhook',
+    null,
+    HOOKED,
+    null,
+    [/webhook is turned on in Settings/],
+    [/Runs of version/],
+  ],
+  ['nothing active, form', null, { trigger: { form: {} } }, null, [], [/./]],
+  [
+    'active webhook to scheduled',
+    2,
+    SCHEDULED,
+    HOOKED,
+    [/Runs of version 2/, /webhook will no longer start/, /Scheduled runs \(/],
+    [/schedule of version/],
+  ],
+  [
+    'active schedule to manual',
+    2,
+    MANUAL,
+    SCHEDULED,
+    [/Runs of version 2/, /schedule of version 2 will no longer/],
+    [/webhook/, /Scheduled runs \(/],
+  ],
+  [
+    'active schedule kept',
+    2,
+    SCHEDULED,
+    SCHEDULED,
+    [/Runs of version 2/, /Scheduled runs \(/],
+    [/no longer start/],
+  ],
+])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
+  it('lists only what applies', () => {
+    const lines = activationConsequences(active, target, was)
+    for (const pattern of present) expect(lines.some((line) => pattern.test(line))).toBe(true)
+    for (const pattern of absent) expect(lines.some((line) => pattern.test(line))).toBe(false)
   })
 })

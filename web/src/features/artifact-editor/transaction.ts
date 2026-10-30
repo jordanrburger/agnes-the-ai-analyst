@@ -20,7 +20,7 @@ export function sliceKey(editor: Editor, from: number, to: number): string {
   return JSON.stringify(editor.state.doc.slice(from, to, true).toJSON())
 }
 
-function candidateHolds(candidate: PmNode, extensions: () => AnyExtension[]): boolean {
+export function candidateHolds(candidate: PmNode, extensions: () => AnyExtension[]): boolean {
   const scratch = new Editor({ extensions: extensions(), content: candidate.toJSON() })
   try {
     const body = serializeBody(scratch)
@@ -75,7 +75,7 @@ export function applyRange(
   }
 }
 
-function commit(editor: Editor, tr: Transaction): void {
+export function commit(editor: Editor, tr: Transaction): void {
   tr.setMeta('addToHistory', true)
   editor.view.dispatch(closeHistory(tr))
   editor.view.dispatch(closeHistory(editor.view.state.tr))
@@ -143,10 +143,38 @@ export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): num
   return position
 }
 
-function withoutAutolinks(node: JSONContent, source: string): JSONContent {
-  const explicit = new Set(
-    Array.from(source.matchAll(/\]\(\s*<?([^)\s>]+)/g), (match) => match[1] as string),
-  )
+function writtenDestinations(
+  manager: NonNullable<Editor['markdown']>,
+  source: string,
+): Set<string> {
+  const found = new Set<string>()
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item)
+      return
+    }
+    if (value === null || typeof value !== 'object') return
+    const token = value as { type?: unknown; raw?: unknown; href?: unknown }
+    if (
+      token.type === 'link' &&
+      typeof token.raw === 'string' &&
+      token.raw.startsWith('[') &&
+      typeof token.href === 'string'
+    ) {
+      found.add(token.href)
+    }
+    for (const child of Object.values(token)) walk(child)
+  }
+  walk(manager.instance.lexer(source))
+  return found
+}
+
+export function withoutAutolinks(
+  node: JSONContent,
+  source: string,
+  manager: NonNullable<Editor['markdown']>,
+): JSONContent {
+  const explicit = writtenDestinations(manager, source)
   const clean = (item: JSONContent): JSONContent => ({
     ...item,
     ...(item.marks
@@ -177,7 +205,7 @@ function insertParsed(
   const manager = editor.markdown
   if (!manager) return 'refused'
   try {
-    const parsed = PmNode.fromJSON(schema, withoutAutolinks(manager.parse(text), text))
+    const parsed = PmNode.fromJSON(schema, withoutAutolinks(manager.parse(text), text, manager))
     if (parsed.childCount === 0) return 'refused'
     const blankOnly = replaceBlank && doc.childCount === 1 && isBlankParagraph(doc.child(0))
     const tr = blankOnly

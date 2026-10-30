@@ -1,0 +1,2 @@
+### Internal
+- The SPA shell's server-side redirects (agent conversation, agent template, Library when named, discuss-to-bound upgrade, access view target, instance initialized), the detail back link, the unverified-trust switch, the semantic-model link helpers, the macOS connect URL, the login SVG scope and the two support-tracker helpers moved from `app/web/router.py` to `app/web/route_helpers.py`; the SPA shell, the marketplace, home, login options and issues APIs and the semantic-model services import them from there.

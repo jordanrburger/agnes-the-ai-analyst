@@ -57,7 +57,7 @@ def _json_body():
 
 def test_buffered_completion_writes_a_priced_row_matching_the_span(otel_broker, otel_exporter, ledger):  # noqa: F811
     from app.api.broker_agent_policy import usage_accumulator
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     _FakeUpstream.body = _json_body()
     tok = ticket_repo().mint("chat_ledger_json", "main", ttl_seconds=60)
@@ -74,7 +74,7 @@ def test_buffered_completion_writes_a_priced_row_matching_the_span(otel_broker, 
     attrs = dict(span.attributes)
     (row,) = ledger
     expected = round(
-        cost_usd(
+        call_cost_usd(
             model="claude-sonnet-5-20260101",
             input_tokens=1000,
             output_tokens=100,
@@ -438,6 +438,28 @@ def test_upstream_error_is_an_error_row(otel_broker, otel_exporter, ledger):  # 
     # alike in the ledger.
     assert row["error_type"] == "overloaded_error"
     assert row["cost_usd"] == 0.0
+
+
+def test_a_refusal_records_why_as_a_closed_reason_and_never_the_message(otel_broker, otel_exporter, ledger):  # noqa: F811
+    from app.api.broker_agent_policy import usage_accumulator
+
+    _FakeUpstream.status_code = 400
+    _FakeUpstream.body = (
+        b'{"error": {"type": "invalid_request_error", "message": "prompt is too long: 215000 tokens > 200000 maximum"}}'
+    )
+    tok = ticket_repo().mint("chat_ledger_err_reason", "main", ttl_seconds=60)
+    r = _post(
+        otel_broker,
+        tok,
+        "/api/broker/anthropic/v1/messages",
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert r.status_code == 400
+    usage_accumulator.flush()
+    (row,) = ledger
+    assert row["error_type"] == "invalid_request_error"
+    assert row["error_reason"] == "prompt_too_long"
+    assert "215000" not in repr(row)
 
 
 def test_upstream_error_without_a_readable_type_falls_back_to_the_status(

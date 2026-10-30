@@ -105,14 +105,14 @@ signer-address re-check fences a reservation made under the old key.
 | Config | Checks | Result (local, Apple M-series) |
 |---|---|---|
 | `WalletPurchase.cfg` | all safety invariants, freeze/unfreeze, switch off/on | clean, 2.3 M distinct states, ~30 s |
-| `WalletPurchase__authority.cfg` | same, with user freeze, revoke, merchant block, switch off/on | clean, 9.1 M states, ~1.5 min |
+| `WalletPurchase__authority__slow.cfg` (weekly) | same, with user freeze, revoke, merchant block, switch off/on | clean, 9.1 M states, ~1.5 min |
 | `WalletPurchase__rotation.cfg` | same, with one key rotation or network switch | clean, 1.7 M states, ~40 s |
 | `WalletPurchase__liveness.cfg` | `SignedResolves` under fairness, no admin writers | clean, 109 k states, ~45 s |
 | `WalletPurchase__mandate_edit.cfg` | same, with one mandate edit | clean, 4.9 M states, ~40 s |
 | `WalletPurchase__edit_unfenced.cfg` | `EXPECT: violation NoStaleIntent` — an edit between the intent check and the reservation when the revision fence is off (`FencedEdit = FALSE`) | violation, as expected |
 | `WalletPurchase__pre_fix.cfg` | `EXPECT: violation NoResendAfterFreeze` — the loop before the fix | violation, as expected |
 | `WalletPurchase__resend_toctou.cfg` | `EXPECT: violation NoResendAfterFreezeStrict` — accepted limit | violation, as expected |
-| `WalletPurchase__shared.cfg` | all safety invariants plus `SignedSpenderListed`, with one mandate edit or one spender removal (`SharedReqs = {1}`, `AdminOps = {"edit", "remove"}`, `MaxAdmin = 1`) | clean, 7.0 M distinct states, ~1 min |
+| `WalletPurchase__shared__slow.cfg` (weekly) | all safety invariants plus `SignedSpenderListed`, with one mandate edit or one spender removal (`SharedReqs = {1}`, `AdminOps = {"edit", "remove"}`, `MaxAdmin = 1`) | clean, 7.0 M distinct states, ~1 min |
 | `WalletPurchase__shared_reach.cfg` | `EXPECT: violation NoRefusedAfterRemoval` — proves the reserve, remove, refused-sign order is explored (`AdminOps = {"remove"}`) | violation, as expected |
 | `WalletPurchase__shared_unchecked.cfg` | `EXPECT: violation SignedSpenderListed` — negative control, sign-time listing check off (`SignChecksListing = FALSE`) | violation, as expected |
 | `WalletPurchase__edit_inflight.cfg` | `EXPECT: violation NoEditWhileReserved` — negative control, a terms edit allowed during a reservation (`EditGuardsInFlight = FALSE`) | violation, as expected |

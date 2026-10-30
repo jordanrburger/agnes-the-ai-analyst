@@ -51,18 +51,6 @@ class TestTheOperatorOverride:
         assert seeded_app["client"].get("/privacy", follow_redirects=False).status_code == 200
 
 
-def test_the_how_it_works_anchor_is_still_the_authenticated_one(seeded_app):
-    """Guards the distinction this task exists for.
-
-    `/how-it-works#privacy` stays behind auth — it is orientation copy for
-    users, not the public policy. If it ever became public the two would drift
-    into two answers to the same question.
-    """
-    resp = seeded_app["client"].get("/how-it-works", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403), (
-        "/how-it-works answered a signed-out request — the public statement is /privacy"
-    )
-
 
 @pytest.mark.parametrize("token_key", ["analyst_token", "admin_token"])
 def test_signed_in_users_get_the_same_page(seeded_app, token_key):

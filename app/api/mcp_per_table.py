@@ -167,7 +167,11 @@ def query_table(
     if table is None:
         raise HTTPException(status_code=404, detail="table_not_found")
     if not can_access_table(user, table_id, conn):
-        raise HTTPException(status_code=403, detail=f"no grant on table {table_id!r}")
+        from src.table_retirement import retired_refusal
+
+        raise HTTPException(
+            status_code=403, detail=retired_refusal(table_id, user, conn) or f"no grant on table {table_id!r}"
+        )
     refuse_unsupported_bigquery_path(user, hint=QUERY_TABLE_PASSTHROUGH_HINT, row=table)
     refuse_materialized_bigquery(user, table)
 

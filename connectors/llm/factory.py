@@ -11,12 +11,14 @@ from urllib.parse import urlparse
 from .anthropic_provider import AnthropicExtractor
 from .base import StructuredExtractor
 from .openai_compat import OpenAICompatExtractor
+from .pydantic_ai_provider import PydanticAIExtractor
+from .runtime import PROVIDERS, RUNTIME_ONLY_PROVIDERS, SWITCH, ModelSpec, runtime_enabled
 from .vertex_provider import VertexExtractor, resolve_vertex_settings
 
 logger = logging.getLogger(__name__)
 
 # Default model when not specified in config
-DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+DEFAULT_MODEL = "claude-haiku-5-5"
 
 # Default structured output strategy
 DEFAULT_STRUCTURED_OUTPUT = "auto"
@@ -26,7 +28,7 @@ DEFAULT_STRUCTURED_OUTPUT = "auto"
 # pinning them to a specific dated model. Update here when bumping the
 # fleet to a newer model family — callers stay on the abstract tier.
 MODEL_TIERS: dict[str, str] = {
-    "haiku": "claude-haiku-4-5-20251001",
+    "haiku": "claude-haiku-5-5",
     "sonnet": "claude-sonnet-4-6",
     "opus": "claude-opus-4-7",
 }
@@ -40,7 +42,6 @@ CURRENT_CLAUDE_MODELS: tuple[str, ...] = (
     "claude-fable-5-1",
     "claude-sonnet-5",
     "claude-haiku-5-5",
-    "claude-haiku-4-5-20251001",
 )
 
 
@@ -81,7 +82,7 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
         ai:
           provider: anthropic | openai_compat | vertex
           api_key: ${ANTHROPIC_API_KEY}       # not used by vertex (Google ADC)
-          model: claude-haiku-4-5-20251001
+          model: claude-haiku-5-5
           base_url: https://api.example.com/v1  # required for openai_compat
           structured_output: auto  # strict | json | auto (ignored by
                                    # anthropic/vertex — both are native json_schema)
@@ -112,6 +113,15 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
     provider = ai_config.get("provider") or (
         "anthropic" if "anthropic_api_key" not in ai_config and page_ai_key() else None
     )
+
+    if runtime_enabled():
+        return _create_runtime_extractor(ai_config, provider)
+
+    if provider in RUNTIME_ONLY_PROVIDERS:
+        raise ValueError(
+            f"ai.provider '{provider}' needs the {SWITCH} switch on. "
+            "Supported without it: 'anthropic', 'openai_compat', 'vertex'."
+        )
 
     # Legacy format detection: anthropic_api_key present, no provider
     if not provider and "anthropic_api_key" in ai_config:
@@ -192,6 +202,76 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
         )
 
 
+def _create_runtime_extractor(ai_config: dict, provider: str | None) -> PydanticAIExtractor:
+    default_model = "" if provider in RUNTIME_ONLY_PROVIDERS else DEFAULT_MODEL
+    spec = _runtime_spec(ai_config, provider, ai_config.get("model") or default_model)
+    if spec.provider != "openai_compat":
+        return PydanticAIExtractor(spec)
+    structured_output = ai_config.get("structured_output", DEFAULT_STRUCTURED_OUTPUT)
+    if structured_output not in ("strict", "json", "auto"):
+        raise ValueError(f"ai.structured_output must be 'strict', 'json', or 'auto', got '{structured_output}'")
+    return PydanticAIExtractor(spec, structured_output=structured_output)
+
+
+def _runtime_spec(ai_config: dict, provider: str | None, model: str) -> ModelSpec:
+    if not provider and "anthropic_api_key" in ai_config:
+        api_key = page_ai_key() or ai_config["anthropic_api_key"]
+        _validate_api_key(api_key)
+        logger.info("Creating LLM runtime model (legacy config), provider=anthropic, model=%s", model)
+        return ModelSpec("anthropic", model, api_key=api_key)
+    if not provider:
+        raise ValueError(f"ai.provider is required in instance.yaml. Supported: {', '.join(PROVIDERS)}.")
+    if provider not in PROVIDERS:
+        raise ValueError(f"Unknown ai.provider '{provider}'. Supported: {', '.join(PROVIDERS)}.")
+    if provider == "vertex":
+        project_id, region = resolve_vertex_settings(ai_config.get("vertex"))
+        logger.info(
+            "Creating LLM runtime model, provider=vertex, project=%s, region=%s, model=%s", project_id, region, model
+        )
+        return ModelSpec("vertex", model, vertex=(project_id, region))
+    if provider in RUNTIME_ONLY_PROVIDERS and not model:
+        raise ValueError(f"ai.model is required when ai.provider is '{provider}'.")
+    api_key = page_ai_key() or ai_config.get("api_key", "")
+    _validate_api_key(api_key)
+    if provider != "openai_compat":
+        logger.info("Creating LLM runtime model, provider=%s, model=%s", provider, model)
+        return ModelSpec(provider, model, api_key=api_key)
+    base_url = ai_config.get("base_url", "")
+    if not base_url:
+        raise ValueError(
+            "ai.base_url is required when provider is 'openai_compat'. Example: base_url: https://api.openai.com/v1"
+        )
+    _require_allowed_base_url(base_url)
+    logger.info("Creating LLM runtime model, provider=openai_compat, url=%s, model=%s", _sanitize_url(base_url), model)
+    return ModelSpec(
+        "openai_compat",
+        model,
+        api_key=api_key,
+        base_url=base_url,
+        verify_ssl=bool(ai_config.get("verify_ssl", True)),
+    )
+
+
+def runtime_model_spec(model: str, ai_config: dict | None = None) -> ModelSpec:
+    cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
+    if not isinstance(cfg, dict) or not cfg:
+        raise ValueError(f"model {model!r} is served by the ai: provider, and instance.yaml has no ai: block")
+    provider = cfg.get("provider") or ("anthropic" if "anthropic_api_key" not in cfg and page_ai_key() else None)
+    return _runtime_spec(cfg, provider, model)
+
+
+def _anthropic_extractor(api_key: str, model: str) -> AnthropicExtractor:
+    if runtime_enabled():
+        return PydanticAIExtractor(ModelSpec("anthropic", model, api_key=api_key))
+    return AnthropicExtractor(api_key=api_key, model=model)
+
+
+def _vertex_extractor(project_id: str, region: str, model: str) -> AnthropicExtractor:
+    if runtime_enabled():
+        return PydanticAIExtractor(ModelSpec("vertex", model, vertex=(project_id, region)))
+    return VertexExtractor(project_id=project_id, region=region, model=model)
+
+
 def llm_configured(ai_config: dict | None = None) -> bool:
     """Whether a provider is configured, without building a client.
 
@@ -221,6 +301,15 @@ def llm_configured(ai_config: dict | None = None) -> bool:
         return False
 
 
+ROUTING_KEYS = ("tiers", "routes", "cascades")
+
+
+def provider_settings(ai_config: dict | None) -> dict | None:
+    if not ai_config:
+        return None
+    return {key: value for key, value in ai_config.items() if key not in ROUTING_KEYS} or None
+
+
 def create_extractor_from_env_or_config(
     ai_config: dict | None,
     *,
@@ -246,27 +335,28 @@ def create_extractor_from_env_or_config(
     otherwise use ``DEFAULT_MODEL``; with an ``ai_config`` the caller sets
     the model in that dict.
     """
+    ai_config = provider_settings(ai_config)
     if ai_config:
         return create_extractor(ai_config)
 
     if saved_key := page_ai_key():
-        return AnthropicExtractor(api_key=saved_key, model=model or DEFAULT_MODEL)
+        return _anthropic_extractor(saved_key, model or DEFAULT_MODEL)
 
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     llm_key = os.environ.get("LLM_API_KEY", "").strip()
 
     if anthropic_key:
         logger.info("No ai: block in instance.yaml; falling back to ANTHROPIC_API_KEY env var")
-        return AnthropicExtractor(api_key=anthropic_key, model=model or DEFAULT_MODEL)
+        return _anthropic_extractor(anthropic_key, model or DEFAULT_MODEL)
 
     if llm_key:
         logger.info("No ai: block in instance.yaml; falling back to LLM_API_KEY env var")
-        return AnthropicExtractor(api_key=llm_key, model=model or DEFAULT_MODEL)
+        return _anthropic_extractor(llm_key, model or DEFAULT_MODEL)
 
     vertex = vertex_config_or_none(None)
     if vertex:
         logger.info("No ai: block in instance.yaml; falling back to Vertex env vars (project=%s)", vertex[0])
-        return VertexExtractor(project_id=vertex[0], region=vertex[1], model=model or DEFAULT_MODEL)
+        return _vertex_extractor(vertex[0], vertex[1], model or DEFAULT_MODEL)
 
     raise ValueError(
         "LLM not configured. Add an ai: block to instance.yaml (see "
@@ -274,6 +364,42 @@ def create_extractor_from_env_or_config(
         "vertex) OR set ANTHROPIC_API_KEY / LLM_API_KEY / "
         "ANTHROPIC_VERTEX_PROJECT_ID in the environment."
     )
+
+
+def create_routed_extractor(
+    workload: str,
+    *,
+    purpose: str | None = None,
+    legacy_model: str | None = None,
+    default_tier: str | None = None,
+    agent_model: str | None = None,
+    ai_config: dict | None = None,
+) -> StructuredExtractor:
+    from .cascade import CascadeExtractor
+    from .routing import LabelledExtractor, resolve_route, routing_enabled
+
+    ai = ai_config if ai_config is not None else _load_ai_config_or_none()
+    decision = resolve_route(
+        workload,
+        purpose,
+        ai_config=ai,
+        agent_model=agent_model,
+        legacy_model=legacy_model,
+        default_tier=default_tier,
+        enabled=routing_enabled(),
+    )
+
+    settings = provider_settings(ai)
+
+    def build(model: str | None) -> StructuredExtractor:
+        if model is None:
+            return create_extractor_from_env_or_config(settings)
+        return create_extractor_from_env_or_config({**settings, "model": model} if settings else None, model=model)
+
+    extractor = build(None if decision.source == "default" else decision.model)
+    if decision.cascade_model:
+        extractor = CascadeExtractor(extractor, build(decision.cascade_model))
+    return LabelledExtractor(extractor, decision, workload, purpose)
 
 
 def _load_ai_config_or_none() -> dict | None:
@@ -294,8 +420,8 @@ def _load_ai_config_or_none() -> dict | None:
         ai = get_value("ai", default=None)
         if isinstance(ai, dict):
             return ai
-    except Exception:  # noqa: BLE001 — fall through to the static loader
-        pass
+    except Exception:
+        logger.debug("could not read the merged ai: block, trying the static loader", exc_info=True)
     try:
         from config.loader import load_instance_config
 
@@ -376,7 +502,7 @@ def assert_vertex_configured(ai_config: dict | None = None) -> tuple[str, str]:
     return resolve_vertex_settings(cfg.get("vertex") if isinstance(cfg, dict) else None)
 
 
-def create_vertex_extractor(model: str, ai_config: dict | None = None) -> VertexExtractor:
+def create_vertex_extractor(model: str, ai_config: dict | None = None) -> AnthropicExtractor:
     """VertexExtractor for a caller that already chose Vertex.
 
     Resolves project/region the same way as :func:`vertex_config_or_none`
@@ -385,7 +511,7 @@ def create_vertex_extractor(model: str, ai_config: dict | None = None) -> Vertex
     cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
     vertex_block = cfg.get("vertex") if isinstance(cfg, dict) else None
     project_id, region = resolve_vertex_settings(vertex_block)
-    return VertexExtractor(project_id=project_id, region=region, model=model)
+    return _vertex_extractor(project_id, region, model)
 
 
 def _require_allowed_base_url(base_url: str) -> None:

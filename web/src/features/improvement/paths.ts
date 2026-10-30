@@ -10,6 +10,7 @@ export const SOURCE_GAPS_PATH = `${IMPROVEMENT_PATH}/source-gaps`
 export const QUESTIONS_PATH = `${IMPROVEMENT_PATH}/questions`
 export const HEALTH_PATH = `${IMPROVEMENT_PATH}/health`
 export const IMPACT_PATH = `${IMPROVEMENT_PATH}/impact`
+export const DATA_REQUESTS_PATH = `${IMPROVEMENT_PATH}/data-requests`
 export const FINDINGS_PATH = `${IMPROVEMENT_PATH}/findings`
 
 const ADMIN_ONLY_TABS = new Set([
@@ -17,6 +18,7 @@ const ADMIN_ONLY_TABS = new Set([
   QUESTIONS_PATH,
   HEALTH_PATH,
   IMPACT_PATH,
+  DATA_REQUESTS_PATH,
   FINDINGS_PATH,
 ])
 
@@ -36,6 +38,9 @@ export interface ReviewRoles {
   isAdmin: boolean
   curator: boolean
   metricOwner: boolean
+  curatorTools: boolean
+  curatedDomainIds: readonly string[]
+  questions: boolean
 }
 
 export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
@@ -45,6 +50,9 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     isAdmin,
     curator: roles ? roles.curator : true,
     metricOwner: roles ? roles.metric_owner : false,
+    curatorTools: roles?.curator_tools === true,
+    curatedDomainIds: roles?.curated_domain_ids ?? [],
+    questions: roles?.questions ?? true,
   }
 }
 
@@ -66,9 +74,13 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
     .filter(
       (tab) =>
         (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
+        (tab.href !== QUESTIONS_PATH || roles.questions) &&
         !(fiveTabs && FOLDED_TABS.has(tab.href)) &&
         (tab.href === IMPROVEMENT_PATH ||
-          (roles.curator && (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href)))),
+          (roles.curator &&
+            (roles.isAdmin ||
+              !ADMIN_ONLY_TABS.has(tab.href) ||
+              (roles.curatorTools && tab.href === QUESTIONS_PATH)))),
     )
     .map((tab) =>
       fiveTabs && tab.href === HEALTH_PATH ? { ...tab, label: HEALTH_AND_IMPACT } : tab,
@@ -77,6 +89,10 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
 
 export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
+}
+
+export function reviewCountsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.review_counts === true
 }
 
 export function fiveTabsOn(bootstrap: Bootstrap): boolean {

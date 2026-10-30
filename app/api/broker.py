@@ -75,12 +75,14 @@ from src.net import ssrf_safe_client
 from src.observability import content_policy as _content_policy
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
+from src.observability.llm_error_reason import classify_error_reason
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
+from src.workflows.agent_claims import note_step_refusal
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -573,8 +575,10 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
 
     session = ticket_session(row)
     if session is not None and agent_is_paused(getattr(session, "agent_id", None)):
+        note_step_refusal(row.get("session_id"), AGENT_PAUSED)
         raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     if session_run_is_yielded(row.get("session_id")):
+        note_step_refusal(row.get("session_id"), TASK_YIELDED)
         raise HTTPException(status_code=403, detail=TASK_YIELDED)
     step_refusal = ticket_refusal(row)
     if step_refusal is not None:
@@ -585,6 +589,7 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
             result="denied",
             client_kind="broker",
         )
+        note_step_refusal(row.get("session_id"), step_refusal)
         raise HTTPException(status_code=403, detail=step_refusal)
     return row
 
@@ -604,6 +609,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
     narrower ticket narrow.
     """
     if row.get("scope") not in scopes:
+        note_step_refusal(row.get("session_id"), "ticket_scope_mismatch")
         try:
             audit_repo().log(
                 action="broker_ticket_scope_mismatch",
@@ -622,7 +628,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
 
 
 _ACTION_MODE_PATH = re.compile(
-    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+)$",
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$",
 )
 
 
@@ -673,7 +679,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     agent_id = getattr(session, "agent_id", None)
     agent = None
     if agent_id:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             # Fail CLOSED, mirroring pat_resolver: a session attributed to a
             # deleted/missing agent must not silently regain the owner's
@@ -783,6 +789,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
             result="denied",
             client_kind="broker",
         )
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
 
     # Admin mutations are never brokered — refuse before touching identity,
@@ -836,6 +843,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
                 result="denied",
                 client_kind="broker",
             )
+            await asyncio.to_thread(note_step_refusal, row.get("session_id"), fresh)
             raise HTTPException(status_code=403, detail=fresh)
     shared = {"refusal": row["_step_refusal"]} if "_step_refusal" in row else {}
     scope = (
@@ -933,7 +941,7 @@ def _agent_and_caller_for_ticket(
     if session is None:
         return None, None
     agent_id = getattr(session, "agent_id", None)
-    agent_row = agents_repo().get_by_id(agent_id) if agent_id else None
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if agent_row is None:
         # No bound agent → both halves of the result are unused downstream
         # (every `caller_user_id` consumer sits behind `agent_row is not
@@ -979,6 +987,7 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     """
     _require_scope(row, "foundation_mcp")
     if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
+        await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
@@ -1030,7 +1039,7 @@ def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail="git_not_available_to_co_session")
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
         if not agent_is_passthrough(agent):
@@ -1351,6 +1360,19 @@ _MAX_ERROR_TYPE_LEN = 64
 _ERROR_TYPE_TOKEN = re.compile(r"^[a-z][a-z0-9_]{0,%d}$" % (_MAX_ERROR_TYPE_LEN - 1))
 
 
+def _upstream_error_envelope(body: bytes | None) -> dict[str, Any] | None:
+    if not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    error = parsed.get("error")
+    return error if isinstance(error, dict) else None
+
+
 def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     """The provider's own name for why it refused, or ``None``.
 
@@ -1368,26 +1390,22 @@ def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     caller falls back to the status code, which is what every error row
     carried before.
     """
-    if not body:
-        return None
-    try:
-        parsed = json.loads(body)
-    except (ValueError, TypeError, RecursionError):
-        # RecursionError: the decoder recurses per nesting level, and a body
-        # of thousands of nested arrays is as unreadable as HTML — the
-        # provider's status must still be forwarded and recorded, not turned
-        # into a broker 500 with no row.
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    error = parsed.get("error")
-    if not isinstance(error, dict):
+    error = _upstream_error_envelope(body)
+    if error is None:
         return None
     name = error.get("type")
     if not isinstance(name, str):
         return None
     name = name.strip()
     return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
+
+
+def _upstream_error_reason(body: bytes | None, status_code: int | None, error_type: str | None) -> str:
+    error = _upstream_error_envelope(body)
+    message = error.get("message") if error is not None else None
+    return classify_error_reason(
+        message if isinstance(message, str) else None, http_status=status_code, error_type=error_type
+    )
 
 
 _LOGGABLE_MODEL = re.compile(r"[A-Za-z0-9._@:/-]{1,128}")
@@ -1416,6 +1434,7 @@ def _record_completion(
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
     upstream_error_type: Optional[str] = None,
+    upstream_error_reason: str | None = None,
     stream_ended_by: Optional[str] = None,
     bytes_forwarded: Optional[int] = None,
 ) -> Optional[LlmCallRecord]:
@@ -1492,6 +1511,14 @@ def _record_completion(
                 )
             ),
             http_status=status_code,
+            error_reason=(
+                upstream_error_reason
+                or classify_error_reason(
+                    None, http_status=status_code, error_type=upstream_error_type or stream_error_type
+                )
+                if failed
+                else None
+            ),
             prompt_chars=summary.prompt_chars,
             completion_chars=summary.completion_chars,
             stop_reason=summary.stop_reason,
@@ -2573,6 +2600,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # above is 2xx-only), so this is the one place a refusal is read.
     refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
     if completion_context is not None:
+        refusal_reason = (
+            _upstream_error_reason(resp.content, resp.status_code, refusal) if resp.status_code >= 400 else None
+        )
         summary = _otel.describe_completion(
             request_body=raw_body,
             response_body=resp.content,
@@ -2588,6 +2618,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             latency_ms=int((time.monotonic() - forward_started) * 1000),
             summary=summary,
             upstream_error_type=refusal,
+            upstream_error_reason=refusal_reason,
         )
     if otel_span is not None:
         _otel.end_completion_span(
@@ -2724,3 +2755,7 @@ def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:
 from app.api.broker_git import build_router as _build_git_router  # noqa: E402
 
 router.include_router(_build_git_router(require_broker_ticket))
+
+from app.api.broker_knowledge_repository import build_router as _build_knowledge_repository_router  # noqa: E402
+
+router.include_router(_build_knowledge_repository_router(require_broker_ticket))

@@ -92,6 +92,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 from app import support_config
 from src.models.issue_reports import (
@@ -410,6 +411,22 @@ def _comment(raw: Any) -> dict[str, Any]:
     }
 
 
+def _declined(raw: Any, status: str, external_key: str | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise _Invalid("declined must be an object or null")
+    if status != "resolved":
+        raise _Invalid("declined must come with status resolved")
+    if external_key is None:
+        raise _Invalid("declined must come with issue_key")
+    return {
+        "reason": _text(raw.get("reason"), "declined reason", required=False, max_length=_MAX_COMMENT_BODY),
+        "by": _text(raw.get("by"), "declined by", max_length=_MAX_NAME),
+        "at": _timestamp(raw.get("at"), "declined at"),
+    }
+
+
 def _change(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise _Invalid("each change must be an object")
@@ -422,15 +439,17 @@ def _change(raw: Any) -> dict[str, Any]:
     replies_closed = raw.get("replies_closed", False)
     if not isinstance(replies_closed, bool):
         raise _Invalid("replies_closed must be a boolean")
+    external_key = _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID))
     return {
         "issue_id": _text(raw.get("issue_id"), "issue_id", max_length=_MAX_ID),
-        "external_key": _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID)),
+        "external_key": external_key,
         "status": status,
         "external_category": _text(raw.get("category"), "category", required=False, max_length=_MAX_NAME),
         "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),
         "external_replies_closed": replies_closed,
         "comments": [_comment(c) for c in comments],
         "removed_attachments": _removed_attachments(raw.get("removed_attachments")),
+        "declined": _declined(raw.get("declined"), status, external_key),
     }
 
 
@@ -516,15 +535,19 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         return _error(400, code, str(exc))
 
     from app.services.issue_reply_notify import notify_report_updates, record_report_update
+    from src.issue_triage import decline_plan, decline_responder
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
-    applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
+    applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = declined = 0
     report_updates: dict[str, dict[str, Any]] = {}
     ignored: list[dict[str, Any]] = []
+    responder = decline_responder() if any(change["declined"] for _, change in changes) else None
     for index, change in changes:
         try:
-            result = repo.apply_external_change(**change)
+            declined_change = change.pop("declined")
+            decline = decline_plan(declined_change, responder) if declined_change and responder else None
+            result = repo.apply_external_change(**change, decline=decline)
         except IntegrityError as exc:
             # ONLY the deduplication index is a conflict worth retrying. Any
             # other constraint failure is a defect in the payload or the
@@ -547,6 +570,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         attachments_removed += result["attachments_removed"]
         if result["applied"]:
             applied += 1
+            declined += result["declined"]
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
             record_report_update(report_updates, change["issue_id"], result)
@@ -565,6 +589,10 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
                     }
                 )
 
+    if applied:
+        from app.services.admin_queue_notify import request_linked_report_refresh
+
+        await run_in_threadpool(request_linked_report_refresh)
     if rejected:
         logger.warning(
             "support change push: %d change(s) rejected: %s",
@@ -593,6 +621,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "attachments_removed": attachments_removed,
             "rejected": len(rejected),
             "ignored": len(ignored),
+            "declined": declined,
         },
     )
 

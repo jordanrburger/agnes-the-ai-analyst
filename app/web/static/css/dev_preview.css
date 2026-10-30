@@ -21,6 +21,10 @@
   font-size: var(--fs-12, 12px);
 }
 
+body:has([data-testid="prompt-input"]) .devsw {
+  bottom: 152px;
+}
+
 .devsw-pill {
   display: inline-flex;
   align-items: center;

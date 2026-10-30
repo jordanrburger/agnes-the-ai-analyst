@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import json
 
 import pytest
 
-pytestmark = pytest.mark.pg
+from src.corporate_memory.scope import MemoryReader
+
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 
 _PERSON_CREDENTIAL_REQUIRED = "This endpoint requires a signed-in person's session or their own personal access token"
@@ -448,7 +448,9 @@ def test_a_decision_accepts_scope_or_the_old_audience_and_returns_both(api):
     c, admin, group_id = api["client"], api["admin"], api["curators_group"]
     for body in ({"scope": f"group:{group_id}"}, {"audience": f"group:{group_id}"}):
         proposal = api["propose"]()
-        decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve", **body}, headers=admin)
+        decided = c.patch(
+            f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve", **body}, headers=admin
+        )
         assert decided.status_code == 200, decided.text
         item = c.get(f"/api/memory/items/{decided.json()['item']['id']}", headers=admin).json()
         assert item["scope"] == item["audience"] == f"group:{group_id}"
@@ -744,7 +746,9 @@ def test_an_unknown_or_oversized_field_is_rejected(api, body):
 
 
 def _decide_as_curator(api, proposal_id, decision="approve"):
-    return api["client"].patch(f"/api/memory/proposals/{proposal_id}", json={"decision": decision}, headers=api["curator"])
+    return api["client"].patch(
+        f"/api/memory/proposals/{proposal_id}", json={"decision": decision}, headers=api["curator"]
+    )
 
 
 def _state(item_id):
@@ -836,7 +840,9 @@ def test_a_reject_ignores_edits_and_does_not_record_them(api):
     assert params["edited"] == []
 
 
-def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_semantic(api, pg_engine_with_schema, monkeypatch):
+def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_semantic(
+    api, pg_engine_with_schema, monkeypatch
+):
     import sqlalchemy as sa
 
     monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
@@ -844,7 +850,10 @@ def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_sem
     c = api["client"]
     assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["target_kind"] == "memory"
     with pg_engine_with_schema.begin() as conn:
-        conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"),
+            {"id": proposal["id"]},
+        )
     assert c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"] == []
     detail = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
     assert detail.status_code == 200
@@ -921,15 +930,21 @@ def test_a_curator_never_sees_a_semantic_proposal_even_in_their_domain(api, pg_e
 
     proposal = api["propose"]()
     with pg_engine_with_schema.begin() as conn:
-        conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"),
+            {"id": proposal["id"]},
+        )
     c = api["client"]
     one = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"])
     assert (one.status_code, one.json()["detail"]["error"]) == (403, "not_a_curator")
     listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["curator"])
     assert (listed.status_code, listed.json()["detail"]["error"]) == (403, "not_a_curator")
-    assert c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["admin"]).json()[
-        "proposals"
-    ][0]["id"] == proposal["id"]
+    assert (
+        c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["admin"]).json()[
+            "proposals"
+        ][0]["id"]
+        == proposal["id"]
+    )
 
 
 def _record_usage(item_id, thread_id, kind, succeeded):
@@ -1022,15 +1037,14 @@ def test_status_open_lists_every_waiting_proposal_past_the_limit_and_no_decided_
 
 def test_every_decided_proposal_is_reachable_by_cursor_past_the_limit_with_true_counts(api):
     import sqlalchemy as sa
+
     from src.repositories import improvement_proposals_repo
 
     repo = improvement_proposals_repo()
     ids = [api["propose"]()["id"] for _ in range(403)]
     with repo._engine.begin() as conn:
         for status, chunk in (("applied", ids[:201]), ("rejected", ids[201:402])):
-            conn.execute(
-                sa.update(repo._proposals).where(repo._proposals.c.id.in_(chunk)).values(status=status)
-            )
+            conn.execute(sa.update(repo._proposals).where(repo._proposals.c.id.in_(chunk)).values(status=status))
     c = api["client"]
 
     def page(status, cursor=None):
@@ -1045,6 +1059,56 @@ def test_every_decided_proposal_is_reachable_by_cursor_past_the_limit_with_true_
         assert first["status_counts"]["applied"] == 201 and first["status_counts"]["rejected"] == 201
         assert not any(p["can_decide"] for p in first["proposals"])
     assert page("open")["status_counts"]["drafted"] == 1
+
+
+def test_review_filters_cover_every_proposal_and_count_each_option(api, monkeypatch):
+    import sqlalchemy as sa
+
+    from app.services import improvement_waiting
+    from src.repositories import improvement_proposals_repo
+
+    monkeypatch.setattr(improvement_waiting, "one_count_on", lambda: True)
+
+    repo = improvement_proposals_repo()
+    finance = [api["propose"](("md_finance",))["id"] for _ in range(3)]
+    data = api["propose"](("md_data",), action="update")["id"]
+    unassigned = api["propose"](())["id"]
+    with repo._engine.begin() as conn:
+        conn.execute(sa.update(repo._proposals).values(status="applied"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_check_evaluations (id, proposal_id, trigger, status, reason, runs_per_arm, margin) "
+                "VALUES ('ev_failed', :pid, 'proposal', 'unverified', 'regression', 3, 0.1)"
+            ),
+            {"pid": finance[0]},
+        )
+    c = api["client"]
+
+    def page(headers, **params):
+        answer = c.get("/api/memory/proposals", params={"status": "applied", **params}, headers=headers)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    first = page(api["admin"], domain_id="md_finance", limit=2)
+    rest = page(api["admin"], domain_id="md_finance", limit=2, cursor=first["next_cursor"])
+    assert {p["id"] for p in first["proposals"] + rest["proposals"]} == set(finance)
+    assert (first["total"], first["status_counts"]) == (3, {"applied": 3})
+    assert first["domain_counts"] == {"md_finance": 3, "md_data": 1, "none": 1}
+    assert first["check_counts"] == {"failed": 1, "decided_without": 2}
+
+    assert [p["id"] for p in page(api["admin"], domain_id="none")["proposals"]] == [unassigned]
+    failed = page(api["admin"], check="failed")
+    assert ([p["id"] for p in failed["proposals"]], failed["check_counts"]) == (
+        [finance[0]],
+        {"failed": 1, "decided_without": 4},
+    )
+    updates = page(api["admin"], action="update")
+    assert ([p["id"] for p in updates["proposals"]], updates["action_counts"]) == ([data], {"create": 4, "update": 1})
+    assert page(api["curator"], domain_id="md_data")["total"] == 0
+
+    monkeypatch.setattr(improvement_waiting, "one_count_on", lambda: False)
+    off = page(api["admin"], domain_id="md_finance")
+    assert (off["total"], off["domain_counts"]) == (5, {})
 
 
 def test_a_proposal_created_between_pages_neither_repeats_nor_skips_a_row(api):
@@ -1345,7 +1409,9 @@ def test_an_admin_edits_the_statement_and_the_runner_drafted_checks_are_retired_
     drafted = _draft_check(proposal["id"], CHECK_RUNNER_ACTOR)
     written = _draft_check(proposal["id"], "analyst1")
     _set_status(proposal["id"], "unverified")
-    response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(title="  bench   rule "), headers=api["admin"])
+    response = api["client"].put(
+        _edit_url(proposal["id"]), json=_edit_body(title="  bench   rule "), headers=api["admin"]
+    )
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["proposal"]["statement"] == NEW_STATEMENT
@@ -1410,7 +1476,12 @@ def test_a_proposal_whose_checks_are_running_cannot_be_edited(api, requested_che
 def test_a_decided_proposal_cannot_be_edited(api, requested_checks, decision):
     proposal = api["propose"]()
     c = api["client"]
-    assert c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": decision}, headers=api["admin"]).status_code == 200
+    assert (
+        c.patch(
+            f"/api/memory/proposals/{proposal['id']}", json={"decision": decision}, headers=api["admin"]
+        ).status_code
+        == 200
+    )
     refused = c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"])
     assert refused.status_code == 409
     assert refused.json()["detail"]["error"] == "proposal_not_open"
@@ -1515,7 +1586,9 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     refused = c.patch(f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve"}, headers=api["admin"])
     assert refused.json()["detail"]["error"] == "target_not_active"
     added = c.patch(
-        f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve", "as_new_item": True}, headers=api["admin"]
+        f"/api/memory/proposals/{conflict['id']}",
+        json={"decision": "approve", "as_new_item": True},
+        headers=api["admin"],
     )
     assert added.status_code == 200, added.text
     assert added.json()["item"]["id"] != item_id
@@ -1652,13 +1725,17 @@ def test_a_title_change_from_an_old_title_is_a_conflict_and_an_unchanged_title_i
     c = api["client"]
     first = c.put(
         _edit_url(proposal["id"]),
-        json=_edit_body(statement="Bench means the is_bench flag.", title="Bench policy", expected_title="definition of bench"),
+        json=_edit_body(
+            statement="Bench means the is_bench flag.", title="Bench policy", expected_title="definition of bench"
+        ),
         headers=api["admin"],
     )
     assert first.status_code == 200, first.text
     stale = c.put(
         _edit_url(proposal["id"]),
-        json=_edit_body(statement="Bench means the is_bench flag.", title="Other", expected_title="definition of bench"),
+        json=_edit_body(
+            statement="Bench means the is_bench flag.", title="Other", expected_title="definition of bench"
+        ),
         headers=api["admin"],
     )
     assert stale.status_code == 409
@@ -1708,7 +1785,10 @@ def test_impact_does_not_count_a_verdict_from_before_an_edit(api, requested_chec
 def test_the_first_wording_is_kept_across_edits(api, requested_checks):
     proposal = api["propose"]()
     c = api["client"]
-    assert api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["original_statement"] is None
+    assert (
+        api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["original_statement"]
+        is None
+    )
     assert c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
     second = c.put(
         _edit_url(proposal["id"]),
@@ -1739,9 +1819,9 @@ def test_only_an_admin_ever_receives_the_original_wording(api, requested_checks)
     for headers in (api["admin"], api["curator"]):
         listed = c.get("/api/memory/proposals", headers=headers).json()["proposals"]
         assert all(row["original_statement"] is None for row in listed)
-        assert "Bench means the is_bench flag." not in json.dumps([r for r in listed if r["id"] == proposal["id"]]).replace(
-            NEW_STATEMENT, ""
-        )
+        assert "Bench means the is_bench flag." not in json.dumps(
+            [r for r in listed if r["id"] == proposal["id"]]
+        ).replace(NEW_STATEMENT, "")
     by_curator = c.put(
         _edit_url(proposal["id"]),
         json={"statement": "Curator rewrite.", "expected_statement": NEW_STATEMENT},
@@ -1760,7 +1840,9 @@ def test_discarding_the_original_removes_it_everywhere(api, requested_checks):
     assert first.json()["proposal"]["original_statement"] is None
     assert "original_statement" not in _proposal_row(proposal["id"])["payload"]
     kept = api["client"].put(
-        _edit_url(proposal["id"]), json={"statement": "Again.", "expected_statement": NEW_STATEMENT}, headers=api["admin"]
+        _edit_url(proposal["id"]),
+        json={"statement": "Again.", "expected_statement": NEW_STATEMENT},
+        headers=api["admin"],
     )
     assert kept.json()["proposal"]["original_statement"] == NEW_STATEMENT
     purged = api["client"].put(
@@ -1771,7 +1853,12 @@ def test_discarding_the_original_removes_it_everywhere(api, requested_checks):
     assert purged.json()["proposal"]["original_statement"] is None
     assert NEW_STATEMENT not in json.dumps(_proposal_row(proposal["id"])["payload"])
     rows, _ = audit_repo().query(action="memory.proposal_statement_edited", limit=10)
-    assert any(json.loads(r["params"]) .get("original_discarded") is True if isinstance(r["params"], str) else r["params"].get("original_discarded") for r in rows)
+    assert any(
+        json.loads(r["params"]).get("original_discarded") is True
+        if isinstance(r["params"], str)
+        else r["params"].get("original_discarded")
+        for r in rows
+    )
     assert "Bench means the is_bench flag." not in json.dumps([str(r["params"]) for r in rows])
 
 
@@ -1875,9 +1962,7 @@ def test_an_approval_that_changes_the_statement_records_the_original_for_admins_
     url = f"/api/memory/proposals/{proposal['id']}"
     assert c.get(url, headers=api["curator"]).json()["original_statement"] is None
     unchanged = api["propose"]()
-    kept = c.patch(
-        f"/api/memory/proposals/{unchanged['id']}", json={"decision": "approve"}, headers=api["admin"]
-    )
+    kept = c.patch(f"/api/memory/proposals/{unchanged['id']}", json={"decision": "approve"}, headers=api["admin"])
     assert kept.json()["proposal"]["original_statement"] is None
 
 
@@ -1971,3 +2056,29 @@ def test_item_search_needs_every_word_and_treats_like_wildcards_literally(api):
     assert found("rule quarterly") == ({needle, decoy}, 2)
     assert found("churn%rate") == (set(), 0)
     assert found("cafe POZNAN") == ({accented}, 1)
+
+
+def test_decisions_state_their_effect_and_leave_a_record(api, monkeypatch):
+    monkeypatch.setattr("app.api.memory_review.decision_effects_on", lambda: True)
+    c, admin = api["client"], api["admin"]
+    mine = api["approve"](("md_finance",))
+    loser = api["approve"](("md_finance",))
+    resolve = api["propose"](("md_finance",), action="resolve_conflict", target_id=mine, conflicts=(loser,))
+    before = c.get(f"/api/memory/proposals/{resolve['id']}", headers=admin).json()["effects"]
+    assert before["retires"] == [
+        {"id": loser, "title": "definition of bench", "active": True, "retired_by_this": False}
+    ]
+    assert before["result"] is None
+    decided = _decide_as_curator(api, resolve["id"])
+    assert decided.json()["proposal"]["effects"]["result"] == {"item_id": mine, "revision": 2}
+    retirement = c.get(f"/api/memory/items/{loser}", headers=admin).json()["retirement"]
+    assert retirement["proposal_id"] == resolve["id"]
+    assert retirement["retired_by_name"]
+    c.post(f"/api/memory/items/{mine}/retire", json={"note": "outdated"}, headers=admin)
+    assert c.get(f"/api/memory/items/{mine}", headers=admin).json()["retirement"]["note"] == "outdated"
+    reach = c.get(
+        "/api/memory/reach",
+        params={"scope": f"group:{api['curators_group']}", "domain_id": "md_data"},
+        headers=admin,
+    )
+    assert reach.json()["reaches_almost_no_one"] is True

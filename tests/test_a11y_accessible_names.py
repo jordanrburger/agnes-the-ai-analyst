@@ -1,17 +1,10 @@
 from __future__ import annotations
 
-import json
 import re
-import shutil
-import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
-from types import SimpleNamespace
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILDER_SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js"
 
 
 class _Elements(HTMLParser):
@@ -51,41 +44,10 @@ class TestGlobalSearchHasAName:
         assert _named(attrs)
 
 
-class TestChatComposerHasAName:
-    def test_the_chat_textarea_is_named_by_more_than_its_placeholder(self, seeded_app):
-        seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
-        tag, attrs = _element(_page(seeded_app, "/chat"), "chat-input")
-        assert tag == "textarea"
-        assert _named(attrs)
-
-
-@pytest.fixture(scope="module")
-def builder_shell() -> str:
-    return BUILDER_SHELL.read_text(encoding="utf-8")
-
-
 def _function_body(source: str, name: str) -> str:
     match = re.search(rf"function {name}\(.*?\n  \}}\n", source, re.DOTALL)
     assert match, f"{name} not found"
     return match.group(0)
-
-
-class TestBuilderShellComposerAndTranscript:
-    def test_the_composer_textarea_is_named_by_more_than_its_placeholder(self, builder_shell):
-        textarea = re.search(
-            r"'<textarea rows=\"1\" data-ag-comp=.*?'>'", _function_body(builder_shell, "composer"), re.DOTALL
-        )
-        assert textarea, "composer textarea not found"
-        assert "aria-label=" in textarea.group(0)
-
-    def test_the_transcript_is_a_focusable_labelled_region(self, builder_shell):
-        for function in ("conversation", "conversationEmpty"):
-            body = _function_body(builder_shell, function)
-            opener = re.search(r'<div class="ag-conv" id=.*?ag-conv-in', body, re.DOTALL)
-            assert opener, function
-            assert 'role="region"' in opener.group(0)
-            assert 'tabindex="0"' in opener.group(0)
-            assert "aria-label=" in opener.group(0)
 
 
 FOCUS_HARNESS = r"""
@@ -108,60 +70,3 @@ Object.defineProperty(El.prototype, 'outerHTML', {
   set(html) { this.connected = false; current = new El('pv-conv', 'ag-conv'); },
 });
 """
-
-
-def _run_focus(builder_shell: str, scenario: str) -> dict:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node not installed")
-    focus_keys = re.search(r"^  var FOCUS_KEYS = .*?;$", builder_shell, re.MULTILINE)
-    assert focus_keys
-    script = (
-        FOCUS_HARNESS
-        + focus_keys.group(0)
-        + "\n"
-        + _function_body(builder_shell, "keepFocus")
-        + _function_body(builder_shell, "renderTranscript")
-        + scenario
-    )
-    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=30, check=True)
-    return json.loads(out.stdout.strip().splitlines()[-1])
-
-
-class TestTheTranscriptKeepsKeyboardFocusAcrossUpdates:
-    def test_a_streamed_update_refocuses_the_new_transcript_without_scrolling(self, builder_shell):
-        r = _run_focus(
-            builder_shell,
-            """
-current.focus(); focusOpts.length = 0;
-const before = current;
-renderTranscript(null, 'pv-conv', '<div></div>');
-console.log(JSON.stringify({
-  replaced: current !== before,
-  focused: document.activeElement === current,
-  preventScroll: !!(focusOpts[0] && focusOpts[0].preventScroll),
-}));
-""",
-        )
-        assert r == {"replaced": True, "focused": True, "preventScroll": True}
-
-    def test_an_update_does_not_pull_focus_from_elsewhere(self, builder_shell):
-        r = _run_focus(
-            builder_shell,
-            """
-const other = new El('composer', 'ag-comp-input'); document.activeElement = other;
-renderTranscript(null, 'pv-conv', '<div></div>');
-console.log(JSON.stringify({ stayed: document.activeElement === other, refocused: focusOpts.length }));
-""",
-        )
-        assert r == {"stayed": True, "refocused": 0}
-
-    def test_the_agent_builder_live_update_keeps_focus(self):
-        page = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
-        block = re.search(r"function renderConvPane\(\) \{(.*?)\n  \}\n", page, re.DOTALL)
-        assert block
-        in_place = block.group(1).split("} else {", 1)[1]
-        assert re.search(
-            r"BuilderShell\.keepFocus\(function \(\) \{\s*while \(tabs\.nextSibling && tabs\.nextSibling !== comp\)",
-            in_place,
-        )

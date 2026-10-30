@@ -55,6 +55,7 @@ export const SIGNAL_LABELS: Record<string, string> = {
   source_gap: 'Source gap',
   knowledge_missing: 'Missing knowledge',
   explicit_capture: 'Suggested',
+  promotion: 'Suggested for everyone',
   reviewer: 'Reviewer',
   legacy_item: 'Carried over',
   recheck: 'Re-check',
@@ -67,6 +68,7 @@ const EVIDENCE_VERBS: Record<string, string> = {
   source_gap: 'Source gap found',
   knowledge_missing: 'Knowledge missing',
   explicit_capture: 'Suggested',
+  promotion: 'Suggested for everyone',
   signal: 'Noted',
   reviewer: 'Added by a reviewer',
   legacy_item: 'Carried over',
@@ -199,7 +201,8 @@ export function nextStep(
     | 'retargeted_from'
     | 'target_kind'
     | 'check_wait'
-  >,
+  > &
+    Partial<Pick<ProposalSummary, 'effects' | 'action'>>,
   domains: readonly Domain[],
   canOpenAccess = true,
 ): NextStep | null {
@@ -241,6 +244,13 @@ export function nextStep(
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
+  if (proposal.effects && proposal.action === 'retire')
+    return {
+      label: 'Decide: retire or keep',
+      detail:
+        'Retire proposals are not checked. Read why it was proposed, then retire it or keep it.',
+      action: { kind: 'approve', label: 'Retire' },
+    }
   const check = checkState(proposal)
   if (check.failed)
     return {

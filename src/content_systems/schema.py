@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 SCHEMA_VERSION = 1
-MAX_PAYLOAD_BYTES = 8192
+MAX_PAYLOAD_BYTES = 16 * 1024
 MAX_FIELD_CHARS = 2000
 MAX_SECTIONS = 25
 MAX_METHOD_STEPS = 12

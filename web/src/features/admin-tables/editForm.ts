@@ -436,3 +436,26 @@ export function editPayload(row: RegistryRow, values: FormValues): EditPayload {
   if (kind === 'keboola') return kbPayload(values)
   return genericPayload(values)
 }
+
+export const RETIRED_NOTE_MAX = 500
+
+export function retireInitialValues(row: RegistryRow): FormValues {
+  return {
+    retired: row.retired_at != null,
+    replaced_by: row.replaced_by ?? '',
+    retired_note: row.retired_note ?? '',
+  }
+}
+
+export function isRetired(values: FormValues): boolean {
+  return flag(values, 'retired')
+}
+
+export function retirePayload(values: FormValues): EditPayload {
+  if (!isRetired(values)) return { retired: false }
+  return {
+    retired: true,
+    replaced_by: orNull(text(values, 'replaced_by')),
+    retired_note: orNull(text(values, 'retired_note')),
+  }
+}

@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ApiClient } from '../../api/client'
 import { EmailLoginPage } from './EmailLoginPage'
 import { LoginPage } from './LoginPage'
 
@@ -37,24 +38,50 @@ describe('LoginPage', () => {
 describe('EmailLoginPage', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('posts the entered email natively', async () => {
-    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
-    render(<EmailLoginPage instanceName="Acme" next="/home" allowedDomains={['acme.com']} />)
+  function clientReturning(data: unknown) {
+    const POST = vi.fn().mockResolvedValue({ data, response: new Response() })
+    return { api: { POST } as unknown as ApiClient, POST }
+  }
+
+  it('sends the entered email and shows where the link went', async () => {
+    const { api, POST } = clientReturning({
+      sent: { email: 'ann@acme.com', console_mode: false, magic_url: null, expires_minutes: 60 },
+    })
+    render(
+      <EmailLoginPage
+        api={api}
+        instanceName="Acme"
+        next="/home"
+        allowedDomains={['acme.com']}
+        sent={false}
+      />,
+    )
 
     await userEvent.type(screen.getByRole('textbox'), 'ann@acme.com')
     await userEvent.click(screen.getByRole('button'))
 
-    expect(submit).toHaveBeenCalledOnce()
-    const form = screen.getByRole('form')
-    expect(form instanceof HTMLFormElement && new FormData(form).get('email')).toBe('ann@acme.com')
+    expect(POST).toHaveBeenCalledWith(
+      '/auth/email/send-link/web',
+      expect.objectContaining({ body: { email: 'ann@acme.com', next: '/home' } }),
+    )
+    expect(await screen.findByText('Check Your Email')).toBeTruthy()
+    expect(screen.getByText(/expires in 60 minutes/)).toBeTruthy()
   })
 
-  it('does not post without an email', async () => {
-    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
-    render(<EmailLoginPage instanceName="Acme" next="/home" allowedDomains={[]} />)
+  it('does not send without an email', async () => {
+    const { api, POST } = clientReturning({})
+    render(
+      <EmailLoginPage
+        api={api}
+        instanceName="Acme"
+        next="/home"
+        allowedDomains={[]}
+        sent={false}
+      />,
+    )
 
     await userEvent.click(screen.getByRole('button'))
 
-    expect(submit).not.toHaveBeenCalled()
+    expect(POST).not.toHaveBeenCalled()
   })
 })

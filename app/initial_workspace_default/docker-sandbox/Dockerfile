@@ -110,7 +110,7 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.286
 # Without it the agent improvises — the reported failure was an SVG written to
 # `/tmp` and a user told to open a path that does not exist on their machine.
 # The workspace CLAUDE.md pairs this with the delivery half of the rule: a
-# chart is returned as inline SVG in the reply, never as a file.
+# chart is returned as a ```flint block in the reply, never as a file.
 #
 # `python-pptx` / `python-docx` / `openpyxl` are the same story for a curated
 # marketplace skill that authors a deck, a document or a workbook (#1977): the
@@ -134,7 +134,7 @@ RUN pip install --no-cache-dir \
     "PyJWT>=2.13.0" \
     "typer>=0.12.0" \
     "rich>=13.0.0" \
-    "filelock>=3.13,<3.30" \
+    "filelock>=4.2.1" \
     "pyarrow>=12.0.0" \
     "pandas>=2.0.0" \
     "numpy>=1.24.0" \

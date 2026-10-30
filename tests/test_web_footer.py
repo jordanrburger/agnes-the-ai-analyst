@@ -27,15 +27,6 @@ from app.instance_config import get_instance_copyright
 TEMPLATES = Path("app/web/templates")
 
 # Every chrome that renders a footer. Each must go through the partial.
-FOOTER_CHROMES = [
-    "base.html",
-    "base_ds.html",
-    "base_index.html",
-    # dashboard.html was here until Wave 0 (2026-08): /dashboard became an
-    # unconditional redirect into chat's pre-conversation state, so the
-    # template lost its only renderer and was deleted with it.
-    "chat.html",
-]
 
 
 @pytest.fixture
@@ -158,22 +149,6 @@ class TestRenderedFooter:
         assert resp.status_code == 200
         assert "data-agnes-build" in resp.text
         assert "/api/version" in resp.text
-
-
-class TestOnePartialEveryChrome:
-    @pytest.mark.parametrize("template", FOOTER_CHROMES)
-    def test_chrome_includes_the_partial(self, template):
-        assert "_footer.html" in (TEMPLATES / template).read_text(), (
-            f"{template} must render the footer through the shared partial"
-        )
-
-    @pytest.mark.parametrize("template", FOOTER_CHROMES)
-    def test_chrome_does_not_hand_roll_the_old_line(self, template):
-        body = (TEMPLATES / template).read_text()
-        assert "INSTANCE_COPYRIGHT or" not in body, (
-            f"{template} re-introduced the fallback-literal footer line; "
-            "the partial owns the credit and omits it when unset"
-        )
 
 
 class TestPrivacyLink:

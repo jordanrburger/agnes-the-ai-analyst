@@ -76,4 +76,25 @@ describe('LongList', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(10)
     expect(screen.getByRole('status')).toHaveTextContent('10 of 40')
   })
+
+  it('opens every row when the page expands it', () => {
+    render(
+      <LongList
+        rows={ROWS}
+        noun={{ one: 'table', other: 'tables' }}
+        matches={(row, term) => row.includes(term)}
+        initialCount={10}
+        expanded
+      >
+        {(visible) => (
+          <ul>
+            {visible.map((row) => (
+              <li key={row}>{row}</li>
+            ))}
+          </ul>
+        )}
+      </LongList>,
+    )
+    expect(screen.getAllByRole('listitem')).toHaveLength(40)
+  })
 })

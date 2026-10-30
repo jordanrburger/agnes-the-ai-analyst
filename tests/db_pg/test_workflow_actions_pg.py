@@ -8,9 +8,9 @@ import pytest
 import sqlalchemy as sa
 
 from src.workflows import approvals as A
-from src.workflows.actions import connected
+from src.workflows.actions import connected, jira
 from src.workflows.actions.common import digest_of, verify_destinations
-from src.workflows.actions.errors import ActionRefused
+from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.engine.executors import ApprovalSpec, AttemptRef, EffectPlan, StepContext
 from src.workflows.errors import PayloadConflict
 from tests.db_pg.test_workflows_pg import (  # noqa: F401
@@ -130,7 +130,7 @@ def switch_on(monkeypatch):
 def _agent(owner: str = OWNER) -> str:
     from src.repositories import agents_repo
 
-    agents_repo().create(id="ag-approver", owner_user_id=owner, name="Approver", slug="approver")
+    agents_repo().create(id="ag-approver", owner_user_id=owner, name="Approver", slug="approver", status="ready")
     return "ag-approver"
 
 
@@ -258,8 +258,12 @@ def test_an_expired_approval_never_approves_and_the_switch_off_blocks_the_gate(r
     assert gate.evaluate(ctx, invocation, _plan(payload, specs)).status == "pending"
 
 
-def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(running, switch_on):
+def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(running, switch_on, monkeypatch):
     from src.repositories import workflow_approvals_repo
+    from src.workflows.engine import jobs
+
+    woken: list[str] = []
+    monkeypatch.setattr(jobs, "kick_run", lambda root: woken.append(root))
     from src.workflows.errors import NotEligible
 
     payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
@@ -268,12 +272,42 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
         _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("person", "checker"),))
     )
     row = workflow_approvals_repo().for_invocation(invocation["id"])[0]
+    from src.repositories import notifications_inbox_repo
+
+    def open_notices() -> list[tuple[str, str]]:
+        return [
+            (n["user_id"], n["url"])
+            for n in notifications_inbox_repo().open_target_rows(A.APPROVAL_KIND, A.APPROVAL_TARGET)
+            if n["target_id"] == row["id"]
+        ]
+
+    assert [user for user, _ in open_notices()] == [THIRD]
+    assert open_notices()[0][1] == f"/workflow-approvals/{row['id']}"
+    notice = {
+        "kind": A.APPROVAL_KIND,
+        "title": "t",
+        "event_key": f"workflow-approval:{row['id']}:open",
+        "body": None,
+        "url": None,
+        "target_type": A.APPROVAL_TARGET,
+        "target_id": row["id"],
+    }
+    repo = workflow_approvals_repo()
+    assert repo.sync_notices(row["id"], [OTHER], notice, A._now(), "gone") == [OTHER]
+    assert [user for user, _ in open_notices()] == [OTHER]
+    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") == [THIRD]
+    assert [user for user, _ in open_notices()] == [THIRD]
+    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") == []
     with pytest.raises(PayloadConflict):
         A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash="sha256:other")
     with pytest.raises(NotEligible):
         A.decide_by_person(approval_id=row["id"], user_id=OTHER, approve=True, payload_hash=row["payload_hash"])
     decided = A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"])
     assert decided["state"] == "approved" and decided["decided_via"] == "person"
+    assert woken == [decided["root_run_id"]]
+    assert open_notices() == []
+    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") is None
+    assert open_notices() == []
 
 
 def test_a_write_whose_reply_is_lost_is_unknown_and_a_missing_credential_is_rejected(running, monkeypatch):
@@ -384,8 +418,16 @@ def test_a_connection_is_the_binding_named_after_the_provider_and_nothing_fuzzy(
     by_name = _ctx(running, bindings={"linear": {"kind": "connection", "value": "Linear"}})
     assert common.find_connection(by_id, "linear")["id"] == "linear-id"
     assert common.find_connection(by_name, "linear")["id"] == "linear-id"
-    with pytest.raises(ActionBlocked):
-        common.find_connection(_ctx(running, bindings={"tracker": {"kind": "connection", "value": "linear-id"}}), "linear")
+    assert common.find_connection(_ctx(running, bindings={}), "linear")["id"] == "linear-id"
+    unrelated = _ctx(running, bindings={"tracker": {"kind": "connection", "value": "other"}})
+    assert common.find_connection(unrelated, "linear")["id"] == "linear-id"
+    elsewhere = _ctx(running, bindings={"linear": {"kind": "connection", "value": "other"}})
+    assert common.find_connection(elsewhere, "linear")["id"] == "other"
+    sources["linear-id"]["enabled"] = False
+    with pytest.raises(ActionBlocked) as off:
+        common.find_connection(_ctx(running, bindings={}), "linear")
+    assert off.value.code == "connection_disabled"
+    sources["linear-id"]["enabled"] = True
     sources["loud"] = {"id": "loud", "name": "LINEAR", "enabled": True}
     with pytest.raises(ActionBlocked):
         common.find_connection(_ctx(running, bindings={"linear": {"kind": "connection", "value": "linear"}}), "linear")
@@ -437,7 +479,6 @@ def _client(monkeypatch, user_id: str):
     from app.auth.dependencies import get_current_user
 
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
-    monkeypatch.setattr("app.api.workflows.get_agent_workflows_enabled", lambda: True)
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: {"id": user_id, "email": f"{user_id}@example.com"}
@@ -470,11 +511,11 @@ def test_the_decision_route_refuses_tokens_a_changed_content_and_the_wrong_perso
 
 
 def test_the_approver_cost_bound_counts_every_byte_and_settles_actual_usage(running, switch_on):
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     system, prompt = A.APPROVER_POLICY_TEXT, "a1b2c3d4" * 4000
     bound = A.approver_bound_usd(system, prompt, "claude-haiku-4-5-20251001")
-    floor = cost_usd(
+    floor = call_cost_usd(
         model="claude-haiku-4-5-20251001",
         input_tokens=len((system + prompt).encode()),
         output_tokens=A.APPROVER_MAX_TOKENS,
@@ -722,3 +763,252 @@ def test_an_unpriced_model_leaves_the_reservation_unknown_even_with_usage(runnin
     )
     assert state.status == "ready"
     assert ("unknown", "res-1") in budget.events and budget.settled is None
+
+
+@pytest.mark.parametrize(
+    "scenario", ["paused_before_asking", "draft_before_asking", "paused_while_answering", "paused_after_granted"]
+)
+def test_an_approver_that_is_no_longer_runnable_never_authorizes(running, switch_on, pg_engine, scenario):
+    from src.repositories import agent_pauses_repo
+
+    agent_id = _agent()
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    invocation = _invocation(running, 1, payload)
+    plan = _plan(payload, (ApprovalSpec("agent", "reviewer"),))
+    ctx = _ctx(running, bindings=_bindings())
+    asked: list[int] = []
+
+    def allow(action, agent):
+        asked.append(1)
+        if scenario == "paused_while_answering":
+            agent_pauses_repo().pause(agent_id, OWNER)
+        return A.Verdict(True, "fine")
+
+    gate = A.WorkflowApprovalGate(runner=allow)
+    if scenario == "paused_before_asking":
+        agent_pauses_repo().pause(agent_id, OWNER)
+    if scenario == "draft_before_asking":
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("UPDATE agents SET status = 'draft' WHERE id = :i"), {"i": agent_id})
+    if scenario == "paused_after_granted":
+        assert gate.evaluate(ctx, invocation, plan).status == "ready"
+        agent_pauses_repo().pause(agent_id, OWNER)
+    state = gate.evaluate(ctx, invocation, plan)
+    assert state.status == "denied"
+    assert len(asked) == (0 if scenario.endswith("before_asking") else 1)
+
+
+_ALL_CONNECTED = [
+    connected.LinearReadIssues,
+    connected.LinearReadComments,
+    connected.LinearCreateComment,
+    connected.SlackPostMessage,
+    jira.JiraCreateIssue,
+]
+
+
+def _connected_plan() -> EffectPlan:
+    return EffectPlan(
+        contract_name=CONTRACT,
+        effect="write",
+        retry="once",
+        payload={
+            "contract": CONTRACT,
+            "input": {
+                "channel": "#alerts",
+                "text": "hi",
+                "project": "site-1/SUP/Bug",
+                "issue": "i1",
+                "body": "b",
+                "summary": "s",
+                "description": "d",
+            },
+        },
+        destination={"channel": "#alerts", "connection": "slack", "tool": connected.SLACK_POST_MESSAGE},
+    )
+
+
+@pytest.mark.parametrize("executor", _ALL_CONNECTED)
+@pytest.mark.parametrize("failure", [ActionBlocked, ActionRefused])
+def test_a_pause_between_the_claim_and_the_send_withdraws_the_attempt_and_a_refusal_rejects(
+    running, monkeypatch, executor, failure
+):
+    def stop(self, ctx, plan):
+        raise failure("the workflow is paused")
+
+    monkeypatch.setattr(connected._Base, "_prepare", stop)
+    attempt = AttemptRef("inv", "att", 1, False)
+    if failure is ActionBlocked:
+        with pytest.raises(ActionBlocked):
+            executor().send(_ctx(running), _connected_plan(), attempt)
+    else:
+        assert executor().send(_ctx(running), _connected_plan(), attempt).outcome == "rejected"
+
+
+@pytest.mark.parametrize("executor", _ALL_CONNECTED)
+@pytest.mark.parametrize(
+    "change", ["none", "authority", "disclosure", "switched_off", "approver", "approver_edited", "subject"]
+)
+def test_what_changes_while_a_call_waits_for_a_worker_stops_the_call_inside_the_worker(
+    running, monkeypatch, executor, change
+):
+    ctx = _ctx(running)
+    plan = _connected_plan()
+    stage = {"worker": False}
+
+    def fresh_plan(context):
+        if stage["worker"] and change == "disclosure":
+            raise ActionBlocked("data reads are switched off", code="feature_disabled")
+        if stage["worker"] and change == "switched_off":
+            raise ActionRefused("the contract is turned off", code="unknown_contract")
+        return plan, {"id": "c"}
+
+    monkeypatch.setattr(connected, "_plan", fresh_plan)
+
+    def decide(self, p, c):
+        denied = stage["worker"] and change == "authority"
+        subject = "other" if stage["worker"] and change == "subject" else "subject"
+        return SimpleNamespace(
+            allowed=not denied,
+            message="the grant was removed",
+            code="grant_revoked",
+            credential_subject_user_id=subject,
+        )
+
+    monkeypatch.setattr(connected._Base, "authorize", decide)
+    if change == "approver":
+        monkeypatch.setattr(A, "approver_problem", lambda c, i, p=None: "the approver agent is paused")
+    monkeypatch.setattr(
+        A,
+        "pin_problem",
+        lambda c, p: (
+            "the approver agent changed since the workflow was activated"
+            if change == "approver_edited" and stage["worker"]
+            else None
+        ),
+    )
+    reached: list[str] = []
+
+    def worker(source, tool, arguments, *, subject_user_id, recheck=None):
+        stage["worker"] = True
+        recheck()
+        reached.append(tool)
+        return SimpleNamespace(
+            data={"issues": [], "ok": True, "ts": "1.2", "id": "c1", "key": "SUP-1"},
+            text="",
+            is_error=False,
+            error_text=None,
+            digest="sha256:x",
+        )
+
+    monkeypatch.setattr(connected, "call_connected_tool", worker)
+    monkeypatch.setattr(jira, "call_connected_tool", worker)
+    attempt = AttemptRef("inv", "att", 1, False)
+    if change == "none":
+        assert executor().send(ctx, plan, attempt).outcome == "accepted"
+        assert reached
+    else:
+        with pytest.raises(ActionBlocked):
+            executor().send(ctx, plan, attempt)
+        assert reached == []
+
+
+def test_an_approver_paused_after_the_gate_passed_is_refused_where_the_approval_is_consumed(
+    running, switch_on, pg_engine
+):
+    from src.repositories import agent_pauses_repo
+    from src.workflows import authority
+    from src.workflows.errors import AuthorityRevoked
+
+    agent_id = _agent()
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    invocation = _invocation(running, 1, payload)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    state = gate.evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("agent", "reviewer"),))
+    )
+    assert state.status == "ready"
+    with pg_engine.connect() as conn:
+        authority._check_approvers_runnable(conn, invocation)
+    agent_pauses_repo().pause(agent_id, OWNER)
+    with pg_engine.connect() as conn, pytest.raises(AuthorityRevoked):
+        authority._check_approvers_runnable(conn, invocation)
+
+
+def _linear_router(monkeypatch, issues, comments):
+    monkeypatch.setattr(connected._Base, "_prepare", lambda self, c, p: ({"id": "linear"}, "subject"))
+
+    def transport(source, tool, arguments, **kwargs):
+        data = issues if tool == connected.LINEAR_LIST_ISSUES else comments
+        return SimpleNamespace(data=data, text="", is_error=False, error_text=None, digest="sha256:x")
+
+    monkeypatch.setattr(connected, "call_connected_tool", transport)
+
+
+_ONE_ISSUE = {"issues": [{"id": "i1", "title": "t"}]}
+
+
+@pytest.mark.parametrize(
+    "reply, outcome",
+    [
+        ({"error": "rate_limited"}, "rejected"),
+        (None, "rejected"),
+        ({"unrelated": 1}, "rejected"),
+        ([{"nonsense": 1}], "rejected"),
+        ("text", "rejected"),
+        ({"issues": []}, "accepted"),
+        ([], "accepted"),
+        ({"data": {"nodes": []}}, "accepted"),
+        (_ONE_ISSUE, "accepted"),
+    ],
+)
+def test_an_unrecognised_linear_issue_reply_is_an_error_and_only_a_real_empty_list_is_empty(
+    running, monkeypatch, reply, outcome
+):
+    _linear_router(monkeypatch, reply, {})
+    result = connected.LinearReadIssues().send(_ctx(running), _connected_plan(), AttemptRef("inv", "att", 1, False))
+    assert result.outcome == outcome
+    if outcome == "accepted":
+        assert len(result.output["issues"]) == len(connected.normalize_issues(reply))
+
+
+@pytest.mark.parametrize(
+    "issues, comments, outcome",
+    [
+        (_ONE_ISSUE, {"error": "rate_limited"}, "rejected"),
+        (_ONE_ISSUE, None, "rejected"),
+        (_ONE_ISSUE, [{"nonsense": 1}], "rejected"),
+        ({"error": "unauthorized"}, {"comments": []}, "rejected"),
+        (_ONE_ISSUE, {"comments": []}, "accepted"),
+        ({"issues": []}, {"error": "never asked"}, "accepted"),
+    ],
+)
+def test_an_unrecognised_linear_comment_reply_is_an_error_and_only_a_real_empty_list_is_empty(
+    running, monkeypatch, issues, comments, outcome
+):
+    _linear_router(monkeypatch, issues, comments)
+    result = connected.LinearReadComments().send(_ctx(running), _connected_plan(), AttemptRef("inv", "att", 1, False))
+    assert result.outcome == outcome
+    if outcome == "accepted":
+        assert result.output == {"comments": []}
+
+
+def test_the_version_published_before_its_receipt_was_lost_is_found_again_without_publishing(running, pg_engine):
+    from src.repositories import workflow_events_repo
+    from src.workflows.actions.artifact import ArtifactUpdate
+
+    plan = EffectPlan(
+        contract_name="artifact.update",
+        effect="write",
+        retry="keyed",
+        payload={"contract": "artifact.update", "input": {"artifact": "art-1", "markdown": "x"}},
+        destination={"artifact": "art-1"},
+    )
+    ctx = _ctx(running)
+    assert ArtifactUpdate().committed_output(ctx, plan, "inv-7") is None
+    with pg_engine.begin() as conn:
+        workflow_events_repo().record_artifact_write_in(
+            conn, workflow_artifact_id=running["artifact_id"], invocation_id="inv-7", version_number=7, run_id=None
+        )
+    assert ArtifactUpdate().committed_output(ctx, plan, "inv-7") == {"version": 7, "ref": "art-1:7"}
+    assert ArtifactUpdate().committed_output(ctx, plan, "inv-8") is None

@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.lib.user_input import read_user_text
 
 admin_ops_export_app = typer.Typer(help="Admin: ops export to Keboola Storage", no_args_is_help=True)
 
@@ -37,7 +38,7 @@ def _fail(resp) -> None:
 
 def _read_token(token_file: Path | None) -> str:
     if token_file is not None:
-        value = token_file.read_text(encoding="utf-8").strip()
+        value = read_user_text(token_file).strip()
     elif sys.stdin.isatty():
         value = typer.prompt("Storage token", hide_input=True).strip()
     else:
@@ -95,13 +96,15 @@ def status(as_json: bool = typer.Option(False, "--json")):
 
 @admin_ops_export_app.command("run")
 def run(
-    days: int | None = typer.Option(None, "--days", min=1, max=90, help="Days of the daily tables to re-send."),
+    days: int | None = typer.Option(
+        None, "--days", min=1, max=90, help="Days of the daily tables and recent rows to re-send."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Queue an export run now, ahead of its schedule.
 
     `POST /api/admin/ops-export/runs`. `--days` widens the window re-sent for the
-    daily tables; without it each table's own window applies."""
+    daily tables and the recent rows; without it each table's own window applies."""
     resp = api_post(f"{_BASE}/runs", params={"days": days} if days else None)
     if resp.status_code != 202:
         _fail(resp)

@@ -46,7 +46,7 @@ def recording_extractor(monkeypatch):
     turn the scripted stub off so the model path is the one that runs."""
     seen: list[LlmCallContext] = []
     monkeypatch.setattr(
-        "connectors.llm.create_extractor_from_env_or_config",
+        "connectors.llm.create_routed_extractor",
         lambda *_a, **_k: _RecordingExtractor(seen),
     )
     for module in (

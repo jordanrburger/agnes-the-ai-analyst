@@ -29,7 +29,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import validate_mcp_param_headers
-from mcp.types import CallToolResult, ListToolsResult, ToolAnnotations
+from mcp.types import CallToolResult, InitializeResult, ListToolsResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
 from starlette.concurrency import run_in_threadpool
 
@@ -69,6 +69,7 @@ _SDK_LIST_TOOLS_ATTR = "_agnes_sdk_list_tools"
 _SDK_CALL_TOOL_ATTR = "_agnes_sdk_call_tool"
 _TOOLS_LIST_FILTER_ATTR = "_agnes_tools_list_filter"
 _UNAUDITED_CALL_TOOL_ATTR = "_agnes_unaudited_call_tool"
+_INSTRUCTION_METHODS = frozenset({"initialize", "server/discover"})
 
 
 class PassthroughRefusal(RuntimeError):
@@ -134,6 +135,17 @@ def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]]) -
     return {name: value for name, value in given.items() if name in properties and value is not None}
 
 
+def _note_unavailable(caller: Any, caller_agent_id: Optional[str], tool_id: str, code: str) -> None:
+    try:
+        from app.api.mcp_policy import agent_call_authority, credential_agent_id, note_denial
+
+        active = _active_caller(caller)
+        agent_id = caller_agent_id if caller_agent_id is not None else credential_agent_id(active)
+        note_denial(agent_call_authority(active, agent_id), {"tool_id": tool_id}, code)
+    except Exception:
+        logger.warning("a refused passthrough call could not be recorded", exc_info=True)
+
+
 def _authorize_call(
     *,
     source: Optional[Dict[str, Any]],
@@ -171,13 +183,16 @@ def _authorize_call(
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
         forward_agent_id,
+        note_denial,
     )
     from src.agent_credentials import AgentCredentialUnavailable
 
     fresh = tool_registry_repo().get(tool_id)
     if fresh is None or fresh.get("mode") != PASSTHROUGH or not fresh.get("enabled", True):
+        _note_unavailable(caller, caller_agent_id, tool_id, "tool_unavailable")
         raise PassthroughRefusal(f"passthrough tool {tool_id!r} not found or disabled")
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
+        _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
     caller = _active_caller(caller)
     if caller_agent_id is None:
@@ -197,12 +212,14 @@ def _authorize_call(
     arguments = shaped["arguments"]
     live_source = mcp_sources_repo().get(fresh["source_id"])
     if live_source is None or not live_source.get("enabled", True):
+        note_denial(authority, fresh, "source_unavailable")
         raise PassthroughRefusal(
             source_unavailable_text(live_source or source, fresh["original_name"], fresh["source_id"])
         )
     try:
         enforce_source_url_runtime_policy(live_source)
     except SourceUrlRefused as exc:
+        note_denial(authority, fresh, "SourceUrlRefused")
         raise _source_url_refused(exc, live_source) from exc
     try:
         forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
@@ -212,10 +229,13 @@ def _authorize_call(
     try:
         enforce_per_user_credential(live_source, forward_user_id, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
+        note_denial(authority, fresh, "PerUserCredentialMissing")
         raise PassthroughRefusal(str(exc)) from exc
     except AgentCredentialUnavailable as exc:
+        note_denial(authority, fresh, "AgentCredentialUnavailable")
         raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
+        note_denial(authority, fresh, "PerUserCredentialUnavailable")
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
     try:
         enforce_agent_tool_arguments(fresh, authority, arguments)
@@ -683,6 +703,17 @@ def install_passthrough(
             logger.exception("passthrough tools/list failed; listing no passthrough tools")
             return []
 
+    def _source_instructions() -> str:
+        from src import mcp_source_instructions
+
+        if not mcp_source_instructions.enabled():
+            return ""
+        caller_agent_id = caller_agent_fn() if caller_agent_fn else None
+        catalog = passthrough_catalog(_is_foundation)
+        rows = _visible_catalog_rows(catalog, _caller(), caller_agent_id)
+        names = {sid: str(source.get("name") or sid) for sid, source in catalog.sources.items()}
+        return mcp_source_instructions.block_for(mcp_source_instructions.visible_sources(rows, names, prefixed=False))
+
     def _list(all_tools: list[Any]) -> list[Any]:
         return _foundation_visible(
             all_tools,
@@ -735,6 +766,8 @@ def install_passthrough(
 
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
+        if ctx.method in _INSTRUCTION_METHODS:
+            return await _add_source_instructions(result)
         if ctx.method != "tools/list":
             return result
 
@@ -758,6 +791,22 @@ def install_passthrough(
             for tool in await asyncio.to_thread(_hide, [SimpleNamespace(name=entry.get("name")) for entry in listed])
         }
         return {**result, "tools": [entry for entry in listed if entry.get("name") in keep]}
+
+    async def _add_source_instructions(result: Any) -> Any:
+        from src.mcp_source_instructions import with_source_block
+
+        try:
+            block = await asyncio.to_thread(_source_instructions)
+        except Exception:
+            logger.exception("MCP Source instructions could not be composed; initializing without them")
+            return result
+        if not block:
+            return result
+        if isinstance(result, InitializeResult):
+            return result.model_copy(update={"instructions": with_source_block(result.instructions, block)})
+        if isinstance(result, dict):
+            return {**result, "instructions": with_source_block(result.get("instructions"), block)}
+        return result
 
     previous_filter = mcp_instance.__dict__.get(_TOOLS_LIST_FILTER_ATTR)
     if previous_filter in mcp_instance.middleware:
@@ -807,6 +856,7 @@ def install_tool_call_audit(
 
     async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind
+        from src.audit_events import OWNER_ONLY_TOOLS
         from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
         set_client_kind("mcp")
@@ -818,7 +868,7 @@ def install_tool_call_audit(
             driven_by = getattr(caller, "caller_user_id", None)
         except Exception:
             caller_user_id = None
-        if not caller_user_id:
+        if not caller_user_id or name in OWNER_ONLY_TOOLS:
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
@@ -909,8 +959,11 @@ def _record_tool_called(
     user_agent: str | None,
 ) -> None:
     try:
+        from app.api.mcp_streamable import _current_chat_turn_id
         from src.product_events import emit as product_events
 
+        if not product_events.enabled():
+            return
         ok = result_marker == "success"
         product_events.record(
             "tool.called",
@@ -927,6 +980,7 @@ def _record_tool_called(
                 "args_hash": args_hash,
                 "driven_by": hashlib.sha256(str(driven_by).encode("utf-8")).hexdigest()[:16] if driven_by else None,
                 "user_agent": (user_agent or "")[:120] or None,
+                "turn_id": _current_chat_turn_id(),
             },
         )
     except Exception:

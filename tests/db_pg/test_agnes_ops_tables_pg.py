@@ -84,13 +84,20 @@ def _boot() -> None:
     ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
 
 
-def _call(*, user_id: str, purpose: str = "chat_turn", status: str = "ok", error_type: str | None = None) -> dict:
+def _call(
+    *,
+    user_id: str,
+    purpose: str = "chat_turn",
+    status: str = "ok",
+    error_type: str | None = None,
+    model: str = "claude-sonnet-5",
+) -> dict:
     record = build_record(
         kind="completion",
         context=LlmCallContext(user_id=user_id, workload="chat", purpose=purpose),
         provider="anthropic",
         upstream="anthropic",
-        model_requested="claude-sonnet-5",
+        model_requested=model,
         model_response=None,
         usage={"input_tokens": 10, "output_tokens": 20},
         latency_ms=100,
@@ -137,6 +144,8 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
             _call(user_id="analyst1", status="error", error_type="ConnectionError"),
             _call(user_id="analyst1", status="error", error_type="could not parse alice@example.com's table"),
             *[_call(user_id="analyst1", purpose=p) for p in personal_purposes],
+            _call(user_id="analyst1", purpose="model_labels", model="claude-haiku-4-5@20251001"),
+            _call(user_id="analyst1", purpose="model_labels", model="alice@example.com"),
         ]
     )
     token = _maintainer_token(seeded_app_both)
@@ -156,6 +165,12 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
     assert rows[("chat_turn", "other")] == 1
     assert rows[("personal_memory", None)] == len(personal_purposes)
     assert {r[0] for r in body["rows"]}.isdisjoint(personal_purposes)
+    labels = _query(
+        seeded_app_both,
+        token,
+        "SELECT model FROM agnes_ops_llm_daily WHERE purpose = 'model_labels' ORDER BY 1",
+    ).json()["rows"]
+    assert [r[0] for r in labels] == ["claude-haiku-4-5@20251001", "other"]
 
     activity = _query(
         seeded_app_both, token, "SELECT COALESCE(SUM(active_users), 0), SUM(n) FROM agnes_ops_active_users_daily"
@@ -269,6 +284,95 @@ def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, 
     assert personal not in {r[0] for r in calls["rows"]}
     assert len(calls["rows"]) == 2
     assert audit["rows"] == [["other", None, "corr-1"], ["denied", "table", "corr-2"]]
+
+
+def test_cost_columns_and_check_cost_views(seeded_app_both, switch_on):
+    _boot()
+    usage = {"input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 400, "cache_creation_tokens": 50}
+
+    def cached_call(batch: bool) -> dict:
+        return build_record(
+            kind="completion",
+            context=LlmCallContext(user_id="analyst1", workload="session_analysis", purpose="cached_probe"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-sonnet-5",
+            model_response=None,
+            usage=usage,
+            latency_ms=100,
+            status="ok",
+            batch=batch,
+        ).to_row()
+
+    calls = [cached_call(False), cached_call(True)]
+    llm_calls_repo().insert_batch(calls)
+    cache_cost = sum(
+        (400 * c["priced_as"]["cache_read_per_mtok"] + 50 * c["priced_as"]["cache_write_per_mtok"])
+        / 1_000_000
+        * c["priced_as"]["batch_multiplier"]
+        for c in calls
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, action, status, subject, payload) VALUES "
+                "('prop-org', 'create', 'unverified', 's', CAST('{\"scope\": \"all\"}' AS jsonb)), "
+                "('prop-own', 'create', 'unverified', 's', CAST('{\"scope\": \"user:analyst1\"}' AS jsonb))"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_checks (id, question, expectations, origin, proposal_id, status, runs_per_check) "
+                "VALUES ('chk-org', 'q', CAST('{}' AS jsonb), 'authored', 'prop-org', 'active', 3), "
+                "('chk-own', 'q', CAST('{}' AS jsonb), 'authored', 'prop-own', 'active', 3)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_check_evaluations (id, proposal_id, trigger, status, runs_per_arm, margin, "
+                "baseline_rate, candidate_rate, cost_usd) VALUES "
+                "('ev-org', 'prop-org', 'proposal', 'unverified', 3, 0.1, 0, 0, 0.5), "
+                "('ev-own', 'prop-own', 'proposal', 'unverified', 3, 0.1, 0, 0, 9)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_check_runs (id, evaluation_id, check_id, arm, role, passes, attempts) VALUES "
+                "('run-org', 'ev-org', 'chk-org', 'baseline', 'proposal', 0, 3), "
+                "('run-org-c', 'ev-org', 'chk-org', 'candidate', 'proposal', 0, 2), "
+                "('run-own', 'ev-own', 'chk-own', 'baseline', 'proposal', 0, 3)"
+            )
+        )
+    token = _maintainer_token(seeded_app_both)
+
+    daily = _query(
+        seeded_app_both,
+        token,
+        "SELECT calls, cache_read_tokens, cache_creation_tokens, provider, batch_calls, cache_cost_usd "
+        "FROM agnes_ops_llm_daily WHERE purpose = 'cached_probe'",
+    ).json()
+    recent = _query(
+        seeded_app_both,
+        token,
+        "SELECT batch, cache_read_tokens, provider FROM agnes_ops_llm_calls_recent "
+        "WHERE purpose = 'cached_probe' ORDER BY batch",
+    ).json()
+    proposals = _query(
+        seeded_app_both,
+        token,
+        "SELECT id, check_evaluations, check_runs_per_arm, check_attempts, check_cost_usd, "
+        "check_samples_baseline, check_samples_candidate FROM agnes_ops_proposals_recent",
+    ).json()
+    checks = _query(
+        seeded_app_both,
+        token,
+        "SELECT trigger_kind, status, evaluations, no_signal, attempts, cost_usd FROM agnes_ops_memory_checks_daily",
+    ).json()
+
+    assert daily["rows"] == [[2, 800, 100, "anthropic", 1, pytest.approx(cache_cost, abs=1e-6)]]
+    assert recent["rows"] == [[False, 400, "anthropic"], [True, 400, "anthropic"]]
+    assert proposals["rows"] == [["prop-org", 1, 3, 5, 0.5, 3, 2]]
+    assert checks["rows"] == [["proposal", "unverified", 1, 1, 5, 0.5]]
 
 
 def test_memory_views_show_organisation_memory_only(seeded_app_both, switch_on):

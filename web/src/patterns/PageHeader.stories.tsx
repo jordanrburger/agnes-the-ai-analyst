@@ -44,6 +44,20 @@ export const LongUnbrokenTitleOnPhone: Story = {
   ],
 }
 
+export const LongTitleWithPrimaryActionInNarrowContainer: Story = {
+  args: {
+    title: 'Quarterly customer success review for the enterprise accounts team',
+    primaryAction: <Button>Done</Button>,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 600 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
 const COVER =
   'data:image/svg+xml,' +
   encodeURIComponent(
@@ -167,4 +181,15 @@ export const KindTileAndFacts: Story = {
 export const KindTileAndFactsOnPhone: Story = {
   args: KindTileAndFacts.args,
   decorators: LongUnbrokenTitleOnPhone.decorators,
+}
+
+export const BackTrail: Story = {
+  args: {
+    eyebrow: 'File',
+    title: 'plan.pdf',
+    subtitle: 'One file in the Q3 reports collection, with its own sharing.',
+    back: { href: '#collection', label: 'Q3 reports' },
+    crumbs: [{ href: '#library', label: 'Library' }],
+    kind: 'doc',
+  },
 }

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 REASONS = (
@@ -10,10 +10,14 @@ REASONS = (
     "error",
     "regression",
     "no_lift",
+    "checks_redrafted",
+    "unproven",
     "budget_exhausted",
     "decided",
     "stale",
     "audience_not_checkable",
+    "domains_deleted",
+    "no_domain",
     "directive_flagged",
     "recheck_passed",
     "recheck_failed",
@@ -90,6 +94,16 @@ def clears_margin(lift: float, margin: float) -> bool:
     return lift >= margin - _TOLERANCE
 
 
+def both_arms_failed(verdict: Verdict) -> bool:
+    return (
+        verdict.reason == "no_lift"
+        and verdict.baseline_rate is not None
+        and verdict.candidate_rate is not None
+        and verdict.baseline_rate <= _TOLERANCE
+        and verdict.candidate_rate <= _TOLERANCE
+    )
+
+
 def _pairs(results: Sequence[ArmResult]) -> dict[str, dict[str, ArmResult]]:
     pairs: dict[str, dict[str, ArmResult]] = {}
     for result in results:
@@ -97,7 +111,7 @@ def _pairs(results: Sequence[ArmResult]) -> dict[str, dict[str, ArmResult]]:
     return pairs
 
 
-def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
+def score_evaluation(results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = ()) -> Verdict:
     proposal_ids = {r.check_id for r in results if r.role == ROLE_PROPOSAL}
     if not proposal_ids:
         return _unverified("no_checks")
@@ -115,6 +129,10 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
     for arms in proposal_pairs:
         if got_worse(_rate(arms[ARM_CANDIDATE]), _rate(arms[ARM_BASELINE])):
             return _unverified("regression", baseline_rate, candidate_rate)
+    for check_id in proposal_ids & set(revised):
+        arms = pairs[check_id]
+        if not clears_margin(_rate(arms[ARM_CANDIDATE]) - _rate(arms[ARM_BASELINE]), margin):
+            return _unverified("regression", baseline_rate, candidate_rate)
     for check_id, arms in pairs.items():
         if check_id in proposal_ids:
             continue
@@ -123,6 +141,47 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
     if not clears_margin(candidate_rate - baseline_rate, margin):
         return _unverified("no_lift", baseline_rate, candidate_rate)
     return Verdict(STATUS_VERIFIED, "verified", baseline_rate, candidate_rate)
+
+
+def _best_rate(result: ArmResult) -> float:
+    open_positions = max(0, result.expected - result.attempts)
+    return (result.passes + open_positions) / (result.attempts + open_positions)
+
+
+def _worst_rate(result: ArmResult) -> float:
+    open_positions = max(0, result.expected - result.attempts)
+    return result.passes / (result.attempts + open_positions)
+
+
+def cannot_verify(results: Sequence[ArmResult], *, margin: float) -> bool:
+    arms = _pairs([r for r in results if r.role == ROLE_PROPOSAL])
+    pairs = [p for p in arms.values() if ARM_BASELINE in p and ARM_CANDIDATE in p]
+    if not pairs:
+        return False
+    best_lift = sum(_best_rate(p[ARM_CANDIDATE]) - _worst_rate(p[ARM_BASELINE]) for p in pairs) / len(pairs)
+    return best_lift < margin - _TOLERANCE
+
+
+def _complete(result: ArmResult) -> bool:
+    return result.attempts >= required_attempts(result.expected)
+
+
+def _complete_arm_rate(results: Sequence[ArmResult], arm: str) -> float | None:
+    arm_results = [r for r in results if r.arm == arm]
+    if not arm_results or not all(_complete(r) for r in arm_results):
+        return None
+    return sum(_rate(r) for r in arm_results) / len(arm_results)
+
+
+def futile_verdict(results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = ()) -> Verdict:
+    proposal = [r for r in results if r.role == ROLE_PROPOSAL]
+    if proposal and all(_complete(r) for r in proposal):
+        scored = score_evaluation(proposal, margin=margin, revised=revised)
+        if scored.status == STATUS_UNVERIFIED:
+            return scored
+    return _unverified(
+        "no_lift", _complete_arm_rate(proposal, ARM_BASELINE), _complete_arm_rate(proposal, ARM_CANDIDATE)
+    )
 
 
 def score_recheck(results: Sequence[ArmResult]) -> RecheckVerdict:

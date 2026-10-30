@@ -1,8 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { ExclusiveFacetFilter, IndexPage, SidePanel, type ExclusiveFacet } from '../../patterns'
+import {
+  ExclusiveFacetFilter,
+  IndexPage,
+  SidePanel,
+  ViewTabs,
+  type ExclusiveFacet,
+} from '../../patterns'
 import { useCommentComposer } from '../../features/issues/useCommentComposer'
 import { DETAIL_REFRESH_MS, issuesApi, LIST_REFRESH_MS } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
@@ -11,6 +17,7 @@ import {
   issueDetailSubtitle,
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
+import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 
 declare global {
@@ -20,6 +27,9 @@ declare global {
 }
 
 const SUBJECT = 'Everything you’ve reported through “Report a problem”, and where each one stands.'
+
+const ASSIGNED_SUBJECT =
+  'Reports assigned to a team you are in. Reply, resolve, or pass one to another team.'
 
 const STATUS_FACET: ExclusiveFacet = {
   key: 'status',
@@ -36,10 +46,17 @@ const QUERY_BASE = ['my-issues'] as const
 
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
-type MyIssuesSearch = { report?: string }
+type MyIssuesSearch = { report?: string; scope?: 'assigned' }
 
 function validateSearch(raw: Record<string, unknown>): MyIssuesSearch {
-  return typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}
+  return {
+    ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
+    ...(raw.scope === 'assigned' ? { scope: 'assigned' as const } : {}),
+  }
+}
+
+function scopeHref(scope: 'mine' | 'assigned'): string {
+  return scope === 'assigned' ? '/me/issues?scope=assigned' : '/me/issues'
 }
 
 export const Route = createFileRoute('/me/issues')({
@@ -52,18 +69,31 @@ function MyIssuesRoute() {
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const { report: openId } = Route.useSearch()
+  const { report: openId, scope } = Route.useSearch()
   const navigate = Route.useNavigate()
 
   const openReport = (id: string | null) => {
-    void navigate({ resetScroll: false, search: id ? { report: id } : {}, replace: true })
+    void navigate({
+      resetScroll: false,
+      search: { ...(scope ? { scope } : {}), ...(id ? { report: id } : {}) },
+      replace: true,
+    })
   }
 
-  const issues = useQuery({
+  const mine = useQuery({
     queryKey: [...QUERY_BASE, status],
     queryFn: () => client.mine(status),
     refetchInterval: LIST_REFRESH_MS,
   })
+  const responderQueue = mine.data?.responderQueue === true
+  const onAssigned = scope === 'assigned'
+  const assigned = useQuery({
+    queryKey: [...QUERY_BASE, 'assigned', status],
+    queryFn: () => client.assigned(status),
+    enabled: onAssigned,
+    refetchInterval: LIST_REFRESH_MS,
+  })
+  const issues = onAssigned ? assigned : mine
 
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: QUERY_BASE }),
@@ -80,6 +110,29 @@ function MyIssuesRoute() {
     queryFn: () => client.detail(openId!),
     enabled: openId !== undefined,
     refetchInterval: DETAIL_REFRESH_MS,
+  })
+
+  const resolve = useMutation({
+    mutationFn: (note: string) => client.resolveAssigned(openId!, note),
+    onSuccess: (done) => {
+      toast('Resolved #' + (done.number ?? '') + '.', 'success')
+      return refresh()
+    },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+
+  const reassign = useMutation({
+    mutationFn: ({ to, reason, version }: { to: string; reason: string; version: number }) =>
+      client.reassign(openId!, to, reason, version),
+    onSuccess: (done) => {
+      toast('Moved #' + done.number + ' to ' + done.responder.name + '.', 'success')
+      openReport(null)
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(e.message, 'error')
+      return refresh()
+    },
   })
 
   const composer = useCommentComposer({
@@ -104,8 +157,26 @@ function MyIssuesRoute() {
       header={{
         eyebrow: 'Account',
         title: 'My reports',
-        subtitle: SUBJECT,
+        subtitle: onAssigned ? ASSIGNED_SUBJECT : SUBJECT,
       }}
+      views={
+        responderQueue || onAssigned ? (
+          <ViewTabs
+            views={[
+              { id: 'mine', label: 'My reports', href: scopeHref('mine') },
+              { id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') },
+            ]}
+            activeId={onAssigned ? 'assigned' : 'mine'}
+            onSelect={(id) =>
+              void navigate({
+                search: id === 'assigned' ? { scope: 'assigned' } : {},
+                replace: true,
+                resetScroll: false,
+              })
+            }
+          />
+        ) : undefined
+      }
       filter={
         <ExclusiveFacetFilter
           facet={STATUS_FACET}
@@ -122,8 +193,8 @@ function MyIssuesRoute() {
       }}
       body={{
         columns: issueColumns(showCategory, {
-          basePath: '/me/issues',
-          viewer: 'reporter',
+          basePath: scopeHref(onAssigned ? 'assigned' : 'mine'),
+          viewer: onAssigned ? 'admin' : 'reporter',
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
@@ -131,7 +202,12 @@ function MyIssuesRoute() {
         tableExtraClassName: 'iss-table',
         messages: {
           loading: 'Loading…',
-          empty: (
+          empty: onAssigned ? (
+            <p>
+              Nothing is assigned to your teams. A report shows up here when triage or a teammate
+              assigns it to a team you are in, and you get an item in your Inbox when it does.
+            </p>
+          ) : (
             <>
               <p>You haven&rsquo;t reported anything yet.</p>
               <p>
@@ -155,6 +231,19 @@ function MyIssuesRoute() {
           loading={detail.isPending}
           error={detail.isError ? detail.error.message : null}
           composer={composer}
+          viewer={detail.data?.triage ? 'admin' : 'reporter'}
+          adminPanel={
+            detail.data?.triage ? (
+              <IssueResponderPanel
+                detail={detail.data}
+                triage={detail.data.triage}
+                onReassign={(to, reason, version) => reassign.mutate({ to, reason, version })}
+                reassigning={reassign.isPending}
+                onResolve={(note) => resolve.mutate(note)}
+                resolving={resolve.isPending}
+              />
+            ) : null
+          }
           onReportNew={
             window.AgnesIssueReport
               ? () => {

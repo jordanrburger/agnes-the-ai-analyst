@@ -148,6 +148,12 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
     ),
     "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
+    "usage.llm_routes": AuditEvent(
+        "usage.llm_routes", "read", "An admin read which model each LLM workload and purpose routes to."
+    ),
+    "usage.shadow_runs": AuditEvent(
+        "usage.shadow_runs", "read", "An admin read how shadow runs compared with the real agent runs."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
@@ -234,8 +240,8 @@ CATALOG: dict[str, AuditEvent] = {
     "session_analysis.finding.dismiss": AuditEvent(
         "session_analysis.finding.dismiss",
         "mutation",
-        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic or Category until its "
-        "condition has stayed clear for a full window and comes back.",
+        "An admin dismissed a Topic Finding; it stops flagging its Conversation Topic, Category or agent until "
+        "its condition has stayed clear for a full window and comes back.",
     ),
     "session_analysis.finding.list_view": AuditEvent(
         "session_analysis.finding.list_view",
@@ -321,7 +327,8 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.personal_capture": AuditEvent(
         "memory.personal_capture",
         "mutation",
-        "Session analysis wrote a note it captured from a person's conversation into their notebook.",
+        "Session analysis wrote a note it captured from a person's conversation into their notebook. "
+        "Only that person sees the row; it carries the note and its status, never the conversation, signal or turns.",
     ),
     "memory.agent_capture": AuditEvent(
         "memory.agent_capture",
@@ -690,7 +697,7 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.funding_users.read": AuditEvent(
         "wallet.funding_users.read", "read", "Funding Users were searched to filter Agent Wallet records."
     ),
-    "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
+    "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed, or one Merchant was read."),
     "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
     "wallet.notice.read": AuditEvent(
         "wallet.notice.read", "read", "One Agent Wallet notice was read with its workflow state."
@@ -898,6 +905,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Twilio reported a phone call's status change; a finished call was closed and its minutes recorded.",
     ),
+    "voice.twilio.opening": AuditEvent(
+        "voice.twilio.opening",
+        "mutation",
+        "A workflow phone call was answered; what the callee first said was passed on and the call was connected.",
+    ),
     "voice.twilio.extension": AuditEvent(
         "voice.twilio.extension",
         "mutation",
@@ -907,6 +919,26 @@ CATALOG: dict[str, AuditEvent] = {
         "voice.twilio.pin",
         "mutation",
         "A caller answered the phone PIN prompt of a PIN-protected agent; the outcome was recorded, never the PIN.",
+    ),
+    "voice.outbound.place": AuditEvent(
+        "voice.outbound.place",
+        "mutation",
+        "A workflow phone call was placed through Twilio, or its placement ended with an unknown outcome.",
+    ),
+    "voice.outbound.outcome": AuditEvent(
+        "voice.outbound.outcome",
+        "mutation",
+        "The result of a workflow phone call was recorded: its outcome and whether processing or placement was uncertain.",
+    ),
+    "voice.outbound.cancel": AuditEvent(
+        "voice.outbound.cancel",
+        "mutation",
+        "A workflow phone call was cancelled with its workflow run and hung up.",
+    ),
+    "voice.outbound.quarantine": AuditEvent(
+        "voice.outbound.quarantine",
+        "system",
+        "A Twilio status callback that matched no workflow phone call was refused; only its call SID and status were kept.",
     ),
     "phone.pin.set": AuditEvent(
         "phone.pin.set", "mutation", "A user set or changed their personal phone PIN, which also lifts a lock."
@@ -1103,7 +1135,9 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.conversation.ensure": AuditEvent(
         "agent.conversation.ensure", "mutation", "A person opened or created their main conversation with an agent."
     ),
-    "agent.topic.create": AuditEvent("agent.topic.create", "mutation", "A person opened a topic with an agent."),
+    "agent.topic.create": AuditEvent(
+        "agent.topic.create", "mutation", "A person opened a topic with an agent."
+    ),
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
     ),
@@ -1124,7 +1158,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat_channel.delete": AuditEvent(
         "chat_channel.delete", "mutation", "A channel owner erased a channel with all of its threads and messages."
     ),
-    "chat_channel.member_add": AuditEvent("chat_channel.member_add", "mutation", "A person was added to a channel."),
+    "chat_channel.member_add": AuditEvent(
+        "chat_channel.member_add", "mutation", "A person was added to a channel."
+    ),
     "chat_channel.member_role": AuditEvent(
         "chat_channel.member_role", "mutation", "A channel owner changed a member's role."
     ),
@@ -1214,7 +1250,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat_channel.admin_list": AuditEvent(
         "chat_channel.admin_list", "read", "An admin listed every channel on the instance."
     ),
-    "chat_channel.admin_archive": AuditEvent("chat_channel.admin_archive", "mutation", "An admin archived a channel."),
+    "chat_channel.admin_archive": AuditEvent(
+        "chat_channel.admin_archive", "mutation", "An admin archived a channel."
+    ),
     "chat_channel.admin_delete": AuditEvent(
         "chat_channel.admin_delete", "mutation", "An admin erased a channel with all of its threads and messages."
     ),
@@ -1316,9 +1354,7 @@ CATALOG: dict[str, AuditEvent] = {
         "standing_instruction.remove", "mutation", "A person removed one of their standing instructions."
     ),
     "standing_instruction.undo": AuditEvent(
-        "standing_instruction.undo",
-        "mutation",
-        "A person undid the latest change to one of their standing instructions.",
+        "standing_instruction.undo", "mutation", "A person undid the latest change to one of their standing instructions."
     ),
     "standing_instruction.share": AuditEvent(
         "standing_instruction.share",
@@ -1326,14 +1362,13 @@ CATALOG: dict[str, AuditEvent] = {
         "An agent's owner shared one of their own standing instructions with everyone who uses the agent.",
     ),
     "standing_instruction.unshare": AuditEvent(
-        "standing_instruction.unshare",
-        "mutation",
-        "An agent's owner stopped sharing one of their standing instructions.",
+        "standing_instruction.unshare", "mutation", "An agent's owner stopped sharing one of their standing instructions."
     ),
     "standing_instruction.capture": AuditEvent(
         "standing_instruction.capture",
         "mutation",
-        "The server recorded standing instructions from a person's own message in a chat with an agent.",
+        "The server recorded standing instructions from a person's own message in a chat with an agent. "
+        "Only that person sees the row; it never names the conversation.",
     ),
     "agent.session.approval": AuditEvent(
         "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."
@@ -1606,6 +1641,12 @@ CATALOG: dict[str, AuditEvent] = {
         "(nothing written, params.errors items failed their checks) or error.conflict (lost a race, nothing written). "
         "Each applied item also writes its own resource_grant.created or resource_grant.deleted row.",
     ),
+    "resource_grant.access_level_updated": AuditEvent(
+        "resource_grant.access_level_updated",
+        "mutation",
+        "An admin changed a collection grant's level between read and edit; params carry the prior and new "
+        "level, the group and the collection.",
+    ),
     "access_policy.compile": AuditEvent(
         "access_policy.compile", "mutation", "An admin compiled a table access policy's SQL from its builder form."
     ),
@@ -1674,6 +1715,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mcp_source.member_access.clear",
         "mutation",
         "An admin stopped granting an MCP source's future tools automatically; existing grants stay.",
+    ),
+    "mcp_source.instructions.approve": AuditEvent(
+        "mcp_source.instructions.approve",
+        "mutation",
+        "An admin approved the instructions an MCP source sent, so the model receives them with its tools.",
+    ),
+    "mcp_source.instructions.revoke": AuditEvent(
+        "mcp_source.instructions.revoke",
+        "mutation",
+        "An admin stopped delivering an MCP source's instructions to the model.",
     ),
     "mcp_source.tools.discovered": AuditEvent(
         "mcp_source.tools.discovered",
@@ -1804,6 +1855,9 @@ CATALOG: dict[str, AuditEvent] = {
     "sso.test_config": AuditEvent(
         "sso.test_config", "read", "An admin tested the SSO configuration's discovery document."
     ),
+    "sso.test_result_read": AuditEvent(
+        "sso.test_result_read", "read", "An admin read the result of an SSO test sign-in."
+    ),
     "sso.client_secret_set": AuditEvent("sso.client_secret_set", "mutation", "The SSO client secret was set."),
     "sso.config_update": AuditEvent("sso.config_update", "mutation", "The SSO configuration was updated."),
     "agent.builder_turn": AuditEvent(
@@ -1922,9 +1976,7 @@ CATALOG: dict[str, AuditEvent] = {
         "the model call itself is in the llm_calls ledger).",
     ),
     "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
-    "home.layout.reset": AuditEvent(
-        "home.layout.reset", "mutation", "A person reset their Home to the default arrangement."
-    ),
+    "home.layout.reset": AuditEvent("home.layout.reset", "mutation", "A person reset their Home to the default arrangement."),
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
     "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
@@ -2195,6 +2247,18 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "decision_request.browse": AuditEvent(
         "decision_request.browse", "read", "Someone listed or read decision requests they may see."
+    ),
+    "cant_answer_report.file": AuditEvent(
+        "cant_answer_report.file",
+        "mutation",
+        "Someone (person or agent) filed a Can't-Answer Report saying what data or definition was missing.",
+    ),
+    "data_request.list": AuditEvent("data_request.list", "read", "An admin listed the Data Requests."),
+    "data_request.read": AuditEvent(
+        "data_request.read", "read", "An admin read one Data Request with the reports people filed into it."
+    ),
+    "data_request.resolve": AuditEvent(
+        "data_request.resolve", "mutation", "An admin resolved a Data Request as added, a duplicate or declined."
     ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
@@ -2567,7 +2631,19 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.user_summary_read": AuditEvent(
         "memory.user_summary_read", "read", "An admin read the counts of one person's personal memory."
     ),
-    "memory.user_erase": AuditEvent("memory.user_erase", "mutation", "An admin erased one person's personal memory."),
+    "memory.user_erase": AuditEvent(
+        "memory.user_erase", "mutation", "An admin erased one person's personal memory."
+    ),
+    "memory.sensitive_notes_screen": AuditEvent(
+        "memory.sensitive_notes_screen",
+        "mutation",
+        "An admin screened automatically saved personal notes for sensitive topics; params hold counts, never text.",
+    ),
+    "memory.sensitive_note_archive": AuditEvent(
+        "memory.sensitive_note_archive",
+        "mutation",
+        "A screen took one automatically saved personal note out of use; params name its category, never its text.",
+    ),
     "knowledge_repository.created": AuditEvent(
         "knowledge_repository.created",
         "mutation",
@@ -2649,13 +2725,19 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposal_decide",
         "mutation",
         "A memory proposal was approved or rejected, by a reviewer, by a decision owner answering a memory "
-        "conflict request, or automatically by the approval policy for a contradiction its owner resolved; "
-        "an approval changed the item store.",
+        "conflict request, or automatically by the approval policy for a contradiction its owner resolved or "
+        "a new item the checks showed was already known; an approval changed the item store.",
     ),
     "memory.proposal_statement_edited": AuditEvent(
         "memory.proposal_statement_edited",
         "mutation",
         "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
+    ),
+    "memory.proposal_cosign": AuditEvent(
+        "memory.proposal_cosign",
+        "mutation",
+        "A domain curator co-signed a waiting memory proposal that names several domains, recording that it looks "
+        "right for one domain they curate; an admin still decides it.",
     ),
     "memory.proposals_merged": AuditEvent(
         "memory.proposals_merged",
@@ -2965,7 +3047,7 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.query_cost_read": AuditEvent(
         "data_app.query_cost_read",
         "read",
-        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, data scanned and billed, estimated spend and who ran them.",
+        "An owner, collaborator or Admin read what a hosted data app's queries cost: queries, how long they ran, data scanned and billed, and who ran them.",
     ),
     "data_app.usage_tracking": AuditEvent(
         "data_app.usage_tracking",
@@ -3097,6 +3179,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin reset a SharePoint connection's facts ledger entries that carry no claims, "
         "so the next pass re-extracts them.",
+    ),
+    "sharepoint_connection.facts_prune_excluded": AuditEvent(
+        "sharepoint_connection.facts_prune_excluded",
+        "mutation",
+        "An admin removed fact-graph evidence from documents a SharePoint connection's exclude_paths "
+        "keep out of fact extraction, or counted it with a dry run.",
     ),
     # -- Cooperative stop (owner-frustration fix, 2026-09-01) -----------------
     "extraction.stop_requested": AuditEvent(
@@ -3384,7 +3472,10 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The uploader deleted a file on their own issue comment before it reached the support tracker",
     ),
-    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin, or a responder of it, resolved an issue"),
+    "issue.reassigned": AuditEvent(
+        "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
+    ),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",
         "mutation",
@@ -3394,6 +3485,11 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.external_rebound",
         "mutation",
         "A reply on an issue report whose ticket was closed moved the report to a follow-up ticket",
+    ),
+    "issue.triage_rubric_saved": AuditEvent(
+        "issue.triage_rubric_saved",
+        "mutation",
+        "An admin saved the issue triage rubric: who answers which issue reports",
     ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
@@ -3418,6 +3514,9 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
     ),
     "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    "issue.responder_queue_read": AuditEvent(
+        "issue.responder_queue_read", "read", "A responder read the issue reports assigned to their groups"
+    ),
     "issue.file_link_download": AuditEvent(
         "issue.file_link_download",
         "read",
@@ -3567,6 +3666,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The browser reported whether the person accepted or rejected an editor assistant proposal "
         "(measurement only; the first outcome of a turn wins).",
+    ),
+    "artifact.working_copy.assist_chat_clear": AuditEvent(
+        "artifact.working_copy.assist_chat_clear",
+        "mutation",
+        "The person erased the editor assistant conversation saved with their working copy to start a new one "
+        "(the conversation is also cleared when the draft is published, which the publish row covers).",
     ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",
@@ -3769,12 +3874,30 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.run.test": AuditEvent(
         "workflow.run.test",
         "mutation",
-        "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run.",
+        "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run or replay an earlier run's input.",
+    ),
+    "workflow.run.form": AuditEvent(
+        "workflow.run.form",
+        "mutation",
+        "A person submitted a workflow's form and started a live run with the owner's authority; only the run id "
+        "and whether it was new are recorded, never the answers.",
+    ),
+    "workflow.form.view": AuditEvent(
+        "workflow.form.view",
+        "read",
+        "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
     ),
     "workflow.run.cancel": AuditEvent(
         "workflow.run.cancel",
         "mutation",
         "A workflow run and every run nested in it were asked to stop; an attempt in flight became outcome-unknown.",
+    ),
+    "workflow.invocation.reconcile": AuditEvent(
+        "workflow.invocation.reconcile",
+        "mutation",
+        "A person settled a workflow action whose outcome was unknown as sent or not sent, as the owner, an "
+        "active deputy or the person whose connection made the send; the note is kept with the receipt, "
+        "never in the audit row.",
     ),
     "workflow.run.read": AuditEvent(
         "workflow.run.read",
@@ -3786,11 +3909,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
     ),
+    "workflow.version.restore": AuditEvent(
+        "workflow.version.restore",
+        "mutation",
+        "An Editor saved an older version's definition of a workflow as a new version; nothing was activated.",
+    ),
     "workflow.approval.decide": AuditEvent(
         "workflow.approval.decide",
         "mutation",
         "A person approved or rejected one proposed outside action of a workflow run, as the named approver, "
         "the owner or an active deputy; the content is identified by its hash, never recorded.",
+    ),
+    "workflow.task.answer": AuditEvent(
+        "workflow.task.answer",
+        "mutation",
+        "A person answered a workflow step that was given to them by name; the answer is never recorded.",
     ),
     "workflow.activate": AuditEvent(
         "workflow.activate",
@@ -3802,9 +3935,7 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.deactivate", "mutation", "A workflow's owner retired its active activation."
     ),
     "workflow.pause": AuditEvent(
-        "workflow.pause",
-        "mutation",
-        "A workflow was paused by its owner, by an active deputy, or by the workflow watcher after repeated failed runs.",
+        "workflow.pause", "mutation", "A workflow was paused by its owner, by an active deputy, or by the workflow watcher after repeated failed runs."
     ),
     "workflow.resume": AuditEvent(
         "workflow.resume", "mutation", "A paused workflow was resumed by its owner or by an active deputy."
@@ -3820,6 +3951,65 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A consent was withdrawn by the person who gave it or by the workflow's owner; the authority epoch "
         "moved and an active workflow was paused.",
+    ),
+    "workflow.event_webhook.set": AuditEvent(
+        "workflow.event_webhook.set",
+        "mutation",
+        "A workflow's owner set the HTTPS address that receives its run events and got a new signing secret; "
+        "events still queued for the old address were dropped. Only the host is recorded, never the full address or the secret.",
+    ),
+    "workflow.event_webhook.remove": AuditEvent(
+        "workflow.event_webhook.remove",
+        "mutation",
+        "A workflow's owner removed the address that receives its run events; events still queued were dropped.",
+    ),
+    "workflow.event_webhook.rotate": AuditEvent(
+        "workflow.event_webhook.rotate",
+        "mutation",
+        "A workflow's owner replaced the signing secret of its run-event address; the secret is never recorded.",
+    ),
+    "workflow.event_webhook.reenable": AuditEvent(
+        "workflow.event_webhook.reenable",
+        "mutation",
+        "A workflow's owner turned run-event deliveries back on after repeated failures had stopped them.",
+    ),
+    "workflow.event_webhook.read": AuditEvent(
+        "workflow.event_webhook.read",
+        "read",
+        "A workflow's owner read the address that receives its run events and its delivery health; the secret is never shown.",
+    ),
+    "workflow.webhook_trigger.arm": AuditEvent(
+        "workflow.webhook_trigger.arm",
+        "mutation",
+        "A workflow's owner armed the signed webhook that starts the workflow, or armed it again with a new secret. "
+        "Only the provider and limits are recorded, never the secret.",
+    ),
+    "workflow.webhook_trigger.disarm": AuditEvent(
+        "workflow.webhook_trigger.disarm",
+        "mutation",
+        "A workflow's owner turned off the signed webhook that starts the workflow.",
+    ),
+    "workflow.webhook_trigger.rotate": AuditEvent(
+        "workflow.webhook_trigger.rotate",
+        "mutation",
+        "A workflow's owner replaced the signing secret of its webhook trigger; the secret is never recorded.",
+    ),
+    "workflow.webhook_trigger.read": AuditEvent(
+        "workflow.webhook_trigger.read",
+        "read",
+        "A workflow's owner read its webhook trigger settings and delivery counts; the secret is never shown.",
+    ),
+    "workflow_trigger.fire": AuditEvent(
+        "workflow_trigger.fire",
+        "system",
+        "A signed delivery reached a workflow's webhook trigger and was accepted, ignored, recognised as a repeat "
+        "or refused for a limit. Only the provider, outcome, run id and size are recorded, never the payload.",
+    ),
+    "workflow_trigger.rejected": AuditEvent(
+        "workflow_trigger.rejected",
+        "system",
+        "A delivery to a workflow's webhook trigger failed authentication (bad signature, stale timestamp or "
+        "unreadable secret).",
     ),
     "workflow.deputy.set": AuditEvent(
         "workflow.deputy.set", "mutation", "A workflow's owner named a deputy until an end date."
@@ -3970,6 +4160,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin tested the artifact object store, writing, reading back and deleting one probe object.",
     ),
+    "workflow.reply_mailbox.set": AuditEvent(
+        "workflow.reply_mailbox.set",
+        "mutation",
+        "The IMAP credentials of the mailbox that receives replies to workflow emails were set or rotated in the vault.",
+    ),
+    "workflow.reply_mailbox.clear": AuditEvent(
+        "workflow.reply_mailbox.clear",
+        "mutation",
+        "The IMAP credentials of the workflow reply mailbox were cleared from the vault.",
+    ),
+    "workflow.reply_mailbox.read": AuditEvent(
+        "workflow.reply_mailbox.read",
+        "read",
+        "The presence of the workflow reply mailbox credentials was read (never a value).",
+    ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",
         "mutation",
@@ -4060,9 +4265,7 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.import", "mutation", "An admin replaced what one source knows about where people sit."
     ),
     "directory.sources_read": AuditEvent("directory.sources_read", "read", "An admin read the directory's sources."),
-    "directory.person_read": AuditEvent(
-        "directory.person_read", "read", "Someone read a person's place in the directory."
-    ),
+    "directory.person_read": AuditEvent("directory.person_read", "read", "Someone read a person's place in the directory."),
     "directory.unit_read": AuditEvent("directory.unit_read", "read", "Someone read a unit of the directory."),
     "group_source.config_update": AuditEvent(
         "group_source.config_update", "mutation", "A group source's settings were changed."
@@ -4105,6 +4308,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.quiet.read": AuditEvent(
         "telemetry.quiet.read", "read", "An admin listed the people whose session telemetry went quiet."
+    ),
+    "telemetry.health.read": AuditEvent(
+        "telemetry.health.read", "read", "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage."
     ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."
@@ -4345,6 +4551,11 @@ DYNAMIC_ACTION_PREFIXES: tuple[str, ...] = (
     "user.",
     "initial_workspace.",
 )
+
+
+OWNER_ONLY_ACTIONS: frozenset[str] = frozenset({"memory.personal_capture", "standing_instruction.capture"})
+
+OWNER_ONLY_TOOLS: frozenset[str] = frozenset({"remember_standing_instruction"})
 
 
 def is_cataloged(action: str) -> bool:

@@ -1,10 +1,20 @@
-import { Card, CopyField, DIAGRAM_LANGUAGES, Markdown, TooltipProvider } from '@keboola/design'
-import { Children, isValidElement, useMemo, type ComponentProps, type ReactNode } from 'react'
+import { Card, CopyField, Markdown, TooltipProvider } from '@keboola/design'
+import { DIAGRAM_LANGUAGES } from './diagramLanguages'
+import {
+  Children,
+  isValidElement,
+  useMemo,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { ApiError } from '../api/errors'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { useScrollToHash } from './scrollToHash'
+import { runReadingOn } from './runReading'
+import { useTableEdgeCue } from './tableEdgeCue'
 import type { QueryLike } from './IndexPage'
 import {
   CapabilityGrid,
@@ -244,8 +254,10 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
         : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin],
     [outline, layout],
   )
+  const body = useRef<HTMLDivElement>(null)
+  useTableEdgeCue(body, source, runReadingOn())
   return (
-    <div className={`prose-view__body prose-view__body--${layout}`}>
+    <div ref={body} className={`prose-view__body prose-view__body--${layout}`}>
       <Markdown
         remarkPlugins={plugins}
         components={layout === 'cards' ? CARD_COMPONENTS : COMPONENTS}

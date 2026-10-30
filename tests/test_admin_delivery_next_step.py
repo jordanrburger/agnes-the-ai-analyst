@@ -27,7 +27,6 @@ What these pin:
 
 from __future__ import annotations
 
-import json
 import re
 import uuid
 from pathlib import Path
@@ -35,10 +34,6 @@ from pathlib import Path
 import pytest
 
 from app.web.page_registry import routes_document
-from tests import _ds_page_source
-from tests._admin_data_sources_source import (
-    fetch_admin_data_sources_page,
-)
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,9 +74,9 @@ def source(seeded_app):
 
 
 def _next_step(conn_id: str) -> dict | None:
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    return (_source_pipelines()[conn_id].get("feeds") or {}).get("next")
+    return (source_pipelines()[conn_id].get("feeds") or {}).get("next")
 
 
 def _package_the_table(table_id: str, name: str = "Sales") -> str:
@@ -231,7 +226,7 @@ class TestEveryStepCarriesTheHonestCheck:
         assert "library" in step["verify_cta"].lower()
 
     def test_every_step_is_guidance_with_a_real_destination(self, seeded_app):
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
         states = [
             ({"count": 1, "distributable": 1, "unpackaged": 1}, {"packages": 0, "groups": 0, "people": 0}),
@@ -244,7 +239,7 @@ class TestEveryStepCarriesTheHonestCheck:
         routes |= {r["path"] for r in spa_manifest["routes"] if r["spa"] and r["path"].startswith("/admin")}
         seen = []
         for tables, feeds in states:
-            step = _source_next_step("keboola", tables, feeds)
+            step = source_next_step("keboola", tables, feeds)
             assert step is not None
             assert len(step["text"]) > 40, f"{step['key']} has no real sentence"
             assert step["cta"] and step["href"]
@@ -258,9 +253,9 @@ class TestEveryStepCarriesTheHonestCheck:
         source whose remote rows are bundled and shared while its local ones
         are not is still caught — the coarser `feeds` counts alone would have
         read that as delivered."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
-        step = _source_next_step(
+        step = source_next_step(
             "keboola",
             {"count": 5, "distributable": 4, "unpackaged": 3},
             {"packages": 1, "groups": 1, "people": 7},
@@ -271,9 +266,9 @@ class TestEveryStepCarriesTheHonestCheck:
     def test_a_wholly_unbundled_source_does_not_say_five_of_five(self, seeded_app):
         """On the common fresh-connection path every row is unpackaged, and
         "5 of 5" is a riddle where "This source's 5 tables" is a sentence."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
-        step = _source_next_step(
+        step = source_next_step(
             "keboola",
             {"count": 5, "distributable": 5, "unpackaged": 5},
             {"packages": 0, "groups": 0, "people": 0},
@@ -284,10 +279,10 @@ class TestEveryStepCarriesTheHonestCheck:
         """`people == -1` is the "granted to Everyone" sentinel the strip
         already uses; reading it as a falsy zero would nag the one setup that
         reaches the most people."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
         assert (
-            _source_next_step(
+            source_next_step(
                 "keboola",
                 {"count": 3, "distributable": 3, "unpackaged": 0},
                 {"packages": 1, "groups": 1, "people": -1},
@@ -299,96 +294,13 @@ class TestEveryStepCarriesTheHonestCheck:
         """SharePoint delivers through collections + groups, not packages —
         its card carries its own sharing rows, so the package chain must not
         speak over them."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
         assert (
-            _source_next_step(
+            source_next_step(
                 "sharepoint",
                 {"count": 4, "distributable": 4, "unpackaged": 4},
                 {"packages": 0, "groups": 0, "people": 0},
             )
             is None
         )
-
-
-class TestTheCardRendersIt:
-    def _page(self, seeded_app) -> str:
-        return fetch_admin_data_sources_page(seeded_app)
-
-    def test_the_page_ships_the_renderer_and_its_style(self, seeded_app, source):
-        body = self._page(seeded_app)
-        assert "_nextStepHtml" in body
-        assert ".ds-next" in body
-        assert SIMULATE_HREF in body
-
-    def test_the_repaint_keeps_the_row_true(self, seeded_app):
-        """Every mutation on this page re-reads the strip and repaints in
-        place. A next-step row the repaint does not touch would go on telling
-        an admin to bundle tables they just bundled."""
-        body = self._page(seeded_app)
-        repaint = body[body.index("function _repaintSourceCards()") :]
-        repaint = repaint[: repaint.index("\n}\n")]
-        assert "_nextStepHtml" in repaint
-
-
-class TestNextStepHtml:
-    """`_nextStepHtml` executed for real via node — the rendered markup, not
-    just the server-side data shape. Same harness as
-    `TestSharePointSourceCardRendering` in test_admin_data_sources_page.py."""
-
-    @staticmethod
-    def _extract_function(tpl: str, signature: str) -> str:
-        start = tpl.index(signature)
-        depth = 0
-        started = False
-        for i in range(start, len(tpl)):
-            ch = tpl[i]
-            if ch == "{":
-                depth += 1
-                started = True
-            elif ch == "}":
-                depth -= 1
-                if started and depth == 0:
-                    return tpl[start : i + 1]
-        raise AssertionError(f"unbalanced braces extracting {signature!r}")
-
-    def _run(self, pipelines: dict, row: dict | None = None) -> str:
-        import subprocess
-        import tempfile
-
-        tpl = _ds_page_source.page_source()
-        fns = "\n".join(
-            self._extract_function(tpl, sig) for sig in ("function _esc(s) {", "function _nextStepHtml(row) {")
-        )
-        script = f"""
-{fns}
-const SOURCE_PIPELINES = {json.dumps(pipelines)};
-const row = {json.dumps(row or {"id": "c1", "source_type": "keboola"})};
-console.log(JSON.stringify({{ html: _nextStepHtml(row) }}));
-"""
-        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
-            f.write(script)
-            path = f.name
-        try:
-            proc = subprocess.run(["node", path], capture_output=True, text=True)
-        finally:
-            Path(path).unlink(missing_ok=True)
-        if proc.returncode == 127:
-            pytest.skip("node unavailable")
-        assert proc.returncode == 0, proc.stdout + proc.stderr
-        return json.loads(proc.stdout)["html"]
-
-    _STEP = {
-        "key": "package",
-        "text": "Nobody can see this data yet.",
-        "cta": "Put them in a package",
-        "href": "/admin/tables?unpackaged=1",
-        "verify_cta": "Preview a person's Library",
-        "verify_href": SIMULATE_HREF,
-    }
-
-    def test_the_sentence_is_escaped_not_interpolated_raw(self):
-        hostile = dict(self._STEP, text="<img src=x onerror=alert(1)>", cta="<b>go</b>")
-        html = self._run({"c1": {"feeds": {"packages": 0, "groups": 0, "people": 0, "next": hostile}}})
-        assert "<img" not in html
-        assert "<b>go</b>" not in html

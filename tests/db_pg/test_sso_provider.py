@@ -893,6 +893,14 @@ def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _test_result(client, callback) -> dict:
+    assert callback.status_code == 303, callback.text
+    assert callback.headers["location"] == "/admin/sso/test-result"
+    r = client.get("/api/admin/sso/test-result")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 def test_test_mode_requires_admin(sso_pg, monkeypatch):
     client, _ = sso_pg
     _install_fake_client(monkeypatch)
@@ -921,11 +929,10 @@ def test_test_mode_works_pre_enable_and_outside_allowlist_without_side_effects(s
     assert fake.authorize_kwargs["prompt"] == "select_account"
 
     r2 = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
-    assert r2.status_code == 200
-    page = r2.text
-    assert _userinfo()["oid"].lower() in page.lower()
-    assert TENANT_GUID.lower() in page.lower()
-    assert "user@fabrikam.com" in page
+    result = _test_result(client, r2)
+    assert result["subject"].lower() == _userinfo()["oid"].lower()
+    assert result["realm"].lower() == TENANT_GUID.lower()
+    assert result["email"] == "user@fabrikam.com"
 
     # Side-effect-free: no user row, no identity row, no session cookie.
     assert users_repo().get_by_email("user@fabrikam.com") is None
@@ -945,14 +952,12 @@ def test_test_mode_okta_renders_sub_and_issuer_and_predicts_attach(sso_okta_pg, 
     assert "prompt" not in fake.authorize_kwargs
 
     r2 = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
-    assert r2.status_code == 200
-    page = r2.text
-    assert "00u1abcDEF" in page
-    assert OKTA_ISSUER in page
-    assert "<code>sub</code>" in page
-    assert "<code>iss</code>" in page
-    assert "Okta" in page
-    assert "link existing account user@example.com" in page
+    result = _test_result(client, r2)
+    assert result["subject"] == "00u1abcDEF"
+    assert result["realm"] == OKTA_ISSUER
+    assert (result["subject_claim"], result["realm_claim"]) == ("sub", "iss")
+    assert result["preset_label"] == "Okta"
+    assert (result["binding_outcome"], result["binding_account_email"]) == ("attach", "user@example.com")
     assert user_external_identities_repo().count() == 0
     assert "access_token" not in r2.headers.get("set-cookie", "")
 
@@ -963,9 +968,7 @@ def test_test_mode_okta_reports_issuer_mismatch(sso_okta_pg, monkeypatch):
     client.cookies.set("access_token", admin_token)
     client.get("/auth/sso/login?mode=test", follow_redirects=False)
     r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
-    assert r.status_code == 200
-    assert "does not match the configured issuer" in r.text
-    assert "every check passed" not in r.text
+    assert _test_result(client, r)["error"] == "sso_wrong_issuer"
 
 
 def test_test_mode_reports_domain_verdict(sso_pg, monkeypatch):
@@ -974,8 +977,8 @@ def test_test_mode_reports_domain_verdict(sso_pg, monkeypatch):
     client.cookies.set("access_token", admin_token)
     client.get("/auth/sso/login?mode=test", follow_redirects=False)
     r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
-    assert r.status_code == 200
-    assert "not permitted" in r.text.lower()
+    result = _test_result(client, r)
+    assert (result["domain"], result["domain_allowed"]) == ("evil.example", False)
     assert fake.authorize_access_token.await_count == 1
 
 
@@ -1078,7 +1081,7 @@ def test_concurrent_normal_flow_does_not_hijack_test_mode(sso_pg, monkeypatch):
 
     # Tab A's callback still runs as a TEST: result page, no side effects.
     r = client.get(f"/auth/sso/callback?code=x&state={test_state}", follow_redirects=False)
-    assert r.status_code == 200
+    _test_result(client, r)
     assert users_repo().get_by_email("user@fabrikam.com") is None
     assert user_external_identities_repo().count() == 0
     assert "access_token" not in r.headers.get("set-cookie", "")
@@ -1106,9 +1109,7 @@ def test_test_mode_predicts_deactivated_refusal(sso_pg, monkeypatch, pg_engine):
     client.cookies.set("access_token", admin_token)
     client.get("/auth/sso/login?mode=test", follow_redirects=False)
     r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
-    assert r.status_code == 200
-    assert "deactivated" in r.text
-    assert "every check passed" not in r.text
+    assert _test_result(client, r)["binding_refusal"] == "deactivated"
 
 
 def test_test_mode_predicts_identity_conflict(sso_pg, monkeypatch):
@@ -1119,9 +1120,7 @@ def test_test_mode_predicts_identity_conflict(sso_pg, monkeypatch):
     client.cookies.set("access_token", admin_token)
     client.get("/auth/sso/login?mode=test", follow_redirects=False)
     r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
-    assert r.status_code == 200
-    assert "sso_identity_conflict" in r.text
-    assert "every check passed" not in r.text
+    assert _test_result(client, r)["binding_refusal"] == "sso_identity_conflict"
 
 
 def test_test_mode_predicts_the_other_tenant_refusal(sso_pg, monkeypatch):
@@ -1134,5 +1133,4 @@ def test_test_mode_predicts_the_other_tenant_refusal(sso_pg, monkeypatch):
     client.cookies.set("access_token", admin_token)
     client.get("/auth/sso/login?mode=test", follow_redirects=False)
     r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
-    assert r.status_code == 200
-    assert "sso_identity_conflict" in r.text
+    assert _test_result(client, r)["binding_refusal"] == "sso_identity_conflict"

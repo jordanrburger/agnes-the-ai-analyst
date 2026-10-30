@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
 import json
 import secrets
 from collections.abc import Callable, Iterable
@@ -616,6 +617,7 @@ class ChatChannelsPgRepository:
         return bool(row[0]) if row else False
 
     def set_agent_allows_channels(self, agent_id: str, allowed: bool) -> bool:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text("UPDATE agents SET allow_in_channels = :a, updated_at = now() WHERE id = :id"),

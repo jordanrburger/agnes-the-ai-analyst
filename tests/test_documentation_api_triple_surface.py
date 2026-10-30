@@ -54,20 +54,30 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/certification-requests": ("certification-request file", "certification_request_file"),
     "/api/certification-requests/suggestions": ("certification-request suggest", "certification_request_suggest"),
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
+    "/api/cant-answer-reports": ("report cant-answer", "report_cant_answer"),
+    "/api/admin/data-requests": ("admin data-request list", "data_request_list"),
+    "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
+    "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
     "/api/workflows": ("workflow create", "workflow_create"),
     "/api/workflow-approvals": ("workflow approvals", "workflow_approvals"),
+    "/api/workflow-tasks": ("workflow tasks", "workflow_tasks"),
     "/api/workflows/dsl": ("workflow dsl", "workflow_dsl"),
     "/api/workflows/validate": ("workflow validate", "workflow_validate"),
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
     "/api/workflows/{artifact_id}": ("workflow show", "workflow_show"),
     "/api/workflows/{artifact_id}/versions": ("workflow update", "workflow_update"),
+    "/api/workflows/{artifact_id}/versions/{version}/restore": ("workflow restore", "workflow_restore"),
     "/api/workflows/{artifact_id}/runs": ("workflow runs", "workflow_runs"),
+    "/api/workflows/{artifact_id}/runs/summary": ("workflow runs-summary", "workflow_runs_summary"),
     "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
+    "/api/workflows/{artifact_id}/form": ("workflow form show", "workflow_form"),
+    "/api/workflows/{artifact_id}/form-runs": ("workflow form submit", "workflow_form_submit"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
+    "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
     "/api/workflows/{artifact_id}/readiness": ("workflow readiness", "workflow_readiness"),
     "/api/workflows/{artifact_id}/activation": ("workflow activate", "workflow_activate"),
     "/api/workflows/{artifact_id}/pause": ("workflow pause", "workflow_pause"),
@@ -202,6 +212,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
+    "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
@@ -449,6 +460,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
     "/api/admin/issues/{issue_id}/unlink-external": ("admin issue unlink", "issue_unlink_external"),
+    "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
+    "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
+    "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -530,6 +544,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
@@ -1128,8 +1143,10 @@ _AGENT_SCHEDULE_PROPOSALS_REASON = (
     "schedule proposals (ADR docs/adr/0014-agent-proposed-schedules.md) — "
     "an agent proposes a recurring run from the owner's live web chat "
     "(`agent_schedule_propose` mirrors `POST /api/v1/agent-schedule-"
-    "proposals`, which the session credential reaches and only a live "
-    "owner turn is admitted by). Reading, confirming and declining a "
+    "proposals` and `agent_schedule_list` mirrors `GET /api/v1/agent-"
+    "schedule-proposals/schedules`, which the session credential reaches "
+    "and only a live owner turn is admitted by; the proposal covers "
+    "create, update, pause, resume and delete). Reading, confirming and declining a "
     "proposal are browser-only on purpose: confirm and decline refuse every "
     "chat-sandbox credential, PAT and MCP connector token, because a CLI or "
     "MCP confirm would let the agent grant itself unattended runs. No CLI "
@@ -1412,6 +1429,59 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/marketplace/flea/{entity_id}/edit": (
+        "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
+        "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
+        "status`, and an agent edits with `store_update`, so the page-only pre-fill needs no surface of its own"
+    ),
+    "/api/marketplace/flea/{entity_id}/viewer": (
+        "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
+        "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "
+        "`marketplace_detail`, and the actions behind the menu keep their own commands"
+    ),
+    "/api/workflows/{artifact_id}/webhook-trigger": (
+        "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
+        "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "
+        "runs with the owner's authority, or read where it listens, would be an abuse and exfiltration seam, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow webhook-trigger rotate`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/webhook-trigger`"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "public inbound workflow-trigger receiver: system-to-system, admitted by the delivery's signature under the "
+        "workflow's own secret, never a session or PAT; same webhook carve-out class as "
+        "/api/v1/triggers/{trigger_id}/fire. No analyst CLI or MCP analogue, the outside sender is the only caller"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook": (
+        "the owner points a workflow's run events at an outside address with `agnes workflow event-webhook "
+        "set|show|remove`; no MCP tool, because an agent that could redirect where a person's run events are "
+        "delivered would be a data-exfiltration seam, on the same reasoning as the credential-provisioning exemption "
+        "in CONTRIBUTING.md"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow event-webhook rotate`; no MCP tool, on the same "
+        "reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/reenable": (
+        "the owner turns deliveries back on with `agnes workflow event-webhook reenable`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflow-tasks/{task_id}": (
+        "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
+        "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
+    ),
+    "/api/workflow-tasks/{task_id}/answer": (
+        "answering a workflow task is done only by the named person in an interactive web session; a token, "
+        "an agent or a command line is refused by design, so there is no CLI command or MCP tool "
+        "(`agnes workflow tasks` and `workflow_tasks` list what is waiting)"
+    ),
+    "/api/workflow-approvals/{approval_id}": (
+        "the page a person opens from their Inbox to answer one approval; it shows only what "
+        "`agnes workflow approvals` and `workflow_approvals` already list for that person, so there is no "
+        "separate CLI command or MCP tool"
+    ),
     "/api/workflow-approvals/{approval_id}/decision": (
         "approving or rejecting a workflow action is done only by a person in an interactive web session; "
         "a token, an agent or a command line is refused by design, so there is no CLI command or MCP tool "
@@ -1453,6 +1523,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/super-admins/{user_id}": (
         "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
         "never by an agent tool"
+    ),
+    "/api/admin/memory/notes/screen": (
+        "screening every person's automatically saved notes and archiving them is an admin sweep that is never an "
+        "agent tool; it is reached by `agnes admin memory notes screen`"
     ),
     "/api/admin/users/{user_id}/memory/summary": (
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
@@ -1525,6 +1599,10 @@ _EXEMPT: dict[str, str] = {
         "person credential only: the metric owner resolves a report, reached by `agnes metrics reports resolve`; "
         "there is no MCP tool"
     ),
+    "/api/v1/agent-builder/page-context": (
+        "the /agents/build page's own context: the caller's knowledge picker pool, template prefill, switches and "
+        "spend readouts; the agent itself is `agnes agent` and its MCP tools, so it is REST-only"
+    ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
@@ -1550,9 +1628,29 @@ _EXEMPT: dict[str, str] = {
         "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
         "which is also why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
     ),
+    "/api/content-systems/{ref}/page": (
+        "the React content-system page's render model (worked example, showcase, links); a CLI or MCP caller "
+        "reads the same content system through `agnes content-system show` / `content_system_get`"
+    ),
     "/api/library/page": (
         "the React Library page's render model: interactive-session only (a token is refused) and made of "
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
+    ),
+    "/api/library/collections/{slug}": (
+        "the collection page's render model (files page, counts, sharing, the caller's rights, the folder reindex "
+        "panel); a CLI or MCP caller reads the same collection with `agnes collections show` / `collection_get`"
+    ),
+    "/api/library/collections/{slug}/facts": (
+        "the collection page's Facts section, labelled for display; a CLI or MCP caller reads the fact graph with "
+        "`graph_search` / `graph_neighbors`"
+    ),
+    "/api/library/collections/{slug}/files/{file_id}": (
+        "the file page's render model (indexing state, its own sharing, the caller's rights); a CLI or MCP caller "
+        "reads the file with `agnes collections show` / `collection_file_read`"
+    ),
+    "/api/library/collections/{slug}/files/{file_id}/graph": (
+        "the file page's Knowledge graph card, labelled for display; a CLI or MCP caller reads the graph with "
+        "`graph_search` / `graph_neighbors`"
     ),
     "/api/library/folders/{collection_id}/files": (
         "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / `collection_get` rows"
@@ -1698,6 +1796,14 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/{artifact_id}/ask-context": (
+        "backs the React Ask refusal page only (web UI): the title and the ways back when Ask is off for the "
+        "caller; asking itself is the chat, and `artifact show` and `artifact_get` already return the artifact"
+    ),
+    "/api/artifacts/{artifact_id}/page-context": (
+        "backs the React Artifact detail page only (web UI): the caller's level, owner label, reach card "
+        "and edit entry; `artifact show` and `artifact_get` already return the artifact itself"
     ),
     "/api/artifacts/{artifact_id}/comments/mentionable": (
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
@@ -2112,8 +2218,8 @@ _EXEMPT: dict[str, str] = {
         "delivery preference, read and set only with a human credential"
     ),
     "/api/v1/wallet/merchants/{merchant_id}": (
-        "Merchant block, promote and reset — CLI-reachable via `agnes admin "
-        "wallet merchant block|promote|unblock`, never MCP-exposed: spending "
+        "Merchant read, block, promote and reset — CLI-reachable via `agnes admin "
+        "wallet merchant show|block|promote|unblock`, never MCP-exposed: spending "
         "authority; never MCP, per the standing 'spending-authority writes "
         "are human-only' exemption in CONTRIBUTING.md"
     ),
@@ -2323,6 +2429,12 @@ _EXEMPT: dict[str, str] = {
         "stores the credential an external system authenticates with is a "
         "privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/issue-triage/rubric": (
+        "the issue triage rubric decides which issue reports leave the instance for the support tracker; "
+        "CLI-reachable via `agnes admin issue rubric show|set` and deliberately not an MCP tool: a write would let "
+        "a prompt-injected session re-point which reports reach an outside service, and GET and PUT share this one "
+        "path. A read-only tool can join the responder tools of a later wave as its own cohort row"
+    ),
     "/api/admin/support-secrets": (
         "support-mirror shared secrets presence/source (never a value) - "
         "CLI-reachable via `agnes admin support-secret status`, deliberately "
@@ -2386,6 +2498,10 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback that closes a phone call when the caller hangs "
         "up - Twilio is the only caller, signed; no human or agent surface"
     ),
+    "/api/voice/twilio/outbound/opening": (
+        "Twilio Gather callback that opens a workflow phone call after the callee spoke first - Twilio is the "
+        "only caller, signed; a phone call is audio that neither the CLI nor an MCP client can carry"
+    ),
     "/api/voice/twilio/extension": (
         "Twilio Gather callback that routes a switchboard call by agent extension - "
         "Twilio is the only caller, signed; a phone call is audio that neither the "
@@ -2426,7 +2542,14 @@ _EXEMPT: dict[str, str] = {
         "identity binding, session-only"
     ),
     "/api/me/home/day/brief": "the Home day panel's on-request brief, written for the person looking at their own meeting or issue - an agent or the CLI asks chat, which reads the same connections and writes its own brief",
+    "/api/me/home/day/tasks/{key}": "the Home issue panel's detail view (one of the caller's own Linear issues, trimmed for that panel) - the underlying data is already MCP-exposed as the get_issue and list_comments passthrough rows, which agents and CLI call directly",
     "/api/me/home/day/{kind}": "presentation feed for the Home Today and Tasks cards (filtered, sorted and capped for that layout, like the other Home endpoints) - the underlying data is already MCP-exposed as the list_events and list_issues passthrough rows, which agents and CLI query directly with their own filters",
+    "/api/page-data/settings": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/memory-review": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/artifacts": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/chat": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/personal-agent": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/home": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
     "/api/me/home/pins": "caller's own Home layout (pinned tiles) - a web-only arrangement of the Home page, not data an agent reads or changes",
     "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",
@@ -2483,6 +2606,11 @@ _EXEMPT: dict[str, str] = {
         "credential-provisioning writes' standing exemption in "
         "CONTRIBUTING.md (it validates the same credential-trust config the "
         "writes provision, against the live tenant)"
+    ),
+    "/api/admin/sso/test-result": (
+        "read-back of the browser-only SSO test sign-in (`/auth/sso/login?mode=test`), "
+        "kept in the admin's session cookie; a CLI or MCP caller never holds that "
+        "session, so there is nothing for them to read"
     ),
     "/api/admin/sso/identities": (
         "linked external identities list — CLI-reachable via `agnes admin "
@@ -2582,6 +2710,11 @@ _EXEMPT: dict[str, str] = {
         "caller's own audit trail for a chart, which a terminal or an agent "
         "does not render"
     ),
+    "/api/me/journey/use-anywhere": (
+        "bookkeeping write from the /home connect setup: it ticks the caller's own "
+        "onboarding step for taking the workspace to their tools. A CLI or MCP "
+        "caller is already in one of those tools, so there is nothing to record"
+    ),
     "/api/me/onboarding-status": (
         "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
         "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
@@ -2624,6 +2757,12 @@ _EXEMPT: dict[str, str] = {
         "blast-radius surface CONTRIBUTING.md's standing exemptions caution "
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
+    ),
+    "/api/admin/workflows/reply-mailbox": (
+        "workflow reply mailbox IMAP credentials presence/set/clear — write-only vault write; CLI-reachable via `agnes workflow reply-mailbox set|check|clear`, deliberately "
+        "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md; PUT/DELETE are the 'admin credential-provisioning writes' standing "
+        "exemption (same reasoning as `/api/admin/artifacts/usage-telemetry/headers`)"
     ),
     "/api/admin/artifacts/usage-telemetry/headers": (
         "workspace usage-telemetry OTLP auth headers presence/set/clear "
@@ -3130,6 +3269,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
     "/api/v1/agent-schedule-proposals": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/agent-schedule-proposals/schedules": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
@@ -3166,6 +3306,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,
     "/api/v1/agents/{agent_id}/memories": _AGENT_MEMORY_ADMIN_REASON,
     "/api/v1/agents/{agent_id}/memories/{memory_id}": _AGENT_MEMORY_ADMIN_REASON,
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": _AGENT_MEMORY_ADMIN_REASON,
     # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
     # design). CLI-reachable (`agnes agent approvals list|set|add|remove`),
     # no MCP analogue, permanently: an approval lets the agent run a write
@@ -3350,6 +3491,12 @@ _EXEMPT: dict[str, str] = {
         "not a resource an analyst or agent would list or act on through the "
         "CLI/MCP — each domain's own create endpoint carries the contract."
     ),
+    "/api/studio/domains/{slug}": (
+        "backs the /admin/studio/{domain} builder page (web UI only): one "
+        "domain's fields, chat profile and create endpoint from the fixed "
+        "in-code config (app/web/studio.py); agents and the CLI call each "
+        "domain's own create endpoint directly."
+    ),
     "/api/admin/authoring-suggestions/{sid}/approve": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions/{sid}/reject": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/initial-workspace/sync-if-configured": _IW_SYNC_IF_CONFIGURED_REASON,
@@ -3377,6 +3524,10 @@ _EXEMPT: dict[str, str] = {
         "llm-cost`. No MCP tool: an agent has no business reading every "
         "user's spend."
     ),
+    "/api/admin/telemetry/llm-routes": (
+        "admin telemetry, as llm-cost above. CLI surface `agnes admin "
+        "telemetry llm-routes`. No MCP tool."
+    ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
         "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
@@ -3386,6 +3537,11 @@ _EXEMPT: dict[str, str] = {
         "admin-only chat feedback queue read, same reasoning as llm-cost "
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
+    ),
+    "/api/admin/telemetry/shadow-runs": (
+        "admin-only read of how shadow runs on other models compared with the real agent runs, same reasoning as "
+        "llm-cost above. CLI surface `agnes admin telemetry shadow-runs`. No MCP tool: an agent has no business "
+        "reading every agent's run comparisons and spend."
     ),
     "/api/admin/telemetry/web-journeys": (
         "admin-only web-chat journey timing telemetry read (#2951 phase 1), "
@@ -3483,6 +3639,19 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
+    "/api/admin/mcp-sources/{source_id}/instructions": (
+        "shows the instructions an MCP source's server sent and approves or revokes "
+        "their delivery to the model. Reachable via `agnes admin mcp source "
+        "instructions show|approve|revoke`; never MCP-exposed, because approving "
+        "text that is then sent to models is a decision for a person, not for a "
+        "model holding an admin token"
+    ),
+    "/api/mcp/passthrough/instructions": (
+        "read by the stdio MCP server (`agnes mcp`, cli/mcp/_dynamic_passthrough.py) "
+        "at startup and added to its own server instructions; the Agnes MCP "
+        "server delivers the same block in its initialize reply, so there is no "
+        "tool or CLI command for a person to call"
+    ),
     "/api/admin/mcp-sources/{source_id}/member-access": (
         "enables an MCP source for groups and grants them every tool it offers, "
         "now and as members connect — an RBAC widening write. Reachable via "
@@ -3848,6 +4017,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/memory/reach": (
+        "the Approve dialog's reach preview before a decision; REST only, since the CLI and MCP never "
+        "approve with a picked scope and proposals already carry shared_with"
+    ),
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
@@ -3892,6 +4065,14 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/proposals/{proposal_id}/statement": (
         "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
         "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/cosign": (
+        "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
+        "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/curated-questions": (
+        "a curator reads the open knowledge questions in their domains; CLI only "
+        "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/merge": (
         "a reviewer merges two waiting memory proposals of one domain into one; CLI only "
@@ -4033,6 +4214,11 @@ _EXEMPT: dict[str, str] = {
         "but deliberately not MCP-exposed: it mutates per-document extraction "
         "state and can trigger a re-extraction spend on the next pass, an "
         "operator decision no analyst query needs"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "admin/ops cleanup that deletes fact-graph evidence of excluded paths — CLI-reachable "
+        "(agnes admin sharepoint facts-prune-excluded) but deliberately not MCP-exposed: a bulk, "
+        "destructive operator decision no analyst query needs"
     ),
     # The config drawer's "Preview redaction" panel: paste a sample, see what
     # the anonymizer would do to it before a crawl runs over thousands of
@@ -4463,6 +4649,18 @@ _EXEMPT: dict[str, str] = {
         "/api/v1/agents/{agent_id}/credentials + `agnes agent credential`, "
         "which carry the triple-surface contract (MCP exempt by design)."
     ),
+    "/api/broker/knowledge-repository/{path}": (
+        "sandbox repository route (scout_runtime): git smart-HTTP from a sandbox of an agent the person owns "
+        "to that person's own Personal Knowledge Repository, served in-process with no credential in the "
+        "sandbox; ticket-gated like the other /api/broker/* routes. Its consumer is the `git` binary inside "
+        "the sandbox. On a laptop the same repository is /knowledge-repository.git, cloned with the person's "
+        "own token, and `agnes knowledge-repo` carries the triple-surface contract."
+    ),
+    "/api/broker/knowledge-repository/lease": (
+        "the sandbox's view of the Repository Writer Lease the server holds for its run or conversation; "
+        "ticket-gated, never returns a token. The person's own lease is /api/me/knowledge-repository/lease "
+        "with `agnes knowledge-repo lease` and the knowledge_repository_lease MCP tool."
+    ),
     # reap-idle is a scheduler-triggered admin maintenance op (Task 9) —
     # mirrors the run-knowledge-digests/run-corporate-memory exemptions
     # regardless of the CLI/MCP question above; no analyst CLI/MCP analogue.
@@ -4638,6 +4836,11 @@ _EXEMPT: dict[str, str] = {
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "sends what the person typed in the composer and lets the editor assistant answer, rewrite the selection, add text or draw, which the person accepts or rejects in the editor. "
         "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "the assistant conversation saved with it is read when the editor opens and erased by New conversation, which only the editor panel does. "
+        "Agents and scripts have no conversation panel, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
         "web editor only: a private working copy is a browser draft saved as the person types, "

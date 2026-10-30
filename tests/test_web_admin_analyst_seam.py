@@ -19,6 +19,15 @@ from __future__ import annotations
 _HTML = {"Accept": "text/html"}
 
 
+def _error(response) -> dict:
+    import json
+    import re
+
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', response.text, re.DOTALL)
+    assert match, "the error response is not the SPA shell"
+    return json.loads(match.group(1))["error"]
+
+
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
@@ -147,11 +156,9 @@ class TestNoDeadEnds:
             headers={**_auth(seeded_app["analyst_token"]), **_HTML},
         )
         assert r.status_code == 403
-        assert "package_not_shared" not in r.text, "the machine token must not print"
-        assert "Not shared with you yet" in r.text
-        assert "seam-locked" in r.text
-        assert "Seam seam-locked" not in r.text
-        assert "copy-access-request" in r.text
+        error = _error(r)
+        assert error["reason"] == {"kind": "not_shared", "object_kind": "data package", "name": "seam-locked"}
+        assert error["debug"] is None, "the machine token must not ship"
 
     def test_the_same_door_opens_for_a_memory_domain(self, seeded_app) -> None:
         from src.repositories import memory_domains_repo
@@ -169,13 +176,9 @@ class TestNoDeadEnds:
             headers={**_auth(seeded_app["analyst_token"]), **_HTML},
         )
         assert r.status_code == 403
-        assert "access_denied" not in r.text, "the machine token must not print"
-        assert "not_shared" not in r.text
-        assert "Not shared with you yet" in r.text
-        assert "seam-locked-domain" in r.text
-        assert "Locked Domain" not in r.text
-        assert "memory domain" in r.text, "the copy uses the right noun"
-        assert "copy-access-request" in r.text
+        error = _error(r)
+        assert error["reason"] == {"kind": "not_shared", "object_kind": "memory domain", "name": "seam-locked-domain"}
+        assert error["debug"] is None, "the machine token must not ship"
         api = seeded_app["client"].get(
             "/api/memory/domains/seam-locked-domain", headers=_auth(seeded_app["analyst_token"])
         )
@@ -199,9 +202,7 @@ class TestNoDeadEnds:
             headers={**_auth(seeded_app["analyst_token"]), **_HTML},
         )
         assert r.status_code == 403
-        assert "Not shared with you yet" in r.text
-        assert "seam-locked-app" in r.text
-        assert "Locked Board" not in r.text
+        assert _error(r)["reason"] == {"kind": "not_shared", "object_kind": "data app", "name": "seam-locked-app"}
 
     def test_a_draft_package_is_not_reachable_by_its_slug(self, seeded_app) -> None:
         """Draft means hidden from every member-facing list. The detail route

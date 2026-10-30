@@ -438,7 +438,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D52: Where are guards, access checks and missing-entity 404s enforced?
 
-**Answer:** The API is the authority: every endpoint a page calls keeps its own `require_admin` / `require_resource_access` gate. The client mirrors it: a route's loader asks the API, a 401 goes to `/login?next=`, a 403 shows the forbidden state and a 404 the not-found state, both inside the shell. Feature-flag guards read the flags from the bootstrap. The shell itself checks one thing, whether the path needs a signed-in user, because it builds the bootstrap from that user.
+**Answer:** The API is the authority: every endpoint a page calls keeps its own `require_admin` / `require_resource_access` gate. The client mirrors it: a route's loader asks the API, a 401 goes to `/login?next=`, a 403 shows the forbidden state and a 404 the not-found state, both inside the shell. Feature-flag guards read the flags from the bootstrap. The shell itself checks one thing, whether the path needs a signed-in user, because it builds the bootstrap from that user. One deliberate exception: the wallet finance API (`_wallet_reader` in `app/api/wallet_finance.py`) checks only the Agent Wallet grant, while the `/wallet` page (`wallet_page_visible`) also needs the `wallet` switch on or a wallet that already exists. The switch stops new spending only, so finance keeps reconciling and freezing an existing wallet through the page, the API and MCP when it is off (keboola/agnes-the-ai-analyst#3375); do not gate the API on the switch.
 **Why:** With client-side navigation the server shell is not asked again between pages, so a check only it runs is skipped on every navigation after the first.
 **Source:** TEAG-493, TEAG-497
 
@@ -508,3 +508,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** Every empty state rendered as the same one-line grey strip, whether it was a whole page (Inbox: a 450px column with two thirds of the screen blank) or one row; Inbox, Chats and Apps each hand-built their own layout around it.
 **Why (2026-10-21 revision):** Inbox showed two looks in one pane: "Needs you" empty was page-sized, nothing selected was a hand-built lighter icon with smaller text and its own key chips.
 **Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `app/web/templates/macros/_state.html` (`page`), `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
+
+### D64: How is `/how-it-works` migrated? (supersedes D15)
+
+**Answer:** It is not ported. Its connect and CLI setup moved to the **Set up your tools** section of React `/home` (hash tabs `#connect` and `#cli`, per-tool connector guides, the login token, the install script, the macOS app), its prose lives in `app/user_docs`, and `/how-it-works` answers 302 to `/home` (the browser keeps the fragment; a known `?tool=` carries over). The onboarding step it ticked on arrival is `POST /api/me/journey/use-anywhere`, called from `/home`. The Help menu's "How {brand} works" opens the getting-started guide.
+**Why:** `/home` already owned the connect and install flow, so a bespoke port would have kept a second copy of it.
+**Source:** TEAG-1033 (product owner call, 2026-10-29), keboola/agnes-the-ai-analyst#3132

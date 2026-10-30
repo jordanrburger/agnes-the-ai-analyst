@@ -165,7 +165,7 @@
     {# Production nav — the fixed left sidebar. The topnav chrome
        (`_app_header.html`) was retired in Wave 0 (2026-08); rail is the
        only layout now. #}
-    {% if not embed %}{% include '_app_rail.html' %}{% endif %}
+    {% if not embed %}{% if spa_react_chrome %}{% include '_app_rail_react.html' %}{% else %}{% include '_app_rail.html' %}{% endif %}{% endif %}
     {% if not embed %}<div class="shell-frame shell-frame--panel" aria-hidden="true"></div><div class="shell-mask shell-mask--top" aria-hidden="true"></div><div class="shell-mask shell-mask--right" aria-hidden="true"></div><div class="shell-frame shell-frame--edge" aria-hidden="true"></div>{% endif %}
     {% set _agent_looks = agent_avatar_looks_json() %}{% if _agent_looks %}<script id="agent-avatar-looks" type="application/json">{{ _agent_looks|safe }}</script>{% endif %}
 

@@ -240,10 +240,12 @@ def compute_pending_restart(
     rows: list[dict[str, Any]], started_at: datetime, acks: bool = False
 ) -> list[PendingRestart]:
     from app.api import admin
+    from app.startup_guards import is_multi_process
 
     def applied_by_start(at: datetime, section: str) -> bool:
         targets = set(admin._SECTION_RESTART_TARGETS.get(section, ("api",)))
-        return at <= started_at and (not acks or targets <= {"api"})
+        covered = targets <= {"api"} or (not is_multi_process() and targets <= {"api", "gateway", "worker"})
+        return at <= started_at and (not acks or covered)
 
     found: dict[str, tuple[datetime, Any, str]] = {}
     latest: dict[str, Any] = {}
@@ -342,12 +344,12 @@ def _slack_connected() -> bool:
 
 
 def _data_sources() -> list[str]:
-    from app.web.router import _bigquery_credentialed, _keboola_credentialed
+    from app.web.source_state import bigquery_credentialed, keboola_credentialed
 
     out: list[str] = []
     for name, source_type, probe in (
-        ("Keboola", "keboola", _keboola_credentialed),
-        ("BigQuery", "bigquery", _bigquery_credentialed),
+        ("Keboola", "keboola", keboola_credentialed),
+        ("BigQuery", "bigquery", bigquery_credentialed),
     ):
         try:
             connected = _has_connection(source_type) or bool(probe())
@@ -372,11 +374,14 @@ def _has_connection(source_type: str) -> bool:
     return False
 
 
+_KEY_ONLY_PROVIDERS = frozenset({"openai_compat", "google", "openai"})
+
+
 def _ai_ready() -> bool:
     from app.instance_config import get_guardrails_llm_provider_ready, get_value
 
     provider = str(get_value("ai", "provider", default="anthropic") or "anthropic")
-    if provider == "openai_compat":
+    if provider in _KEY_ONLY_PROVIDERS:
         return _ai_key_saved()
     return _ai_key_saved() or get_guardrails_llm_provider_ready()
 
@@ -387,7 +392,7 @@ def _ai_key_saved() -> bool:
 
     if page_ai_key():
         return True
-    gateway = str(get_value("ai", "provider", default="anthropic") or "anthropic") == "openai_compat"
+    gateway = str(get_value("ai", "provider", default="anthropic") or "anthropic") in _KEY_ONLY_PROVIDERS
     for leaf in ("api_key",) if gateway else ("api_key", "anthropic_api_key"):
         value = get_value("ai", leaf, default="")
         if isinstance(value, str) and value.strip() and not value.strip().startswith("${"):

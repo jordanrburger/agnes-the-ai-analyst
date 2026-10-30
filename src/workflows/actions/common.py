@@ -59,6 +59,25 @@ def validate_input(
             continue
         if name not in rendered or value is None:
             raise ActionRefused(f"{contract.name} needs {name!r}", code="invalid_input")
+        if spec.schema == "integer":
+            cap = (limits or {}).get(name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1 or (cap is not None and value > cap):
+                bound = f" between 1 and {cap}" if cap is not None else " of at least 1"
+                raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
+            out[name] = value
+            continue
+        if spec.schema == "string_list":
+            cap = (limits or {}).get(name)
+            if (
+                not isinstance(value, list)
+                or not value
+                or (cap is not None and len(value) > cap)
+                or not all(isinstance(item, str) and item.strip() and "\x00" not in item for item in value)
+            ):
+                bound = f" of at most {cap}" if cap is not None else ""
+                raise ActionRefused(f"{name!r} must be a list{bound} of text values", code="invalid_input")
+            out[name] = list(value)
+            continue
         if not isinstance(value, str):
             raise ActionRefused(f"{name!r} must be text", code="invalid_input")
         if "\x00" in value:
@@ -120,17 +139,31 @@ def verify_destinations(
     return out
 
 
-def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
-    from src.workflows.rights import resolve_connection
+def _pinned_connection_id(ctx: StepContext, provider: str) -> str | None:
+    activation_id = getattr(ctx, "activation_id", None)
+    if not activation_id:
+        return None
+    from src.workflows.agent_steps import pinned_connections
 
-    value = binding_value(ctx.bindings, provider, ("connection",))
-    if value is None:
-        raise ActionBlocked(
-            f"the workflow needs a binding named {provider!r} of kind connection", code="connection_missing"
-        )
-    source = resolve_connection(value)
-    if source is None:
-        raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")
+    return pinned_connections(activation_id).get(provider) or None
+
+
+def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
+    from src.workflows.definition_view import bound_connection_ref
+    from src.workflows.rights import norm_connection, resolve_connection
+
+    pinned = _pinned_connection_id(ctx, norm_connection(provider))
+    if pinned is not None:
+        from src.repositories import mcp_sources_repo
+
+        source = mcp_sources_repo().get(pinned)
+        if source is None:
+            raise ActionBlocked(f"the pinned {provider} connection no longer exists", code="connection_missing")
+    else:
+        value = bound_connection_ref(binding_value(ctx.bindings, provider, ("connection",)), provider)
+        source = resolve_connection(value)
+        if source is None:
+            raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")
     if not source.get("enabled", True):
         raise ActionBlocked(f"the {provider} connection is switched off", code="connection_disabled")
     return dict(source)
@@ -158,6 +191,24 @@ def authorize_plan(plan: EffectPlan, ctx: StepContext, *, connection: str | None
             connection=connection,
             resources=resources,
             outputs=outputs,
+            step=ctx.step_name,
+        )
+    )
+
+
+def authorize_resources(
+    plan: EffectPlan, ctx: StepContext, *, connection: str | None, resources: tuple[str, ...]
+) -> Any:
+    from src.workflows.authority import Operation, authorize_operation
+
+    return authorize_operation(
+        Operation(
+            run_id=ctx.run_id,
+            contract=plan.contract_name,
+            operation=plan.contract_name,
+            connection=connection,
+            resources=resources,
+            outputs=None,
             step=ctx.step_name,
         )
     )
@@ -198,6 +249,7 @@ def build_plan(
     destination: Mapping[str, Any],
 ) -> EffectPlan:
     from src.workflows.approvals import approval_policy_descriptor
+    from src.workflows.rework import in_rework_branch
 
     payload = {"contract": contract.name, "input": dict(content)}
     return EffectPlan(
@@ -207,5 +259,5 @@ def build_plan(
         payload=payload,
         destination=dict(destination),
         evidence=evidence_for(ctx, contract, content, destination),
-        policy=approval_policy_descriptor(ctx.body.get("approval")),
+        policy=approval_policy_descriptor(ctx.body.get("approval"), in_rework_branch(ctx.branch)),
     )

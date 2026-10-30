@@ -26,7 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
 
@@ -66,6 +66,7 @@ _COLUMNS: Sequence[str] = (
     "stop_reason",
     "stream_complete",
     "response_truncated",
+    "error_reason",
 )
 
 #: Rows per INSERT statement — see ``usage_turns_pg.py``'s identical comment
@@ -74,6 +75,8 @@ _COLUMNS: Sequence[str] = (
 _CHUNK_ROWS = 500
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+_FORMAT_FAILURE_TYPES = ("LLMFormatError", "LLMTruncatedError", "LLMRefusalError")
 
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
@@ -297,6 +300,37 @@ class LlmCallsPgRepository:
             out.append(row)
         return out
 
+    def route_stats(self, *, since: datetime | None) -> list[dict[str, Any]]:
+        clauses = ["workload IS NOT NULL"]
+        params: dict[str, Any] = {"format_failure_types": list(_FORMAT_FAILURE_TYPES)}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        where = " AND ".join(clauses)
+        sql = (
+            "SELECT workload, purpose, COUNT(*) AS calls, "
+            "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
+            "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
+            "AS format_failures, "
+            "array_remove(array_agg(DISTINCT COALESCE(model_response, model_requested)), NULL) AS models "
+            f"FROM llm_calls WHERE {where} GROUP BY workload, purpose ORDER BY workload, purpose"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [
+            {
+                "workload": r["workload"],
+                "purpose": r["purpose"],
+                "calls": int(r["calls"]),
+                "cost_usd": float(r["cost_usd"]),
+                "max_input_tokens": int(r["max_input_tokens"]),
+                "format_failures": int(r["format_failures"]),
+                "models": sorted(r["models"] or []),
+            }
+            for r in rows
+        ]
+
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears
         on, keeping the spend itself.
@@ -325,6 +359,18 @@ class LlmCallsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text("SELECT COUNT(*) FROM llm_calls")).scalar() or 0)
 
+    def first_span_for_agent_run(self, agent_run_id: str) -> tuple[str, str] | None:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT c.trace_id, c.span_id FROM agent_runs a JOIN llm_calls c ON c.session_id = a.session_id "
+                    "WHERE a.id = :id AND c.trace_id IS NOT NULL AND c.span_id IS NOT NULL "
+                    "ORDER BY c.created_at LIMIT 1"
+                ),
+                {"id": agent_run_id},
+            ).first()
+        return (str(found[0]), str(found[1])) if found is not None else None
+
     # ------------------------------------------------ per-run spend cap
 
     def session_cost_usd(self, session_id: str) -> float:
@@ -345,7 +391,13 @@ class LlmCallsPgRepository:
         return float(value or 0)
 
     def cost_usd_since(
-        self, *, workload: str, purposes: Sequence[str], since: datetime, subject_id: str | None = None
+        self,
+        *,
+        workload: str,
+        purposes: Sequence[str],
+        since: datetime,
+        subject_id: str | None = None,
+        conn: Connection | None = None,
     ) -> float:
         stmt = sa.text(
             "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
@@ -353,8 +405,10 @@ class LlmCallsPgRepository:
             "AND (CAST(:subject_id AS TEXT) IS NULL OR subject_id = :subject_id)"
         )
         params = {"workload": workload, "purposes": list(purposes), "since": since, "subject_id": subject_id}
-        with self._engine.connect() as conn:
-            value = conn.execute(stmt, params).scalar()
+        if conn is not None:
+            return float(conn.execute(stmt, params).scalar() or 0)
+        with self._engine.connect() as own:
+            value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
@@ -382,14 +436,15 @@ class LlmCallsPgRepository:
             row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
         return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
 
-    def memory_check_costs_finished_since(self, *, since: datetime) -> list[float]:
+    def memory_check_costs_finished_since(self, *, since: datetime, skip_reason: str) -> list[float]:
         stmt = sa.text(
             "SELECT COALESCE(SUM(c.cost_usd), 0) AS cost FROM memory_check_attempts a "
             "LEFT JOIN llm_calls c ON c.session_id = a.session_id "
-            "WHERE a.finished_at >= :since GROUP BY a.session_id"
+            "WHERE a.finished_at >= :since AND (a.detail ->> 'reason') IS DISTINCT FROM CAST(:skip AS TEXT) "
+            "GROUP BY a.session_id"
         )
         with self._engine.connect() as conn:
-            return [float(row.cost or 0) for row in conn.execute(stmt, {"since": since})]
+            return [float(row.cost or 0) for row in conn.execute(stmt, {"since": since, "skip": skip_reason})]
 
     # ------------------------------------------------ conversation export
 

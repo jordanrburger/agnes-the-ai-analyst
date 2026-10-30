@@ -32,6 +32,7 @@ from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
+from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
@@ -99,6 +100,13 @@ def _personal_purpose_rows() -> str:
 
     listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(PERSONAL_PURPOSES))
     return f"CAST(purpose AS VARCHAR) IN ({listed})"
+
+
+def _owner_only_audit_rows() -> str:
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
+    listed = ", ".join("'" + action.replace("'", "''") + "'" for action in sorted(OWNER_ONLY_ACTIONS))
+    return f"CAST(action AS VARCHAR) IN ({listed})"
 
 
 def _ops_table(name: str, display_name: str, summary: str, columns: dict[str, str]) -> InternalTable:
@@ -276,8 +284,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "instance — API calls, queries, syncs, admin operations. You see "
             "your own rows; everyone's rows need the audit log access right on "
             "a full-surface credential (an admin holds it unless the instance "
-            "reserves it to named people). Server-side only; query with `agnes query`."
+            "reserves it to named people), except the rows recording what went into "
+            "another person's own memory, which only that person sees. "
+            "Server-side only; query with `agnes query`."
         ),
+        owner_only_rows=_owner_only_audit_rows(),
         column_descriptions={
             "timestamp": "When the action happened.",
             "user_id": "Who performed it (users.id); the row-level filter keys on this.",
@@ -604,7 +615,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "latency_ms": "Call duration in milliseconds, when measured.",
             "status": "ok or error.",
             "error_type": "Error classification, when status=error.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "error_reason": f"Why the call failed, from a closed list ({', '.join(LLM_ERROR_REASONS)}); never the provider's message. A failure with no message to read (a stream that broke after it started) is `other` unless the status says more. NULL when status is ok and on calls recorded before this column existed.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "prompt_chars": "Character length of the prompt content, when captured.",
             "completion_chars": "Character length of the completion content, when captured.",
             "stop_reason": "Model's own stop/finish reason, when reported.",
@@ -638,6 +650,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "cost_usd": "Summed USD cost as priced at write time.",
             "p50_ms": "Median call latency in milliseconds; NULL when no call in the bucket measured it.",
             "p95_ms": "95th percentile call latency in milliseconds; NULL when no call in the bucket measured it.",
+            "cache_read_tokens": "Summed prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Summed prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the bucket's calls went through; `mixed` when the bucket spans more than one.",
+            "batch_calls": "Calls in the bucket priced at a batch discount.",
+            "cache_cost_usd": "Estimated USD share of cost_usd that came from cache reads and writes, derived from each call's recorded rates.",
         },
     ),
     InternalTable(
@@ -811,11 +828,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "purpose": "Fine-grained call-site label.",
             "model": "Model the caller asked for.",
             "error_type": "Error classification; `other` replaces any value that is not a short label.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "latency_ms": "Call duration in milliseconds, when measured.",
             "trace_id": "Exported span's trace id (hex), when OTLP export is on.",
             "span_id": "Exported span's own id (hex), when OTLP export is on.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "error_reason": f"Why the call failed, from a closed list: {', '.join(LLM_ERROR_REASONS)}. Never the provider's message.",
         },
     ),
     _ops_table(
@@ -841,6 +859,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "turn_id": "Chat turn id, when known.",
             "session_id": "Chat session id, when the call happened inside one.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "cache_read_tokens": "Prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the call went through.",
+            "batch": "Whether the call was priced at a batch discount.",
         },
     ),
     _ops_table(
@@ -979,6 +1001,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "check_status": "Latest memory-check result: verified or unverified; NULL when none.",
             "baseline_rate": "Share of check runs that passed without the proposal.",
             "candidate_rate": "Share of check runs that passed with the proposal.",
+            "check_evaluations": "How many memory-check evaluations have run for the proposal.",
+            "check_runs_per_arm": "Runs per arm of the latest evaluation; the sample size behind both rates.",
+            "check_attempts": "Check attempts the latest evaluation's runs made, both arms together.",
+            "check_cost_usd": "USD cost of the latest evaluation, drafting included, recorded when it finishes; NULL while it runs.",
+            "check_samples_baseline": "Check attempts behind baseline_rate: the sample size of the arm without the proposal.",
+            "check_samples_candidate": "Check attempts behind candidate_rate: the sample size of the arm with the proposal.",
         },
     ),
     _ops_table(
@@ -1024,6 +1052,22 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "kind": "Pipeline stage: session-facets, corporate-memory-improve, corporate-memory-check, corporate-memory-recheck.",
             "status": "queued, running, succeeded, failed, …",
             "runs": "Runs in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_checks_daily",
+        "Ops: memory check evaluations per day",
+        "Memory-check evaluations of organisation-wide proposals and items per UTC day, trigger and status over the "
+        "last 90 days, with how many ended with both arms at 0 %, the attempts they made and what those cost. "
+        "Counts and cost only.",
+        {
+            "day": "UTC day the evaluation started.",
+            "trigger_kind": "What started it: proposal, manual or recheck.",
+            "status": "running, verified, unverified or abandoned.",
+            "evaluations": "Evaluations in the bucket.",
+            "no_signal": "Of those, evaluations whose baseline and candidate rate were both 0.",
+            "attempts": "Summed check attempts the evaluations' runs made.",
+            "cost_usd": "Summed USD cost of the finished evaluations, drafting included.",
         },
     ),
     _ops_table(
@@ -1218,9 +1262,14 @@ def build_filter_clause(
     """
     if table.filter_kind == "aggregate":
         return ""
+    from src.source_access.principal import is_view_as
+
+    viewing_as = table.owner_only_rows is not None and is_view_as(user)
     if is_admin:
         conditions = []
-        if table.owner_only_rows is not None:
+        if viewing_as:
+            conditions.append(f"NOT COALESCE({table.owner_only_rows}, FALSE)")
+        elif table.owner_only_rows is not None:
             own = _filter_value(user, table.filter_kind).replace("'", "''")
             conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
         if withhold_transcript_derived and table.transcript_derived_rows is not None:
@@ -1238,6 +1287,8 @@ def build_filter_clause(
         own = f"{table.filter_column} = '{safe}'"
     if shared:
         return _shared_filter_clause(table, own)
+    if viewing_as:
+        return f"WHERE {own} AND NOT COALESCE({table.owner_only_rows}, FALSE)"
     return f"WHERE {own}"
 
 

@@ -157,7 +157,7 @@ def test_extract_image_text_vertex_path(monkeypatch, tmp_path):
     out = extract_image_text(str(img), ext="png")
     assert out == "hello table"
     assert captured["ctor"]["project_id"] == "example-project"
-    assert "@" in captured["model"]
+    assert captured["model"] == "claude-haiku-5-5"
     monkeypatch.setenv("AGNES_VISION_MODEL", "claude-sonnet-4-5-20250929")
     assert extract_image_text(str(img), ext="png") == "hello table"
     assert captured["model"] == "claude-sonnet-4-5@20250929"

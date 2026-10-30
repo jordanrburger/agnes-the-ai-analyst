@@ -21,6 +21,8 @@ from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
     LLMFormatError,
+    LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
@@ -137,11 +139,11 @@ class TestCreateExtractor:
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_default_model(self, mock_client_cls):
-        """Default model is claude-haiku-4-5-20251001."""
+        """Default model is claude-haiku-5-5."""
         config = {"provider": "anthropic", "api_key": "sk-ant-test"}
         ext = create_extractor(config)
         assert ext._model == DEFAULT_MODEL
-        assert ext._model == "claude-haiku-4-5-20251001"
+        assert ext._model == "claude-haiku-5-5"
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_custom_model(self, mock_client_cls):
@@ -1488,3 +1490,233 @@ class TestVertexConfigOrNone:
         # A static key wins — existing deployments are unchanged.
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-x")
         assert factory.vertex_config_or_none(None) is None
+
+
+def _runtime_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "inprocess_llm_runtime" else real(name))
+
+
+def _wire_anthropic(monkeypatch, steps):
+    import httpx2
+
+    requests = []
+
+    def answer(request):
+        requests.append(json.loads(request.content))
+        status, payload = steps.pop(0)
+        return httpx2.Response(status, json=payload)
+
+    class WiredAnthropic(anthropic.AsyncAnthropic):
+        def __init__(self, **kwargs):
+            transport = httpx2.MockTransport(answer)
+            super().__init__(**kwargs, http_client=anthropic.DefaultAsyncHttpxClient(transport=transport))
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", WiredAnthropic)
+    return requests
+
+
+def _wire_openai(monkeypatch, steps):
+    import httpx2
+
+    requests = []
+
+    def answer(request):
+        requests.append(json.loads(request.content))
+        status, payload = steps.pop(0)
+        return httpx2.Response(status, json=payload)
+
+    class WiredOpenAI(openai.AsyncOpenAI):
+        def __init__(self, **kwargs):
+            kwargs["http_client"] = openai.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(answer))
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", WiredOpenAI)
+    return requests
+
+
+def _chat_completion(text):
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "gateway-model",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
+
+
+def _message(text, *, stop_reason="end_turn", cache_read=0, cache_write=0):
+    return {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-haiku-5-5",
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": stop_reason,
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cache_read_input_tokens": cache_read,
+            "cache_creation_input_tokens": cache_write,
+        },
+    }
+
+
+def _api_error(kind, message):
+    return {"type": "error", "error": {"type": kind, "message": message}}
+
+
+class TestInProcessRuntime:
+    SCHEMA: ClassVar[dict] = {"type": "object", "properties": {"answer": {"type": "integer"}}, "required": ["answer"]}
+    CONFIG: ClassVar[dict] = {"provider": "anthropic", "api_key": "sk-ant-test", "model": "claude-haiku-5-5"}
+
+    def test_extract_json_runs_on_the_runtime_with_native_output_and_uncached_input(self, monkeypatch, caplog):
+        _runtime_on(monkeypatch)
+        requests = _wire_anthropic(monkeypatch, [(200, _message('{"answer": 42}', cache_read=1000, cache_write=300))])
+        extractor = create_extractor(dict(self.CONFIG))
+
+        with caplog.at_level(logging.INFO, logger="src.observability.llm_tracing"):
+            result = extractor.extract_json("question", 256, self.SCHEMA, "probe", system="rules")
+
+        assert result == {"answer": 42}
+        assert requests[0]["output_config"]["format"]["type"] == "json_schema"
+        assert requests[0]["system"] == [{"type": "text", "text": "rules"}]
+        record = next(r for r in caplog.records if r.getMessage() == "llm generation")
+        tokens = (record.input_tokens, record.cache_read_tokens, record.cache_creation_tokens, record.output_tokens)
+        assert (record.provider, tokens) == ("anthropic", (100, 1000, 300, 20))
+        assert extractor.last_usage == {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cache_read_input_tokens": 1000,
+            "cache_creation_input_tokens": 300,
+        }
+
+    @pytest.mark.parametrize(
+        ("runtime", "config", "message"),
+        [
+            pytest.param(
+                False,
+                {"provider": "google", "api_key": "k", "model": "gemini-2.5-flash"},
+                "inprocess_llm_runtime",
+                id="google-needs-the-switch",
+            ),
+            pytest.param(
+                False,
+                {"provider": "openai", "api_key": "k", "model": "gpt-5-mini"},
+                "inprocess_llm_runtime",
+                id="openai-needs-the-switch",
+            ),
+            pytest.param(
+                True, {"provider": "google", "api_key": "k"}, "ai.model is required", id="google-needs-a-model"
+            ),
+        ],
+    )
+    def test_runtime_only_providers_are_refused(self, monkeypatch, runtime, config, message):
+        if runtime:
+            _runtime_on(monkeypatch)
+        with pytest.raises(ValueError, match=message):
+            create_extractor(config)
+
+    @pytest.mark.parametrize(
+        ("config", "provider", "model"),
+        [
+            pytest.param(
+                {
+                    "provider": "vertex",
+                    "model": "claude-haiku-4-5-20251001",
+                    "vertex": {"project_id": "p", "region": "global"},
+                },
+                "vertex",
+                "claude-haiku-4-5@20251001",
+                id="vertex-claude",
+            ),
+            pytest.param(
+                {"provider": "vertex", "model": "gemini-2.5-flash", "vertex": {"project_id": "p", "region": "global"}},
+                "vertex",
+                "gemini-2.5-flash",
+                id="vertex-gemini",
+            ),
+            pytest.param(
+                {"provider": "google", "api_key": "k", "model": "gemini-2.5-flash"},
+                "google",
+                "gemini-2.5-flash",
+                id="google",
+            ),
+            pytest.param(
+                {"provider": "openai", "api_key": "k", "model": "gpt-5-mini"}, "openai", "gpt-5-mini", id="openai"
+            ),
+        ],
+    )
+    def test_switch_routes_each_provider_to_its_model(self, monkeypatch, config, provider, model):
+        _runtime_on(monkeypatch)
+
+        extractor = create_extractor(config)
+
+        assert (extractor.provider_name, extractor._model) == (provider, model)
+
+    @pytest.mark.parametrize(
+        ("status", "payload", "error"),
+        [
+            pytest.param(401, _api_error("authentication_error", "invalid x-api-key"), LLMAuthError, id="401"),
+            pytest.param(
+                404, _api_error("not_found_error", "model: claude-haiku-5-5"), LLMModelNotFoundError, id="404"
+            ),
+            pytest.param(
+                400,
+                _api_error("invalid_request_error", "Your credit balance is too low to access the API"),
+                LLMQuotaExhaustedError,
+                id="400-quota",
+            ),
+            pytest.param(
+                400, _api_error("invalid_request_error", "output_config.format: invalid"), LLMUnsupportedError, id="400"
+            ),
+        ],
+    )
+    def test_provider_refusals_keep_their_error_types(self, monkeypatch, status, payload, error):
+        _runtime_on(monkeypatch)
+        requests = _wire_anthropic(monkeypatch, [(status, payload)])
+        extractor = create_extractor(dict(self.CONFIG))
+
+        with pytest.raises(error):
+            extractor.extract_json("question", 64, self.SCHEMA, "probe")
+        assert len(requests) == 1
+
+    @pytest.mark.parametrize(
+        ("mode", "statuses", "formats"),
+        [
+            pytest.param("json", [400, 200], ["json_schema", "json_object"], id="json-falls-back-to-json-object"),
+            pytest.param("auto", [400, 400, 200], ["json_schema", "json_object", None], id="auto-falls-back-to-prompt"),
+        ],
+    )
+    def test_gateway_without_json_schema_falls_back_layer_by_layer(self, monkeypatch, mode, statuses, formats):
+        _runtime_on(monkeypatch)
+        monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gateway.example.com")
+        refusal = {"error": {"message": "response_format is not supported", "type": "invalid_request_error"}}
+        steps = [(status, _chat_completion('{"answer": 7}') if status == 200 else refusal) for status in statuses]
+        requests = _wire_openai(monkeypatch, steps)
+        config = {
+            "provider": "openai_compat",
+            "api_key": "sk-gateway",
+            "base_url": "https://gateway.example.com/v1",
+            "model": "gateway-model",
+            "structured_output": mode,
+        }
+
+        result = create_extractor(config).extract_json("question", 64, self.SCHEMA, "probe")
+
+        assert result == {"answer": 7}
+        assert [(r.get("response_format") or {}).get("type") for r in requests] == formats
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    def test_truncated_answer_is_retried_with_a_doubled_budget(self, _sleep, monkeypatch):
+        _runtime_on(monkeypatch)
+        truncated = _message('{"answer": 4', stop_reason="max_tokens")
+        requests = _wire_anthropic(monkeypatch, [(200, truncated), (200, truncated), (200, _message('{"answer": 4}'))])
+        extractor = create_extractor(dict(self.CONFIG))
+
+        assert extractor.extract_json("question", 100, self.SCHEMA, "probe") == {"answer": 4}
+        assert [r["max_tokens"] for r in requests] == [100, 200, 400]

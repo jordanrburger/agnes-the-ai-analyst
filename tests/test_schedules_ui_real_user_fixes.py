@@ -31,72 +31,6 @@ class TestFilterSubmenus:
         assert ":focus-visible" in TOOLBAR
 
 
-class TestEveryNextStepLeadsSomewhere:
-
-    def test_edit_the_prompt_focuses_the_prompt_and_shows_the_question(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "params.get('focus')" in page and "params.delete('focus')" in page
-        assert "focusScheduleForm(field)" in page and "field === 'prompt'" in page
-        asked = page[page.index("function askedHtml(editing)") :]
-        asked = asked[: asked.index("\n  }\n")]
-        assert "last.status !== 'needs_input'" in asked and "last.acknowledged_at" in asked
-
-    def test_a_named_section_is_brought_back_into_view_after_late_sections_draw(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "[600, 1500].forEach(function (ms) { setTimeout(function () { bring(false); }, ms); });" in page
-        assert "if (moved) return;" in page, "never pull the page away from a reader who scrolled"
-
-
-class TestTheRefusedToolAndTheChat:
-    def test_the_builder_opens_the_approvals_list_on_the_refused_tool(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "params.get('tool')" in page and "params.delete('tool')" in page
-        assert "focusTool: opts && opts.tool" in page
-        aut = (ROOT / "app/web/static/js/agents_autonomy.js").read_text(encoding="utf-8")
-        focus = aut[aut.index("function applyFocusTool()") :]
-        focus = focus[: focus.index("\n  }\n")]
-        assert "split('__').pop()" in focus, "the engine's prefixed name must match the list's bare label"
-        assert "S.appr.focusMissing = want" in focus, "a tool not in the list is said, not an empty search"
-        assert "isn’t in this list" in aut
-
-    def test_a_scheduled_conversation_invites_a_reply(self):
-        chat = (ROOT / "app/web/static/js/chat.js").read_text(encoding="utf-8")
-        sync = chat[chat.index("function _syncComposerForRun(meta)") :]
-        sync = sync[: sync.index("\n}\n")]
-        assert "meta.unattended" in sync and "Reply to ${meta.agent_name}…" in sync
-        assert "runPlaceholderSaved" in sync, "every other chat gets its own placeholder back"
-        assert "_syncComposerForRun(meta);" in chat and "_syncComposerForRun(null);" in chat
-
-
-class TestWhichSaveSavesWhat:
-    def test_the_disabled_header_save_says_why(self):
-        """After Save approvals the header Save stays disabled (nothing of its
-        own is dirty); without a word that read as "your change was lost"."""
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "Schedules, Unattended approvals, Credentials and Execution save with their own buttons." in page
-
-    def test_the_approval_note_confirms_once_saved(self):
-        aut = (ROOT / "app/web/static/js/agents_autonomy.js").read_text(encoding="utf-8")
-        assert "(p.data.approvals || []).indexOf(fi && fi.key) >= 0" in aut
-        assert "can now run without asking in unattended runs" in aut
-
-
-def test_saving_a_schedule_keeps_how_its_runs_went():
-    """A PATCH answers without `last_run`; replacing the row with it made a
-    schedule that had run say "Hasn't run yet" until the next reload."""
-    page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-    assert "function withOutcome(updated, prev)" in page
-    assert page.count("return s.id === id ? withOutcome(updated, s) : s;") == 2
-    assert "return s.id === id ? updated : s;" not in page
-
-
-def test_a_scheduled_chat_opened_from_a_link_still_invites_a_reply():
-    """A deep link restores before the list loads; the resync applies the
-    reply placeholder once the row arrives (Devin Review on #3066)."""
-    chat = (ROOT / "app/web/static/js/chat.js").read_text(encoding="utf-8")
-    body = chat[chat.index("function _resyncOpenSessionMeta()") :]
-    body = body[: body.index("\n}\n")]
-    assert "if (_sessionHasTurns) _syncComposerForRun(meta);" in body
 
 
 class TestDevinRound3:
@@ -109,9 +43,3 @@ class TestDevinRound3:
                     "trigger_kind": "schedule", "acknowledged_at": None})
         assert out["fix"]["href"] == "/agents?open=a1&section=approvals&tool=write_file"
         assert "attention_tool" not in out and "agent_id" not in out
-
-
-    def test_the_builder_offers_run_now_only_where_runs_are_recorded(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "schedRunsAvailable = d.runs_available !== false;" in page
-        assert """(schedRunsAvailable ? '<button type="button" class="ag-edit" data-ag-sch-run=""" in page

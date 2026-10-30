@@ -118,4 +118,4 @@ A **Requires:** line names what else a feature needs, such as Postgres, an AI pr
 
 ## Learn more {#more}
 
-- [Technical deep dive](/features/technical); `/how-it-works` on your instance connects your AI tools.
+- [Technical deep dive](/features/technical); **Set up your tools** on your instance's Home page connects your AI tools.

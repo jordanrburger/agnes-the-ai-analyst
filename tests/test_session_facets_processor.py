@@ -261,7 +261,7 @@ def test_builder_carries_the_configured_per_run_cap(monkeypatch):
     }
     monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: cfg)
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kw: {})
-    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_k: FakeExtractor())
+    monkeypatch.setattr("connectors.llm.create_routed_extractor", lambda *_a, **_k: FakeExtractor())
 
     assert build_facets_processor().max_sessions_per_run == 25
 

@@ -482,6 +482,57 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
+### The merge queue's test set
+
+By default a `merge_group` run runs the full suite, as it always has. The
+repository variable `MERGE_QUEUE_SCOPE` switches it:
+
+| Value | A merge-queue entry runs |
+|---|---|
+| unset, empty or anything but `selected` | the full suite (the docs lane for a markdown-only entry) |
+| `selected` | the pull-request selector's selection of the entry's own diff, with base re-check and CQ+ |
+
+Set it with `gh variable set MERGE_QUEUE_SCOPE --body selected`; delete it
+(`gh variable delete MERGE_QUEUE_SCOPE`) and the next queue run runs the full
+suite again. No code change, no ruleset edit. Revert order if the queue starts
+letting breakage through: delete the variable first, then fix the rules.
+
+With `selected`, `decide` calls `scripts/ci/ci_scope.py --queue-scope selected
+--cq-plus-percent N --coverage-map <map>` on the entry's diff
+(`merge_group.base_sha`..`head_sha`), which is the selection a pull request gets
+under `PR_SELECTION=coverage` (`scripts/ci/coverage_select.py`, the latest
+`coverage-map` artifact of `main`, the rule layer alone when there is none; the
+selector in use is not read from `PR_SELECTION`). A full-suite trigger from
+`scripts/ci/selection_rules.json` or an unclassifiable diff still runs the full
+suite. `docker-build`, `lock-check`, the web jobs and `queue-guards` are
+unchanged. The rest of this section applies to `selected` only:
+
+- **Failing selected test.** The shards of a selected run finish (no fail-fast,
+  `--maxfail` 11) and keep their JUnit report as `queue-junit-*`. `base-recheck`
+  collects the failing node ids and re-runs them on `merge_group.base_sha`
+  with that commit's own lockfile: at most 10 tests, a 12 minute step, one
+  rerun per test. The entry passes only if every failing test also fails there;
+  the job summary lists them. A new test file, a collection error, a timeout, a
+  missing report or more than 10 failures is the entry's, and `test` fails as
+  before. A full-scope run keeps fail-fast and the immediate ejection.
+- **CQ+.** A hash of the head SHA (`MERGE_QUEUE_CQ_PLUS_PERCENT`, default `10`)
+  picks entries that also run the full suite in `cq-plus-shard` and
+  `cq-plus-pg`: `continue-on-error`, outside `test`'s `needs`, so they never
+  hold or eject an entry. Their JUnit reports are `ci-results-cq-plus-shard-N`
+  and `ci-results-cq-plus-pg-N`, so telemetry tells them from the gate's
+  `test-shard` / `test-pg`. A failure there is a test the selection missed:
+  read it, then add the path rule that would have selected it
+  (`scripts/ci/selection_recall.py`).
+- **Push to `main`.** As in the default mode, `decide` skips the run
+  (`scope=tested`) when a merge-queue run of the same SHA passed its `test`
+  job (`scripts/ci/queue_job_passed.py`). Under `selected` that job ran a
+  subset, so the full suite on `main` is the post-merge run, not the queue;
+  turn `selected` on only when that run is live (`POSTMERGE_LIVE`). A bypass
+  merge has no queue run and still runs the full suite on its push. A queue run
+  that selected a subset has fewer `test-shard` and `test-pg` jobs than the full
+  matrix (`MAIN_SHARDS`, `PG_SHARDS`), so a check that counts full matrices
+  never takes it for a full run.
+
 ### Cutting on a release branch: `release-branch-cut.yml`
 
 The alternative to the cut PR, for when the merge queue must not hold the release back. It tags
@@ -1182,6 +1233,16 @@ every request, so a refresh shows without a restart. It is a file in the state
 directory, not an `.env` variable, because the startup script rewrites `.env` on
 every boot and an `env_file` value is only read when a container is created.
 
+A refreshed `Caddyfile` reaches Caddy through a recreate of the `caddy`
+container, never through a reload. Compose mounts the Caddyfile as a single
+file, and the refresh replaces that file, so a running container keeps reading
+the copy it mounted at start: a reload would load the old file, and a plain
+`docker compose up -d` leaves `caddy` running because its definition did not
+change. At the end of every tick `agnes-auto-upgrade.sh` compares the file
+inside the running `caddy` container with `/opt/agnes/Caddyfile` and recreates
+`caddy` when they differ. Expect a few seconds of refused connections on the
+tick that does it: about 2.5 s measured on a GCE VM.
+
 ### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
 
 Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
@@ -1458,9 +1519,10 @@ Files are uploaded with `isPermanent=1`, because Keboola deletes non-permanent f
 
 ### Selection data: flakiness score, shadow recall
 
-Two scripts sit on top of the stored results and feed the work on predictive test selection; the project's one coverage map is the function-level map of `scripts/ci/coverage_map.py`, not a table here. Both skip with a notice while the Keboola configuration above is absent, and none can fail a gate.
+The scripts below sit on top of the stored results and feed the work on predictive test selection; the project's one coverage map is the function-level map of `scripts/ci/coverage_map.py`, not a table here. Both skip with a notice while the Keboola configuration above is absent, and none can fail a gate.
 
 - **`scripts/ci/flakiness_score.py`.** Reads the last 14 days (`--days`) of `test_results`, `test_runs`, `changed_files` and gives each test a score, the posterior mean of its flaky-event rate under a Beta prior. A flaky event is a failure that passed on rerun in the same run (weight 1), a failure on a head commit that another complete attempt of the same commit did not fail (weight 1), or a failure in a run whose changed files do not touch the test's own file and that a later complete run did not fail (weight 0.5). Passes are not stored: a pass is a complete attempt with no failure row for the test, and the denominator of the score is the number of complete runs. An attempt is complete when its `test_runs` rows cover the expected shard roster (the jobs and shards present in at least half of the recorded attempts of the same event) and each has `tests_run` above zero, so a missing shard report never turns into passes. It writes `flakiness-report.json` and `flakiness-report.md`: the top candidates (at least `--min-events` 2 events and `--min-score` 0.03) with the run ids that are the evidence, and suggested `tests/quarantine.json` entries. It never edits that file; a person opens the issue, fills in `issue` and adds the entry.
 - **`scripts/ci/shadow_recall.py` and the weekly Slack message.** Replays every recorded run (nightly, manual, `main` push, merge queue) through the selector of the checkout it runs in, with the run's recorded changed files (a nightly or `main` run's diff is taken from its base commit or the previous run's commit), and compares the selection with the run's failures. The failures are those of the run's latest complete attempt, so a rerun that recovered a failure replaces it; a run with no complete attempt (a merge-queue run that stopped at its first failure) contributes the failures it recorded and is dropped when it recorded none. Failures of quarantined or flaky-scored tests, failures the previous run already had, and tests whose file no longer exists are not counted. It reports change-level recall (runs with a real failure where the selection contained at least one failing test file, and where it contained all of them), test-level recall, and the selection size as a share of the recorded runtime, per event and overall, plus the missed runs. `.github/workflows/selection-recall-weekly.yml` runs both scripts on Mondays and sends one Slack message through the `CI_NIGHTLY_SLACK_WEBHOOK` secret, built by `scripts/ci/recall_slack.py` the way the nightly and cost reports are (secret scan, rebuilt without test names on a hit); the message is red when any selector missed a real failure and green otherwise, and the full tables stay in the `selection-recall-reports` artifact. The same run also replays `scripts/ci/coverage_select.py` over the same runs (`--coverage-select`), using the newest successful `coverage-map` artifact of `coverage-map.yml` on `main`, or its rule layer alone when none exists yet, and says which in the message. Both selectors are scored side by side on the runs both could evaluate (the coverage selector needs the run's base and head commits in the checkout; a squashed or deleted commit counts as not evaluated). The gate for switching selectors reads straight from the message: at least 30 red runs with a real defect and 0 misses over 2 to 4 weeks. The selector is applied to the current tree, not to the tree of each historical commit, so a very old change is judged by today's file layout.
+- **`scripts/ci/mq_incidents.py` and `scripts/ci/mq_log_history.py`.** Group merge-queue failures into incidents. An entry's `base_sha` is the `head_sha` of the entry ahead of it, so a failure the entry ahead already had is a cascade of that entry; the first entry to fail a test is the culprit and every later entry that inherits the failure is counted under it. The dataset (`mq-incidents.json` and `.csv`) holds, per incident, the culprit run and PR, the failing tests and files, the cascade size a flaky verdict with its reasons and two more marks: `mass` (the culprit broke at least `--mass-files`, default 50, test files at once, so any test would have caught it) and `requeue_of` (the same PR failing the same test again after it was re-queued is the same defect, not a new incident). The flaky reasons are: `rerun_green` (a later attempt of the run passed the failing job without the test), `passed_elsewhere` (another run of the same head commit passed that job without the test) or `multi_culprit` (the test is a new failure under at least `--multi-culprits`, default 3, different PRs that did not change its file). `--replay` adds whether the PR-lane selectors (impacted, and coverage with `--coverage-map`) would have run a failing test, so an incident none of them catch is marked `full_suite_only`. `--from-dir` reads CSV exports instead of Keboola; `--history-dir` adds exports built by `mq_log_history.py` from the job logs of `ci.yml` merge-queue runs (read through the `gh` CLI), for the days before the tables existed; runs Keboola already has win.
 
 To read the weekly message: a falling change-level recall means the selector missed a real failure, and the listed run ids say which; a high all-failures gap with a good change-level number means partial misses; a median size near 100% means the selector falls back to the full suite too often. Run the scripts by hand with `--from-dir <dir>` over `<table>.csv` exports to try a change without Keboola.

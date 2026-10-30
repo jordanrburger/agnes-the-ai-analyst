@@ -35,7 +35,9 @@ Fields on both create and update: `html` or `markdown` (exactly one),
 `markdown_source` (with `html` only), `title`, `summary`, `keywords`,
 `design_system` (`<id or slug>@<version>`), `queries` (MCP and REST: the
 array of queries; CLI: a `queries.json` file). Update only: `base_version`
-(required), `note`.
+(required), `note`, `require_head` (default true: a base that is no longer
+the latest version is refused with `409 base_not_head`; false, CLI
+`--no-require-head`, publishes from an older version on purpose).
 
 ## Access and settings
 
@@ -125,6 +127,7 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_knowledge` | `agnes artifact knowledge ID [--max-chars N]` | `GET /api/artifacts/{id}/knowledge` | readers; only where the `artifact_knowledge_spaces` switch is on |
 | `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
 | `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
 

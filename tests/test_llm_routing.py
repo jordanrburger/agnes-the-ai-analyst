@@ -1,0 +1,181 @@
+from unittest.mock import patch
+
+import pytest
+
+from connectors.llm.cascade import CascadeExtractor
+from connectors.llm.exceptions import LLMFormatError
+from connectors.llm.factory import (
+    DEFAULT_MODEL,
+    MODEL_TIERS,
+    create_extractor_from_env_or_config,
+    create_routed_extractor,
+)
+from connectors.llm.routing import LabelledExtractor, RouteDecision, resolve_route, resolve_tier, routing_enabled
+from src.observability.llm_context import LlmCallContext, current_llm_context
+
+
+def test_switch_off_ignores_routes():
+    d = resolve_route("builder", ai_config={"model": "m-ai", "routes": {"builder": "heavy"}}, enabled=False)
+    assert (d.model, d.source, d.cascade_model) == ("m-ai", "ai.model", None)
+
+
+def test_agent_pin_beats_route():
+    d = resolve_route(
+        "agent_api", ai_config={"routes": {"agent_api": "light"}}, agent_model="claude-opus-5-5", enabled=True
+    )
+    assert (d.model, d.source) == ("claude-opus-5-5", "agent_pin")
+
+
+def test_purpose_route_beats_workload_route():
+    cfg = {
+        "routes": {"session_analysis": "heavy", "session_analysis/session_facets": "light"},
+        "tiers": {"light": "claude-haiku-5-5"},
+    }
+    d = resolve_route("session_analysis", "session_facets", ai_config=cfg, enabled=True)
+    assert (d.model, d.source) == ("claude-haiku-5-5", "route:session_analysis/session_facets")
+
+
+def test_route_beats_legacy_model():
+    d = resolve_route(
+        "session_analysis",
+        ai_config={"routes": {"session_analysis": "claude-sonnet-5-5"}},
+        legacy_model="claude-haiku-4-5",
+        enabled=True,
+    )
+    assert d.model == "claude-sonnet-5-5"
+
+
+def test_legacy_then_default_tier_then_ai_model_then_default():
+    assert (
+        resolve_route("x", ai_config={"model": "m"}, legacy_model="L", default_tier="light", enabled=True).source
+        == "legacy"
+    )
+    assert (
+        resolve_route("x", ai_config={"model": "m"}, default_tier="light", enabled=True).source == "default_tier:light"
+    )
+    assert resolve_route("x", ai_config={"model": "m"}, enabled=True).source == "ai.model"
+    assert resolve_route("x", ai_config=None, enabled=True).model == DEFAULT_MODEL
+
+
+def test_unset_tiers_fall_back_to_model_tiers():
+    assert resolve_tier("light", {}) == MODEL_TIERS["haiku"]
+    assert resolve_tier("opus", {"tiers": {"heavy": "claude-opus-5-5"}}) == "claude-opus-5-5"
+    assert resolve_tier("claude-x", {}) is None
+
+
+def test_cascade_resolves_through_tiers():
+    cfg = {
+        "routes": {"verification": "light"},
+        "cascades": {"verification": "standard"},
+        "tiers": {"standard": "claude-sonnet-5-5"},
+    }
+    assert resolve_route("verification", ai_config=cfg, enabled=True).cascade_model == "claude-sonnet-5-5"
+
+
+def test_switch_off_keeps_legacy_and_ignores_default_tier():
+    d = resolve_route("auto_title", ai_config={"model": "m"}, legacy_model="L", default_tier="light", enabled=False)
+    assert d.model == "L"
+
+
+def test_switch_off_default_tier_uses_model_tiers_only():
+    d = resolve_route(
+        "auto_title",
+        ai_config={"model": "m", "tiers": {"light": "x"}},
+        default_tier="light",
+        enabled=False,
+    )
+    assert (d.model, d.source) == (MODEL_TIERS["haiku"], "default_tier:light")
+
+
+def test_routing_enabled_is_false_when_the_switch_cannot_be_read():
+    with patch("app.switches.switch_value", side_effect=RuntimeError("boom")):
+        assert routing_enabled() is False
+
+
+class _Recorder:
+    def __init__(self, raises=None):
+        self.seen = []
+        self.raises = raises
+        self.last_usage = {"input_tokens": 3}
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+        self.seen.append(current_llm_context())
+        if self.raises:
+            raise self.raises
+        return {"ok": True}
+
+
+def test_routed_extractor_labels_the_call():
+    inner = _Recorder()
+    labelled = LabelledExtractor(inner, RouteDecision("m", None, "route:x"), "verification", "memory_check_grade")
+    assert labelled.extract_json("p", 10, {}, "s") == {"ok": True}
+    ctx = inner.seen[0]
+    assert (ctx.workload, ctx.purpose, ctx.route_source) == ("verification", "memory_check_grade", "route:x")
+    assert labelled.last_usage == {"input_tokens": 3}
+    assert current_llm_context().route_source is None
+
+
+def test_routed_extractor_switch_off_matches_overlay():
+    ai = {"provider": "anthropic", "api_key": "sk-ant-x"}
+    with patch("connectors.llm.routing.routing_enabled", return_value=False):
+        routed = create_routed_extractor("session_analysis", legacy_model="claude-haiku-4-5-20251001", ai_config=ai)
+    expected = create_extractor_from_env_or_config({**ai, "model": "claude-haiku-4-5-20251001"})
+    assert routed._model == expected._model == "claude-haiku-4-5-20251001"
+    assert routed.decision.source == "legacy"
+
+
+
+def test_routed_extractor_switch_on_builds_the_cascade():
+    ai = {
+        "provider": "anthropic",
+        "api_key": "sk-ant-x",
+        "routes": {"session_analysis": "light"},
+        "cascades": {"session_analysis": "heavy"},
+    }
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        routed = create_routed_extractor("session_analysis", legacy_model="claude-sonnet-5", ai_config=ai)
+    assert isinstance(routed, LabelledExtractor)
+    cascade = routed._inner
+    assert isinstance(cascade, CascadeExtractor)
+    assert (cascade._primary._model, cascade._secondary._model) == (MODEL_TIERS["haiku"], MODEL_TIERS["opus"])
+    assert routed.decision.source == "route:session_analysis"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_routing_only_ai_block_keeps_the_environment_key(monkeypatch, enabled):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-env")
+    ai = {"routes": {"session_analysis": "light"}, "tiers": {"light": "claude-haiku-4-5-20251001"}}
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=enabled),
+        patch("connectors.llm.factory.page_ai_key", return_value=None),
+        patch("connectors.llm.factory.runtime_enabled", return_value=False),
+    ):
+        routed = create_routed_extractor("session_analysis", ai_config=ai)
+    assert routed._model == ("claude-haiku-4-5-20251001" if enabled else DEFAULT_MODEL)
+
+
+def test_routed_extractor_keeps_a_missing_model_unset():
+    ai = {"provider": "google", "api_key": "x"}
+    with (
+        patch("connectors.llm.routing.routing_enabled", return_value=False),
+        patch("connectors.llm.factory.runtime_enabled", return_value=True),
+    ):
+        with pytest.raises(ValueError) as expected:
+            create_extractor_from_env_or_config(ai)
+        with pytest.raises(ValueError) as routed:
+            create_routed_extractor("session_analysis", ai_config=ai)
+    assert str(routed.value) == str(expected.value)
+    assert "ai.model is required" in str(routed.value)
+
+def test_cascade_call_keeps_purpose():
+    first = _Recorder(raises=LLMFormatError("bad"))
+    second = _Recorder()
+    labelled = LabelledExtractor(
+        CascadeExtractor(first, second), RouteDecision("a", "b", "route:x"), "verification", "memory_check_grade"
+    )
+    labelled.extract_json("p", 10, {}, "s")
+    assert [c.purpose for c in first.seen + second.seen] == ["memory_check_grade", "memory_check_grade"]
+
+
+def test_route_source_reaches_the_span():
+    assert LlmCallContext(route_source="route:x").span_attributes()["agnes.route_source"] == "route:x"

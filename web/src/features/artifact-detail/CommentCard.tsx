@@ -1,0 +1,117 @@
+import { Badge, Button, Link, Select } from '@keboola/design'
+import { useState } from 'react'
+import { AppLink, Timestamp } from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
+import type { CommentThread } from './api'
+import {
+  commentExpandable,
+  commentHeading,
+  commentMeta,
+  commentPreview,
+  commentStatusText,
+  isDocument,
+} from './comments'
+
+export interface CommentCardProps {
+  row: CommentThread
+  canModerate: boolean
+  foldUrl: string | null | undefined
+  reviewUrl: string | null | undefined
+  liveVersions: number[]
+  busy: boolean
+  onAddressed: (version: number) => void
+  onDismiss: () => void
+  onReopen: () => void
+  onWithdraw: () => void
+}
+
+export function CommentCard({
+  row,
+  canModerate,
+  foldUrl,
+  reviewUrl,
+  liveVersions,
+  busy,
+  onAddressed,
+  onDismiss,
+  onReopen,
+  onWithdraw,
+}: CommentCardProps) {
+  const [open, setOpen] = useState(false)
+  const [version, setVersion] = useState(String(liveVersions[0] ?? ''))
+  const isOpen = row.status === 'open' || !row.status
+  return (
+    <li className="tw:flex tw:flex-col tw:gap-2 tw:border-b tw:py-3">
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        <span className="tw:font-semibold">{commentHeading(row)}</span>
+        <Badge variant="pill" color="gray-inverse">
+          {isDocument(row) ? 'document' : 'passage'}
+        </Badge>
+        <span className="tw:text-sm">{commentStatusText(row)}</span>
+        <span className="tw:text-sm tw:text-muted-foreground">
+          {commentMeta(row)} · <Timestamp value={row.created_at ?? null} />
+        </span>
+      </div>
+      <p className="tw:m-0 tw:text-sm">{commentPreview(row)}</p>
+      {row.status_note && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Note: {row.status_note}</p>
+      )}
+      {open && <ProseBlock source={String(row.body ?? '')} />}
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        {commentExpandable(row) && (
+          <Button
+            variant="secondary"
+            size="small"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? 'Hide' : 'Show full comment'}
+          </Button>
+        )}
+        {!isDocument(row) && reviewUrl && (
+          <Link href={`${reviewUrl}${row.version_number ? `?v=${row.version_number}` : ''}`}>
+            Open on the page
+          </Link>
+        )}
+        {canModerate && isOpen && foldUrl && (
+          <AppLink href={`${foldUrl}&comment=${encodeURIComponent(row.id)}`}>
+            Incorporate into a new version
+          </AppLink>
+        )}
+        {canModerate && isOpen && liveVersions.length > 0 && (
+          <>
+            <Button
+              variant="secondary"
+              size="small"
+              disabled={busy || !version}
+              onClick={() => onAddressed(Number(version))}
+            >
+              Mark addressed in
+            </Button>
+            <Select
+              aria-label="Addressed in version"
+              items={liveVersions.map((n) => ({ value: String(n), label: `v${n}` }))}
+              value={version}
+              onValueChange={(next) => next && setVersion(next)}
+            />
+          </>
+        )}
+        {canModerate && isOpen && (
+          <Button variant="secondary" size="small" disabled={busy} onClick={onDismiss}>
+            Dismiss
+          </Button>
+        )}
+        {canModerate && !isOpen && (
+          <Button variant="secondary" size="small" disabled={busy} onClick={onReopen}>
+            Reopen
+          </Button>
+        )}
+        {!canModerate && row.mine && isOpen && (
+          <Button variant="secondary" size="small" disabled={busy} onClick={onWithdraw}>
+            Withdraw
+          </Button>
+        )}
+      </div>
+    </li>
+  )
+}

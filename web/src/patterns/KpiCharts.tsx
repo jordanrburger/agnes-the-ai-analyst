@@ -6,7 +6,7 @@ import {
   type ChartDatum,
   type ChartSeries,
 } from '@keboola/design/charts'
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { useLookNext } from './look'
 import { MetricCard, MetricCardGrid } from './MetricCard'
@@ -137,6 +137,8 @@ export type ChartKind = 'bar' | 'line' | 'area'
 
 export interface ChartProps {
   kind: ChartKind
+  label?: string
+  labelledBy?: string
   data: ChartDatum[]
   xKey: string
   series: ChartSeries[]
@@ -147,6 +149,8 @@ export interface ChartProps {
 }
 
 export function Chart({
+  label,
+  labelledBy,
   kind,
   data,
   xKey,
@@ -156,11 +160,71 @@ export function Chart({
   valueFormatter,
   empty,
 }: ChartProps) {
+  const descriptionId = useId()
   if (data.length === 0) return <StateView state="empty" message={empty} />
-  const chrome = { data, xKey, series, height, valueFormatter, showLegend: series.length > 1 }
-  if (kind === 'bar') return <BarChart {...chrome} stacked={stacked} />
-  if (kind === 'area') return <AreaChart {...chrome} stacked={stacked} />
-  return <LineChart {...chrome} />
+  const name =
+    label ??
+    `${series.map((item) => item.name ?? item.dataKey).join(', ')}: ${data[0]?.[xKey] ?? ''} – ${data[data.length - 1]?.[xKey] ?? ''}`
+  const chrome = {
+    data,
+    xKey,
+    series,
+    height,
+    valueFormatter,
+    showLegend: series.length > 1,
+    'aria-label': label || !labelledBy ? name : undefined,
+    'aria-labelledby': label ? undefined : labelledBy,
+    'aria-describedby': descriptionId,
+  }
+  return (
+    <>
+      {kind === 'bar' ? (
+        <BarChart {...chrome} stacked={stacked} />
+      ) : kind === 'area' ? (
+        <AreaChart {...chrome} stacked={stacked} />
+      ) : (
+        <LineChart {...chrome} />
+      )}
+      <p id={descriptionId} className="tw:sr-only">
+        Chart values are available in the following data table.
+      </p>
+      <table
+        className="tw:sr-only"
+        aria-label={name}
+        aria-labelledby={label ? undefined : labelledBy}
+      >
+        <thead>
+          <tr>
+            <th scope="col">Category</th>
+            {series.map((item) => (
+              <th scope="col" key={item.dataKey}>
+                {item.name ?? item.dataKey}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row, index) => (
+            <tr key={index}>
+              <th scope="row">{row[xKey]}</th>
+              {series.map((item) => {
+                const value = row[item.dataKey]
+                return (
+                  <td key={item.dataKey}>
+                    {value == null || value === ''
+                      ? '–'
+                      : valueFormatter && Number.isFinite(Number(value))
+                        ? valueFormatter(Number(value))
+                        : value}
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  )
 }
 
 export interface ChartTileProps extends ChartProps {
@@ -171,17 +235,20 @@ export interface ChartTileProps extends ChartProps {
 }
 
 function ChartCard({ title, description, toolbar, footer, ...chart }: ChartTileProps) {
+  const titleId = useId()
   return (
     <section className="chart-tile">
       <header className="chart-tile__head">
         <div className="chart-tile__titles">
-          <h2 className="chart-tile__title">{title}</h2>
+          <h2 id={titleId} className="chart-tile__title">
+            {title}
+          </h2>
           {description && <p className="chart-tile__description">{description}</p>}
         </div>
         {toolbar && <div className="chart-tile__toolbar">{toolbar}</div>}
       </header>
       <div className="chart-tile__body">
-        <Chart {...chart} />
+        <Chart {...chart} labelledBy={titleId} />
       </div>
       {footer && <div className="chart-tile__foot">{footer}</div>}
     </section>
@@ -189,18 +256,19 @@ function ChartCard({ title, description, toolbar, footer, ...chart }: ChartTileP
 }
 
 export function ChartTile(props: ChartTileProps) {
+  const titleId = useId()
   const next = useLookNext()
   if (next) return <ChartCard {...props} />
   const { title, description, toolbar, footer, ...chart } = props
   return (
     <ChartPanel
-      title={title}
+      title={<span id={titleId}>{title}</span>}
       titleAs="h2"
       description={description}
       toolbar={toolbar}
       footer={footer}
     >
-      <Chart {...chart} />
+      <Chart {...chart} labelledBy={titleId} />
     </ChartPanel>
   )
 }

@@ -286,6 +286,7 @@ class SemanticSourceSyncReport(BaseModel):
     invalid: list[dict] = []
     projection: SemanticSourceProjectionReport | None = None
     detached_excluded: bool = False
+    prune_skipped: str | None = None
 
 
 _VALID_KINDS = ("git", "upload", "connection")

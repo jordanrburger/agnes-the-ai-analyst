@@ -14,18 +14,25 @@ from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
     STATEMENT_AUTHOR_KEY,
     authored_by,
-    conflict_owner,
+    could_settle,
+    decision_owner,
     is_conflict,
+    is_owner_update,
+    on_owner_path,
+    statement_author,
 )
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
+    MAX_STATEMENT_CHARS,
     Decision,
     decide_signal,
     fallback_decision,
+    within_ceiling,
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.personal_capture import route_pending_personal
-from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.promotion import settle_promotions_quietly
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, OWNER_ACTIONS, SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.proposal_combine import (
     COMBINABLE_ACTION,
     MAX_COMBINE_CANDIDATES,
@@ -57,12 +64,15 @@ from src.repositories import (
     user_groups_repo,
 )
 from src.repositories.improvement_proposals_pg import (
+    EVIDENCE_KIND_PROMOTION,
+    PROMOTION_WITHDRAWN,
     REOPENS_PROPOSAL_KEY,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
     normalise_statement,
 )
-from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
+from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_EXPLICIT_CAPTURE
 from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -95,14 +105,15 @@ def _entities(signal: dict) -> list[str]:
 
 
 def _evidence(signal: dict) -> dict[str, Any]:
+    promoted = signal.get("source") == PROMOTION_SOURCE
     return {
-        "evidence_kind": "signal",
+        "evidence_kind": EVIDENCE_KIND_PROMOTION if promoted else "signal",
         "source": signal["source"],
         "thread_id": signal["thread_id"],
         "user_id": signal.get("user_id"),
-        "signal_kind": signal.get("signal_kind"),
+        "signal_kind": None if promoted else signal.get("signal_kind"),
         "statement": signal.get("statement") or "",
-        "evidence_quote": signal.get("evidence_quote") or "",
+        "evidence_quote": "" if promoted else signal.get("evidence_quote") or "",
         "conversation_end": signal.get("conversation_end"),
         "confirmed_by_user": signal.get("confirmed_by_user"),
         "approved_upstream": signal.get("approved_upstream"),
@@ -158,6 +169,33 @@ def _domain_ids(decision: Decision, signal: dict) -> list[str]:
     if signal.get("source") == KAI_MEMORY_SOURCE:
         return _connection_domain_ids(signal["source_ref"])
     return list(decision.domain_ids)
+
+
+def _with_reported_item(
+    ranked: list[tuple[Candidate, float]], signal: dict, index: CandidateIndex
+) -> list[tuple[Candidate, float]]:
+    if signal.get("source") != ITEM_REPORT_SOURCE or not signal.get("thread_id"):
+        return ranked
+    item = index.get("item", str(signal["thread_id"]))
+    if item is None or any(c.kind == "item" and c.id == item.id for c, _ in ranked):
+        return ranked
+    return [(item, 1.0), *ranked]
+
+
+def _report_fallback(decision: Decision, signal: dict, index: CandidateIndex) -> Decision:
+    if not decision.fallback or signal.get("source") != ITEM_REPORT_SOURCE or not signal.get("thread_id"):
+        return decision
+    item = index.get("item", str(signal["thread_id"]))
+    if item is None:
+        return decision
+    context = f"{decision.statement} (a reported problem with the item: {collapse(item.statement)})"
+    return replace(decision, statement=within_ceiling(context))
+
+
+def _reported_item(signal: dict) -> str | None:
+    if signal.get("source") != ITEM_REPORT_SOURCE:
+        return None
+    return str(signal.get("thread_id") or "")
 
 
 def _subject_id(signal: dict) -> str:
@@ -223,7 +261,7 @@ class _Run:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation())
         if proposal is None or not is_conflict(proposal):
             return
-        if conflict_owner(proposal) is None or checks_disabled_reason() is not None:
+        if decision_owner(proposal) is None or checks_disabled_reason() is not None:
             file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
@@ -239,6 +277,7 @@ class _Run:
         return True
 
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
+        decision = _report_fallback(decision, signal, self.index)
         domain_ids = _domain_ids(decision, signal)
         payload = {
             "title": decision.title,
@@ -257,7 +296,7 @@ class _Run:
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
         author = authored_by(signal, decision.statement)
-        if author is not None and (decision.action == RESOLVE_CONFLICT or decision.conflict_item_ids):
+        if author is not None and (decision.action in OWNER_ACTIONS or decision.conflict_item_ids):
             payload[STATEMENT_AUTHOR_KEY] = author
         if reopen is not None:
             payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
@@ -304,6 +343,41 @@ class _Run:
         else:
             self.stats["held_findings"] += 1
 
+    def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
+        if signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+            return decision
+        statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
+        author = authored_by(signal, statement)
+        if author is None or decision.fallback:
+            return decision
+        if decision.statement_kind != STATEMENT_RULE:
+            return decision
+        candidate = {
+            "action": decision.action,
+            "target_id": decision.target_id,
+            "target_kind": _target_kind(signal),
+            "payload": {
+                "domain_ids": _domain_ids(decision, signal),
+                "audience_hint": signal.get("audience_hint"),
+                "scope": _proposed_scope(decision),
+                "conflict_item_ids": list(decision.conflict_item_ids),
+            },
+        }
+        if decision.action != RESOLVE_CONFLICT and not is_owner_update(candidate):
+            return decision
+        return replace(decision, statement=statement) if could_settle(author["user_id"], candidate) else decision
+
+    def _withholds_owner_path(self, proposal_id: str, signal: dict) -> bool:
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        if not on_owner_path(proposal):
+            return False
+        if is_owner_update(proposal) and signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+            return False
+        author = authored_by(signal, (proposal.get("payload") or {}).get("statement"))
+        if author is None or author["user_id"] == statement_author(proposal):
+            return False
+        return could_settle(author["user_id"], proposal)
+
     def _is_fix_gap(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         payload = proposal.get("payload") or {}
@@ -348,12 +422,16 @@ class _Run:
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             return self._semantic_layer_gap(signal, handled, key)
-        existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal), reader=MemoryReader.organisation())
+        existing = self.proposals.open_proposal_with_statement(
+            norm, target_kind=_target_kind(signal), target_id=_reported_item(signal), reader=MemoryReader.organisation()
+        )
         if (
             existing is not None
             and signal.get("signal_kind") == SOURCE_GAP
             and not (self._states_a_rule(existing) or self._is_fix_gap(existing))
         ):
+            existing = None
+        if existing is not None and self._withholds_owner_path(existing, signal):
             existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(key)
@@ -385,7 +463,7 @@ class _Run:
                 return candidate.id
             if new_users is not None:
                 reopen = self._reopening(candidate.id, new_users, deliberate)
-        decision = self._decide(signal, ranked)
+        decision = self._in_owner_words(self._decide(signal, _with_reported_item(ranked, signal, self.index)), signal)
         if decision.statement_kind == STATEMENT_FINDING:
             self._write_unless_finding(decision, signal, reopen)
         elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
@@ -393,10 +471,43 @@ class _Run:
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):
                 self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
+        elif self._joined_conflict(decision, signal, reopen):
+            pass
         elif not self._combined(decision, signal, ranked, reopen):
             self._write(decision, signal, reopen)
         handled.add(key)
         return self._last_touched
+
+    def _joined_conflict(self, decision: Decision, signal: dict, reopen: dict[str, str] | None) -> bool:
+        if (
+            reopen is not None
+            or decision.action != RESOLVE_CONFLICT
+            or decision.fallback
+            or not decision.target_id
+            or not decision.statement
+            or _target_kind(signal) != TARGET_KIND_MEMORY
+        ):
+            return False
+        domain_ids = set(_domain_ids(decision, signal))
+        scope = _proposed_scope(decision)
+        organisation = MemoryReader.organisation()
+        for proposal_id in self.proposals.open_conflicts_on(
+            decision.target_id, normalise(decision.statement), reader=organisation
+        ):
+            proposal = self.proposals.get(proposal_id, reader=organisation) or {}
+            payload = proposal.get("payload") or {}
+            if (
+                set(payload.get("domain_ids") or []) != domain_ids
+                or str(payload.get("scope") or ALL) != scope
+                or payload.get("admin_only") is True
+                or payload.get("approved_upstream")
+                or not set(decision.conflict_item_ids) <= set(payload.get("conflict_item_ids") or [])
+                or self._withholds_owner_path(proposal_id, signal)
+            ):
+                continue
+            if self._attach(proposal_id, signal):
+                return True
+        return False
 
     def _combine_candidates(
         self, ranked: list[tuple[Candidate, float]], domain_ids: list[str], scope: str
@@ -552,6 +663,12 @@ class _Run:
                     return
                 try:
                     proposal_id = self.handle(signal, set())
+                except ValueError as exc:
+                    if str(exc) != PROMOTION_WITHDRAWN:
+                        logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                        failed.append(signal)
+                        continue
+                    proposal_id = None
                 except _Stop:
                     self.stats["stopped_early"] = True
                     self._release(signals_repo, claimed[index:], refund=True)
@@ -635,5 +752,6 @@ def run_improvement(
 
     stats["personal_notes_routed"] = route_pending_personal()["written"]
     stats["agent_lessons_routed"] = route_pending_agents()["written"]
+    settle_promotions_quietly()
     logger.info("memory-improvement: %s", stats)
     return stats

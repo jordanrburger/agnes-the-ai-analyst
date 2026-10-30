@@ -1,5 +1,7 @@
 import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
 import { unwrap } from '../../api/errors'
+import { refreshRail } from './railRefresh'
 import type {
   Check,
   CheckDetail,
@@ -27,11 +29,26 @@ import type {
   StatementEdit,
   StatementEditBody,
   ShareTarget,
+  ReachPreview,
   UsageResponse,
 } from './types'
 
+export type DataRequest = components['schemas']['DataRequest']
+export type DataRequestDetail = components['schemas']['DataRequestDetail']
+export type DataRequestReport = components['schemas']['DataRequestReport']
+export type DataRequestResolution = components['schemas']['DataRequestResolutionBody']
+export type DataRequestPage = components['schemas']['DataRequestList']
+
+export interface DataRequestListParams {
+  state?: 'open' | 'closed' | 'all'
+  q?: string
+  limit?: number
+  offset?: number
+}
+
 export function improvementApi(api: ApiClient) {
   return {
+    refreshRail: (): Promise<void> => refreshRail(api),
     proposalPage: (params: ProposalListParams = {}): Promise<ProposalPage> =>
       unwrap(api.GET('/api/memory/proposals', { params: { query: { limit: 200, ...params } } })),
     proposals: async (params: ProposalListParams = {}): Promise<ProposalSummary[]> =>
@@ -110,6 +127,12 @@ export function improvementApi(api: ApiClient) {
           body: note ? { note } : {},
         }),
       ),
+    reach: (scope: string, domainIds: readonly string[]): Promise<ReachPreview> =>
+      unwrap(
+        api.GET('/api/memory/reach', {
+          params: { query: { scope, domain_id: [...domainIds] } },
+        }),
+      ),
     domains: async (): Promise<Domain[]> => (await unwrap(api.GET('/api/memory/domains'))).domains,
     audiences: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
     openQuestions: async (includeDecided: boolean): Promise<OpenQuestion[]> =>
@@ -120,6 +143,19 @@ export function improvementApi(api: ApiClient) {
           }),
         )
       ).questions,
+    curatedQuestions: async (): Promise<OpenQuestion[]> =>
+      (
+        await unwrap(
+          api.GET('/api/memory/curated-questions', { params: { query: { limit: 200 } } }),
+        )
+      ).questions,
+    cosign: (id: string, domainId: string): Promise<Proposal> =>
+      unwrap(
+        api.PUT('/api/memory/proposals/{proposal_id}/cosign', {
+          params: { path: { proposal_id: id } },
+          body: { domain_id: domainId },
+        }),
+      ),
     answer: (id: string, answer: string): Promise<OpenQuestion> =>
       unwrap(
         api.POST('/api/memory/open-questions/{question_id}/answer', {
@@ -177,6 +213,21 @@ export function improvementApi(api: ApiClient) {
         api.PUT('/api/memory/open-questions/{question_id}/domain', {
           params: { path: { question_id: id } },
           body: { domain_id: domainId },
+        }),
+      ),
+    dataRequests: (params: DataRequestListParams = {}): Promise<DataRequestPage> =>
+      unwrap(api.GET('/api/admin/data-requests', { params: { query: { limit: 200, ...params } } })),
+    dataRequest: (id: string): Promise<DataRequestDetail> =>
+      unwrap(
+        api.GET('/api/admin/data-requests/{request_id}', {
+          params: { path: { request_id: id } },
+        }),
+      ),
+    resolveDataRequest: (id: string, body: DataRequestResolution): Promise<DataRequestDetail> =>
+      unwrap(
+        api.POST('/api/admin/data-requests/{request_id}/resolve', {
+          params: { path: { request_id: id } },
+          body,
         }),
       ),
   }
