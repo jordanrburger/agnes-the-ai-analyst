@@ -43,7 +43,10 @@ _AUG26 = date(2026, 8, 26)
 _AUG26_VERSION = "2026.35.0"
 _SEP06 = date(2026, 9, 6)
 _SEP06_VERSION = "2026.36.0"
-_THIS_WEEK = "{}.{}.0".format(*datetime.now(ZoneInfo("Europe/Prague")).date().isocalendar()[:2])
+
+
+def _this_week() -> str:
+    return "{}.{}.0".format(*datetime.now(ZoneInfo("Europe/Prague")).date().isocalendar()[:2])
 
 
 @pytest.mark.parametrize(
@@ -174,7 +177,7 @@ def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifie
             str(pyproject),
             "--no-server-json",
             "--version",
-            _THIS_WEEK,
+            _this_week(),
             "--date",
             "2026-08-26",
         ]
@@ -193,7 +196,7 @@ def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifie
             "uv.lock": uv_lock.read_text(encoding="utf-8"),
         },
     }
-    assert f'agnes-the-ai-analyst"\nversion = "{_THIS_WEEK}"' in files["head"]["uv.lock"]
+    assert f'agnes-the-ai-analyst"\nversion = "{_this_week()}"' in files["head"]["uv.lock"]
     problems = verify(
         "base",
         "head",
@@ -220,7 +223,7 @@ def test_main_cut_with_no_uv_lock_leaves_the_lock_alone(tmp_path):
             "--no-server-json",
             "--no-uv-lock",
             "--version",
-            _THIS_WEEK,
+            _this_week(),
         ]
     )
     assert rc == 0
@@ -603,7 +606,7 @@ def test_main_cut_writes_the_released_checksum_alongside_the_version_bump(tmp_pa
             str(pyproject),
             "--no-server-json",
             "--version",
-            _THIS_WEEK,
+            _this_week(),
             "--date",
             "2026-08-26",
         ]
@@ -613,7 +616,7 @@ def test_main_cut_writes_the_released_checksum_alongside_the_version_bump(tmp_pa
     new_changelog = changelog.read_text(encoding="utf-8")
     new_pyproject = pyproject.read_text(encoding="utf-8")
     assert read_released_checksum(new_pyproject) == released_region_sha256(new_changelog)
-    assert f'version = "{_THIS_WEEK}"' in new_pyproject
+    assert f'version = "{_this_week()}"' in new_pyproject
 
 
 def test_main_refuses_a_version_of_another_week_and_writes_nothing(tmp_path, capsys):
@@ -838,7 +841,7 @@ def test_main_cut_deletes_exactly_the_fragments_it_shipped(tmp_path):
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            _this_week(),
             "--date",
             "2026-09-06",
         ]
@@ -847,7 +850,7 @@ def test_main_cut_deletes_exactly_the_fragments_it_shipped(tmp_path):
     assert not (fragments / "pr.md").exists()
     assert (fragments / "README.md").exists()
     written = changelog.read_text(encoding="utf-8")
-    assert f"## [{_THIS_WEEK}] - 2026-09-06" in written
+    assert f"## [{_this_week()}] - 2026-09-06" in written
     assert "- **A thing from PR one.** Details." in written
     assert unreleased_bullets(written) == []
 
@@ -864,7 +867,7 @@ def test_main_dry_run_leaves_the_fragments_in_place(tmp_path):
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            _this_week(),
             "--date",
             "2026-09-06",
             "--dry-run",
@@ -897,7 +900,7 @@ def test_main_default_fragments_dir_follows_the_changelog_not_the_cwd(tmp_path, 
             str(pyproject),
             "--no-server-json",
             "--version",
-            _THIS_WEEK,
+            _this_week(),
             "--date",
             "2026-09-06",
         ]
@@ -934,7 +937,7 @@ def test_main_rolls_the_whole_cut_back_when_a_fragment_deletion_fails(tmp_path, 
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            _this_week(),
             "--date",
             "2026-09-06",
         ]
@@ -970,7 +973,7 @@ def test_main_rolls_the_cut_back_on_ctrl_c_too(tmp_path, monkeypatch):
                 "--fragments-dir",
                 str(fragments),
                 "--version",
-                _THIS_WEEK,
+                _this_week(),
                 "--date",
                 "2026-09-06",
             ]
@@ -993,7 +996,7 @@ def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            _this_week(),
             "--date",
             "2026-09-06",
         ]
