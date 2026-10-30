@@ -1252,7 +1252,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="data_app_labels",
         purpose="rollout",
-        issue=5322,
+        issue=6053,
         introduced="2026-10-30",
         config_keys=("features", "data_app_labels_enabled"),
         env_var="",

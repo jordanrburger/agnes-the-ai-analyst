@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-30
 **Status:** agreed with the product owner as the first step of "apps match artifacts where it makes sense"
-**Issue:** #5322 (apps in Artifacts)
+**Issue:** #6053 (related: #5322, apps in Artifacts)
 
 ## Why
 
