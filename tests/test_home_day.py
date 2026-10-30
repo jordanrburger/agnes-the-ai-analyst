@@ -182,12 +182,13 @@ def test_unknown_time_zone_is_refused(client):
     assert c.get("/api/me/home/day/meetings?tz=Mars/Olympus", headers=h).status_code == 422
 
 
-LINEAR_ISSUE_FIELDS = set(
-    "id uuid title description projectMilestone priority estimate url gitBranchName createdAt updatedAt archivedAt "
-    "completedAt startedAt canceledAt dueDate slaStartedAt slaMediumRiskAt slaHighRiskAt slaBreachesAt slaType status "
-    "statusType labels triageIntel createdBy createdById assignee assigneeId delegate delegateId project projectId "
-    "parentId team teamId cycleId".split()
-)
+LINEAR_ISSUE_FIELDS = {
+    *("id", "uuid", "title", "description", "projectMilestone", "priority", "estimate", "url", "gitBranchName"),
+    *("createdAt", "updatedAt", "archivedAt", "completedAt", "startedAt", "canceledAt", "dueDate", "slaType"),
+    *("slaStartedAt", "slaMediumRiskAt", "slaHighRiskAt", "slaBreachesAt", "status", "statusType", "labels"),
+    *("triageIntel", "createdBy", "createdById", "assignee", "assigneeId", "delegate", "delegateId", "project"),
+    *("projectId", "parentId", "team", "teamId", "cycleId"),
+}
 
 
 def test_tasks_follow_pages_and_ask_only_for_fields_linear_accepts(client, connected):
