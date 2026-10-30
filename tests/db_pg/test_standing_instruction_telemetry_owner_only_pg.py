@@ -33,7 +33,7 @@ def _row(*, session_id: str, turn_id: str, purpose: str, tokens: int) -> dict:
         model_response=None,
         usage={"input_tokens": tokens, "output_tokens": tokens},
         latency_ms=100,
-        status="success",
+        status="ok",
     )
     return record.to_row()
 
@@ -141,6 +141,7 @@ def test_session_and_instance_totals_still_count_capture_calls(seeded_app_both, 
     assert by_purpose[0]["calls"] == 4
     assert by_purpose[0]["cost_usd"] == pytest.approx(sum(g["cost_usd"] for g in by_workload))
     assert {r["purpose"] for r in repo.route_stats(since=None)} == {"completion"}
+    assert repo.latest_turn_model(workload="chat")["calls"] == 1
 
     response = seeded_app_both["client"].get(
         "/api/admin/telemetry/llm-cost",

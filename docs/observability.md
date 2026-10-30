@@ -831,10 +831,12 @@ message for a standing instruction (`OWNER_ONLY_PURPOSES` in
 `session_id` and `turn_id`, so a session's total, the broker's run budgets,
 workflow step figures and check runners count it exactly. Its row is listed
 only to the person and to a holder of the transcript right for a conversation
-they may read (one no knowledge repository was opened in): `llm-calls` and
-`agnes_llm_calls` leave it out for anyone else, and for an admin viewing as the
-person. Every aggregate that splits by purpose (`llm-cost by=purpose` and the
-LLM routes page) counts it under chat's ordinary `completion` label, so a
+they may read (one no knowledge repository was opened in; while super-admin
+mode is off every admin holds that right): `llm-calls` and `agnes_llm_calls`
+leave it out for anyone else, and for an admin viewing as the person. The
+`agnes_ops_*` recent-call and recent-error lists leave it out. Every aggregate
+that splits by purpose (`llm-cost by=purpose`, the LLM routes page and
+`agnes_ops_llm_daily`) counts it under chat's ordinary `completion` label, so a
 rolling window shows chat spend moving, not an instruction being captured; the
 totals are unchanged. The latest-chat-turn model on the server overview and a
 turn's failure in product events leave the call out. The tool call that
