@@ -28,7 +28,12 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
+from src.observability.llm_context import (
+    COMPLETION_PURPOSE,
+    OWNER_ONLY_PURPOSES,
+    PERSONAL_MEMORY_PURPOSE,
+    PERSONAL_PURPOSES,
+)
 
 #: Columns :meth:`insert_batch` writes, in statement order — exactly
 #: ``LlmCallRecord.to_row()``'s keys (``src/observability/llm_record.py``),
@@ -82,13 +87,27 @@ _FORMAT_FAILURE_TYPES = ("LLMFormatError", "LLMTruncatedError", "LLMRefusalError
 #: ``ValueError`` before any query is built.
 _PERSONAL_PURPOSES_SQL = ", ".join(f"'{purpose}'" for purpose in sorted(PERSONAL_PURPOSES))
 
+_OWNER_ONLY_PURPOSES_SQL = ", ".join(f"'{purpose}'" for purpose in sorted(OWNER_ONLY_PURPOSES))
+
+_PURPOSE_LABEL = (
+    f"CASE WHEN purpose IN ({_PERSONAL_PURPOSES_SQL}) THEN '{PERSONAL_MEMORY_PURPOSE}' "
+    f"WHEN purpose IN ({_OWNER_ONLY_PURPOSES_SQL}) THEN '{COMPLETION_PURPOSE}' ELSE purpose END"
+)
+
+_ROUTE_PURPOSE = f"CASE WHEN purpose IN ({_OWNER_ONLY_PURPOSES_SQL}) THEN '{COMPLETION_PURPOSE}' ELSE purpose END"
+
 _GROUP_EXPR: dict[str, str] = {
     "workload": "workload",
     "agent": "agent_id",
     "user": "user_id",
     "model": "COALESCE(model_response, model_requested)",
-    "purpose": f"CASE WHEN purpose IN ({_PERSONAL_PURPOSES_SQL}) THEN '{PERSONAL_MEMORY_PURPOSE}' ELSE purpose END",
+    "purpose": _PURPOSE_LABEL,
 }
+
+_TRANSCRIPT_READABLE = (
+    "EXISTS (SELECT 1 FROM chat_sessions WHERE chat_sessions.id = llm_calls.session_id "
+    "AND chat_sessions.knowledge_repository_touched_at IS NULL)"
+)
 
 
 def _decode_priced_as(value: Any) -> dict[str, Any] | None:
@@ -195,12 +214,15 @@ class LlmCallsPgRepository:
         before: datetime | None = None,
         before_id: str | None = None,
         viewer_user_id: str | None = None,
+        viewer_reads_transcripts: bool = False,
     ) -> list[dict[str, Any]]:
         """Detail rows for one turn/session/job/user, newest first.
 
         A call made for a person's own memory (``PERSONAL_PURPOSES``) is
         listed only to that person (``viewer_user_id``); every aggregate
-        still counts it.
+        still counts it. A call in ``OWNER_ONLY_PURPOSES`` is listed to that
+        person and, when ``viewer_reads_transcripts``, to a viewer who may
+        read the conversation it ran in.
 
         ``before`` is the pagination cursor: pass the previous page's last
         ``created_at`` (a ``datetime``, not the ISO string this method
@@ -212,11 +234,17 @@ class LlmCallsPgRepository:
         under load. ``before`` without ``before_id`` keeps the old,
         single-column clause for backward compatibility.
         """
-        clauses: list[str] = ["(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)"]
+        clauses: list[str] = [
+            "(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)",
+            "(purpose IS NULL OR NOT purpose = ANY(:owner_only_purposes) OR user_id = :viewer"
+            f" OR (CAST(:reads_transcripts AS BOOLEAN) AND {_TRANSCRIPT_READABLE}))",
+        ]
         params: dict[str, Any] = {
             "limit": limit,
             "personal_purposes": sorted(PERSONAL_PURPOSES),
+            "owner_only_purposes": sorted(OWNER_ONLY_PURPOSES),
             "viewer": viewer_user_id,
+            "reads_transcripts": viewer_reads_transcripts,
         }
         if session_id is not None:
             clauses.append("session_id = :session_id")
@@ -307,13 +335,13 @@ class LlmCallsPgRepository:
             params["since"] = since
         where = " AND ".join(clauses)
         sql = (
-            "SELECT workload, purpose, COUNT(*) AS calls, "
+            f"SELECT workload, {_ROUTE_PURPOSE} AS purpose, COUNT(*) AS calls, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
             "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
             "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
             "AS format_failures, "
             "array_remove(array_agg(DISTINCT COALESCE(model_response, model_requested)), NULL) AS models "
-            f"FROM llm_calls WHERE {where} GROUP BY workload, purpose ORDER BY workload, purpose"
+            f"FROM llm_calls WHERE {where} GROUP BY 1, 2 ORDER BY 1, 2"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
@@ -560,7 +588,12 @@ class LlmCallsPgRepository:
         }
 
     def latest_turn_model(self, *, workload: str, without_agent: bool = False) -> dict[str, Any] | None:
-        clauses = ["workload = :workload", "status = 'ok'", "turn_id IS NOT NULL"]
+        clauses = [
+            "workload = :workload",
+            "status = 'ok'",
+            "turn_id IS NOT NULL",
+            f"(purpose IS NULL OR purpose NOT IN ({_OWNER_ONLY_PURPOSES_SQL}))",
+        ]
         if without_agent:
             clauses.append("agent_id IS NULL")
         where = " AND ".join(clauses)

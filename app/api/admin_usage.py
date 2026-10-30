@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.super_admin import reads_transcript_derived
+from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -622,7 +622,8 @@ def chat_cost(
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
 
 PERSONAL_CALLS_NOTE = (
-    "Calls made for a person's own memory are listed only to that person; llm-cost totals include them."
+    "Calls made for a person's own memory are listed only to that person, and a standing instruction's capture "
+    "call only to that person and to whoever may read that conversation; llm-cost totals include them."
 )
 
 
@@ -1109,8 +1110,10 @@ def llm_calls(
     exact boundary timestamp are never skipped between pages. ``before``
     alone still works (single-column cursor, kept for compatibility).
 
-    Calls made for a person's own memory are listed only to that person;
-    ``llm-cost`` totals include them.
+    Calls made for a person's own memory are listed only to that person, a
+    standing instruction's capture call only to that person and to a viewer
+    who may read that conversation's transcript; ``llm-cost`` totals include
+    them.
     """
     if not any([session_id, turn_id, job_id, user_id]):
         raise HTTPException(status_code=400, detail="one of session_id, turn_id, job_id, user_id is required")
@@ -1121,6 +1124,7 @@ def llm_calls(
         except ValueError:
             raise HTTPException(status_code=400, detail=f"invalid before: {before}")
 
+    viewer = audit_viewer_id(admin)
     rows = repo.list_calls(
         session_id=session_id,
         turn_id=turn_id,
@@ -1129,7 +1133,8 @@ def llm_calls(
         limit=limit,
         before=before_dt,
         before_id=before_id,
-        viewer_user_id=admin.get("id"),
+        viewer_user_id=viewer or None,
+        viewer_reads_transcripts=bool(viewer) and can_read_transcripts(viewer),
     )
     next_before = rows[-1]["created_at"] if rows else None
     next_before_id = rows[-1]["id"] if rows else None
