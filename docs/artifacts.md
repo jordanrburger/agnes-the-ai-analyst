@@ -1709,14 +1709,9 @@ artifact's own URLs) and `agnes artifact link add|remove <id> <target>`.
 There is no feature switch: both are on wherever artifacts are.
 
 The Map view of the **Knowledge map** card (the default; the Map | List choice is
-kept in `localStorage` by `artifact_connections.js`) renders
-`/context` as an interactive Cytoscape.js graph. `artifact_context.js` loads
-the vendored `vendor/cytoscape.min.js` (main-host static path, no CDN) only
-once the card scrolls into view, reads colours from `--ds-*` tokens with
-`getComputedStyle`, and uses the core `cose` layout plus a concentric
-"Rings" toggle. Node shape and colour come from the `NODE_TYPES` table and
-edge style from `EDGE_KINDS` at the top of the script, so a new node `type`
-is one more entry.
+kept in `localStorage` by `web/src/features/artifact-detail/knowledge.ts`)
+renders `/context` as an interactive graph through the shared `KnowledgeMap`
+pattern, which reads its colours from `--ds-*` tokens with `getComputedStyle`.
 
 The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
 
@@ -2758,9 +2753,8 @@ pattern there.
 
 Replies: `POST …/comments/{thread_id}/replies` (both hosts), `agnes artifact
 comment <id> --thread T --body B`, MCP `artifact_comment_reply`. The web
-panel and the review page render bodies without HTML parsing
-(`js/issue_markdown.js` builds nodes with `createElement`, never
-`innerHTML`), because a comment is another person's text.
+panel and the review page render bodies without HTML parsing, because a
+comment is another person's text.
 
 **Links work everywhere.** Every `agnes artifact …` command and every
 single-artifact `artifact_*` MCP tool accepts an artifact id, a share id, a
@@ -4734,7 +4728,7 @@ scope (reader ∩ agent scope); resuming a companion from the artifact page
 (`RESUMABLE_PROFILES` does not include it yet).
 
 **Ask Agnes entry and the retired companion page.** `GET /artifacts/<ref>/ask`
-(`app/web/router.py::artifact_ask_page`) used to render a separate companion
+used to render a separate companion
 page — the artifact framed on the left and an `artifact-companion` chat on
 the right. Since #2983 PR 3 it renders no chat:
 
@@ -4751,12 +4745,13 @@ the right. Since #2983 PR 3 it renders no chat:
   beside the conversation* below). On the frozen DuckDB app-state backend,
   which cannot store a binding, it is a `302` to `/chat?artifact=<ref>` — the
   unbound Discuss conversation.
-- *Refusal.* Readable but not askable renders `artifact_ask.html`: one
-  sentence, the way back (`back_url`: the main-origin detail page for a
-  reader with a level of their own, the reader-host URL for one admitted
-  only through the public link) and "Discuss in Agnes" when the reader could
-  use it. No script, no frame; the page carries the site-wide CSP. The route
-  is `exempt:ui_support` in `READ_POSTURE`.
+- *Refusal.* Readable but not askable renders the React refusal from
+  `GET /api/artifacts/<ref>/ask-context`: one sentence, the way back
+  (`back_url`: the main-origin detail page for a reader with a level of
+  their own, the reader-host URL for one admitted only through the public
+  link) and "Discuss in Agnes" when the reader could use it. No frame; the
+  page carries the site-wide CSP. The route is `exempt:ui_support` in
+  `READ_POSTURE`.
 
 The bullets below describe the selection and grounding model the retired
 page introduced. The selection module (`js/artifact_selection_panel.js`), the
