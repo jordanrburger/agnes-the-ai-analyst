@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api import home_day
-from app.api.home_day import backlog_count, parse_issues, parse_meetings
+from app.api.home_day import backlog_count, parse_issue_detail, parse_issues, parse_meetings
 from connectors.mcp.client import ToolCallResult
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
@@ -316,3 +316,63 @@ def test_markdown_and_comparisons_survive_the_tag_strip():
 def test_a_label_that_only_mentions_blocked_is_not_blocked():
     [item] = parse_issues({"issues": [{"id": "A-1", "title": "t", "statusType": "unstarted", "labels": ["Not blocked"]}]})
     assert item.status == "todo"
+
+
+ISSUE = {
+    "id": "TEAG-369",
+    "title": "Manage who can use an agent",
+    "description": 'Follows <pull-request id="x" href="https://linear.app/r">keboola/agnes#3477</pull-request>.\n\n\n\n**Problem.** Text',
+    "url": "https://linear.app/keboola/issue/TEAG-369/manage",
+    "attachments": [{"title": "Access: show waiting shares", "url": "https://github.com/keboola/agnes/pull/3886"}, {"x": 1}],
+    "stateHistory": [
+        {"state": {"name": "Backlog"}, "startedAt": "2026-10-07T11:09:41Z", "endedAt": "2026-10-09T07:40:51Z"},
+        {"state": {"name": "In Progress"}, "startedAt": "2026-10-09T07:40:51Z", "endedAt": None},
+    ],
+    "parentId": "TEAG-292",
+    "relations": {"blocks": [], "blockedBy": [{"identifier": "TEAG-300", "title": "Grant API", "status": "Todo"}]},
+}
+
+
+def test_an_issue_in_depth_reads_like_linear():
+    comments = {
+        "comments": [
+            {"body": "Older", "createdAt": "2026-10-20T10:00:00Z", "author": {"name": "Petr"}},
+            {"body": "  ", "createdAt": "2026-10-23T10:00:00Z"},
+            {"body": "Newest **one**", "createdAt": "2026-10-22T10:00:00Z", "author": {"name": "Ana"}},
+        ]
+    }
+    detail = parse_issue_detail(ISSUE, comments)
+    assert detail.description == "Follows keboola/agnes#3477.\n\n**Problem.** Text"
+    assert detail.status_since == "2026-10-09T07:40:51Z"
+    assert detail.parent and detail.parent.key == "TEAG-292"
+    assert detail.parent.url == "https://linear.app/keboola/issue/TEAG-292"
+    assert [(b.key, b.status) for b in detail.blocked_by] == [("TEAG-300", "Todo")]
+    assert [link.title for link in detail.links] == ["Access: show waiting shares"]
+    assert [(c.author, c.body) for c in detail.comments] == [("Ana", "Newest **one**"), ("Petr", "Older")]
+    assert detail.comment_count == 2
+
+
+def test_an_issue_without_readable_comments_says_so():
+    detail = parse_issue_detail(ISSUE, None)
+    assert detail.comments == [] and detail.comment_count is None
+
+
+def test_issue_detail_reads_through_the_connection(client, connected, monkeypatch):
+    c, h = client
+    monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: {"tool_id": f"lin.{name}"})
+    answers = {
+        "lin.get_issue": ToolCallResult(text="", data=ISSUE, is_error=False),
+        "lin.list_comments": ToolCallResult(text="", data={"comments": []}, is_error=False),
+    }
+    call = AsyncMock(side_effect=lambda tool_id, body, request, user: answers[tool_id])
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        body = c.get("/api/me/home/day/tasks/teag-369?fresh=true", headers=h).json()
+    assert body["state"] == "ready" and body["comment_count"] == 0
+    assert call.await_args_list[0].args[1].arguments == {"id": "TEAG-369", "includeRelations": True}
+    assert c.get("/api/me/home/day/tasks/not a key", headers=h).status_code == 422
+
+
+def test_issue_detail_without_get_issue_is_unavailable(client, connected, monkeypatch):
+    c, h = client
+    monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: None)
+    assert c.get("/api/me/home/day/tasks/TEAG-1?fresh=true", headers=h).json()["state"] == "unavailable"

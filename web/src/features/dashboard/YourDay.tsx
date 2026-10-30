@@ -219,7 +219,12 @@ export function NeedItemRow({
     const due = fact?.due ? null : dueLabel(item.due, now)
     const word = stageWord(item)
     const priority = item.priority ? PRIORITY_WORD[item.priority] : undefined
-    const sub = [item.stage !== 'blocked' && word, priority && `${priority} priority`, due, item.key]
+    const sub = [
+      item.stage !== 'blocked' && word,
+      priority && `${priority} priority`,
+      due,
+      item.key,
+    ]
     return (
       <ListRow
         size="large"
@@ -545,7 +550,11 @@ export function TasksCard({
       id={TASKS_ID}
       title="Tasks"
       link={group.more ? { label: 'All issues', href: group.more } : undefined}
-      count={ready ? taskSections(group.items, now).find((s) => s.key === 'move')?.items.length : undefined}
+      count={
+        ready
+          ? taskSections(group.items, now).find((s) => s.key === 'move')?.items.length
+          : undefined
+      }
     >
       <TasksBody group={group} now={now} onRetry={onRetry} />
     </LandingCard>
@@ -567,7 +576,9 @@ function TasksBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
       {sections.map((section) => (
         <LandingGroup
           key={section.key}
-          title={section.key === 'move' ? section.title : `${section.title} · ${section.items.length}`}
+          title={
+            section.key === 'move' ? section.title : `${section.title} · ${section.items.length}`
+          }
         >
           <LandingList label={section.title}>
             {section.items.map((item) => (

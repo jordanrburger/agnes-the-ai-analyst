@@ -30,10 +30,16 @@ describe('the Tasks card', () => {
       task('review-old', { stage: 'in_review', updatedAt: daysAgo(9) }),
     ]
     const [move, review] = taskSections(items, now)
-    expect(move.key).toBe('move')
-    expect(move.items.map((t) => t.id)).toEqual(['blocked', 'overdue', 'doing', 'todo-high', 'todo-low'])
-    expect(review.key).toBe('review')
-    expect(review.items.map((t) => t.id)).toEqual(['review-old', 'review-new'])
+    expect(move?.key).toBe('move')
+    expect(move?.items.map((t) => t.id)).toEqual([
+      'blocked',
+      'overdue',
+      'doing',
+      'todo-high',
+      'todo-low',
+    ])
+    expect(review?.key).toBe('review')
+    expect(review?.items.map((t) => t.id)).toEqual(['review-old', 'review-new'])
   })
 
   it('leaves out a section with nothing in it', () => {
@@ -42,7 +48,9 @@ describe('the Tasks card', () => {
   })
 
   it('names the stage the way Linear does when it can', () => {
-    expect(stageWord(task('a', { stage: 'in_review', stageName: 'Code Review' }))).toBe('Code Review')
+    expect(stageWord(task('a', { stage: 'in_review', stageName: 'Code Review' }))).toBe(
+      'Code Review',
+    )
     expect(stageWord(task('a', { stage: 'in_progress' }))).toBe('In progress')
   })
 

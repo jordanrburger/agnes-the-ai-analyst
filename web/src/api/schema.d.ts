@@ -22623,6 +22623,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/day/tasks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Issue Detail
+         * @description One of the caller's Linear issues in depth: description, how long it has
+         *     sat in its status, parent, blockers, linked pull requests and the newest
+         *     comments, read through the caller's own Linear connection.
+         */
+        get: operations["get_issue_detail_api_me_home_day_tasks__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/day/{kind}": {
         parameters: {
             query?: never;
@@ -55062,6 +55084,74 @@ export interface components {
             max_chars: number;
             /** Max Count */
             max_count: number;
+        };
+        /** LinearIssueComment */
+        LinearIssueComment: {
+            /** Author */
+            author?: string | null;
+            /** Body */
+            body: string;
+            /** Created At */
+            created_at?: string | null;
+        };
+        /** LinearIssueDetail */
+        LinearIssueDetail: {
+            /**
+             * Blocked By
+             * @default []
+             */
+            blocked_by: components["schemas"]["LinearIssueRef"][];
+            /**
+             * Comment Count
+             * @description None when comments couldn't be read.
+             */
+            comment_count?: number | null;
+            /**
+             * Comments
+             * @description The newest comments first.
+             * @default []
+             */
+            comments: components["schemas"]["LinearIssueComment"][];
+            /**
+             * Description
+             * @description Markdown with Linear's own tags removed, clipped.
+             */
+            description?: string | null;
+            /**
+             * Links
+             * @description Pull requests and other attachments on the issue.
+             * @default []
+             */
+            links: components["schemas"]["LinearIssueLink"][];
+            parent?: components["schemas"]["LinearIssueRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "not_connected" | "expired" | "unavailable" | "error";
+            /**
+             * Status Since
+             * @description When the issue entered its current status.
+             */
+            status_since?: string | null;
+        };
+        /** LinearIssueLink */
+        LinearIssueLink: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** LinearIssueRef */
+        LinearIssueRef: {
+            /** Key */
+            key: string;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
         };
         /** LinkedProjectionSummary */
         LinkedProjectionSummary: {
@@ -120910,6 +121000,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DayBrief"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_issue_detail_api_me_home_day_tasks__key__get: {
+        parameters: {
+            query?: {
+                /** @description Skip the two-minute cache. */
+                fresh?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinearIssueDetail"];
                 };
             };
             /** @description Not authenticated */

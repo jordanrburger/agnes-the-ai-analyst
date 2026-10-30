@@ -938,6 +938,16 @@
   margin-top: 4px;
 }
 
+.landing-day__link-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-muted);
+}
+
 .landing-tasks {
   container: landing-tasks / inline-size;
 }

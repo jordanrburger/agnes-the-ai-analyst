@@ -468,3 +468,182 @@ async def day_feed(kind: str, request: Request, user: dict, zone: ZoneInfo | Non
     else:
         _cache.invalidate(key)
     return feed
+
+
+ISSUE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$")
+LINEAR_TAG = re.compile(r"</?[a-z][a-z-]*\b[^>]*>")
+COMMENTS_SHOWN = 3
+COMMENT_MAX = 600
+ISSUE_TEXT_MAX = 6000
+
+
+class LinearIssueRef(BaseModel):
+    key: str
+    title: str | None = None
+    status: str | None = None
+    url: str | None = None
+
+
+class LinearIssueLink(BaseModel):
+    title: str
+    url: str
+
+
+class LinearIssueComment(BaseModel):
+    author: str | None = None
+    body: str
+    created_at: str | None = None
+
+
+class LinearIssueDetail(BaseModel):
+    state: Literal["ready", "not_connected", "expired", "unavailable", "error"]
+    description: str | None = Field(default=None, description="Markdown with Linear's own tags removed, clipped.")
+    status_since: str | None = Field(default=None, description="When the issue entered its current status.")
+    parent: LinearIssueRef | None = None
+    blocked_by: list[LinearIssueRef] = []
+    links: list[LinearIssueLink] = Field(default=[], description="Pull requests and other attachments on the issue.")
+    comments: list[LinearIssueComment] = Field(default=[], description="The newest comments first.")
+    comment_count: int | None = Field(default=None, description="None when comments couldn't be read.")
+
+
+_issue_cache = TTLCache(maxsize=1024, ttl_seconds=120)
+
+
+def _markdown(value: Any, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"\n{3,}", "\n\n", LINEAR_TAG.sub("", value)).strip()
+    return (text[:limit].rstrip() + "…" if len(text) > limit else text) or None
+
+
+def _issue_url(key: str, sibling: str | None) -> str | None:
+    match = LINEAR_URL.match(sibling or "")
+    return f"{match.group(1)}/issue/{key}" if match else None
+
+
+def _ref(value: Any, sibling: str | None) -> LinearIssueRef | None:
+    if isinstance(value, str):
+        return LinearIssueRef(key=value, url=_issue_url(value, sibling)) if ISSUE_KEY.match(value) else None
+    if not isinstance(value, dict):
+        return None
+    key = _text(value.get("identifier")) or _text(value.get("id"))
+    if not key:
+        return None
+    return LinearIssueRef(
+        key=key,
+        title=_text(value.get("title")),
+        status=_text(value.get("status")) or _text(value.get("state")),
+        url=_web(value.get("url")) or _issue_url(key, sibling),
+    )
+
+
+def _status_since(issue: dict) -> str | None:
+    history = [h for h in issue.get("stateHistory") or [] if isinstance(h, dict)]
+    current = next((h for h in reversed(history) if not h.get("endedAt")), None)
+    return _text(current.get("startedAt")) if current else None
+
+
+def parse_issue_detail(issue: Any, comments: Any) -> LinearIssueDetail:
+    data = issue if isinstance(issue, dict) else {}
+    url = _web(data.get("url"))
+    relations = data.get("relations") if isinstance(data.get("relations"), dict) else {}
+    links = [
+        LinearIssueLink(title=title, url=link)
+        for a in data.get("attachments") or []
+        if isinstance(a, dict) and (title := _text(a.get("title"))) and (link := _web(a.get("url")))
+    ]
+    rows = sorted(
+        (c for c in _rows(comments, "comments") if isinstance(c.get("body"), str) and c["body"].strip()),
+        key=lambda c: str(c.get("createdAt") or ""),
+        reverse=True,
+    )
+    return LinearIssueDetail(
+        state="ready",
+        description=_markdown(data.get("description"), ISSUE_TEXT_MAX),
+        status_since=_status_since(data),
+        parent=_ref(data.get("parentId") or data.get("parent"), url),
+        blocked_by=[r for v in relations.get("blockedBy") or [] if (r := _ref(v, url))],
+        links=links,
+        comments=[
+            LinearIssueComment(
+                author=_text(c.get("author")),
+                body=_markdown(c.get("body"), COMMENT_MAX) or "",
+                created_at=_text(c.get("createdAt")),
+            )
+            for c in rows[:COMMENTS_SHOWN]
+        ],
+        comment_count=len(rows) if comments is not None else None,
+    )
+
+
+def _named_tool(source: dict, name: str, user: dict) -> dict | None:
+    from app.api.mcp_policy import user_may_use_tool
+    from app.auth.access import is_user_admin
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    tool = next(
+        (
+            t
+            for t in tool_registry_repo().list_for_source(source["id"])
+            if t.get("original_name") == name and t.get("mode") == PASSTHROUGH and t.get("enabled", True)
+        ),
+        None,
+    )
+    if tool is None or not (is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])):
+        return None
+    return tool
+
+
+async def _issue_call(tool: dict, arguments: dict, request: Request, user: dict) -> Any:
+    from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
+
+    result = await invoke_passthrough_tool(tool["tool_id"], InvokeRequest(arguments=arguments), request, user)
+    return None if result.is_error else result.data
+
+
+async def read_issue(key: str, request: Request, user: dict) -> LinearIssueDetail:
+    target = _target(user, "tasks")
+    if isinstance(target, DayFeed):
+        return LinearIssueDetail(state="unavailable" if target.state == "unavailable" else target.state)
+    get_tool = _named_tool(target.source, "get_issue", user)
+    if get_tool is None:
+        return LinearIssueDetail(state="unavailable")
+    comment_tool = _named_tool(target.source, "list_comments", user)
+    try:
+        issue = await _issue_call(get_tool, {"id": key, "includeRelations": True}, request, user)
+        comments = (
+            await _issue_call(comment_tool, {"issueId": key, "limit": 50, "orderBy": "createdAt"}, request, user)
+            if comment_tool is not None
+            else None
+        )
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            return LinearIssueDetail(state="expired")
+        logger.info("home issue read failed with %s", exc.status_code)
+        return LinearIssueDetail(state="error")
+    if not isinstance(issue, dict):
+        logger.info("home issue read returned an error or an unreadable answer")
+        return LinearIssueDetail(state="error")
+    return parse_issue_detail(issue, comments)
+
+
+@router.get("/day/tasks/{key}", response_model=LinearIssueDetail)
+async def get_issue_detail(
+    key: str,
+    request: Request,
+    fresh: bool = Query(default=False, description="Skip the two-minute cache."),
+    user: dict = Depends(get_current_user),
+) -> LinearIssueDetail:
+    """One of the caller's Linear issues in depth: description, how long it has
+    sat in its status, parent, blockers, linked pull requests and the newest
+    comments, read through the caller's own Linear connection."""
+    if not ISSUE_KEY.match(key):
+        raise HTTPException(status_code=422, detail={"error": "invalid_issue_key"})
+    cache_key = f"{user['id']}|{key.upper()}"
+    if not fresh and (cached := _issue_cache.get(cache_key)) is not None:
+        return cached
+    detail = await read_issue(key.upper(), request, user)
+    if detail.state == "ready":
+        _issue_cache.set(cache_key, detail)
+    return detail

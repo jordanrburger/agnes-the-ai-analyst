@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { DayBrief, DayFeed, homeDashboardApi } from './api'
+import type { DayBrief, DayFeed, IssueDetail, homeDashboardApi } from './api'
 import { DayPanelProvider } from './DayPanel'
 import { TasksCard, TodayCard } from './YourDay'
 import { withFeed, type DayGroup } from './dayModel'
@@ -41,9 +41,28 @@ const READY: DayBrief = {
   message: null,
 }
 
-function setup(brief: DayBrief) {
+const DETAIL: IssueDetail = {
+  state: 'ready',
+  description: '**Problem.** Admins can’t see who uses an agent.',
+  status_since: new Date(now.getTime() - 21 * 86_400_000).toISOString(),
+  parent: {
+    key: 'TEAG-292',
+    title: null,
+    status: null,
+    url: 'https://linear.app/k/issue/TEAG-292',
+  },
+  blocked_by: [{ key: 'TEAG-300', title: 'Grant API', status: 'Todo', url: null }],
+  links: [{ title: 'Show waiting shares', url: 'https://github.com/keboola/agnes/pull/3886' }],
+  comments: [
+    { author: 'Petr', body: 'Also show the count on Access.', created_at: now.toISOString() },
+  ],
+  comment_count: 4,
+}
+
+function setup(brief: DayBrief, detail: IssueDetail = DETAIL) {
   const client = {
     brief: vi.fn().mockResolvedValue(brief),
+    issue: vi.fn().mockResolvedValue(detail),
     pins: vi.fn().mockResolvedValue({ pins: [] }),
   } as unknown as Client
   const meetings = group('meeting', [
@@ -99,5 +118,24 @@ describe('the day panel', () => {
     setup(READY)
     fireEvent.click(screen.getByRole('button', { name: /^(?!Help me).*Ship it/ }))
     expect(await screen.findByRole('button', { name: 'Help me' })).toBeTruthy()
+  })
+
+  it('shows where an issue stands, what blocks it and the latest from Linear', async () => {
+    const client = setup(READY)
+    fireEvent.click(screen.getByRole('button', { name: /^(?!Help me).*Ship it/ }))
+    expect(await screen.findByText(/for 21 days/)).toBeTruthy()
+    expect(screen.getByText('TEAG-300 Grant API')).toBeTruthy()
+    expect(screen.getByText('Show waiting shares')).toBeTruthy()
+    expect(screen.getByText('Pull request · agnes #3886')).toBeTruthy()
+    expect(screen.getByText('Also show the count on Access.')).toBeTruthy()
+    expect(screen.getByText('3 more in Linear')).toBeTruthy()
+    expect(client.issue).toHaveBeenCalledWith('TEAG-1')
+  })
+
+  it('keeps the panel useful when Linear can’t be read in depth', async () => {
+    setup(READY, { ...DETAIL, state: 'error' })
+    fireEvent.click(screen.getByRole('button', { name: /^(?!Help me).*Ship it/ }))
+    expect(await screen.findByText(/couldn’t be read from Linear/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Help me' })).toBeTruthy()
   })
 })

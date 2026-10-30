@@ -66,7 +66,11 @@ export function taskFact(item: Task, now: Date): RowFact | null {
     .filter((s): s is { start: number; end: number } => !!s && s.end > at)
     .sort((a, b) => a.start - b.start)[0]
   return meeting
-    ? { label: `In the ${clock(new Date(meeting.start))} meeting`, tone: 'related', kind: 'meeting' }
+    ? {
+        label: `In the ${clock(new Date(meeting.start))} meeting`,
+        tone: 'related',
+        kind: 'meeting',
+      }
     : quietFact(item, now)
 }
 
