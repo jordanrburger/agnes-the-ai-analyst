@@ -633,38 +633,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/agents/build": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agents Page
-         * @description Agents — build a focused assistant out of the caller's own stack.
-         *
-         *     Two panes: a conversation that fills the configuration in
-         *     (``POST /api/agents/{id}/builder/turn``) and the configuration itself,
-         *     hand-editable throughout. Agents persist server-side in the ``agents``
-         *     registry behind ``/api/agents``.
-         *
-         *     The builder's ingredient lists are REAL and RBAC-scoped:
-         *     ``knowledge_sources_for`` resolves the caller's own data packages, memory
-         *     domains and artifact collections — the same list the builder assistant is
-         *     given as its candidate set, so it can never offer access the picker does
-         *     not — and capabilities hydrate client-side from
-         *     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).
-         */
-        get: operations["agents_page_agents_build_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/access-overview": {
         parameters: {
             query?: never;
@@ -11676,6 +11644,27 @@ export interface paths {
          *     been validated as absolute https with no query or fragment.
          */
         post: operations["test_sso_config_api_admin_sso_test_config_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sso/test-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sso Test Result
+         * @description The result of the test sign-in this browser session ran last
+         *     (``/auth/sso/login?mode=test``); 404 when it ran none.
+         */
+        get: operations["get_sso_test_result_api_admin_sso_test_result_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -33506,12 +33495,13 @@ export interface paths {
         put?: never;
         /**
          * Send Magic Link Web
-         * @description Web form variant of ``/send-link`` — renders the 'check your email'
-         *     page instead of returning JSON. Mirrors ``password_login_web``'s
-         *     HTML-form sibling of the JSON ``/auth/password/login`` endpoint.
+         * @description Web form variant of ``/send-link``, posted by the ``/login/email``
+         *     page. A ``fetch`` that accepts JSON gets ``{"sent": ...}`` or
+         *     ``{"redirect": url}``; a plain form post is redirected to
+         *     ``/login/email?sent=1``, the page's own "check your email" state.
          *
-         *     Same anti-enumeration behavior as ``send_magic_link``: always renders
-         *     the sent-page, regardless of whether the account exists.
+         *     Same anti-enumeration behavior as ``send_magic_link``: always answers
+         *     "sent", regardless of whether the account exists.
          *
          *     ``next`` round-trips into the hidden field on ``login_magic_link.html``
          *     but does not yet thread through the magic-link token to the post-verify
@@ -40241,6 +40231,8 @@ export interface components {
              * @description Editors only: the reminder agent's slug.
              */
             remind_agent_ref?: string | null;
+            /** Shared Groups */
+            shared_groups?: components["schemas"]["ArtifactSharedGroup"][];
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -40457,6 +40449,22 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** ArtifactSharedGroup */
+        ArtifactSharedGroup: {
+            /** Id */
+            id: string;
+            /**
+             * Is Everyone
+             * @default false
+             */
+            is_everyone: boolean;
+            /** Level */
+            level: string;
+            /** Members */
+            members?: number | null;
+            /** Name */
+            name: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -41958,6 +41966,11 @@ export interface components {
         };
         /** BuilderSwitches */
         BuilderSwitches: {
+            /**
+             * Agent Panel
+             * @default false
+             */
+            agent_panel: boolean;
             /** Artifact Reach */
             artifact_reach: boolean;
             /** Inbound Triggers */
@@ -68563,6 +68576,57 @@ export interface components {
             /** Token Endpoint */
             token_endpoint?: string | null;
         };
+        /** SsoTestResult */
+        SsoTestResult: {
+            /** Allowed Domains */
+            allowed_domains?: string[];
+            /** Binding Account Email */
+            binding_account_email?: string | null;
+            /** Binding Outcome */
+            binding_outcome?: string | null;
+            /** Binding Refusal */
+            binding_refusal?: string | null;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
+             * Domain
+             * @default
+             */
+            domain: string;
+            /**
+             * Domain Allowed
+             * @default false
+             */
+            domain_allowed: boolean;
+            /**
+             * Email
+             * @default
+             */
+            email: string;
+            /** Error */
+            error?: string | null;
+            /** Preset */
+            preset: string;
+            /** Preset Label */
+            preset_label: string;
+            /**
+             * Realm
+             * @default
+             */
+            realm: string;
+            /** Realm Claim */
+            realm_claim: string;
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
+            /** Subject Claim */
+            subject_claim: string;
+        };
         /** StackItem */
         StackItem: {
             /** Color */
@@ -75461,37 +75525,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    agents_page_agents_build_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -97782,6 +97815,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SsoTestConfigResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sso_test_result_api_admin_sso_test_result_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoTestResult"];
                 };
             };
             /** @description Not authenticated */

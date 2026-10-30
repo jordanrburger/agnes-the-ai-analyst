@@ -15487,6 +15487,13 @@
             "description": "Editors only: the reminder agent's slug.",
             "title": "Remind Agent Ref"
           },
+          "shared_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactSharedGroup"
+            },
+            "title": "Shared Groups",
+            "type": "array"
+          },
           "summary_ai_available": {
             "title": "Summary Ai Available",
             "type": "boolean"
@@ -16258,6 +16265,45 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactSharedGroup": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_everyone": {
+            "default": false,
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "members": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "level"
+        ],
+        "title": "ArtifactSharedGroup",
         "type": "object"
       },
       "ArtifactStarter": {
@@ -20933,6 +20979,11 @@
       },
       "BuilderSwitches": {
         "properties": {
+          "agent_panel": {
+            "default": false,
+            "title": "Agent Panel",
+            "type": "boolean"
+          },
           "artifact_reach": {
             "title": "Artifact Reach",
             "type": "boolean"
@@ -97394,6 +97445,115 @@
         "title": "SsoTestConfigResult",
         "type": "object"
       },
+      "SsoTestResult": {
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "binding_account_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Account Email"
+          },
+          "binding_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Outcome"
+          },
+          "binding_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Refusal"
+          },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "domain": {
+            "default": "",
+            "title": "Domain",
+            "type": "string"
+          },
+          "domain_allowed": {
+            "default": false,
+            "title": "Domain Allowed",
+            "type": "boolean"
+          },
+          "email": {
+            "default": "",
+            "title": "Email",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "preset_label": {
+            "title": "Preset Label",
+            "type": "string"
+          },
+          "realm": {
+            "default": "",
+            "title": "Realm",
+            "type": "string"
+          },
+          "realm_claim": {
+            "title": "Realm Claim",
+            "type": "string"
+          },
+          "subject": {
+            "default": "",
+            "title": "Subject",
+            "type": "string"
+          },
+          "subject_claim": {
+            "title": "Subject Claim",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "preset_label",
+          "subject_claim",
+          "realm_claim"
+        ],
+        "title": "SsoTestResult",
+        "type": "object"
+      },
       "StackItem": {
         "properties": {
           "color": {
@@ -117711,56 +117871,6 @@
           }
         },
         "summary": "Admin Workspace Prompt Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/agents/build": {
-      "get": {
-        "description": "Agents \u2014 build a focused assistant out of the caller's own stack.\n\nTwo panes: a conversation that fills the configuration in\n(``POST /api/agents/{id}/builder/turn``) and the configuration itself,\nhand-editable throughout. Agents persist server-side in the ``agents``\nregistry behind ``/api/agents``.\n\nThe builder's ingredient lists are REAL and RBAC-scoped:\n``knowledge_sources_for`` resolves the caller's own data packages, memory\ndomains and artifact collections \u2014 the same list the builder assistant is\ngiven as its candidate set, so it can never offer access the picker does\nnot \u2014 and capabilities hydrate client-side from\n``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).",
-        "operationId": "agents_page_agents_build_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Agents Page",
         "tags": [
           "web"
         ]
@@ -150389,6 +150499,62 @@
           }
         },
         "summary": "Test Sso Config",
+        "tags": [
+          "admin-sso"
+        ]
+      }
+    },
+    "/api/admin/sso/test-result": {
+      "get": {
+        "description": "The result of the test sign-in this browser session ran last\n(``/auth/sso/login?mode=test``); 404 when it ran none.",
+        "operationId": "get_sso_test_result_api_admin_sso_test_result_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sso Test Result",
         "tags": [
           "admin-sso"
         ]
@@ -223022,7 +223188,7 @@
     },
     "/auth/email/send-link/web": {
       "post": {
-        "description": "Web form variant of ``/send-link`` \u2014 renders the 'check your email'\npage instead of returning JSON. Mirrors ``password_login_web``'s\nHTML-form sibling of the JSON ``/auth/password/login`` endpoint.\n\nSame anti-enumeration behavior as ``send_magic_link``: always renders\nthe sent-page, regardless of whether the account exists.\n\n``next`` round-trips into the hidden field on ``login_magic_link.html``\nbut does not yet thread through the magic-link token to the post-verify\nredirect \u2014 that redirect still lands on the operator-configured home\nroute (see ``verify_magic_link_get``).",
+        "description": "Web form variant of ``/send-link``, posted by the ``/login/email``\npage. A ``fetch`` that accepts JSON gets ``{\"sent\": ...}`` or\n``{\"redirect\": url}``; a plain form post is redirected to\n``/login/email?sent=1``, the page's own \"check your email\" state.\n\nSame anti-enumeration behavior as ``send_magic_link``: always answers\n\"sent\", regardless of whether the account exists.\n\n``next`` round-trips into the hidden field on ``login_magic_link.html``\nbut does not yet thread through the magic-link token to the post-verify\nredirect \u2014 that redirect still lands on the operator-configured home\nroute (see ``verify_magic_link_get``).",
         "operationId": "send_magic_link_web_auth_email_send_link_web_post",
         "requestBody": {
           "content": {

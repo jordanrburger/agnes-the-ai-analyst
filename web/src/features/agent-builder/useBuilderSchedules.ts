@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { localTimeZone } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { followRun, runOutcomeMessage } from '../agent-schedules/runs'
+import { syncAgentsBadge } from '../agents-list/pendingAcks'
 import {
   askedQuestion,
   blankDraft,
@@ -268,6 +269,12 @@ export function useBuilderSchedules({ api, agentId, slug, enabled, link }: Build
         const outcome = runOutcomeMessage(row.name, finished)
         toast(outcome.text, outcome.kind)
         void list.refetch()
+        void client
+          .attentionCount()
+          .then((count) => {
+            if (count !== null) syncAgentsBadge(count)
+          })
+          .catch(() => undefined)
       })
       .catch((failure: unknown) => {
         const outcome = runNowFailure(failure, row.name)

@@ -1599,3 +1599,7 @@ _Avoid_: Routing rules, triage config
 **Default Responder**:
 The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
 _Avoid_: Fallback queue, catch-all
+
+**Released Key**:
+A support tracker key an issue report has let go of, when support declined the report. The report keeps the key in its history, goes to the default responder, and ignores every later push for that key; it is not filed with support again while the key stays released.
+_Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket

@@ -1,0 +1,17 @@
+{
+  "path": "/admin/sso/test-result",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "SSO test sign-in result",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

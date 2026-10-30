@@ -31,6 +31,8 @@ export interface BuilderSearch {
   newSchedule?: boolean
   tool?: string
   tab?: 'preview'
+  share?: boolean
+  fromTemplate?: boolean
 }
 
 export interface BuilderOptions {
@@ -42,10 +44,30 @@ export type BuilderLoad =
   | { kind: 'failed'; message: string }
   | { kind: 'ready'; agent: BuilderAgent; row: IndexRow | null; context: PageContext }
 
-export function exitAddress(agentId: string | null): string {
-  return agentId && agentId !== NEW_AGENT_ID
-    ? `/agents?open=${encodeURIComponent(agentId)}`
-    : '/agents'
+const LIST_SEARCH_KEY = 'agnes.agents.listSearch'
+
+function rememberedListSearch(): URLSearchParams {
+  try {
+    return new URLSearchParams(sessionStorage.getItem(LIST_SEARCH_KEY) ?? '')
+  } catch {
+    return new URLSearchParams()
+  }
+}
+
+export function exitAddress(
+  agentId: string | null,
+  arrival: Pick<BuilderSearch, 'open' | 'share' | 'fromTemplate'> = {},
+): string {
+  const keep = new URLSearchParams()
+  if (arrival.share && arrival.open) {
+    keep.set('open', arrival.open)
+    keep.set('share', '1')
+  }
+  if (arrival.fromTemplate) keep.set('from_template', '1')
+  const query = keep.toString() ? keep : rememberedListSearch()
+  if (agentId && agentId !== NEW_AGENT_ID && !query.has('open')) query.set('open', agentId)
+  const text = query.toString()
+  return text ? `/agents?${text}` : '/agents'
 }
 
 const INDEX_KEY = ['agents-index'] as const
@@ -124,10 +146,11 @@ export function useAgentBuilder(
       )
   }, [creatingNew, context.data, search.template])
 
+  const bounce = !!search.fromTemplate || (!!search.share && !!openId)
   useEffect(() => {
-    if (openId || creatingNew) return
-    window.location.replace('/agents')
-  }, [openId, creatingNew])
+    if (!bounce && (openId || creatingNew)) return
+    window.location.replace(exitAddress(null, search))
+  }, [bounce, openId, creatingNew, search])
 
   useEffect(() => {
     const failure = loaded.error
@@ -306,7 +329,7 @@ export function useAgentBuilder(
     remove,
     refreshSharing: refresh,
     adoptInstructions,
-    exit: exitAddress(openId),
+    exit: exitAddress(openId, search),
   }
 }
 

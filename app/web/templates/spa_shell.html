@@ -3,8 +3,10 @@
 {% block body_attrs %}{% if spa_sheet %}class="page-sheet"{% endif %}{% endblock %}
 {% block container_modifier %}{% if spa_full_width %}container--full{% endif %}{% if spa_app_screen %} container--app-screen{% endif %}{% endblock %}
 
-{% block head_extra %}
-{% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
+{% block head_extra %}{% if spa_page_error %}<meta name="agnes-page-error" content="{{ spa_page_error }}">{% endif %}
+{% if spa_admin_styles %}<link rel="stylesheet" href="{{ static_url('css/admin-nav.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
+{% endif %}{% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
 {% endfor %}{% if spa_tokens_css %}<style id="agnes-spa-tokens">{{ spa_tokens_css }}</style>{% endif %}
 {% endblock %}
 

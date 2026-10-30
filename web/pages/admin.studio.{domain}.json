@@ -1,10 +1,10 @@
 {
   "path": "/admin/studio/{domain}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Studio",
     "chrome": "app",
     "guard": "studio",
@@ -13,10 +13,23 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "seed": "studio-domain"
+    "masks": [
+      ".st-eyebrow",
+      ".st-rail",
+      ".st-field > label",
+      ".st-msg-row",
+      ".page-header__eyebrow",
+      ".page-header__back",
+      ".builder-section__toggle",
+      ".builder-shell__config label",
+      ".builder-shell__prompt"
+    ],
+    "seed": "studio-domain",
+    "reason": "Header chrome: the twin uppercases its eyebrow with CSS and has no back link, while React's header adds a back link to Studio. Field labels: the twin uppercases them with CSS (`.st-field > label`); the fields themselves are still compared by their accessible names. Steps: React numbers 1 Draft, 2 Review/Submit and 3 Publish/Approval as BuilderSection's collapsible headers, the pattern as shipped, while the twin shows a static rail with the same numbers and words. Composer: React uses the design-system PromptInput as shipped, while the twin has a text input with a Send button. The twin's footer review note appears in React in the Review section; it is a layout move, and the text is compared."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/studio/{domain}",
+    "flipped": "2026-10-29",
     "heads": {
       "jinja": [
         "app/web/templates/admin_studio.html",

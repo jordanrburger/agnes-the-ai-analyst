@@ -2562,6 +2562,11 @@ _EXEMPT: dict[str, str] = {
         "CONTRIBUTING.md (it validates the same credential-trust config the "
         "writes provision, against the live tenant)"
     ),
+    "/api/admin/sso/test-result": (
+        "read-back of the browser-only SSO test sign-in (`/auth/sso/login?mode=test`), "
+        "kept in the admin's session cookie; a CLI or MCP caller never holds that "
+        "session, so there is nothing for them to read"
+    ),
     "/api/admin/sso/identities": (
         "linked external identities list — CLI-reachable via `agnes admin "
         "sso identities`, deliberately never MCP-exposed (own reasoning, "

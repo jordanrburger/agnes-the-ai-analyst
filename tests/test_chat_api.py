@@ -2311,43 +2311,6 @@ def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user)
     assert r.json() == []
 
 
-def test_a_restored_builder_turn_shows_what_the_owner_typed():
-    import re
-    import shutil
-    import subprocess
-    from pathlib import Path
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
-        encoding="utf-8"
-    )
-    consts = [
-        re.search(r"var " + name + r" = '[^']+';", page).group(0)
-        for name in ("ATTACHED_MARK", "HAND_EDIT_NOTE", "RESUMED_NOTE")
-    ]
-    helper_start = page.index("function ownWords(text) {")
-    helper = page[helper_start : page.index("\n  }\n", helper_start) + 4]
-
-    typed = "Potřebuji agenta na denní pozdrav"
-    plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
-    script = f"""{chr(10).join(consts)}
-{helper}
-const typed = {json.dumps(typed)};
-console.log(JSON.stringify([
-  ownWords(typed + '\\n\\n(Builder: call the tool first.)'),
-  ownWords(typed + '\\n\\n(' + HAND_EDIT_NOTE + ': role → "Answers (finance) questions")\\n\\n(Builder: …)'),
-  ownWords(typed + '\\n\\n(' + RESUMED_NOTE + ': tone → "friendly")'),
-  ownWords(typed + ATTACHED_MARK + ': notes.md)'),
-  ownWords({json.dumps(plain)}),
-]));
-"""
-    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout.strip().splitlines()[-1]) == [typed, typed, typed, typed, plain]
-
-
 def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provider_client: TestClient, monkeypatch):
     """A companion whose binding no longer holds is refused at attach (spawn,
     resume, takeover). A dedicated close code — chat.js lists 4409 in
