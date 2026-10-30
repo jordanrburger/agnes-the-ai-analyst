@@ -208,6 +208,27 @@ const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
     'Motion goes through web/src/patterns/motion (AiBeam, ThinkingOrb, VoiceGlow, useAvatarLife): tokens, reduced motion and the new-look gate live there (D54).',
 }))
 
+const TOAST_LIBRARIES = [
+  {
+    name: '@keboola/design',
+    importNames: ['toast', 'Toaster', 'useNotification'],
+    message:
+      'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
+  },
+  {
+    name: 'sonner',
+    message:
+      'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
+  },
+]
+
+const MARKDOWN_LIBRARY = {
+  name: '@keboola/design',
+  importNames: ['Markdown'],
+  message:
+    'Markdown goes through `Markdown` from web/src/patterns/markdown, which keeps images to this origin (TEAG-896).',
+}
+
 export default defineConfig([
   {
     ignores: [
@@ -233,31 +254,12 @@ export default defineConfig([
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/patterns/toast.tsx', 'src/patterns/markdown.tsx', 'src/test-setup.ts'],
+    ignores: ['src/patterns/toast.tsx', 'src/test-setup.ts'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: '@keboola/design',
-              importNames: ['toast', 'Toaster', 'useNotification'],
-              message:
-                'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
-            },
-            {
-              name: '@keboola/design',
-              importNames: ['Markdown'],
-              message:
-                'Markdown goes through `Markdown` from web/src/patterns/markdown, which keeps images to this origin (TEAG-896).',
-            },
-            {
-              name: 'sonner',
-              message:
-                'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
-            },
-            ...MOTION_LIBRARIES,
-          ],
+          paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, ...MOTION_LIBRARIES],
         },
       ],
       'no-restricted-properties': [
@@ -286,7 +288,28 @@ export default defineConfig([
   {
     files: ['src/patterns/motion/**/*.{ts,tsx}'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': 'off',
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY] },
+      ],
+    },
+  },
+  {
+    files: ['src/patterns/toast.tsx'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { paths: [MARKDOWN_LIBRARY, ...MOTION_LIBRARIES] },
+      ],
+    },
+  },
+  {
+    files: ['src/patterns/markdown.tsx'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { paths: [...TOAST_LIBRARIES, ...MOTION_LIBRARIES] },
+      ],
     },
   },
   {

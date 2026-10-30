@@ -1,9 +1,27 @@
 import { Markdown as DesignMarkdown } from '@keboola/design'
 import { useMemo, type ComponentProps } from 'react'
+import { visit, type MdNode } from './prose'
 
 type BlockProps = ComponentProps<typeof DesignMarkdown.Block>
 type MarkdownProps = ComponentProps<typeof DesignMarkdown>
 type Components = NonNullable<BlockProps['components']>
+type RemarkPlugins = NonNullable<BlockProps['remarkPlugins']>
+
+export const LINKED_IMAGE = 'data-linked'
+
+const IMAGE_TYPES = new Set(['image', 'imageReference'])
+
+export function remarkLinkedImages() {
+  return (tree: MdNode) => {
+    visit(tree, (link) => {
+      if (link.type !== 'link' && link.type !== 'linkReference') return
+      visit(link, (node) => {
+        if (!IMAGE_TYPES.has(node.type)) return
+        node.data = { ...node.data, hProperties: { ...node.data?.hProperties, [LINKED_IMAGE]: '' } }
+      })
+    })
+  }
+}
 
 export function isOffOrigin(url: string): boolean {
   try {
@@ -13,7 +31,16 @@ export function isOffOrigin(url: string): boolean {
   }
 }
 
-export function OffOriginImage({ src, alt }: { src: string; alt?: string }) {
+export function OffOriginImage({
+  src,
+  alt,
+  linked,
+}: {
+  src: string
+  alt?: string
+  linked?: boolean
+}) {
+  if (linked) return <>{alt || src}</>
   return (
     <a href={src} target="_blank" rel="noopener noreferrer">
       {alt || src}
@@ -21,27 +48,32 @@ export function OffOriginImage({ src, alt }: { src: string; alt?: string }) {
   )
 }
 
-function SameOriginImage({
-  node: _node,
-  src,
-  ...rest
-}: ComponentProps<'img'> & { node?: unknown }) {
+export function sameOriginImageRenderer({ src, alt }: { src: string; alt: string }) {
+  if (src !== '' && isOffOrigin(src)) return <OffOriginImage src={src} alt={alt} />
+  return <img src={src} alt={alt} />
+}
+
+type ImageProps = ComponentProps<'img'> & { node?: unknown; [LINKED_IMAGE]?: string }
+
+function SameOriginImage({ node: _node, src, [LINKED_IMAGE]: linked, ...rest }: ImageProps) {
   if (typeof src === 'string' && src !== '' && isOffOrigin(src)) {
-    return <OffOriginImage src={src} alt={rest.alt} />
+    return <OffOriginImage src={src} alt={rest.alt} linked={linked !== undefined} />
   }
   return <img src={src} {...rest} />
 }
 
-function useSameOriginImages(components?: Components): Components {
-  return useMemo(() => ({ img: SameOriginImage, ...components }), [components])
+function useSameOriginImages(components?: Components, remarkPlugins?: RemarkPlugins) {
+  const guarded = useMemo(() => ({ img: SameOriginImage, ...components }), [components])
+  const plugins = useMemo(() => [...(remarkPlugins ?? []), remarkLinkedImages], [remarkPlugins])
+  return { components: guarded, remarkPlugins: plugins }
 }
 
-function MarkdownBlock({ components, ...rest }: BlockProps) {
-  return <DesignMarkdown.Block {...rest} components={useSameOriginImages(components)} />
+function MarkdownBlock({ components, remarkPlugins, ...rest }: BlockProps) {
+  return <DesignMarkdown.Block {...rest} {...useSameOriginImages(components, remarkPlugins)} />
 }
 
-export function Markdown({ components, ...rest }: MarkdownProps) {
-  return <DesignMarkdown {...rest} components={useSameOriginImages(components)} />
+export function Markdown({ components, remarkPlugins, ...rest }: MarkdownProps) {
+  return <DesignMarkdown {...rest} {...useSameOriginImages(components, remarkPlugins)} />
 }
 
 Markdown.Root = DesignMarkdown.Root

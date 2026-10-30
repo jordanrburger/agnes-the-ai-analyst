@@ -56,3 +56,12 @@ describe('AnswerMarkdown images', () => {
     expect(container.querySelector('img')).toHaveAttribute('src', '/api/chat/files/chart.png')
   })
 })
+
+describe('AnswerMarkdown linked images', () => {
+  it('keeps the author link and shows an off-host image inside it as text', () => {
+    const container = mount('[![preview](https://images.example.com/p.png)](/documents/1)', false)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelectorAll('a')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'preview' })).toHaveAttribute('href', '/documents/1')
+  })
+})

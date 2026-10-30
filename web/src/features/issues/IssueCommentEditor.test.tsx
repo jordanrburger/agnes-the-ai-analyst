@@ -281,3 +281,23 @@ describe('IssueCommentEditor', () => {
     await waitFor(() => expect(exported()).toBe('one **two**\n\nthree'))
   })
 })
+
+describe('IssueCommentEditor images', () => {
+  it('shows an image on another host as a link instead of loading it', async () => {
+    render(
+      <Harness
+        initial={'![p](https://evil.example.com/px.png) ![own](/api/issues/i1/attachments/a1)'}
+        max={8000}
+      />,
+    )
+    const box = await screen.findByLabelText('Reply')
+    await waitFor(() => expect(within(box).getByRole('link', { name: 'p' })).toBeInTheDocument())
+    expect(within(box).getByRole('link', { name: 'p' })).toHaveAttribute(
+      'href',
+      'https://evil.example.com/px.png',
+    )
+    expect([...box.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual([
+      '/api/issues/i1/attachments/a1',
+    ])
+  })
+})
