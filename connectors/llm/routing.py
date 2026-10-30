@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from src.observability.llm_context import llm_context
@@ -166,6 +167,47 @@ def resolve_route(
     agent_model: str | None = None,
     legacy_model: str | None = None,
     default_tier: str | None = None,
+    enabled: bool,
+) -> RouteDecision:
+    resolve = partial(
+        _resolve_route,
+        workload,
+        purpose,
+        ai_config=ai_config,
+        agent_model=agent_model,
+        legacy_model=legacy_model,
+        default_tier=default_tier,
+    )
+    decision = resolve(enabled=enabled)
+    if not enabled or workload not in CLAUDE_ONLY_WORKLOADS:
+        return decision
+    rejected = next(
+        (m for m in (decision.model, decision.cascade_model) if m and not m.startswith("claude-")),
+        None,
+    )
+    if rejected is None:
+        return decision
+    fallback = resolve(enabled=False)
+    if fallback == decision:
+        return decision
+    logger.warning(
+        "%s accepts only Claude models; ignoring %s for %s (from %s) and resolving as with routing off",
+        workload,
+        rejected,
+        route_key(workload, purpose),
+        decision.source,
+    )
+    return fallback
+
+
+def _resolve_route(
+    workload: str,
+    purpose: str | None,
+    *,
+    ai_config: dict | None,
+    agent_model: str | None,
+    legacy_model: str | None,
+    default_tier: str | None,
     enabled: bool,
 ) -> RouteDecision:
     pinned = _clean(agent_model)

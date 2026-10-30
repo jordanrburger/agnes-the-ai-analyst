@@ -64,6 +64,18 @@ def test_non_claude_route_for_a_claude_only_workload_is_refused(seeded_app):
     )
 
 
+def test_non_claude_tier_behind_a_claude_only_route_is_refused(seeded_app):
+    with patch(RUNTIME, return_value=True):
+        assert _save(seeded_app, {"routes": {"store_guardrails": "light"}}).status_code == 200
+    _refused(
+        seeded_app,
+        {"tiers": {"light": "gemini-2.5-flash"}},
+        "ai_route_claude_only_workload",
+        "ai.tiers.light",
+        runtime=True,
+    )
+
+
 def test_cascade_without_route_is_refused(seeded_app):
     _refused(seeded_app, {"cascades": {"builder": "heavy"}}, "ai_cascade_without_route", "ai.cascades.builder")
 

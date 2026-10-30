@@ -478,6 +478,9 @@ def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, s
     return merged
 
 
+_SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
+
+
 def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     patch_ai = sections.get("ai")
     if not isinstance(patch_ai, dict):
@@ -485,7 +488,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     touched = [key for key in ("tiers", "routes", "cascades") if key in patch_ai]
     if not touched:
         return
-    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS
+    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS, resolve_target, route_key, tier_of
     from connectors.llm.runtime import runtime_enabled
     from src.observability.llm_context import WORKLOADS
 
@@ -506,12 +509,15 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
 
     provider = patch_ai.get("provider") if "provider" in patch_ai else current_ai.get("provider")
     gateway = str(provider or "anthropic").strip().lower() == "openai_compat"
-    effective_tiers = {
-        str(tier).strip().lower()
+    effective_tier_models = {
+        str(tier).strip().lower(): model.strip()
         for tier, model in _effective_ai_map(current_ai, patch_ai, "tiers").items()
         if isinstance(model, str) and model.strip()
     }
+    effective_tiers = set(effective_tier_models)
+    tier_config = {"tiers": effective_tier_models}
     effective_routes = _effective_ai_map(current_ai, patch_ai, "routes")
+    effective_cascades = _effective_ai_map(current_ai, patch_ai, "cascades")
 
     for kind in ("routes", "cascades"):
         entries = patch_ai.get(kind)
@@ -537,6 +543,17 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                 )
             if value is None:
                 continue
+            if any(part != part.strip() for part in parts):
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key", field, "a key cannot have spaces around the workload or purpose"
+                )
+            if route_key(workload, parts[1] if len(parts) == 2 else None) == _SECOND_OPINION_KEY:
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key",
+                    field,
+                    "the second opinion is derived from the first review (store_guardrails/llm_review) "
+                    "and cannot be routed",
+                )
             if not (isinstance(value, str) and value.strip()):
                 raise _ai_routing_refusal("ai_route_empty_target", field, "a route needs a tier or a model id")
             target = value.strip().lower()
@@ -549,14 +566,17 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                         f"the {canonical_tier} tier has no model set in ai.tiers, and a gateway cannot use "
                         "the default Claude ids; set it or name the gateway's model here",
                     )
-            else:
-                is_claude = canonical_tier is not None or target.startswith("claude-")
-                if not is_claude and workload in CLAUDE_ONLY_WORKLOADS:
+            if workload in CLAUDE_ONLY_WORKLOADS:
+                effective_model = resolve_target(value, tier_config)
+                if not effective_model.lower().startswith("claude-"):
                     raise _ai_routing_refusal(
                         "ai_route_claude_only_workload",
                         field,
-                        f"{workload} accepts only a Claude model or a tier",
+                        f"{workload} accepts only a Claude model, or a tier whose model is Claude "
+                        f"({value.strip()} resolves to {effective_model})",
                     )
+            if not gateway:
+                is_claude = canonical_tier is not None or target.startswith("claude-")
                 if not is_claude and not runtime_enabled():
                     raise _ai_routing_refusal(
                         "ai_route_not_claude_runtime_off",
@@ -567,6 +587,21 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                 raise _ai_routing_refusal(
                     "ai_cascade_without_route", field, f"{entry!r} has a cascade but no route in ai.routes"
                 )
+
+    for entry, value in (tiers_patch or {}).items():
+        if not isinstance(value, str) or value.strip().lower().startswith("claude-"):
+            continue
+        tier = str(entry).strip().lower()
+        for kind, mapping in (("routes", effective_routes), ("cascades", effective_cascades)):
+            for key, target in mapping.items():
+                workload = str(key).split("/")[0].strip()
+                if workload in CLAUDE_ONLY_WORKLOADS and isinstance(target, str) and tier_of(target) == tier:
+                    raise _ai_routing_refusal(
+                        "ai_route_claude_only_workload",
+                        f"ai.tiers.{entry}",
+                        f"ai.{kind}.{key} sends the Claude-only workload {workload} to the {tier} tier, "
+                        "so the tier needs a Claude model",
+                    )
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:

@@ -40,9 +40,11 @@ from connectors.llm.factory import (
     vertex_config_or_none,
 )
 from connectors.llm.routing import (
+    CLAUDE_ONLY_WORKLOADS,
     TIERS,
     context_window,
     resolve_route,
+    resolve_target,
     resolve_tier,
     routing_enabled,
     tier_of,
@@ -888,6 +890,11 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
                 if tier and tier not in tiers:
                     codes.append("tier_unset_on_gateway")
                     break
+        if _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS and any(
+            target and not resolve_target(target, ai).startswith("claude-")
+            for target in (routes.get(key), cascades.get(key))
+        ):
+            codes.append("claude_only_non_claude")
         found[key] = codes
     return found
 

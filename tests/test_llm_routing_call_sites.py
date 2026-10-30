@@ -362,6 +362,12 @@ def test_auto_title_follows_light_tier(instance_config, monkeypatch):
         assert _auto_title_model(monkeypatch) == "claude-haiku-5-5"
 
 
+def test_auto_title_never_follows_a_non_claude_light_tier(instance_config, monkeypatch):
+    instance_config(ai=_ai(tiers={"light": "gemini-2.5-flash"}))
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        assert _auto_title_model(monkeypatch) == MODEL
+
+
 def _two_stage_review(tmp_path, second_error=None):
     from src.store_guardrails import llm_review
 
