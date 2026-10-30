@@ -254,6 +254,15 @@ def test_approver_is_priced_on_the_model_that_runs(enabled, expected):
     assert approver_model({}, ai) == MODEL
 
 
+def test_approver_cascade_reserves_both_calls():
+    from connectors.llm.factory import MODEL_TIERS
+    from src.workflows.approvals import approver_route_models
+
+    ai = _ai(routes={"verification": "light"}, cascades={"verification": "heavy"})
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        assert approver_route_models({}, ai) == (MODEL_TIERS["haiku"], MODEL_TIERS["opus"])
+
+
 GUARDRAIL_MODEL = "claude-sonnet-5"
 
 

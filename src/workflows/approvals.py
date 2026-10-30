@@ -229,12 +229,12 @@ def approver_pin(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) 
     return model if agent.get("model") else None
 
 
-def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str:
+def approver_route_models(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> tuple[str, ...]:
     from connectors.llm.routing import resolve_route, routing_enabled
 
     model = approver_model(agent, ai_config)
     if not routing_enabled():
-        return model
+        return (model,)
     decision = resolve_route(
         APPROVER_WORKLOAD,
         APPROVER_PURPOSE,
@@ -243,8 +243,12 @@ def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] 
         enabled=True,
     )
     if not decision.cascade_model:
-        return decision.model
-    return max((decision.model, decision.cascade_model), key=_price_rank)
+        return (decision.model,)
+    return decision.model, decision.cascade_model
+
+
+def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str:
+    return max(approver_route_models(agent, ai_config), key=_price_rank)
 
 
 def _price_rank(model: str) -> tuple[float, float]:
@@ -606,10 +610,11 @@ class WorkflowApprovalGate:
     ) -> tuple[Verdict | None, str | None, Decimal | None, str | None]:
         escalation = bool(action.get("escalation_allowed"))
         try:
-            model = approver_route_model(agent, ai_config)
+            models = approver_route_models(agent, ai_config)
         except UnsupportedApprover as exc:
             return Verdict(False, str(exc), unavailable=True), None, None, None
-        bound = approver_bound_usd(approver_system(agent, escalation), approver_prompt(action), model)
+        model = max(models, key=_price_rank)
+        bound = approver_bound_usd(approver_system(agent, escalation), approver_prompt(action), model) * len(models)
         if bound > approver_budget_usd():
             return (
                 Verdict(
