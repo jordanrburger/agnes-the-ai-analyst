@@ -15487,6 +15487,13 @@
             "description": "Editors only: the reminder agent's slug.",
             "title": "Remind Agent Ref"
           },
+          "shared_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactSharedGroup"
+            },
+            "title": "Shared Groups",
+            "type": "array"
+          },
           "summary_ai_available": {
             "title": "Summary Ai Available",
             "type": "boolean"
@@ -16258,6 +16265,45 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactSharedGroup": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_everyone": {
+            "default": false,
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "members": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "level"
+        ],
+        "title": "ArtifactSharedGroup",
         "type": "object"
       },
       "ArtifactStarter": {

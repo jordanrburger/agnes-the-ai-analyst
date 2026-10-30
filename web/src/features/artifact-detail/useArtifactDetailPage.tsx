@@ -8,6 +8,8 @@ import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
+import { AccessSection } from './AccessSection'
+import { reachChoices, reachOf } from './access'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
@@ -57,6 +59,7 @@ export function useArtifactDetailPage(
   artifactId: string,
   search: ArtifactDetailSearch,
   brand: string,
+  instanceName: string,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -71,6 +74,10 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
+  const pageTitle = page.data?.artifact.title
+  useEffect(() => {
+    if (pageTitle) document.title = `${pageTitle} — Artifacts — ${instanceName}`
+  }, [pageTitle, instanceName])
   const versions = useQuery({
     queryKey: KEYS.versions(artifactId),
     queryFn: () => client.versions(artifactId),
@@ -295,6 +302,30 @@ export function useArtifactDetailPage(
         .map((v) => v.number)
         .sort((a, b) => b - a)
       return [
+        {
+          id: 'pd-access',
+          title: 'People & access',
+          meta: [
+            reachChoices(instanceName, true).find(
+              (c) => c.value === reachOf(artifact, context.public_links),
+            )?.title,
+            plural((context.shared_groups ?? []).length, 'group'),
+          ].join(' · '),
+          collapsible: 'closed' as const,
+          body: (
+            <AccessSection
+              api={api}
+              client={client}
+              artifact={artifact}
+              groups={context.shared_groups ?? []}
+              ownerLabel={context.owner_label}
+              brand={instanceName}
+              publicLinks={context.public_links}
+              canShare={can.owner && !can.trashed}
+              canEditRules={can.manage && !can.trashed}
+            />
+          ),
+        },
         {
           id: 'pd-tags',
           title: 'My labels',
