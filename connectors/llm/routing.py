@@ -37,7 +37,7 @@ CONTEXT_WINDOWS: dict[str, int] = {
 CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "auto_title": (None, "light"),
     "anonymization/ner_detect": ("src.anonymization_ner:legacy_default_model", None),
-    "extraction": ("connectors.sharepoint.facts_extraction:legacy_model", None),
+    "extraction": ("connectors.sharepoint.facts_model:legacy_model", None),
     "ocr/scan_ocr": ("src.ingest.scan_ocr:legacy_default_model", None),
     "vision/image_caption": ("src.ingest.vision:legacy_model", None),
     "store_guardrails/llm_review": ("app.instance_config:get_guardrails_review_model", None),
