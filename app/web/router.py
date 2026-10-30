@@ -19,7 +19,6 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from app.api.me_debug import require_debug_auth_enabled
-from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
@@ -63,13 +62,10 @@ from app.instance_config import (
     get_workspace_dir_name,
     get_workspace_launcher_word,
 )
-from app.library_model import _human_size
 from app.library_page import (  # noqa: F401
     _ENTITY_FACET_LABELS,
     _LIBRARY_FACET_SEARCH_MAX,
-    _LIBRARY_FOLDER_PEEK,
     _LIBRARY_MATCH_LIMIT,
-    _entity_facet_spec,
     _has_connected_tools,
     _library_child_row_context,
     facet_values,
@@ -82,6 +78,7 @@ from app.services.package_overview import (
 )
 from app.web import vocabulary
 from app.web.csrf import WEB_CSRF_COOKIE, get_or_mint_web_csrf, refresh_web_csrf_cookie, web_csrf_ok
+from app.web.library_index import humanbytes
 from app.web.look import look_mode, look_next
 from app.web.nav_availability import (
     agent_conversations_nav_enabled,
@@ -195,36 +192,7 @@ class _SafeEncoder(_json.JSONEncoder):
 templates.env.policies["json.dumps_function"] = lambda obj, **kw: _json.dumps(obj, cls=_SafeEncoder, **kw)
 
 
-def _humanbytes(value, precision: int = 2) -> str:
-    """Render a byte count as the largest binary-prefixed unit it fits in.
-
-    Below 1 KiB → integer bytes; otherwise ``precision`` decimal places of
-    KB / MB / GB / TB (binary, 1024-based). Used by the Store detail
-    template (default 2-decimal precision for fine-grained file sizes) and
-    by the /dashboard stat tiles (1-decimal precision for headline numbers).
-    Intentionally permissive about input type so missing / undefined values
-    render as ``0 B`` rather than crashing the page.
-    """
-    try:
-        n = int(value or 0)
-    except (TypeError, ValueError):
-        return "0 B"
-    if n < 1024:
-        return f"{n} B"
-    kb = n / 1024
-    if kb < 1024:
-        return f"{kb:.{precision}f} KB"
-    mb = kb / 1024
-    if mb < 1024:
-        return f"{mb:.{precision}f} MB"
-    gb = mb / 1024
-    if gb < 1024:
-        return f"{gb:.{precision}f} GB"
-    tb = gb / 1024
-    return f"{tb:.{precision}f} TB"
-
-
-templates.env.filters["humanbytes"] = _humanbytes
+templates.env.filters["humanbytes"] = humanbytes
 
 
 def _utc_minute(value: "datetime | str | None") -> str:
@@ -1031,7 +999,7 @@ def _compute_data_stats() -> dict:
         "total_tables": total_tables,
         "columns": total_columns,
         "rows_display": f"{total_rows:,}" if total_rows else "0",
-        "size_display": _humanbytes(total_size_bytes, precision=1) if total_size_bytes else "0 MB",
+        "size_display": humanbytes(total_size_bytes, precision=1) if total_size_bytes else "0 MB",
         "total_rows": total_rows,
         "size_bytes": total_size_bytes,
         "last_updated": last_updated,
@@ -1122,152 +1090,6 @@ async def activity_alias(request: Request):
     precisely to avoid touching that one.
     """
     return RedirectResponse(url="/me/activity", status_code=302)
-
-
-# ── Unified catalog-card normalizers ─────────────────────────────────
-# Adapt an entry dict -> the single `c` contract consumed by the reusable
-# catalog_card() macro (templates/macros/_catalog_card.html) and its JS
-# twin. The data-package and memory adapters died with the /catalog browse
-# shell (folded into /library); the upload adapter below is the survivor
-# (the Library's Artifacts band renders through it).
-
-
-def _catalog_card_upload(c: dict) -> dict:
-    """Private artifact → catalog_card `c`. An artifact is a `file_corpora`
-    container, but its presentation ADAPTS to how many files it holds:
-
-    - exactly one file → it reads as **that file** (title = filename, single-
-      document glyph, ``TYPE · size`` meta, label "File"). A lone dropped file
-      never looks like "a collection with 1 file".
-    - two or more → it reads as a **Collection** (title = name, two-sheet glyph,
-      ``N files`` meta, label "Collection").
-
-    Artifacts aren't stack-toggled (they're owned files); the action opens the
-    detail page, where adding a second file promotes a File into a Collection.
-
-    ``fact_count`` (spec §13.2 "Library" — a collection card reads "N files ·
-    M facts"), when > 0, is appended to the meta line on both branches. It is
-    the caller-scoped `facts` count the route already computed via
-    `count_visible_nodes_for_collection` (feature-flagged, PG-only, absent
-    entirely when there are no facts) — never re-derived here."""
-    n = c.get("file_count", 0) or 0
-    fact_count = c.get("fact_count", 0) or 0
-    fact_suffix = f" · {fact_count} fact{'s' if fact_count != 1 else ''}" if fact_count else ""
-    ff = c.get("first_file") or None
-    if n == 1 and ff:
-        size = _human_size(ff.get("size_bytes") or 0)
-        fname = ff.get("filename")
-        # Title is the artifact's NAME (what the caller typed), not the
-        # filename — otherwise several single-file artifacts with distinct
-        # names all render as the same filename. The filename + size move to
-        # the meta line so the file's identity stays visible.
-        meta = (f"{fname} · {size}" if fname else size) + fact_suffix
-        return {
-            "kind": "library",
-            "glyph": "doc",  # single-document glyph — see kind_glyph()
-            "kind_label": "File",
-            "title": c["name"] or fname,
-            "href": f"/library/{c['slug']}",
-            "curator": None,
-            "category": None,
-            "description": c.get("description") or "A private file — searchable by your agents.",
-            "tags": [],
-            "meta_icon": "doc",
-            "meta_text": meta,
-            "action": {"mode": "link", "href": f"/library/{c['slug']}", "label": "Open"},
-        }
-    return {
-        "kind": "library",
-        "glyph": "library",  # two-sheet "collection of files" glyph
-        "kind_label": "Collection",
-        "title": c["name"],
-        "href": f"/library/{c['slug']}",
-        "curator": None,
-        "category": None,
-        "description": c.get("description") or "A private collection of files — searchable by your agents.",
-        "tags": [],
-        "meta_icon": "doc",
-        "meta_text": f"{n} file{'s' if n != 1 else ''}" + fact_suffix,
-        "action": {"mode": "link", "href": f"/library/{c['slug']}", "label": "Open"},
-    }
-
-
-def _catalog_card_stack_artefact(
-    col: dict,
-    *,
-    visibility: str,
-    visibility_label: str,
-    owner_label: str,
-    accessible: bool,
-) -> dict:
-    """Artefact-in-My-Stack → catalog_card `c`. Modeled on
-    `_catalog_card_upload` for the file-vs-collection title/glyph/meta_text
-    logic, but the action is Remove-from-Stack (never Delete — removing a
-    Stack membership must never touch the underlying artifact) instead of a
-    plain "Open" link, and it carries the visibility/owner metadata the
-    `stack_row` macro's Source column needs.
-
-    ``accessible=False`` means the artifact is still IN the caller's Stack
-    (a membership row is never dropped silently just because access
-    changed — see requirement 7) but the caller can no longer reach the
-    underlying collection; the row's description is overridden to explain
-    that and the caller-facing card sets ``unavailable`` so the template can
-    render the badge. Remove-from-Stack stays available either way.
-    """
-    n = col.get("file_count", 0) or 0
-    ff = col.get("first_file") or None
-    rid = col["id"]
-    if n == 1 and ff:
-        size = _human_size(ff.get("size_bytes") or 0)
-        fname = ff.get("filename")
-        meta_text = f"{fname} · {size}" if fname else size
-        kind_label = "File"
-        title = col.get("name") or fname
-        glyph = "doc"
-    else:
-        meta_text = f"{n} file{'s' if n != 1 else ''}"
-        kind_label = "Collection"
-        title = col.get("name")
-        glyph = "library"
-
-    description = col.get("description") or ""
-    if not accessible:
-        description = "You no longer have access to this artifact."
-
-    c: dict = {
-        "kind": "library",
-        "glyph": glyph,
-        "kind_label": kind_label,
-        "title": title,
-        "href": f"/library/{col.get('slug')}",
-        "curator": None,
-        "category": None,
-        "shared_by": None,
-        "description": description,
-        "tags": [],
-        "meta_icon": "doc",
-        "meta_text": meta_text,
-        "unavailable": not accessible,
-        "action": {"mode": "stack", "remove_url": f"/api/stack/artefacts/{rid}"},
-    }
-    # Drives the stack_row macro's Source column (stack_source()): the scope
-    # words are a category label; "shared with me" names the owner; "shared by
-    # me" (caller owns it, shared to a non-Everyone group) sets category too,
-    # since shared_by would resolve to "You" and fall through to the macro's
-    # em-dash branch.
-    #
-    # Same words as the Library, off the same map: this column and the Library's
-    # Sharing badge state the same fact about the same item, so an item cannot be
-    # "Everyone" on one page and "Workspace" on the other.
-    from app.services.artefact_access import VISIBILITY_LABELS
-
-    if visibility in ("workspace", "private"):
-        c["category"] = VISIBILITY_LABELS[visibility]
-    elif owner_label == "You":
-        c["category"] = VISIBILITY_LABELS["shared"]
-    else:
-        c["shared_by"] = owner_label
-    return c
 
 
 @router.get("/catalog", response_class=HTMLResponse)
@@ -1370,76 +1192,6 @@ _SUBMISSION_STATUS_LABEL: dict[str, str] = {
     # instead of falling back to the raw enum (Devin review, #2732).
     "unpublished": "Unpublished",
 }
-
-
-def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
-    """Whether to offer this caller the ``/semantic-layer`` browse pages.
-
-    The same ``_can_read_model`` gate those pages apply, so a caller who can
-    read nothing is never sent to an empty page. Deliberately NOT gated on the
-    flat projection's counts: a model with no metrics or glossary terms
-    projected yet — the default state of an upstream document that declares
-    datasets and relationships but no aggregations — still counts, because
-    those objects are the one thing the browse UI exists to show.
-
-    Best-effort by contract: every caller renders a LINK off this, so a
-    ``semantic_models`` read failure must degrade to "no link" and leave the
-    rest of the page intact rather than 500 it. ``surface`` only labels the log.
-
-    Shared by ``/library``'s Definitions strip and the model list's own
-    empty states. One reader, because the two disagreeing is exactly how the
-    flat page came to claim "no metrics registered yet" on an instance whose
-    Library was already offering the document next door.
-
-    ``rows`` passes in a sweep the caller already did this request (see
-    :func:`readable_semantic_model_rows`) — same answer, no second sweep.
-    """
-    if rows is None:
-        rows = readable_semantic_model_rows(user, conn, surface=surface)
-    return bool(rows)
-
-
-def _entity_facet_token(value: str) -> str:
-    """A graph label, made safe to carry in a multi-valued row attribute.
-
-    ``|`` is the filter engine's separator for a `multi` facet
-    (``data-client="a|b"``, see ``filter_toolbar.js``'s ``facetMatch``). A
-    label containing one would split into two junk values on the row while
-    the menu offered the label whole — a filter that matches nothing, on
-    data nobody controls, failing silently. Replacing it keeps the value
-    filterable and costs one character of fidelity; the menu reads the same
-    token, so the two can never disagree.
-    """
-    return value.replace("|", " ")
-
-
-#: How many collections `library_page` reads in its one flat
-#: `file_corpora_repo().list()` call. NOT a render cap — round 4 of the
-#: 2026-09-03 incident removed the render cap (`_LIBRARY_SECTION_PAGE_CAP`,
-#: `?files_limit=`, the "Show more collections" link) entirely: it applied
-#: to the RAW fetch, before the caller's owned-or-granted filter ran, so
-#: "Show more" appeared whenever the INSTANCE had more than the cap's worth
-#: of collections, never whether the CALLER could see more than that — on a
-#: live instance where one admin owned/was granted only 2 of 397
-#: collections, the link "led nowhere" no matter how far `?files_limit=` was
-#: raised, because raising it only fetched more of the same ~395 invisible
-#: rows. Every collection the caller may see now renders, in one list — no
-#: other Library section paginates either, and a collection's own render
-#: cost is bounded regardless of count now that its peek is fetched lazily
-#: (round 2) and its facet menu is capped server-side (round 3). This
-#: constant exists only so the ONE flat query has an explicit ceiling
-#: instead of `file_corpora_repo().list()`'s own default (200), which would
-#: otherwise silently truncate the visible-set computation on a large
-#: instance before ownership/grants are even checked.
-_LIBRARY_COLLECTIONS_FETCH_CAP = 5000
-
-#: How many values EACH entity facet (client/industry/offering/document
-#: type) offers in the Filter menu — round 3 of the 2026-09-03 incident.
-#: `facet_top_values_for_collections` picks the top this-many by document
-#: count, in SQL; `GET /library/facets/{facet}` (below) is the "search
-#: facets" typeahead for reaching a value past this cap without ever
-#: inlining the full vocabulary.
-_LIBRARY_ENTITY_FACET_LIMIT = 25
 
 
 @router.get("/library/facets/{facet}")
