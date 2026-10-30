@@ -172,11 +172,19 @@ def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     return memory_reviewer_visible(user)
 
 
-def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+def _reads_transcripts_as_admin(user: dict[str, Any]) -> bool:
     from app.auth.access import is_admin_session
-    from src.corporate_memory.curation import curator_tools_on
+    from app.auth.super_admin import can_read_transcripts
 
-    return is_admin_session(user) or (curator_tools_on() and _memory_reviewer_visible(user))
+    return bool(user.get("id")) and is_admin_session(user) and can_read_transcripts(user["id"])
+
+
+def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+    from src.corporate_memory.curation import curator_tools_on, explicit_curated_domain_ids
+
+    if _reads_transcripts_as_admin(user):
+        return True
+    return curator_tools_on() and bool(explicit_curated_domain_ids(user))
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
@@ -1842,6 +1850,7 @@ def build_bootstrap(
             "name": user.get("name") or user.get("email"),
             "is_admin": bool(user.get("is_admin", False)),
             "can_chat": can_chat,
+            "can_read_transcripts": bool(user.get("is_admin")) and _reads_transcripts_as_admin(user),
         },
         "csrf_token": csrf_token,
         "instance": {
