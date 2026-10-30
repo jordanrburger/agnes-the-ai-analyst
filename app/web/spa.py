@@ -797,7 +797,7 @@ def _collection_readable(slug: str, user: dict[str, Any]) -> bool:
 
     from app.auth.dependencies import _get_db
     from app.auth.read_scope import read_scope_for_request
-    from app.web.router import readable_collection_by_slug
+    from app.web.library_state import readable_collection_by_slug
 
     with contextmanager(_get_db)() as conn:
         try:
@@ -813,11 +813,11 @@ def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -
     from contextlib import contextmanager
 
     from app.auth.dependencies import _get_db
-    from app.web.router import _resolve_library_file
+    from app.web.library_state import resolve_library_file
 
     with contextmanager(_get_db)() as conn:
         try:
-            _resolve_library_file(params["slug"], params["file_id"], user, conn)
+            resolve_library_file(params["slug"], params["file_id"], user, conn)
         except HTTPException as exc:
             if exc.status_code == 404:
                 return False

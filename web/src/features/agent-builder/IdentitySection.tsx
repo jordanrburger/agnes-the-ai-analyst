@@ -95,12 +95,13 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
       </FormGroup>
       <FormGroup>
         <Label htmlFor={ids.greeting}>Greeting</Label>
-        <TextInput
+        <Textarea
           id={ids.greeting}
           aria-describedby={help.greeting}
           data-ag-field="greeting"
           value={agent.greeting}
           readOnly={readOnly}
+          minRows={2}
           placeholder="Hi, I'm …"
           onValueChange={(value) => onEdit('greeting', value)}
         />
