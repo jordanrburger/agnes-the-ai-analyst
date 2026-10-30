@@ -13,6 +13,9 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      "time[datetime]"
+    ],
+    "reason": "The period bounds and \"Reports include everything until\" are the server's clock at the moment the report was generated (the gate clock freezes only the browser), so two renders either side of a minute boundary differ in them."
   }
 }
