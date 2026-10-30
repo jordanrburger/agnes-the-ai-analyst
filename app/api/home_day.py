@@ -372,15 +372,19 @@ class _Target(NamedTuple):
     tool: dict
 
 
-def _target(user: dict, kind: str) -> _Target | DayFeed:
+def _may_use(tool: dict, user: dict) -> bool:
     from app.api.mcp_policy import user_may_use_tool
     from app.auth.access import is_user_admin
 
+    return is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])
+
+
+def _target(user: dict, kind: str) -> _Target | DayFeed:
     source, state = _source_for(user, kind)
     if source is None or state != "connected":
         return DayFeed(state="expired" if state == "expired" else "not_connected")
     tool = _tool_for(source, kind)
-    if tool is None or not (is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])):
+    if tool is None or not _may_use(tool, user):
         return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
     return _Target(source, tool)
 
@@ -580,8 +584,6 @@ def parse_issue_detail(issue: Any, comments: Any) -> LinearIssueDetail:
 
 
 def _named_tool(source: dict, name: str, user: dict) -> dict | None:
-    from app.api.mcp_policy import user_may_use_tool
-    from app.auth.elevation import admin_reach
     from src.repositories import tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
@@ -593,7 +595,7 @@ def _named_tool(source: dict, name: str, user: dict) -> dict | None:
         ),
         None,
     )
-    if tool is None or not (admin_reach(user) or user_may_use_tool(tool, user["id"])):
+    if tool is None or not _may_use(tool, user):
         return None
     return tool
 
