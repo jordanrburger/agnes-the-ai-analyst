@@ -32,6 +32,7 @@ VAULT = {
     "knowledge-base/projects/widget/widget.md": "---\ntype: project\n---\n# Widget\n\nRollout run with [[sam]].\n",
     "knowledge-base/personal/vet.md": "# Vet\n\nThe cat sees the vet on Friday.\n",
     "knowledge-base/topics/broken.md": "---\nvisibility: [unclosed\n---\n# Broken\n",
+    "knowledge-base/topics/standup.md": "---\ntype: topic\nfederation_scope: org\n---\n# Standup\n\nThe user hosts it.\n",
 }
 
 
@@ -103,7 +104,7 @@ def test_labels_follow_the_scout_privacy_rules(vault):
 
 
 def test_a_repository_note_counts_as_private_unless_its_page_is_normal_now(vault):
-    from src.corporate_memory.scope_moves import live_private
+    from src.corporate_memory.scope_moves import live_private, live_shared
     from src.repositories import knowledge_repository_index_repo
 
     def note(path, **extra):
@@ -117,6 +118,10 @@ def test_a_repository_note_counts_as_private_unless_its_page_is_normal_now(vault
     assert live_private({"scope": "user:analyst1", "source_kind": "personal_repo"}) is True
     assert live_private(note("knowledge-base/projects/widget/widget.md", scope=None, owner_user_id="analyst1")) is False
     assert live_private({"scope": "user:analyst1", "source_kind": None}) is False
+    assert live_shared(note("knowledge-base/topics/standup.md")) is True
+    assert live_shared(note("knowledge-base/projects/widget/widget.md")) is False
+    assert live_shared(note("knowledge-base/topics/standup.md", scope="user:analyst2")) is False
+    assert live_shared({"scope": "user:analyst1", "source_kind": "personal_repo"}) is False
     with pytest.raises(ValueError):
         knowledge_repository_index_repo().visibility(
             reader=RepositoryReader.owner("analyst1"), path="knowledge-base/projects/widget/widget.md"

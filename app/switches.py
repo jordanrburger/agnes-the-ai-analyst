@@ -3437,8 +3437,9 @@ SWITCHES: tuple[Switch, ...] = (
             "plus whatever the person's typed notes leave unused, so they never crowd out what the person typed. Needs "
             "`knowledge_repository` and chat user memory. Off: nothing is read from repositories, no such note is "
             "delivered anywhere and the capture routes answer 404; notes already saved stay on the person's notes "
-            "page, except that a capture run already queued still retires a note whose page was deleted or moved "
-            "under a Local-Only Path and pins a note whose page turned private, reading no page text. Postgres only. "
+            "page, except that for a person who has such notes each push still retires a note whose page was "
+            "deleted or moved under a Local-Only Path and pins a note whose page turned private, reading no page "
+            "text, so turning the switch back on revives none. Postgres only. "
             "Read on every call."
         ),
     ),

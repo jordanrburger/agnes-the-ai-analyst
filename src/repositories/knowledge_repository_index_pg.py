@@ -297,6 +297,18 @@ class KnowledgeRepositoryIndexPgRepository:
                 {"u": user_id, "p": path},
             ).scalar()
 
+    def declares_organisation(self, *, reader: RepositoryReader, path: str) -> bool:
+        user_id = reader.require_privacy()
+        with self._engine.connect() as conn:
+            declared = conn.execute(
+                sa.text(
+                    "SELECT label->>'federation_scope_declared' FROM knowledge_repository_files "
+                    "WHERE user_id = :u AND path = :p"
+                ),
+                {"u": user_id, "p": path},
+            ).scalar()
+        return declared == "org"
+
     def mark_captured(self, user_id: str, path: str, blob_sha: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

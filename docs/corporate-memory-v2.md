@@ -771,7 +771,10 @@ can never rescope a note. The refusals:
   person's own scope;
 - `422 private_source_note`: `memory_items.private_source_at` is set (its source
   was private when captured, or became private later, through `pin_private`), or
-  its repository source cannot be confirmed as not private.
+  its repository source cannot be confirmed as not private;
+- `422 repository_note_not_shared`: a repository note suggested for
+  organisation review whose page's front matter does not say
+  `federation_scope: org` right now, or cannot be read.
 
 `write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
 note written with `replaces` keeps the provenance of the note it replaces.

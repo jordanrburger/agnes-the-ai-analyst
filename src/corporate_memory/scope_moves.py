@@ -11,6 +11,7 @@ ORGANISATION_CAPTURE = "organisation-capture"
 PERSONAL_REPO = "personal_repo"
 PRIVATE_SOURCE_NOTE = "private_source_note"
 REPOSITORY_DERIVED_NOTE = "repository_derived_note"
+REPOSITORY_NOTE_NOT_SHARED = "repository_note_not_shared"
 MEMORY_NOT_SHAREABLE = "memory_not_shareable"
 
 Move = Literal["share", "unshare"]
@@ -65,13 +66,18 @@ def _repository_owner(note: Mapping[str, Any]) -> str | None:
     return str(owner) if owner else None
 
 
-def live_private(note: Mapping[str, Any]) -> bool:
-    if note.get("source_kind") != PERSONAL_REPO:
-        return False
+def _source_page(note: Mapping[str, Any]) -> tuple[str, str] | None:
     ref = note.get("source_ref")
     path = ref.get("path") if isinstance(ref, Mapping) else None
     owner = _repository_owner(note)
-    if not path or not owner:
+    return (owner, str(path)) if path and owner else None
+
+
+def live_private(note: Mapping[str, Any]) -> bool:
+    if note.get("source_kind") != PERSONAL_REPO:
+        return False
+    page = _source_page(note)
+    if page is None:
         return True
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -80,11 +86,30 @@ def live_private(note: Mapping[str, Any]) -> bool:
 
     try:
         visibility = knowledge_repository_index_repo().visibility(
-            reader=RepositoryReader.privacy(owner), path=str(path)
+            reader=RepositoryReader.privacy(page[0]), path=page[1]
         )
     except (RequiresPostgresBackend, SQLAlchemyError):
         return True
     return visibility != "normal"
+
+
+def live_shared(note: Mapping[str, Any]) -> bool:
+    page = _source_page(note)
+    if page is None:
+        return False
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.knowledge_repository.reader import RepositoryReader
+    from src.repositories import RequiresPostgresBackend, knowledge_repository_index_repo
+
+    try:
+        return bool(
+            knowledge_repository_index_repo().declares_organisation(
+                reader=RepositoryReader.privacy(page[0]), path=page[1]
+            )
+        )
+    except (RequiresPostgresBackend, SQLAlchemyError):
+        return False
 
 
 def refuse_leaving(
@@ -92,6 +117,7 @@ def refuse_leaving(
     target: str,
     *,
     private_now: Callable[[Mapping[str, Any]], bool] = live_private,
+    shared_now: Callable[[Mapping[str, Any]], bool] = live_shared,
 ) -> None:
     if target == str(note.get("scope") or ""):
         return
@@ -99,6 +125,8 @@ def refuse_leaving(
         raise ScopeMoveRefused(422, REPOSITORY_DERIVED_NOTE)
     if note.get("private_source_at") is not None or private_now(note):
         raise ScopeMoveRefused(422, PRIVATE_SOURCE_NOTE)
+    if note.get("source_kind") == PERSONAL_REPO and not shared_now(note):
+        raise ScopeMoveRefused(422, REPOSITORY_NOTE_NOT_SHARED)
 
 
 def move(note_id: str, action: Move, *, reader: MemoryReader) -> dict[str, Any] | None:

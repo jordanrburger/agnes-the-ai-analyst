@@ -74,6 +74,7 @@ WRITES = {
     "open_evaluation",
     "open_recheck",
     "personal_routing_lock",
+    "try_personal_routing_lock",
     "pin",
     "record",
     "record_agent_decline",

@@ -64,13 +64,15 @@ class _SkipPage(Exception):
     pass
 
 
-class _Decided(Gate):
-    def __init__(self, applies: bool) -> None:
+class _Checked(Gate):
+    def __init__(self) -> None:
         super().__init__(None)
-        self._applies = applies
 
     def passes(self, statement: str, subject_id: str) -> bool:
-        return self._applies
+        return True
+
+
+_APPLIES = _Checked()
 
 
 def _repos() -> tuple[Any, Any]:
@@ -208,8 +210,7 @@ def _written(user_id: str) -> Callable[[dict, dict], None]:
 
 
 def _kept(statement: str, user_id: str) -> bool:
-    from src.corporate_memory.personal_capture import NEAR_DUPLICATE_SCORE
-    from src.corporate_memory.retrieval import lexical_score
+    from src.corporate_memory.personal_capture import near_duplicate
     from src.repositories import memory_notes_repo
     from src.repositories.improvement_proposals_pg import normalise_statement
 
@@ -218,7 +219,7 @@ def _kept(statement: str, user_id: str) -> bool:
         if note.get("status") not in KEPT_STATUSES:
             continue
         content = str(note.get("content") or "")
-        if normalise_statement(content) == wanted or lexical_score(statement, content) >= NEAR_DUPLICATE_SCORE:
+        if normalise_statement(content) == wanted or near_duplicate(statement, content):
             return True
     return False
 
@@ -302,6 +303,9 @@ class _Capture:
             verdict = check_verdict(REPOSITORY_NOTE, statement, model, subject_id=subject)
             if verdict is None:
                 raise CaptureDeferred("check_failed")
+            if not verdict_applies(REPOSITORY_NOTE, verdict):
+                self.counts["refused"] += 1
+                continue
             candidate = {
                 "id": f"kr:{row['blob_sha']}:{ordinal}",
                 "statement": statement,
@@ -310,8 +314,7 @@ class _Capture:
                 "private": row["visibility"] != "normal",
                 "third_party": verdict.get("about") == "someone_else",
             }
-            gate = _Decided(verdict_applies(REPOSITORY_NOTE, verdict))
-            if route_batch([candidate], notebook, cfg, self.counts, gate):
+            if route_batch([candidate], notebook, cfg, self.counts, _APPLIES):
                 raise CaptureDeferred("memory_deferred")
         return True
 
@@ -524,10 +527,24 @@ def run(payload: dict) -> dict[str, Any]:
     return result
 
 
+def _has_repository_notes(user_id: str) -> bool:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return any(note.get("status") in KEPT_STATUSES for note in repository_notes(user_id))
+    except RequiresPostgresBackend:
+        return False
+    except SQLAlchemyError:
+        logger.warning("repository capture: could not read %s's notes; a run is queued to check them", user_id)
+        return True
+
+
 def after_index(user_id: str, head: str, base: str | None) -> None:
     from app.chat.session_memory import repository_capture_on
 
-    if repository_capture_on():
+    if repository_capture_on() or _has_repository_notes(user_id):
         enqueue(user_id, INCREMENTAL, follow_up=head, base_sha=base)
 
 
