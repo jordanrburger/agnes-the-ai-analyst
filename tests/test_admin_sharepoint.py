@@ -33,6 +33,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from connectors.sharepoint.crawler import PLAN_FORMAT_VERSION
+from connectors.sharepoint.drive_paths import scope_kind
 
 BASE = "/api/admin/sharepoint/connections"
 
@@ -1316,6 +1317,7 @@ class TestBulkAddScopesMinModified:
         _install_item_resolver(
             monkeypatch,
             {"": _folder_item("root-item", "root"), "Folder A": _folder_item("item-a", "Folder A")},
+            drive_id="b!drv1",
         )
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -1323,11 +1325,13 @@ class TestBulkAddScopesMinModified:
 
         r = c.post(
             f"{BASE}/{conn_id}/scopes/bulk",
-            json={"paths": ["/", "Folder A"], "drive_id": "drv1"},
+            json={"paths": ["/", "Folder A"], "drive_id": "b!drv1"},
             headers=_auth(token),
         )
         assert r.status_code == 200, r.text
-        assert [e["source_scope_id"] for e in r.json()["created"]] == ["drv1", "item-a"]
+        scope_ids = [e["source_scope_id"] for e in r.json()["created"]]
+        assert scope_ids == ["b!drv1", "item-a"]
+        assert [scope_kind(i) for i in scope_ids] == ["drive", "folder"]
 
     def test_omitted_min_modified_leaves_each_new_scope_uninherited_at_creation(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
