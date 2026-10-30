@@ -286,7 +286,7 @@ scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --u
 Notes:
 - `--engine-model` is required. It becomes the kai engine's `LLM_MODEL_NAME`, the model of every chat turn: the
   `b1`/`b1i` relays, the end-to-end answers and the CBB's answers and memory checks. `up` records it in
-  `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-4-5`. The report names the
+  `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-5-5`. The report names the
   models the relay and end-to-end sessions actually used, read back from their `llm_calls` rows when it is written
   (the provider-reported model; the broker flushes those rows every 30 seconds). Memory-check sessions are not read
   back. Runs before 2026-10-12 left it unset,

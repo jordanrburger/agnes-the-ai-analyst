@@ -568,7 +568,7 @@ def test_model_falls_back_to_haiku_without_config(monkeypatch):
     import src.anonymization_ner as ner
 
     monkeypatch.setattr(ner, "default_model", lambda: ner.FALLBACK_MODEL)
-    assert LLMDetector().model == "claude-haiku-4-5"
+    assert LLMDetector().model == "claude-haiku-5-5"
 
 
 def test_model_reads_the_extraction_config_knob(monkeypatch):

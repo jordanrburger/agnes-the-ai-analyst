@@ -11,7 +11,7 @@ from app.agent_avatar import ROLE_DESCRIPTIONS, ROLES, row_extras
 
 logger = logging.getLogger(__name__)
 
-_MODEL = "claude-haiku-4-5-20251001"
+_MODEL = "claude-haiku-5-5"
 _MAX_TOKENS = 8
 _TIMEOUT_SECONDS = 8.0
 _FIELD_CLIP = 300

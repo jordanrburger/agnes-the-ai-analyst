@@ -90,7 +90,7 @@ KIND_COMPANY = "company"
 _KINDS = frozenset({KIND_PERSON, KIND_COMPANY})
 
 # Model default when neither instance.yaml nor the caller says otherwise.
-FALLBACK_MODEL = "claude-haiku-4-5"
+FALLBACK_MODEL = "claude-haiku-5-5"
 
 # Per-call input budget. ~30k characters is roughly 8-10k tokens of Czech or
 # English markdown — comfortably inside every model's window while keeping a
@@ -967,10 +967,6 @@ class LLMDetector:
         self._client = client
         self._call_model = self.model if client is not None else None
         self._sleep = sleep
-        # Sampling params were removed on the 4.6+ families (400 on send) but
-        # are the determinism knob on Haiku 4.5, the default here. Rather than
-        # hard-code a model table that ages, send temperature=0 and drop it
-        # for the life of this detector the first time a model rejects it.
         self._send_temperature = True
 
     # -- client ------------------------------------------------------------

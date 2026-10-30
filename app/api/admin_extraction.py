@@ -3105,7 +3105,7 @@ def _ner_model_row() -> Dict[str, Any]:
     raw = get_value("extraction", "model", default=None)
     if raw:
         return _config_row("NER model", ("extraction", "model"), default=None, value=raw)
-    row = _config_row("NER model", (), default="claude-haiku-4-5")
+    row = _config_row("NER model", (), default="claude-haiku-5-5")
     row["note"] = "nothing configured — the built-in fallback. Set extraction.model to pin one."
     return row
 
