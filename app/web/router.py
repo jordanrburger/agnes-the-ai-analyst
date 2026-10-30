@@ -71,13 +71,7 @@ from app.instance_config import (
     get_workspace_dir_name,
     get_workspace_launcher_word,
 )
-from app.library_model import (
-    _AGENT_ADD_TOOLTIP,
-    _AGENT_HAS,
-    _AGENT_HAS_TOOLTIP,
-    _human_size,
-    _library_child_row,
-)
+from app.library_model import _human_size
 from app.library_page import (  # noqa: F401
     _ENTITY_FACET_LABELS,
     _LIBRARY_FACET_SEARCH_MAX,
@@ -118,7 +112,6 @@ from src.repositories import (
     corpus_files_repo,
     data_packages_repo,
     file_corpora_repo,
-    memory_domains_repo,
     metric_repo,
     resource_grants_repo,
     semantic_model_repo,
@@ -127,10 +120,8 @@ from src.repositories import (
     store_submissions_repo,
     sync_state_repo,
     table_registry_repo,
-    usage_repo,
     user_group_members_repo,
     user_groups_repo,
-    user_stack_subscriptions_repo,
     users_repo,
 )
 from src.request_memo import memoized
@@ -247,17 +238,6 @@ def _humanbytes(value, precision: int = 2) -> str:
 
 
 templates.env.filters["humanbytes"] = _humanbytes
-
-# Knowledge-graph names and type labels, said the same way on the collection
-# page's Facts section and a file's graph card (TEAG-237): `client:northwind`
-# reads "Northwind", a `person` type counted twice reads "2 people".
-from app.web.file_graph_view import humanize_key as _graph_key_label
-from app.web.file_graph_view import humanize_slug as _graph_name
-from app.web.file_graph_view import plural_label as _graph_type_label
-
-templates.env.filters["graph_name"] = _graph_name
-templates.env.filters["graph_type_label"] = _graph_type_label
-templates.env.filters["graph_key_label"] = _graph_key_label
 
 
 def _expiry_date_input(value: object) -> str:
@@ -2349,20 +2329,6 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
     )
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}/f/{{file_id}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
-async def library_file_detail(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    state = file_page_state(slug, file_id, user, conn)
-    ctx = _build_context(request, user=user, conn=conn, **state)
-    return templates.TemplateResponse(request, "library_file_detail.html", ctx)
-
-
 def file_graph_state(
     col: dict, file_id: str, scope: ReadScope, *, is_admin: bool, can_parent: bool
 ) -> dict[str, Any] | None:
@@ -2381,52 +2347,6 @@ def file_graph_state(
     if status is None:
         return None
     return build_view(summary, status=status)
-
-
-@router.get("/library/{slug}/f/{file_id}/facts", response_class=HTMLResponse)
-def library_file_graph_section(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The file page's "Knowledge graph" card (what the graph learned from
-    this file), fetched after paint (TEAG-237). The file-scoped twin of
-    `library_graph_section`, with the same contract: an EMPTY body when the
-    graph is off, the backend is DuckDB, the read fails, or there is nothing
-    to say about this file (an uploaded file the graph never looks at), so
-    the client removes the placeholder and no empty shell is left behind.
-
-    Same gate as the page (`_resolve_library_file`). A caller who reached the
-    file through its own share rather than its collection is told so to the
-    repository, which then reads this file's evidence (and only this file's)
-    for them — the decision recorded on TEAG-237.
-
-    Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
-    (`tests/test_event_loop_offload_guard.py`).
-    """
-    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
-    graph = file_graph_state(col, file_id, scope, is_admin=is_admin, can_parent=can_parent)
-    if graph is None:
-        return HTMLResponse("")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_admin,
-        collection=col,
-        file=row,
-        graph=graph,
-    )
-    template = (
-        "library_file_graph_section.html"
-        if request.headers.get("X-Requested-With") == "fetch"
-        else "library_file_graph_standalone.html"
-    )
-    return templates.TemplateResponse(request, template, ctx)
 
 
 # Facts section page size (spec §13.2 "Collection detail" — a paged per-fact
@@ -2552,148 +2472,6 @@ _FILES_SECTION_PAGE_SIZE = 25
 # in the order the status filter offers them — the order a file is most
 # likely to actually be in, not alphabetical.
 _CORPUS_FILE_STATUSES = ("indexed", "processing", "pending", "needs_review", "rejected")
-
-
-def _library_child_rows_response(request: Request, user: dict, conn, col: dict, files: list) -> HTMLResponse:
-    """``files`` (raw ``corpus_files`` rows) -> the rendered child-row
-    fragment, through the SAME ``library_row`` macro and ``_library_child_row``
-    dict the full page uses — one source for a file row's markup and sharing
-    vocabulary, never a second copy. Shared tail of both child-row fragment
-    routes below."""
-    uid = user["id"]
-    ctx_facts = _library_child_row_context(col, uid)
-    rows = [
-        _library_child_row(
-            f,
-            col,
-            origin=col.get("origin") or "uploaded",
-            owner_label=ctx_facts["owner_label"],
-            ownership=ctx_facts["ownership"],
-            owner_key="me" if ctx_facts["owned"] else (col.get("created_by") or ""),
-            visibility=ctx_facts["visibility"](f["id"]),
-            stack_state="in_stack" if ctx_facts["in_stack"] else "available",
-            stack_title=_AGENT_HAS_TOOLTIP if ctx_facts["in_stack"] else _AGENT_ADD_TOOLTIP,
-            stack_pill=_AGENT_HAS,
-        )
-        for f in files
-    ]
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(uid, conn),
-        rows=rows,
-        # The page-level values `library_row` reads off the context. Empty
-        # here on purpose: the entity facets are a MENU the fragment has no
-        # part in, and a row carrying facet attributes the live menu never
-        # offered would be filtered out by a category it cannot satisfy.
-        library_entity_cats=[],
-        library_active_tab="knowledge",
-    )
-    return templates.TemplateResponse(request, "library_matching_file_rows.html", ctx)
-
-
-@router.get("/library/{slug}/peek", response_class=HTMLResponse)
-def library_folder_peek_rows(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The first ``_LIBRARY_FOLDER_PEEK`` files of one collection, as Library
-    child rows — fetched lazily the first time the Library expands a folder
-    row.
-
-    Round 2 of the incident fix (2026-09-03): the index used to render this
-    same peek inline, hidden, for every folder at or under a size cap — which
-    bounded what RENDERED but not what the index FETCHED (a `list_for_corpus`
-    call per non-empty collection, however small) or embedded into the
-    folder's own row (a `data-search` value built from every one of those
-    filenames). On a live instance (~392 collections, active crawls) that
-    alone cost 19.6 MB of HTML whose live DOM, after the browser discarded
-    the markup's indentation, was 1.09 MB. The index card is now the
-    count/name/description alone (`library_page`); this route is the ONLY
-    place a folder's own files are read, and only on demand.
-
-    Same shape as `library_matching_file_rows` (renders through the same
-    macro and dict, same RBAC, same 404-for-missing-and-no-access contract)
-    — the two share `_library_child_row_context` and
-    `_library_child_rows_response` rather than a third copy of either.
-
-    Plain ``def``, not ``async def``: the body is purely blocking
-    ``file_corpora_repo``/`corpus_files_repo`` DB work with zero ``await``s,
-    so FastAPI dispatches it to the thread pool instead of running it on the
-    single event loop (Tier-1 convention, `tests/test_event_loop_offload_
-    guard.py`; Devin Review on #2173).
-    """
-    from app.auth.access import can_user_access_collection
-
-    _refuse_restricted_principal(user, "collection_not_found")
-    col = file_corpora_repo().get_by_slug(slug)
-    if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_unrestricted_admin(user, conn)
-    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
-        raise HTTPException(status_code=404, detail="collection_not_found")
-
-    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
-    if not files:
-        return HTMLResponse("")
-    return _library_child_rows_response(request, user, conn, col, files)
-
-
-@router.get("/library/{slug}/matching-files", response_class=HTMLResponse)
-async def library_matching_file_rows(
-    slug: str,
-    request: Request,
-    q: str = "",
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The file rows of one collection that match ``q`` — as Library child rows.
-
-    Why this exists: the Library expands a folder to a PEEK of its files
-    (``_LIBRARY_FOLDER_PEEK``, fetched by `library_folder_peek_rows` above),
-    and its search box is live and client-side. A capped folder's peek is not
-    its whole contents, so a search naming a file outside the peek would
-    otherwise find the folder (its name/description matched, or an earlier
-    peek fetch is already in the DOM) and show nothing for it — the reader
-    had named a file and was handed a folder with no sign of it (#2141 item 2,
-    review). This route asks the SERVER for the matching rows instead, so the
-    match is the answer rather than a signpost to it.
-
-    RBAC: collection access, admins exempt — the same gate as
-    ``/library/{slug}``, because that is what this lists. Deliberately NOT the
-    wider per-file rule ``library_file_detail`` uses: a caller holding a grant
-    on one file inside a folder may open that file, and must not be able to
-    enumerate its siblings. 404 for missing AND for no-access, matching the
-    collection contract.
-
-    An empty ``q`` returns nothing: this route answers a search, and a blank
-    search is what the peek endpoint already answers.
-    """
-    from app.auth.access import can_user_access_collection
-
-    _refuse_restricted_principal(user, "collection_not_found")
-    q_norm = (q or "").strip()
-    if not q_norm:
-        return HTMLResponse("")
-
-    col = file_corpora_repo().get_by_slug(slug)
-    if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_unrestricted_admin(user, conn)
-    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
-        raise HTTPException(status_code=404, detail="collection_not_found")
-
-    files = corpus_files_repo().list_for_corpus(
-        col["id"], limit=_LIBRARY_MATCH_LIMIT, q=q_norm, order="newest", scope=scope
-    )
-    if not files:
-        return HTMLResponse("")
-    return _library_child_rows_response(request, user, conn, col, files)
 
 
 def readable_collection_by_slug(
@@ -2920,26 +2698,6 @@ def collection_page_state(
     )
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/library/{slug}", response_class=HTMLResponse)
-def library_detail(
-    slug: str,
-    request: Request,
-    facts_page: int = 1,
-    files_page: int = 1,
-    q: str | None = None,
-    status: str | None = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    state = collection_page_state(
-        slug, user, conn, scope, facts_page=facts_page, files_page=files_page, q=q, status=status
-    )
-    ctx = _build_context(request, user=user, conn=conn, **state)
-    return templates.TemplateResponse(request, "library_detail.html", ctx)
-
-
 def collection_facts_state(col: dict, user: dict, scope: ReadScope, facts_page: int) -> tuple[dict, int] | None:
     facts_repo_ = _facts_repo_if_available()
     if facts_repo_ is None:
@@ -2973,77 +2731,6 @@ def collection_facts_state(col: dict, user: dict, scope: ReadScope, facts_page: 
     return summary, facts_page_clamped
 
 
-@router.get("/library/{slug}/facts", response_class=HTMLResponse)
-def library_graph_section(
-    slug: str,
-    request: Request,
-    facts_page: int = 1,
-    files_page: int = 1,
-    q: str | None = None,
-    status: str | None = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The Facts section of one collection's detail page, on its own.
-
-    Split out of `library_detail` because deriving it was 4.9s of that
-    route's 6.2s render on a 292k-file / 805k-fact collection (production
-    measurement, 2026-09-08, caught mid-render in `pg_stat_activity`) — the
-    page now paints without it and this fills it in, the same lazy shape
-    `/library/{slug}/peek` uses for a folder's file rows.
-
-    Returns an EMPTY body — never a heading with nothing under it — when the
-    facts flag is off, the backend is DuckDB, the caller can read no facts
-    here, or the read fails. The client removes the placeholder in that
-    case, so the resulting DOM matches what the inline version rendered:
-    no section at all.
-
-    `files_page`/`q`/`status` are carried only so the Facts pager this
-    renders links back to the page as the reader left it; they select
-    nothing here.
-
-    Same 404-for-missing-and-for-forbidden contract as `library_detail`, so
-    this route cannot be used to probe which collections exist.
-
-    Plain `def` for the same reason as `library_detail` and
-    `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
-    in the thread pool rather than on the single event loop.
-    """
-    col, is_admin = readable_collection_by_slug(slug, user, conn, scope)
-    facts = collection_facts_state(col, user, scope, facts_page)
-    if facts is None:
-        return HTMLResponse("")
-    summary, facts_page_clamped = facts
-    q_norm = (q or "").strip() or None
-    status_norm = (status or "").strip() or None
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_admin,
-        collection=col,
-        facts_summary={**summary, "page": facts_page_clamped, "page_size": _FACTS_SECTION_PAGE_SIZE},
-        pager_qs={
-            "q": q_norm,
-            "status": status_norm,
-            "files_page": max(1, files_page),
-            "facts_page": facts_page_clamped,
-        },
-    )
-    # `library_graph_section.js` asks with `X-Requested-With: fetch`; anything
-    # else is a top-level navigation — the detail page's `<noscript>` link.
-    # That reader gets the same fragment inside the page shell rather than a
-    # styleless partial with no way back (Devin Review on #2433).
-    template = (
-        "library_graph_section.html"
-        if request.headers.get("X-Requested-With") == "fetch"
-        else "library_graph_standalone.html"
-    )
-    return templates.TemplateResponse(request, template, ctx)
-
-
 @router.get("/corporate-memory", response_class=HTMLResponse)
 async def corporate_memory(user: dict = Depends(get_current_user)):
     """Retired per-domain Memory browse: 302 to `/memory` when named browse
@@ -3051,57 +2738,6 @@ async def corporate_memory(user: dict = Depends(get_current_user)):
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/memory/d/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/memory/d/{slug}", response_class=HTMLResponse)
-def memory_domain_detail(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-domain drill-down: header, stack membership and the active memory
-    items in the domain that the caller receives."""
-    from app.api.stack_views import domain_detail_payload
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-
-    domain = memory_domains_repo().get_by_slug(slug)
-    if not domain:
-        raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
-        raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{slug}")
-
-    source_hint = request.query_params.get("source", "direct")
-    try:
-        usage_repo().emit_server_event(
-            event_type="memory_domain.view",
-            user_id=user["id"],
-            username=user.get("email") or user["id"],
-            props={"slug": slug, "source": source_hint},
-        )
-    except Exception:
-        logger.warning("usage_events emit failed for memory_domain.view")
-
-    resolver = StackResolver(conn)
-    effective_required = resolver.is_required(user["id"], ResourceType.MEMORY_DOMAIN, domain["id"])
-    in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
-        user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"]
-    )
-    payload = domain_detail_payload(domain["id"], user, conn) or {"items": []}
-
-    ctx = _build_context(
-        request,
-        user=user,
-        domain=domain,
-        items=payload["items"],
-        effective_requirement="required" if effective_required else "available",
-        in_stack=in_stack,
-        source=source_hint,
-    )
-    return templates.TemplateResponse(request, "memory_domain_detail.html", ctx)
 
 
 #: The three audiences the local-dev switch can render as. `None` is the

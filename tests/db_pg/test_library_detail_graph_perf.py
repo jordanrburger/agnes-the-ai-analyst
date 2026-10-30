@@ -1,29 +1,3 @@
-"""Perf regression: ``GET /library/{slug}`` (the collection detail page)
-renders a bounded Facts section for a collection with many claims —
-TCRD-296 gap #78, the detail-page counterpart to
-``test_library_index_perf.py``'s round 1-4 guards on the INDEX.
-
-Production measurement, 2026-09-04: a collection with 282k files / 14.3M
-chunks / 2.4M claims / 552k facts cost ~5.9s server-side per detail render
-(``?page=2`` of the Files section cost the same again), almost entirely
-``collection_graph_summary`` re-deriving the SAME per-caller candidate set
-FOUR times per call (type breakdown, page, two review-item candidate
-queries) — see ``src/repositories/graph_pg.py::collection_graph_summary``'s
-own docstring for the fix: one combined statement sharing a single
-``visible``/``candidates`` CTE, ``approximate_counts_for_collections`` for
-an admin's total, and a short-TTL cache (``app/web/router.py``,
-``_cached_collection_facts_summary``) so the Files section's OWN pager
-(``?files_page=``) never re-triggers the facts query at all.
-
-Round 2, 2026-09-08: those fixes cut the query but did not move it off the
-page's critical path — a fresh production measurement on a 292k-file /
-805k-fact collection still showed 4.9s of a 6.2s render inside it, sampled
-directly from ``pg_stat_activity`` mid-request. The section is now fetched
-after paint from ``GET /library/{slug}/facts``, so the assertions below
-target that fragment, and ``test_library_detail_page_runs_no_graph_query``
-pins the page's own freedom from it.
-"""
-
 from __future__ import annotations
 
 import sqlalchemy as sa
@@ -124,7 +98,9 @@ def test_library_detail_admin_skips_exact_visibility_cte(tmp_path, monkeypatch, 
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_admin/facts", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get(
+            "/api/library/collections/col_detail_admin/facts", headers={"Authorization": f"Bearer {admin_token}"}
+        )
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -165,7 +141,9 @@ def test_library_detail_admin_type_counts_skip_facts_join_when_maintained(tmp_pa
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_typecounts/facts", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get(
+            "/api/library/collections/col_detail_typecounts/facts", headers={"Authorization": f"Bearer {admin_token}"}
+        )
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -176,7 +154,7 @@ def test_library_detail_admin_type_counts_skip_facts_join_when_maintained(tmp_pa
         f"even though node_collection_type_counts is populated"
     )
     # And the numbers must still be right.
-    assert f"{N_FACTS} engagements" in resp.text
+    assert f"{N_FACTS} engagements" in resp.json()["section"]["type_counts"]
 
 
 def test_library_detail_non_admin_runs_exact_cte_at_most_once(tmp_path, monkeypatch, pg_engine):
@@ -204,7 +182,9 @@ def test_library_detail_non_admin_runs_exact_cte_at_most_once(tmp_path, monkeypa
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_nonadmin/facts", headers={"Authorization": f"Bearer {analyst_token}"})
+        resp = client.get(
+            "/api/library/collections/col_detail_nonadmin/facts", headers={"Authorization": f"Bearer {analyst_token}"}
+        )
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -229,7 +209,9 @@ def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_pa
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_cache", owner="uploader1")
 
-    warm = client.get("/library/col_detail_cache/facts", headers={"Authorization": f"Bearer {admin_token}"})
+    warm = client.get(
+        "/api/library/collections/col_detail_cache/facts", headers={"Authorization": f"Bearer {admin_token}"}
+    )
     assert warm.status_code == 200, warm.text
 
     import src.db_pg as db_pg
@@ -238,7 +220,9 @@ def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_pa
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_cache/facts?files_page=2", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get(
+            "/api/library/collections/col_detail_cache/facts", headers={"Authorization": f"Bearer {admin_token}"}
+        )
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -247,7 +231,7 @@ def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_pa
         s for s in statements if "sv_candidates_cte" in s or "endpoint_claims" in s or "graph_collection_stats" in s
     ]
     assert not graph_statements, (
-        f"?files_page=2 with a warm facts cache ran {len(graph_statements)} graph statement(s), expected 0: "
+        f"a repeat facts read with a warm cache ran {len(graph_statements)} graph statement(s), expected 0: "
         f"{graph_statements[:2]}"
     )
 
@@ -291,13 +275,16 @@ def test_library_detail_non_admin_parity_on_small_fixture(tmp_path, monkeypatch,
     )
 
     analyst_token = create_access_token("analyst1", "analyst@test.com")
-    resp = client.get("/library/col_detail_small/facts", headers={"Authorization": f"Bearer {analyst_token}"})
+    resp = client.get(
+        "/api/library/collections/col_detail_small/facts", headers={"Authorization": f"Bearer {analyst_token}"}
+    )
     assert resp.status_code == 200, resp.text
-    body = resp.text
-    assert "1 engagement" in body
+    section = resp.json()["section"]
+    assert section["type_counts"] == ["1 engagement"]
+    [fact] = section["facts"]
     # Shown as a name, not as the graph's slug id (TEAG-237).
-    assert "Acme Renewal" in body
-    assert "1 claim" in body
+    assert fact["name"] == "Acme Renewal"
+    assert fact["claim_count"] == 1
 
 
 def test_library_detail_page_runs_no_graph_query(tmp_path, monkeypatch, pg_engine):
@@ -323,7 +310,9 @@ def test_library_detail_page_runs_no_graph_query(tmp_path, monkeypatch, pg_engin
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/_legacy/library/col_detail_lazy", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get(
+            "/api/library/collections/col_detail_lazy", headers={"Authorization": f"Bearer {admin_token}"}
+        )
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -336,11 +325,7 @@ def test_library_detail_page_runs_no_graph_query(tmp_path, monkeypatch, pg_engin
         f"the Facts section is supposed to be fetched separately: {graph_statements[:2]}"
     )
 
-    # And it must actually point the browser at the fragment, or the section
-    # is not deferred, it is gone.
-    assert "/library/col_detail_lazy/facts" in resp.text
-    assert 'id="facts-lazy"' in resp.text
-    # The facts themselves belong to the fragment now, not the page.
+    assert resp.json()["facts_available"] is True
     assert f"{N_FACTS} engagements" not in resp.text
 
 
@@ -358,9 +343,11 @@ def test_library_facts_fragment_is_empty_for_a_collection_with_no_facts(tmp_path
     _seed_collection(collection_id="col_detail_nofacts", created_by="uploader1")
     _seed_corpus_file(corpus_id="col_detail_nofacts", file_id="cf_nofacts_1")
 
-    resp = client.get("/library/col_detail_nofacts/facts", headers={"Authorization": f"Bearer {admin_token}"})
+    resp = client.get(
+        "/api/library/collections/col_detail_nofacts/facts", headers={"Authorization": f"Bearer {admin_token}"}
+    )
     assert resp.status_code == 200, resp.text
-    assert resp.text.strip() == "", f"expected an empty fragment, got {resp.text[:200]!r}"
+    assert resp.json()["section"] is None, f"expected no section, got {resp.text[:200]!r}"
 
 
 def test_library_facts_fragment_404s_for_a_collection_the_caller_cannot_read(tmp_path, monkeypatch, pg_engine):
@@ -376,7 +363,11 @@ def test_library_facts_fragment_404s_for_a_collection_the_caller_cannot_read(tmp
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_private", owner="uploader1")
 
     outsider = create_access_token("analyst1", "analyst@test.com")
-    resp = client.get("/library/col_detail_private/facts", headers={"Authorization": f"Bearer {outsider}"})
+    resp = client.get(
+        "/api/library/collections/col_detail_private/facts", headers={"Authorization": f"Bearer {outsider}"}
+    )
     assert resp.status_code == 404, resp.text
-    resp_missing = client.get("/library/col_does_not_exist/facts", headers={"Authorization": f"Bearer {outsider}"})
+    resp_missing = client.get(
+        "/api/library/collections/col_does_not_exist/facts", headers={"Authorization": f"Bearer {outsider}"}
+    )
     assert resp_missing.status_code == 404

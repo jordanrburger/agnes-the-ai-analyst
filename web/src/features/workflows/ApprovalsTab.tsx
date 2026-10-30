@@ -5,7 +5,7 @@ import { CollapsibleList, Note, StateView, type CollapsibleListItem } from '../.
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { ApprovalConfirm, ApprovalDetail } from './ApprovalDecision'
-import { approvalTitle } from './approvalContent'
+import { approvalTitle } from './approvalModel'
 import { workflowError } from './errors'
 import { APPROVALS_CAP, APPROVALS_KEY, RUNS_KEY } from './keys'
 import type { WorkflowShow } from './types'
