@@ -61,7 +61,7 @@ def test_a_reader_sees_the_title_in_text_and_the_matching_check(monkeypatch):
     pair_id = source["disclosure"]["acknowledgements_required"][0]["pair_id"]
     out = api._with_artifact_titles(source, object())
     text = out["disclosure"]["acknowledgements_required"][0]["text"]
-    assert text == f'Data from the table orders may be shared in the artifact "Weekly report" (art-1). {TAIL}'
+    assert text == f"Data from the table orders may be shared in the artifact “Weekly report” (art-1). {TAIL}"
     assert out["disclosure"]["acknowledgements_required"][0]["pair_id"] == pair_id
     assert _by_code(out, "disclosure_unacknowledged")[0]["message"].endswith(text)
 
@@ -86,7 +86,7 @@ def test_a_source_that_contains_the_destination_phrase_keeps_its_own_text(monkey
     source = _report([_p("collection", "Notes in the artifact art-1.", "art-1")])
     text = api._with_artifact_titles(source, object())["disclosure"]["acknowledgements_required"][0]["text"]
     assert text.startswith("Data from the collection Notes in the artifact art-1. may be shared in the artifact")
-    assert 'in the artifact "Weekly report" (art-1). Anyone' in text
+    assert "in the artifact “Weekly report” (art-1). Anyone" in text
 
 
 def test_a_source_quoting_another_pairs_sentence_does_not_change_that_pairs_check(monkeypatch):
@@ -97,9 +97,9 @@ def test_a_source_quoting_another_pairs_sentence_does_not_change_that_pairs_chec
     second = _p("collection", quoted, "art-2")
     out = api._with_artifact_titles(_report([first, second]), object())
     messages = [c["message"] for c in _by_code(out, "disclosure_unacknowledged")]
-    assert any('"Weekly report"' in m for m in messages)
+    assert any("\u201cWeekly report\u201d" in m for m in messages)
     untouched = [m for m in messages if m.startswith("the owner has to acknowledge this: Data from the collection")]
-    assert len(untouched) == 1 and '"Weekly report"' not in untouched[0].split(" may be shared ")[0]
+    assert len(untouched) == 1 and "\u201cWeekly report\u201d" not in untouched[0].split(" may be shared ")[0]
     assert untouched[0].endswith(f"in the artifact art-2. {TAIL}")
 
 
@@ -108,7 +108,7 @@ def test_a_blocked_pair_with_an_unavailable_source_gets_the_title_in_both_places
     monkeypatch.setattr(api, "effective_level", _level({"art-1"}))
     out = api._with_artifact_titles(_report([_p(None, None, "art-1")]), object())
     text = out["disclosure"]["blocked"][0]["text"]
-    assert text == 'artifact "Weekly report" (art-1) may see None (unspecified)'
+    assert text == "artifact “Weekly report” (art-1) may see None (unspecified)"
     assert _by_code(out, "disclosure_blocked")[0]["message"].endswith(text)
 
 
@@ -158,8 +158,12 @@ def test_the_not_ready_answer_is_titled_for_a_reader(monkeypatch):
     )
     report.checks = run.checks
     detail = api._http(act.NotReady(report), viewer={}, user=object()).detail
-    assert '"Weekly report" (art-1)' in detail["readiness"]["disclosure"]["acknowledgements_required"][0]["text"]
-    assert '"Weekly report" (art-1)' in _by_code(detail["readiness"], "disclosure_unacknowledged")[0]["message"]
+    assert (
+        "\u201cWeekly report\u201d (art-1)" in detail["readiness"]["disclosure"]["acknowledgements_required"][0]["text"]
+    )
+    assert (
+        "\u201cWeekly report\u201d (art-1)" in _by_code(detail["readiness"], "disclosure_unacknowledged")[0]["message"]
+    )
     assert "Weekly report" not in report.disclosure["acknowledgements_required"][0]["text"]
 
 

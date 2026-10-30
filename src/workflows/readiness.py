@@ -197,7 +197,7 @@ def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -
     seen_value = source.get("value") or "(unspecified)"
     target_value = destination.get("value") or "(unspecified)"
     if destination_title:
-        target_value = f'"{destination_title}" ({target_value})'
+        target_value = f"\u201c{destination_title}\u201d ({target_value})"
     lead = _SOURCE_WORDS.get(source["kind"])
     where = _DESTINATION_WORDS.get(destination["kind"])
     if lead is None or where is None:
