@@ -1668,6 +1668,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_sso --
     "GET /api/admin/sso/config": "sso.config_read",
     "GET /api/admin/sso/identities": "sso.identities_list",
+    "GET /api/admin/sso/test-result": "sso.test_result_read",
     "GET /api/admin/group-sources/okta": "group_source.read",
     "GET /api/admin/directory/sources": "directory.sources_read",
     "GET /api/directory/person": "directory.person_read",
@@ -2404,6 +2405,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/tables": "exempt:ui_support",
     "GET /admin/telemetry": "exempt:ui_support",
     "GET /admin/telemetry/health": "exempt:ui_support",
+    "GET /admin/sso/test-result": "exempt:ui_support",
     "GET /admin/tokens": "exempt:ui_support",
     "GET /admin/usage": "exempt:ui_support",
     "GET /admin/users": "exempt:ui_support",

@@ -4475,12 +4475,13 @@ a private address, a document whose published `issuer` differs from the
 configured one, and a document whose `authorization_endpoint`,
 `token_endpoint` or `jwks_uri` is not `https://` on the issuer host. `PUT`/`DELETE` on the config and secret are guarded by the
 last-login-door rule (422 `last_login_door` when the operation would leave
-no usable sign-in method). Postgres app-state backend required (typed 501 on
+no usable sign-in method). `GET /test-result` returns the result of the test sign-in this browser session ran last (`/auth/sso/login?mode=test` stores it in the session and redirects to `/admin/sso/test-result`), 404 when it ran none. Postgres app-state backend required (typed 501 on
 DuckDB). With super admin mode on, `DELETE /api/admin/sso/identities/{user_id}` needs a super admin for every account. See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
 
 - /api/admin/sso/config
 - /api/admin/sso/client-secret
 - /api/admin/sso/test-config
+- /api/admin/sso/test-result
 - /api/admin/sso/identities
 - /api/admin/sso/identities/{user_id}
 
