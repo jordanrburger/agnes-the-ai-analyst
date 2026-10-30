@@ -326,6 +326,28 @@ def test_budget_running_out_mid_evaluation_stops_it_unverified(world):
     assert latest["cost_usd"] == pytest.approx(5.01)
 
 
+def test_a_budget_stop_in_the_neighbouring_runs_keeps_the_paid_answers(world, monkeypatch):
+    from src.corporate_memory.check_summary import ArmTotal, tally_evaluation
+    from src.repositories import memory_checks_repo
+
+    use_check_config(world, monkeypatch, check_parallel_attempts=1)
+    neighbour = world.approve("NEIGHBOUR Bench hours are reported weekly.", domains=["md_company"])
+    _item_check(neighbour, "weekly")
+    proposal = _create_proposal()
+
+    def overspend(call, session_id):
+        if call == PLANNED_ONE_CHECK + 1:
+            _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC), session_id=session_id)
+
+    executor = _executor(on_call=overspend)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    tally = tally_evaluation(memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation()))
+    assert executor.calls == PLANNED_ONE_CHECK + 1
+    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+    assert (tally.with_item, tally.without_item) == (ArmTotal(2, 2), ArmTotal(0, 2))
+
+
 def test_a_budget_stop_after_every_arm_has_enough_answers_scores_the_evaluation(world, monkeypatch):
     use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=1)
     proposal, _ = _update_proposal(world)

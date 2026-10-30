@@ -435,6 +435,17 @@ class LlmCallsPgRepository:
             row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
         return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
 
+    def memory_check_attempt_mean_cost(self, *, since: datetime) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(AVG(per_session.cost), 0) FROM ("
+            "SELECT SUM(cost_usd) AS cost FROM llm_calls WHERE created_at >= :since AND session_id IN "
+            "(SELECT session_id FROM memory_check_attempts WHERE created_at >= :since AND status <> 'running') "
+            "GROUP BY session_id) AS per_session"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, {"since": since}).scalar()
+        return float(value or 0)
+
     def memory_check_costs_finished_since(self, *, since: datetime, skip_reason: str) -> list[float]:
         stmt = sa.text(
             "SELECT COALESCE(SUM(c.cost_usd), 0) AS cost FROM memory_check_attempts a "

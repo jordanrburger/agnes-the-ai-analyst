@@ -1123,8 +1123,17 @@ When the day's recorded spend leaves no room for another attempt, the job
 claims no new proposals; they stay `drafted` for the next day. The evaluation
 running then is scored from the attempts it finished when every arm already
 has the completed attempts a result needs (two of three); otherwise it ends
-`unverified` with `budget_exhausted`. Either way the run stops there rather
-than moving on to the next proposal.
+`unverified` with `budget_exhausted`, and its runs still record the answers it
+paid for, so the proposal's check summary shows them. Either way the run stops
+there rather than moving on to the next proposal.
+
+Before an evaluation's first attempt, and again each time it resumes, its open
+attempts are priced at the mean cost of a check attempt over the last 7 days
+(`$0.50` with no history). When that total would fit a whole day's budget but
+not what is left of today's, no attempt starts: the evaluation stays open, the
+proposal stays `evaluating`, and each tick checks again until the budget has
+room, usually after the reset at 00:00 UTC. An evaluation larger than a whole
+day's budget is not held back; it runs until the budget stops it.
 
 ### The runner
 
