@@ -109,4 +109,6 @@ def test_an_answering_run_cannot_start_other_work_with_task_continue(world, monk
 
     assert refused.value.status == 403 and refused.value.code == REFUSAL_CODE
     with get_engine().connect() as conn:
-        assert conn.execute(sa.text("SELECT count(*) FROM agent_tasks WHERE subject_id = 'invoice:42'")).scalar_one() == 0
+        assert (
+            conn.execute(sa.text("SELECT count(*) FROM agent_tasks WHERE subject_id = 'invoice:42'")).scalar_one() == 0
+        )

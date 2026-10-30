@@ -75,7 +75,9 @@ def test_closing_the_asking_topic_withdraws_its_question_and_stops_check_ins(wor
             sa.text("SELECT state, checkin_at FROM agent_exchanges WHERE id = :i"), {"i": asked["exchange_id"]}
         ).one()
         answer_task = conn.execute(
-            sa.text("SELECT t.state FROM agent_tasks t JOIN agent_exchanges e ON e.answer_task_id = t.id WHERE e.id = :i"),
+            sa.text(
+                "SELECT t.state FROM agent_tasks t JOIN agent_exchanges e ON e.answer_task_id = t.id WHERE e.id = :i"
+            ),
             {"i": asked["exchange_id"]},
         ).scalar_one()
     assert state == "cancelled" and checkin_at is None
