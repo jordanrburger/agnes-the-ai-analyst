@@ -453,7 +453,6 @@
     "tests/test_rail_topbar_mode.py": 4,
     "tests/test_rail_unread_refresh_js.py": 2,
     "tests/test_scheduler_job_routes.py": 2,
-    "tests/test_schedules_ui_real_user_fixes.py": 2,
     "tests/test_session_tool_call_totals.py": 1,
     "tests/test_sso_test_signin_guard.py": 3,
     "tests/test_startup_chat_egress_profile.py": 1,
@@ -483,7 +482,7 @@
     "tests/test_web_admin_nav.py": 9,
     "tests/test_web_catalog_nav_and_wording.py": 1,
     "tests/test_web_library.py": 1,
-    "tests/test_web_library_toolbar.py": 4,
+    "tests/test_web_library_toolbar.py": 1,
     "tests/test_web_nav_user_parity.py": 2,
     "tests/test_web_package_one_write_surface.py": 3,
     "tests/test_web_studio.py": 1

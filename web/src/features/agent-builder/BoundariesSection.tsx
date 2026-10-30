@@ -17,6 +17,7 @@ const NO_FACTS: AgentFacts = {
   model: '',
   tokenBudgetMonthly: null,
   runtime: 'sandbox',
+  runReview: 'off',
   ownerUserId: '',
   scoped: false,
   policiedTables: [],

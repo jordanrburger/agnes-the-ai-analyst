@@ -29,6 +29,7 @@ discipline"): ``src/repositories/agent_runs_pg.py`` with no DuckDB sibling.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
@@ -500,6 +501,9 @@ _END_DETAIL_PUBLIC_KEYS = (
     "sandbox_restarts",
 )
 
+_REVIEW_STATUSES = frozenset({"reviewed", "failed", "skipped"})
+_REVIEW_VERDICTS = frozenset({"approve", "revise"})
+
 
 def _enum_or_other(value: Any, allowed: frozenset[str]) -> str | None:
     if value is None:
@@ -540,7 +544,46 @@ def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
     out["background_tasks_pending"] = _bounded_int(raw.get("background_tasks_pending"), 0, 1000)
     out["compactions_complete"] = raw.get("compactions_complete") is True
     out["sandbox_restarts"] = _bounded_int(raw.get("sandbox_restarts"), 0, 1000)
+    review = _review_detail(raw.get("review"))
+    if review is not None:
+        out["review"] = review
     return out
+
+
+def _short_text(value: Any, limit: int) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _review_detail(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping) or raw.get("status") not in _REVIEW_STATUSES:
+        return None
+    verdicts = raw.get("verdicts") if isinstance(raw.get("verdicts"), list) else []
+    cost = raw.get("cost_usd")
+    return {
+        "status": raw["status"],
+        "reviewer": _short_text(raw.get("reviewer"), 200),
+        "verdicts": [
+            {"verdict": item["verdict"], "reasons": _short_text(item.get("reasons"), 4_000) or ""}
+            for item in verdicts[:2]
+            if isinstance(item, Mapping) and item.get("verdict") in _REVIEW_VERDICTS
+        ],
+        "revised": raw.get("revised") is True,
+        "reason": _short_text(raw.get("reason"), 200),
+        "cost_usd": float(cost)
+        if isinstance(cost, int | float) and not isinstance(cost, bool) and math.isfinite(cost)
+        else 0.0,
+        "duration_ms": _bounded_int(raw.get("duration_ms"), 0, 86_400_000) or 0,
+    }
+
+
+def turn_review(session_id: str, turn_id: str) -> dict[str, Any] | None:
+    from src.repositories import RequiresPostgresBackend, agent_runs_repo
+
+    try:
+        raw = agent_runs_repo().end_detail_for_turn(session_id, turn_id)
+    except RequiresPostgresBackend:
+        return None
+    return (coerce_end_detail(raw) or {}).get("review")
 
 
 def public_end_detail(raw: Any) -> dict[str, Any] | None:

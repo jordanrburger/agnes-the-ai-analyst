@@ -1845,30 +1845,6 @@ async def lifespan(app):
     except Exception:
         logger.exception("startup parquet-lock sweep failed (non-fatal)")
 
-    # Seed the internal data-source registry rows so `agnes_sessions /
-    # agnes_telemetry / agnes_audit` show up in /admin/tables + `agnes
-    # catalog` on every fresh install. Idempotent — re-applies canonical
-    # name + description on every boot so operators can't drift them
-    # away from the seed.
-    #
-    # Then seed the `agnes-usage` data package that carries those tables,
-    # so an admin can grant who may query usage data at all. The two run
-    # in this order because the package's table junction has an FK onto
-    # `table_registry`; the returned set is the ids registered for the
-    # FIRST time, which is what makes package membership add-once (a
-    # member an admin removed is never written back). Both are
-    # self-contained and never fatal — see their docstrings.
-    try:
-        from connectors.internal.registry import (
-            ensure_internal_package_seeded,
-            ensure_internal_tables_registered,
-        )
-
-        newly_registered_internal = ensure_internal_tables_registered()
-        ensure_internal_package_seeded(newly_registered=newly_registered_internal)
-    except Exception:
-        logger.exception("internal data-source seed failed; continuing")
-
     # Subscribe this process to the coordination backend's cache-invalidate
     # channel (wave 2C) — v2 catalog/schema/sample TTL caches are process-
     # local, so a registry mutation handled by ONE api-serving replica must
@@ -2001,6 +1977,17 @@ async def lifespan(app):
         from src.db_pg import ensure_pg_at_head
 
         ensure_pg_at_head()
+
+    try:
+        from connectors.internal.registry import (
+            ensure_internal_package_seeded,
+            ensure_internal_tables_registered,
+        )
+
+        newly_registered_internal = ensure_internal_tables_registered()
+        ensure_internal_package_seeded(newly_registered=newly_registered_internal)
+    except Exception:
+        logger.exception("internal data-source seed failed; continuing")
 
     from src.db_pg import seed_lease
 

@@ -1272,7 +1272,7 @@ Where an agent's unattended runs (agent API calls, schedules, triggers, delegati
 _Avoid_: Engine (the kai engine and the native runner are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
 
 **Run Review**:
-A check of an agent run's answer by a stronger model before it is delivered. The reviewer sees the task, every tool result and the proposed answer, and approves it or sends it back once with its reasons. Its model is set for the whole instance, never taken from the agent's own model. For now it runs only inside Shadow Runs.
+A check of an agent run's answer by a stronger model before it is delivered. The reviewer sees the task, every tool result and the proposed answer, and approves it or sends it back once with its reasons. Its model is set for the whole instance (a model route for it wins), never taken from the agent's own model. An agent's owner turns it on per agent for runs nobody waits for (`background`) or for every run (`always`), on agents running on tools only; Shadow Runs use it too. A reviewer that fails or runs out of time never holds the answer back: it is delivered unreviewed.
 _Avoid_: Advisor (one that answers the agent's questions during a run), critic, judge (that is the Shadow Judge)
 
 **Shadow Run**:

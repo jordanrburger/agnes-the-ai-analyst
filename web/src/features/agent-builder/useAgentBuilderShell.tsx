@@ -590,6 +590,7 @@ export function useAgentBuilderShell(
                   }}
                   inboundEnabled={context.switches.inbound_triggers}
                   toolsRuntime={context.switches.tools_runtime}
+                  modelRouting={!!context.switches.model_routing}
                   afterExecution={
                     ownerSpending && context.wallet
                       ? (number) => (

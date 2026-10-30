@@ -21034,6 +21034,11 @@
             "title": "Instruction History",
             "type": "boolean"
           },
+          "model_routing": {
+            "default": false,
+            "title": "Model Routing",
+            "type": "boolean"
+          },
           "report_actions": {
             "title": "Report Actions",
             "type": "boolean"
@@ -32524,6 +32529,17 @@
               }
             ],
             "title": "Role"
+          },
+          "run_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Review"
           },
           "runtime": {
             "anyOf": [
@@ -108207,6 +108223,17 @@
               }
             ],
             "title": "Role"
+          },
+          "run_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Review"
           },
           "runtime": {
             "anyOf": [
