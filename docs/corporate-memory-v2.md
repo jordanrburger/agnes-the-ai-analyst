@@ -1069,6 +1069,25 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
+- `check_early_stop` (default `false`, the `memory_check_early_stop` switch) — end an
+  evaluation as soon as the proposal can no longer be verified. After every
+  attempt the runner takes the best lift the unfinished runs could still produce
+  (every open run of the candidate arm passes, every open run of the baseline arm
+  fails) and stops when even that is below `check_margin`. That covers a proposal
+  whose runs all fail with it, and one whose runs already pass without it. The
+  rest of that evaluation, including the neighbouring-item runs, is not paid for;
+  runs that never started are closed without a verdict. The proposal ends
+  `unverified`. When every proposal-check run of both arms reached its required
+  attempts, the reason and rates are exactly what the full evaluation would give
+  for the proposal's own checks (`no_lift`, or `regression` when the candidate was
+  worse on one); otherwise the reason is `no_lift` and an arm's rate is shown only
+  if all its proposal checks finished, so a rate can be missing. A missing rate
+  keeps `memory_settle_unproven` from acting (it needs both rates), so that
+  proposal waits for a person; with both rates present `memory_settle_unproven`
+  treats it like any finished evaluation: 0 and 0 is redrafted once, then
+  `unproven`, and a create the assistant already answers right is closed as
+  already known. Attempts already running finish and are counted. Off: every
+  attempt of every check runs.
 
 ### Cost
 
