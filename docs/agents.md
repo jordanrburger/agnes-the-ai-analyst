@@ -180,6 +180,132 @@ A tools run (`app/chat/tool_runtime.py`, `app/chat/tool_runtime_turn.py`):
   identity or Vertex). Claude models only, as in a sandbox: a run of an agent
   pinned to another model ends with `model_unavailable`.
 
+## Run review and shadow runs
+
+Behind the `llm_model_routing` switch; the design is slice 3 of
+[`2026-10-29-per-task-model-routing-design.md`](superpowers/specs/2026-10-29-per-task-model-routing-design.md#agent-runs).
+An agent keeps its pinned model. A **run review** lets a stronger model check
+a run's answer before it is delivered, and **shadow runs** measure, on real
+runs, whether a cheaper pinned model with a review answers as well as the
+model in use today. This release ships the shadow runs; a review on real
+runs, turned on per agent, comes once their numbers are in.
+
+**Run review** (`app/chat/run_review.py`). The reviewer gets the task, the
+instructions the agent was given, every tool call with its full result, and
+the proposed answer. Only when all of that exceeds 400,000 characters are
+whole results left out, failed ones first and then the oldest, never the
+last three, each replaced by a marker that tells the reviewer not to hold it
+against the answer; if the last three alone are still too long, the middle
+of the transcript is cut and marked. Its verdict is `approve` or `revise` with reasons. A
+`revise` sends the answer back to the executor once, with the reasons, and
+the executor may use its tools again; the revised answer gets the second and
+last review, whose verdict is recorded but not acted on. The reviewer is a
+call of its own with its own prompt, so the executor's prompt cache is kept.
+It is a call about the run, not by the agent: it runs on
+`agent_review.reviewer_model` (default `claude-opus-5-5`), set for the whole
+instance and never taken from the agent's pin, under the `agent_review`
+workload. That key maps onto a model
+route for workload `agent_review`, purpose `run_review`, once routes exist.
+
+**Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
+eligible when it ended with an answer and no error and tried no tool whose
+`readOnlyHint` is not true; a write that was refused excludes it too. With
+`agent_review.shadow.sample_rate` and `agent_review.shadow.daily_budget_usd`
+both above 0, that share of eligible runs is repeated once for each entry of
+`agent_review.shadow.arms`: a Claude model id, optionally with `+review`
+(reviewed by `reviewer_model`) or `+review@<model id>`. The default is
+`claude-haiku-5-5+review` and `claude-sonnet-5-5`; an entry with the agent's
+own model and no review is skipped. A shadow run:
+
+- uses the run's own prompt, instructions (with the memory the run got),
+  limits and Agnes MCP tools under the run session's credential, so the server
+  applies the same principal, action policy and `mcp.tool_call` audit, but
+  refuses every tool that is not read-only without asking for an approval;
+- starts once the real run's answer is recorded, on a background pool of two
+  per process, and a sample is skipped while both are busy;
+- is never delivered: it writes no chat message, run frame or event, adds
+  nothing to the agent's monthly budget, the run budget or the person's daily
+  spend, and its `llm_calls` rows carry no session or turn, only `agent_id`
+  and `subject_id`, the shadow run's id (so the admin cost view grouped by
+  agent shows it under the `agent_review` workload);
+- is never started for a private conversation or one that read a Personal
+  Knowledge Repository (a delegated conversation counts as private when the
+  conversation it was delegated from is), and refuses the repository's tools,
+  because reading them would make the real conversation private;
+- stops before its next model call when the switch is off or the sample rate
+  is 0, the day's budget is used up (read from the ledger each time), the
+  run's deadline or turn limit is reached, the agent was paused or deleted,
+  or the conversation was deleted, which also leaves no row.
+
+A row of a conversation that became private meanwhile is stored without its
+texts. When a conversation becomes private later (a passthrough source or a
+Personal Knowledge Repository read), the claim removes the texts (answer,
+review and judge reasons) from the rows of the conversation and of its
+delegated parent and children (`src/source_access/session_audience.py`); a
+shadow run re-reads the conversation after storing its row, so a claim that
+lands in between is caught too. Deleting a conversation, or purging the
+account, deletes its rows.
+
+The judge (`agent_review.shadow.judge_model`, default `claude-opus-5-5`)
+first sees only the task and both answers, in random order, and decides
+whether they give the same result (`same`). Only when they differ does it
+get what both runs did and decide which answer its own evidence supports:
+`real_better`, `shadow_better`, `neither`, or `both_supported` when each is
+right for the results its own run got and they differ only because data
+changed between the runs (a live table such as the audit log). A judge that
+cannot run (its model is not available, the budget is used up) leaves the row
+with its answer and costs and no verdict.
+
+| `llm_calls.purpose` (workload `agent_review`) | Call |
+|---|---|
+| `shadow_run` | the shadow run's own model calls |
+| `shadow_review` | a run review inside a shadow run |
+| `shadow_judge` | the judge |
+
+The day's budget is the `cost_usd` of these three purposes since midnight
+UTC. `run_review` is kept for reviews of real runs.
+
+**Reading the results.** Each shadow run is one row of `agent_run_shadows`
+(Postgres only), grouped by `comparison_id` per sampled run. A row holds:
+
+- the real run's length and cost: model calls, tool calls, the four token
+  kinds, its ledger cost, wall time;
+- the shadow run's setup, its status (`completed`, `stopped` with its
+  `stop_reason`, `failed`), its length and its cost split into executor,
+  review and judge;
+- each review's verdict and reasons, and the judge's verdict and reasons;
+- the shadow answer, its first 20,000 characters, for checking the judge. The
+  real answer is the run's chat message (`session_id`, `turn_id`).
+
+This query shows, per setup and run length, how often the shadow answer
+agreed (`same` or `both_supported`, as a share of the judged runs) and what
+it cost against the real run, judge excluded:
+
+```sql
+SELECT arm,
+       CASE WHEN real_llm_calls <= 2 THEN '1-2' WHEN real_llm_calls <= 5 THEN '3-5'
+            WHEN real_llm_calls <= 10 THEN '6-10' ELSE '11+' END AS real_model_calls,
+       COUNT(*) AS runs,
+       COUNT(*) FILTER (WHERE status <> 'completed') AS not_completed,
+       COUNT(judge_verdict) AS judged,
+       ROUND(AVG((judge_verdict IN ('same', 'both_supported'))::int), 3) AS agree_share,
+       COUNT(*) FILTER (WHERE judge_verdict = 'real_better') AS real_better,
+       COUNT(*) FILTER (WHERE judge_verdict = 'shadow_better') AS shadow_better,
+       COUNT(*) FILTER (WHERE judge_verdict = 'neither') AS neither,
+       ROUND(AVG(real_cost_usd)::numeric, 4) AS real_usd,
+       ROUND(AVG(executor_cost_usd + review_cost_usd)::numeric, 4) AS shadow_usd,
+       ROUND(AVG(real_duration_ms) / 1000.0, 1) AS real_s,
+       ROUND(AVG(duration_ms) / 1000.0, 1) AS shadow_s,
+       ROUND(AVG(revised::int), 3) AS revised_share
+FROM agent_run_shadows
+WHERE created_at >= now() - interval '30 days'
+GROUP BY 1, 2
+ORDER BY 1, MIN(real_llm_calls);
+```
+
+A review pays from the run length where `shadow_usd` is clearly below
+`real_usd` while `agree_share` stays near 1 and `real_better` stays rare.
+
 ## CLI settings
 
 `agnes agent update <slug>` changes settings such as the name, prompt, model,

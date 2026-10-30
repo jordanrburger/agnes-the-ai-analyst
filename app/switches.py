@@ -3247,6 +3247,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="llm_model_routing",
+        purpose="rollout",
+        issue=5973,
+        introduced="2026-10-30",
+        config_keys=("features", "llm_model_routing_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Per-task model routing. On, an agent run on the tools runtime may be repeated in the background on "
+            "other models (a shadow run) when `agent_review.shadow` sets a sample rate and a daily budget: the "
+            "shadow run can only read, is never delivered or shown to the run's user, counts against no budget, its "
+            "answer may first get a run review by a stronger model, and a judge model compares it with the real "
+            "answer. The calls are in `llm_calls` under the `agent_review` workload and each comparison is a row "
+            "of `agent_run_shadows`. Off, or on with no sample rate or budget, nothing changes. Needs the "
+            "in-process LLM runtime. Read on every run."
+        ),
+    ),
+    Switch(
         name="session_projection_incremental",
         purpose="rollout",
         issue=5359,
