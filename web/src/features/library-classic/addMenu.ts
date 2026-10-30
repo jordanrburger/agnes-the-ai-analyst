@@ -19,6 +19,8 @@ export const UPLOAD_LABEL = 'Upload files'
 const menuTile = (kind: KindGlyphName, tone: string) =>
   createElement(KindTile, { kind, tone, size: 28 })
 
+const ADD_ANCHOR = 'lib-new'
+
 export function addMenu(
   data: LibraryPage | undefined,
   open: (dialog: Dialog) => void,
@@ -95,10 +97,11 @@ export function addMenu(
   const shown = items.filter(([on, , tab]) => on && (view === 'all' || tab === view))
   const [first] = shown
   if (!first) return undefined
-  if (shown.length === 1) return first[1]
+  if (shown.length === 1) return { ...first[1], tourAnchor: ADD_ANCHOR }
   const mixed = shown.some(([, , , admin]) => !admin)
   return {
     label: 'Add',
+    tourAnchor: ADD_ANCHOR,
     menu: shown.map(([, action, , admin]) =>
       mixed && admin ? { ...action, group: ADMIN } : action,
     ),
