@@ -197,8 +197,7 @@ def _seed_ontology() -> None:
 
 class StubExtractor:
     """The model seam: canned replies, keyed by the order documents are
-    submitted in, or by a phrase each document's text contains when several
-    documents are extracted in parallel."""
+    submitted in."""
 
     def __init__(self, replies, *, model: str = "claude-haiku-5-5") -> None:
         self._replies = dict(replies) if isinstance(replies, dict) else list(replies)
