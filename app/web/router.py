@@ -2038,6 +2038,9 @@ async def agents_page(
     ``knowledge_sources_for`` resolves the caller's own data packages, memory
     domains and artifact collections — the same list the builder assistant is
     given as its candidate set, so it can never offer access the picker does
+
+
+
     not — and capabilities hydrate client-side from
     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins)."""
     if not get_agent_profiles_enabled():
@@ -2079,6 +2082,7 @@ async def agents_page(
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
     from app.services.agent_builder_page import (
+
         agent_template_prefill,
         attached_knowledge_names,
         daily_spend_limit,
@@ -2465,9 +2469,7 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
     )
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}/f/{{file_id}}", response_class=HTMLResponse, include_in_schema=False
-)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}/f/{{file_id}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
 async def library_file_detail(
     slug: str,
@@ -4210,6 +4212,10 @@ def marketplace_flea_detail(
         ),
         quarantine_sub=quarantine_sub,
         edit_in_flight=edit_in_flight,
+
+
+
+
         own_private=own_private,
         owner_may_withdraw=owner_may_withdraw,
         # Where the visitor came from, so the detail page's back link can point
@@ -9244,9 +9250,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "head_summary": head_row.get("summary"),
             "head_keywords": list(head_row.get("keywords") or []),
             "head_content_system": _head_content_system(head_row.get("content_system_ref"), user),
-            "head_design_system": _head_design_system(
-                head_row.get("design_system_ref"), head_row.get("design_system_ref_state")
-            ),
+            "head_design_system": _head_design_system(head_row.get("design_system_ref"), head_row.get("design_system_ref_state")),
             "head_summary_source": head_row.get("summary_source"),
             # Editing a summary is for a manager or the head version's own
             # author — the same rule `ArtifactsService.set_version_summary`
@@ -9326,6 +9330,7 @@ def _bound_artifact_chat_supported() -> bool:
 
 def _artifact_askable(request: Request, user: dict, pub: dict) -> bool:
     from app.api.chat import user_may_start_chat
+    from src.repositories import user_group_members_repo
     from app.instance_config import artifact_chat_enabled
 
     return bool(artifact_chat_enabled() and pub.get("chat_enabled") and user_may_start_chat(request.app, user))
