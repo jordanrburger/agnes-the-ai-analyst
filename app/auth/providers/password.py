@@ -934,9 +934,9 @@ async def password_change(
     via `DELETE /auth/tokens/{id}`, same as every other password door in
     this module (reset, setup, admin reset).
     """
-    from app.web.router import _web_csrf_ok
+    from app.web.csrf import web_csrf_ok
 
-    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
 
     repo = users_repo()
