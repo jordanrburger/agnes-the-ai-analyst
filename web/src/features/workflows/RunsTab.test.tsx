@@ -35,12 +35,33 @@ const manyRuns = (from: number, count: number) =>
   Array.from({ length: count }, (_, i) => ({ ...RUN_TEST, id: `run-${from + i}` }))
 
 describe('Workflow runs', () => {
-  it('shows the summary above the list and tags test runs', async () => {
+  it('shows the summary above the list and titles runs by mode', async () => {
     renderAt(RUNS)
     const list = await runList()
     expect(await screen.findByText('Steps run')).toBeInTheDocument()
     expect(screen.getByText('$1.50')).toBeInTheDocument()
-    expect(within(list).getAllByText('Test')).toHaveLength(1)
+    expect(within(list).getAllByText('Test run')).toHaveLength(1)
+    expect(within(list).getAllByText('Live run')).toHaveLength(1)
+    expect(within(list).queryByText('Test')).toBeNull()
+  })
+
+  it('says on the row what a waiting, rejected or failed run is, and never shows the raw error', async () => {
+    const secret = 'token sk-secret leaked from the source'
+    renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: () =>
+        json({
+          data: [
+            { ...RUN_LIVE, id: 'r-wait', state: 'waiting_for_approval' },
+            { ...RUN_LIVE, id: 'r-rej', state: 'rejected', error: secret },
+            { ...RUN_TEST, id: 'r-fail', state: 'failed', error: secret },
+          ],
+        }),
+    })
+    const list = await runList()
+    expect(within(list).getByText(/Waiting for someone to approve an action\./)).toBeInTheDocument()
+    expect(within(list).getByText(/An approval was refused or ran out\./)).toBeInTheDocument()
+    expect(within(list).getByText(/Failed\. Open the run to see why\./)).toBeInTheDocument()
+    expect(screen.queryByText(/sk-secret/)).toBeNull()
   })
 
   it('keeps the filters in the address and asks the server for them', async () => {

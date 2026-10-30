@@ -273,14 +273,69 @@ def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
     }
 
 
-def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None) -> HTTPException:
+TITLE_CAP = 80
+
+
+def _artifact_label(artifact: dict) -> str:
+    title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP]
+    return f'"{title}" ({artifact["id"]})' if title else str(artifact["id"])
+
+
+def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
+    from copy import deepcopy
+
+    from src.repositories import artifacts_repo
+    from src.workflows.readiness import _DESTINATION_WORDS
+
+    disclosure = deepcopy(public.get("disclosure") or {})
+    pairs = [
+        pair
+        for key in ("acknowledgements_required", "blocked")
+        for pair in disclosure.get(key, [])
+        if pair.get("destination", {}).get("kind") == "artifact" and pair.get("destination", {}).get("value")
+    ]
+    if not pairs:
+        return public
+    repo = artifacts_repo()
+    word = _DESTINATION_WORDS["artifact"][0]
+    swaps: dict[str, str] = {}
+    for pair in pairs:
+        artifact_id = str(pair["destination"]["value"])
+        artifact = repo.get(artifact_id)
+        if artifact is None or effective_level(user, artifact) is None:
+            continue
+        old = f"{word} {artifact_id}."
+        new = f"{word} {_artifact_label(artifact)}."
+        if old not in pair["text"]:
+            continue
+        swaps[pair["text"]] = pair["text"].replace(old, new, 1)
+        pair["text"] = swaps[pair["text"]]
+    if not swaps:
+        return public
+    checks = [
+        {**check, "message": _swap_all(check["message"], swaps)} if isinstance(check.get("message"), str) else check
+        for check in public["checks"]
+    ]
+    return {**public, "disclosure": disclosure, "checks": checks}
+
+
+def _swap_all(message: str, swaps: dict[str, str]) -> str:
+    for old, new in swaps.items():
+        message = message.replace(old, new)
+    return message
+
+
+def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None, user: Any = None) -> HTTPException:
     if isinstance(exc, activation_rules.NotReady):
+        readiness_out = exc.report.public(**(viewer or {}))
+        if user is not None:
+            readiness_out = _with_artifact_titles(readiness_out, user)
         return HTTPException(
             status_code=422,
             detail={
                 "error": "not_ready",
                 "message": exc.message,
-                "readiness": exc.report.public(**(viewer or {})),
+                "readiness": readiness_out,
             },
         )
     status = next((code for kind, code in _STATUS.items() if isinstance(exc, kind)), None)
@@ -378,7 +433,7 @@ def get_readiness(
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
     ).public(**_viewer(user, artifact_id))
-    return _reduced_readiness(report) if reduced else report
+    return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
 
 
 @router.post("/{artifact_id}/activation", response_model=WorkflowActivationOut)
@@ -458,7 +513,7 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
         artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
             return HTTPException(status_code=404, detail={"error": "not_found"})
-    return _http(exc, viewer=_viewer(user, artifact_id))
+    return _http(exc, viewer=_viewer(user, artifact_id), user=user)
 
 
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)
