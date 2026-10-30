@@ -276,7 +276,10 @@ class LlmCallsPgRepository:
 
         sql = (
             f"SELECT {expr} AS key, "
-            "COUNT(*) AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok') AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'error') AS failed_calls, "
+            "COUNT(*) FILTER (WHERE status = 'incomplete') AS incomplete_calls, "
+            "array_remove(array_agg(DISTINCT error_type), NULL) AS error_types, "
             "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
             "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
@@ -295,6 +298,9 @@ class LlmCallsPgRepository:
             for c in _TOKEN_COLUMNS:
                 row[c] = int(row[c])
             row["calls"] = int(row["calls"])
+            row["failed_calls"] = int(row["failed_calls"])
+            row["incomplete_calls"] = int(row["incomplete_calls"])
+            row["error_types"] = sorted(row.get("error_types") or [])
             row["priced_models"] = sorted(row.get("priced_models") or [])
             out.append(row)
         return out
@@ -466,7 +472,7 @@ class LlmCallsPgRepository:
         ids = list(session_ids)
         totals_sql = """
             SELECT session_id,
-                   COUNT(*) AS llm_run_count,
+                   COUNT(*) FILTER (WHERE status = 'ok') AS llm_run_count,
                    COALESCE(SUM(input_tokens), 0) AS total_prompt_tokens,
                    COALESCE(SUM(output_tokens), 0) AS total_completion_tokens,
                    COALESCE(SUM(cache_read_tokens), 0) AS llm_cache_read_tokens,
@@ -504,7 +510,7 @@ class LlmCallsPgRepository:
                            PARTITION BY session_id ORDER BY COUNT(*) DESC
                        ) AS rn
                 FROM llm_calls
-                WHERE session_id = ANY(:session_ids)
+                WHERE session_id = ANY(:session_ids) AND status = 'ok'
                 GROUP BY session_id, COALESCE(model_response, model_requested), provider
             ) ranked WHERE rn = 1
         """

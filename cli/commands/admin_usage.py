@@ -361,7 +361,8 @@ def llm_cost(
     t = data.get("totals") or {}
     typer.echo(
         f"LLM cost — window {data.get('window', window)} by {data.get('by', by)}: "
-        f"${t.get('cost_usd', 0):.4f} over {t.get('calls', 0)} calls"
+        f"${t.get('cost_usd', 0):.4f} over {t.get('calls', 0)} calls "
+        f"({t.get('failed_calls', 0)} failed, {t.get('incomplete_calls', 0)} interrupted)"
     )
     groups = data.get("groups") or []
     if not groups:
@@ -371,7 +372,7 @@ def llm_cost(
     else:
         typer.echo("")
         typer.echo(
-            f"  {'group':<28} {'calls':>6} {'in':>10} {'out':>8} {'cache rd':>10} {'cache wr':>9} "
+            f"  {'group':<28} {'calls':>6} {'failed':>6} {'interr.':>7} {'in':>10} {'out':>8} {'cache rd':>10} {'cache wr':>9} "
             f"{'cached%':>8} {'cost':>10}"
         )
         for g in groups:
@@ -379,10 +380,13 @@ def llm_cost(
             share_str = f"{share:.1%}" if isinstance(share, (int, float)) else "n/a"
             typer.echo(
                 f"  {str(g.get('key') or '-')[:27]:<28} {g.get('calls', 0):>6} "
+                f"{g.get('failed_calls', 0):>6} {g.get('incomplete_calls', 0):>7} "
                 f"{g.get('input_tokens', 0):>10,} {g.get('output_tokens', 0):>8,} "
                 f"{g.get('cache_read_tokens', 0):>10,} {g.get('cache_creation_tokens', 0):>9,} "
                 f"{share_str:>8} ${g.get('cost_usd', 0):>9.4f}"
             )
+            if g.get("error_types"):
+                typer.echo(f"    errors: {', '.join(g['error_types'])}")
     for note in data.get("notes") or []:
         typer.echo("")
         typer.echo(f"  note: {note}")

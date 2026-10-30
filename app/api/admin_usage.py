@@ -805,7 +805,16 @@ def llm_cost(
 
     groups: list[dict[str, Any]] = []
     totals: dict[str, Any] = {
-        k: 0 for k in ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+        k: 0
+        for k in (
+            "calls",
+            "failed_calls",
+            "incomplete_calls",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+        )
     }
     totals["cost_usd"] = 0.0
     for g in repo.cost_summary(since=since, by=by):
@@ -825,7 +834,9 @@ def llm_cost(
 
     notes = [
         "cost_usd is priced at write time with the rates stored on each row (priced_as); a group whose "
-        "priced_models include an unknown model was priced at the default tier."
+        "priced_models include an unknown model was priced at the default tier.",
+        "calls counts only calls that completed; failed_calls and incomplete_calls count the rest, "
+        "while tokens and cost_usd cover every call.",
     ]
     if not groups:
         notes.append("No LLM calls recorded in this window.")

@@ -1648,6 +1648,9 @@ window, use `GET /export`.
   three are admin-only, Postgres-backed only (typed `501
   requires_postgres_backend` on the frozen DuckDB app-state backend), and
   mirrored by `agnes admin telemetry llm-cost|llm-calls|feedback`.
+  In `llm-cost`, `calls` counts completed calls only; each group and the
+  `totals` also carry `failed_calls` and `incomplete_calls`, and each group an
+  `error_types` list, while tokens and `cost_usd` cover every call.
 
   `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` (default `7d`)
   shows, per workload and purpose, the model each LLM call routes to, why

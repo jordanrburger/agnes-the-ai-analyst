@@ -778,7 +778,14 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   (`agnes admin telemetry llm-cost`) — grouped totals: calls, the four token
   kinds, `cost_usd`, `cached_input_share`, and `priced_models` (which
   model(s) the group's rows were actually priced at, so a figure is never
-  taken on trust).
+  taken on trust). `calls` counts only the calls that completed;
+  `failed_calls` counts the ones that errored, `incomplete_calls` the ones
+  that were interrupted before finishing, and `error_types` lists the distinct
+  error types the group's failures carried. Tokens and `cost_usd` cover every
+  call, completed or not, and `totals` carries the same `failed_calls` and
+  `incomplete_calls`. A group whose calls all failed therefore shows
+  `calls: 0` with its failures beside it, instead of passing for a free
+  success.
 - `GET /api/admin/telemetry/llm-calls?session_id=|turn_id=|job_id=|user_id=&limit=&before=&before_id=`
   (`agnes admin telemetry llm-calls`) — the detail rows for one turn, session,
   job or user, newest first, cursor by `created_at`. At least one of the
