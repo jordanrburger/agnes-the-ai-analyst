@@ -388,6 +388,61 @@ def llm_cost(
         typer.echo(f"  note: {note}")
 
 
+@app.command("llm-routes", rich_help_panel=_SECTION_USAGE)
+def llm_routes(
+    window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Show which model each LLM workload and purpose routes to.
+
+    One row per workload/purpose seen in the window or configured in
+    `ai.routes`: the model, why it was chosen, calls, cost, format failures
+    and any warnings about the route.
+    """
+    if window not in ("1d", "7d", "30d", "all"):
+        typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/llm-routes", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404:
+        typer.echo("[err] llm-routes needs the llm_model_routing switch on", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "llm-routes")
+    data = resp.json()
+
+    if json_out:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    state = "on" if data.get("enabled") else "off"
+    typer.echo(f"LLM routes — window {data.get('window', window)}, model routing {state}")
+    tiers = data.get("tiers") or {}
+    if tiers:
+        typer.echo("  tiers: " + ", ".join(f"{name}={model}" for name, model in tiers.items()))
+    routes = data.get("routes") or []
+    if not routes:
+        typer.echo("  (no LLM calls recorded and no routes configured)")
+        return
+    typer.echo("")
+    typer.echo(f"  {'route':<38} {'model':<61} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8}  warnings")
+    for r in routes:
+        key = r["workload"] + (f"/{r['purpose']}" if r.get("purpose") else "")
+        model = r["model"] + (f" -> {r['cascade_model']}" if r.get("cascade_model") else "")
+        observed = r.get("observed_models") or []
+        if observed and observed != [r["model"]]:
+            model += f" (used: {', '.join(observed)})"
+        typer.echo(
+            f"  {key[:37]:<38} {model[:60]:<61} {str(r.get('source', ''))[:29]:<30} "
+            f"{r.get('calls', 0):>6} ${r.get('cost_usd', 0):>9.4f} {r.get('format_failures', 0):>8}  "
+            f"{', '.join(r.get('warnings') or []) or '-'}"
+        )
+
+
 def _share_text(value: object) -> str:
     return f"{value:.0%}" if isinstance(value, (int, float)) else "n/a"
 

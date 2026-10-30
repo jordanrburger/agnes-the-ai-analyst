@@ -171,11 +171,19 @@ def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     return memory_reviewer_visible(user)
 
 
-def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+def _reads_transcripts_as_admin(user: dict[str, Any]) -> bool:
     from app.auth.access import is_admin_session
-    from src.corporate_memory.curation import curator_tools_on
+    from app.auth.super_admin import can_read_transcripts
 
-    return is_admin_session(user) or (curator_tools_on() and _memory_reviewer_visible(user))
+    return bool(user.get("id")) and is_admin_session(user) and can_read_transcripts(user["id"])
+
+
+def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+    from src.corporate_memory.curation import curator_tools_on, explicit_curated_domain_ids
+
+    if _reads_transcripts_as_admin(user):
+        return True
+    return curator_tools_on() and bool(explicit_curated_domain_ids(user))
 
 
 def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
@@ -239,6 +247,12 @@ def _sso_forced(email: str) -> bool:
     return sso_forced_for_email(email)
 
 
+def _debug_enabled() -> bool:
+    from app.web.router import _is_debug
+
+    return _is_debug()
+
+
 def _telemetry_health_enabled() -> bool:
     from src.session_telemetry.health import enabled
 
@@ -272,6 +286,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -288,6 +303,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "data_apps",
         "agent_workflows",
         "telemetry_health",
+        "debug",
         "password_provider",
         "password_change",
     }
@@ -781,7 +797,7 @@ def _collection_readable(slug: str, user: dict[str, Any]) -> bool:
 
     from app.auth.dependencies import _get_db
     from app.auth.read_scope import read_scope_for_request
-    from app.web.router import readable_collection_by_slug
+    from app.web.library_state import readable_collection_by_slug
 
     with contextmanager(_get_db)() as conn:
         try:
@@ -797,11 +813,11 @@ def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -
     from contextlib import contextmanager
 
     from app.auth.dependencies import _get_db
-    from app.web.router import _resolve_library_file
+    from app.web.library_state import resolve_library_file
 
     with contextmanager(_get_db)() as conn:
         try:
-            _resolve_library_file(params["slug"], params["file_id"], user, conn)
+            resolve_library_file(params["slug"], params["file_id"], user, conn)
         except HTTPException as exc:
             if exc.status_code == 404:
                 return False
@@ -841,6 +857,12 @@ def _admin_mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import mcp_sources_repo
 
     return mcp_sources_repo().get(source_id) is not None
+
+
+def _purchased_mcp_source(source_id: str, user: dict[str, Any]) -> str | None:
+    from src.wallet.access_classify import is_purchased_source
+
+    return "purchased_access_managed" if is_purchased_source(source_id) else None
 
 
 def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
@@ -887,6 +909,22 @@ def _store_entity_visible(entity_id: str, user: dict[str, Any]) -> bool:
 
 def _store_entity_inner_visible(params: Mapping[str, str], user: dict[str, Any]) -> bool:
     return _store_entity_visible(params["entity_id"], user)
+
+
+def _store_entity_editable(entity_id: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.store import admin_reads_entity
+    from app.auth.dependencies import _get_db
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(entity_id)
+    if entity is None:
+        return False
+    if entity["owner_user_id"] == user["id"]:
+        return True
+    with contextmanager(_get_db)() as conn:
+        return admin_reads_entity(entity, user, conn)
 
 
 def _curated_plugin_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
@@ -1120,6 +1158,21 @@ def _metric_readable(_: str, metric_id: str, user: dict[str, Any], query: Mappin
         return readable_metric(metric_id, user, conn) is not None
 
 
+def _content_system_readable(_: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from app.api.content_systems import resolve_page_ref
+    from src.content_systems.resolve import ContentSystemError
+
+    try:
+        resolve_page_ref(ref, user)
+    except ContentSystemError:
+        return False
+    return True
+
+
+def _content_system_exists(ref: str, user: dict[str, Any]) -> bool:
+    return False
+
+
 def _metric_exists(metric_id: str, user: dict[str, Any]) -> bool:
     return False
 
@@ -1230,11 +1283,15 @@ ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
+    "admin_mcp_source_editable": EntityLookup(
+        exists=_admin_mcp_source_exists, not_found="mcp_source_not_found", denied=_purchased_mcp_source
+    ),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "store_entity": EntityLookup(exists=_store_entity_visible, not_found="entity_not_found"),
+    "store_entity_edit": EntityLookup(exists=_store_entity_editable, not_found="entity_not_found"),
     "store_entity_inner": EntityLookup(
         exists=lambda value, user: False,
         not_found="entity_not_found",
@@ -1255,6 +1312,9 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="semantic_model_not_found",
         splat_exists=_semantic_object_exists,
         exists_for_query=_semantic_model_readable,
+    ),
+    "content_system": EntityLookup(
+        exists=_content_system_exists, not_found="Content system not found", splat_exists=_content_system_readable
     ),
     "metric": EntityLookup(exists=_metric_exists, not_found="metric_not_found", splat_exists=_metric_readable),
     "certified_query": EntityLookup(
@@ -1841,6 +1901,7 @@ def build_bootstrap(
             "name": user.get("name") or user.get("email"),
             "is_admin": bool(user.get("is_admin", False)),
             "can_chat": can_chat,
+            "can_read_transcripts": bool(user.get("is_admin")) and _reads_transcripts_as_admin(user),
         },
         "csrf_token": csrf_token,
         "instance": {
@@ -1911,7 +1972,11 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         metric_owner_scope,
     )
 
-    roles: dict[str, Any] = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    roles: dict[str, Any] = {
+        "curator": memory_reviewer_visible(user),
+        "metric_owner": bool(metric_owner_scope(user)),
+        "questions": _memory_question_reader_visible(user),
+    }
     if switch_value("improvement_five_tabs"):
         roles["five_tabs"] = True
     if switch_value("review_status_column"):

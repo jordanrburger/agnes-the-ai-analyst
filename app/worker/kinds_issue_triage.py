@@ -97,6 +97,10 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         return {"skipped": "not_waiting"}
     if responder.kind == "support_tracker":
         _deliver(issue_id)
+    else:
+        from app.services.issue_responders import announce_assignment
+
+        announce_assignment(report, responder, assigned)
     return {"state": state, "responder_id": responder.id}
 
 
@@ -105,6 +109,10 @@ STALE_SECONDS = 600
 
 def sweep(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        return {"requeued": issue_triage_repo().requeue_stale_waiting(older_than_seconds=STALE_SECONDS)}
+        requeued = issue_triage_repo().requeue_stale_waiting(older_than_seconds=STALE_SECONDS)
+        from app.services.issue_responders import reconcile_items
+
+        reconcile_items()
+        return {"requeued": requeued}
     except RequiresPostgresBackend:
         return {"skipped": "requires_postgres_backend"}

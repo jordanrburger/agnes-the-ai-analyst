@@ -40,9 +40,9 @@ def _ai_config() -> dict | None:
 
 
 def _extractor() -> Any:
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
-    return create_extractor_from_env_or_config(_ai_config())
+    return create_routed_extractor("voice_summary", purpose="voice_call_summary", ai_config=_ai_config())
 
 
 def _clip_summary(text: str) -> str:

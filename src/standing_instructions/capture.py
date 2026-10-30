@@ -219,18 +219,26 @@ def _ai_config() -> dict | None:
     except (ValueError, OSError):
         return None
     ai = config.get("ai") if config else None
-    if not ai:
-        return None
-    return {**ai, "model": settings.extractor_model()}
+    return ai or None
+
+
+def _extractor() -> Any:
+    from connectors.llm import create_routed_extractor
+
+    return create_routed_extractor(
+        "chat",
+        purpose="standing_instruction_capture",
+        legacy_model=settings.extractor_model(),
+        ai_config=_ai_config() or {},
+    )
 
 
 def _extract(message: str, current: list[dict[str, Any]], context: CaptureContext) -> list[dict[str, str]]:
-    from connectors.llm import create_extractor_from_env_or_config
     from connectors.llm.exceptions import LLMError
     from src.observability.llm_context import llm_context
 
     try:
-        extractor = create_extractor_from_env_or_config(_ai_config(), model=settings.extractor_model())
+        extractor = _extractor()
     except ValueError as exc:
         raise CaptureRefused("capture_unavailable", 503) from exc
     listed = json.dumps([{"id": item["id"], "text": item["text"]} for item in current], ensure_ascii=False)

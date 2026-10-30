@@ -1091,6 +1091,8 @@ POSTURE: dict[str, str] = {
     "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
     "DELETE /api/issues/{issue_id}/uploads/{upload_id}": "issue.comment_upload_delete",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    "POST /api/issues/{issue_id}/resolve": "issue.resolved",
+    "POST /api/issues/{issue_id}/reassign": "issue.reassigned",
     "PUT /api/admin/issue-triage/rubric": "issue.triage_rubric_saved",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
@@ -1689,6 +1691,7 @@ READ_POSTURE: dict[str, str] = {
     # right above, so cataloged rather than exempt.
     "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
     "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
+    "GET /api/admin/telemetry/llm-routes": "usage.llm_routes",
     "GET /api/admin/telemetry/feedback": "usage.feedback_list",
     "GET /api/admin/telemetry/shadow-runs": "usage.shadow_runs",
     # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
@@ -2061,6 +2064,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": "exempt:static",
     "GET /api/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:static",
     "GET /api/marketplace/flea/{entity_id}/detail": "exempt:ui_support",
+    "GET /api/marketplace/flea/{entity_id}/edit": "exempt:ui_support",
     "GET /api/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:static",
     "GET /api/marketplace/flea/{entity_id}/viewer": "exempt:ui_support",
     "GET /api/marketplace/items": "exempt:ui_support",
@@ -2559,6 +2563,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "GET /api/admin/issues": "issue.queue_read",
     "GET /api/admin/issue-triage/rubric": "exempt:ui_support",
+    "GET /api/issues/assigned": "issue.responder_queue_read",
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
@@ -2651,6 +2656,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifact-starters/{kind}": "exempt:ui_support",
     "GET /api/content-systems": "exempt:ui_support",
     "GET /api/content-systems/{ref:path}": "content_system.read",
+    "GET /api/content-systems/{ref:path}/page": "content_system.read",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
@@ -2736,7 +2742,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/edit/{working_copy_id}": "exempt:ui_support",
-    "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
+    "GET /artifacts/content-systems/{_splat:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
@@ -3431,6 +3437,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_queue_list": "issue.queue_read",
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
+    "assigned_issues_list": "issue.responder_queue_read",
+    "resolve_assigned_issue": "issue.resolved",
+    "issue_reassign": "issue.reassigned",
     # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the
     # underlying REST routes each tool self-calls (HTTP_POSTURE /
     # READ_POSTURE above, "-- app.api.artifacts / ... -- (spec 2026-09-15,

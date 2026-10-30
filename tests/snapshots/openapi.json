@@ -31390,6 +31390,129 @@
         "title": "ContentSystemList",
         "type": "object"
       },
+      "ContentSystemPage": {
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "builtin": {
+            "title": "Builtin",
+            "type": "boolean"
+          },
+          "content_kind": {
+            "title": "Content Kind",
+            "type": "string"
+          },
+          "example": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example"
+          },
+          "example_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Url"
+          },
+          "latest_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Link"
+          },
+          "latest_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Ref"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "precedence_rules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Precedence Rules",
+            "type": "array"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "showcase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Showcase"
+          },
+          "showcase_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Showcase Url"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "title",
+          "content_kind",
+          "builtin",
+          "publisher",
+          "provenance",
+          "payload",
+          "precedence_rules",
+          "back_href"
+        ],
+        "title": "ContentSystemPage",
+        "type": "object"
+      },
       "ContentSystemSection": {
         "properties": {
           "id": {
@@ -49439,6 +49562,149 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FleaEditLintFinding": {
+        "properties": {
+          "doc_url": {
+            "default": "",
+            "title": "Doc Url",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "message"
+        ],
+        "title": "FleaEditLintFinding",
+        "type": "object"
+      },
+      "FleaEditPending": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "FleaEditPending",
+        "type": "object"
+      },
+      "FleaEditResponse": {
+        "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "category": {
+            "default": "",
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "has_photo": {
+            "title": "Has Photo",
+            "type": "boolean"
+          },
+          "lint_findings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FleaEditLintFinding"
+            },
+            "title": "Lint Findings",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_username": {
+            "title": "Owner Username",
+            "type": "string"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleaEditPending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tagline": {
+            "default": "",
+            "title": "Tagline",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          },
+          "title_acronyms": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Title Acronyms",
+            "type": "object"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          },
+          "version_no": {
+            "title": "Version No",
+            "type": "integer"
+          },
+          "video_url": {
+            "default": "",
+            "title": "Video Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "type",
+          "name",
+          "has_photo",
+          "version_no",
+          "owner_username",
+          "categories",
+          "title_acronyms"
+        ],
+        "title": "FleaEditResponse",
+        "type": "object"
+      },
       "FleaViewerBack": {
         "properties": {
           "href": {
@@ -54877,6 +55143,16 @@
             "title": "Title",
             "type": "string"
           },
+          "triage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueTriageView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -54995,6 +55271,17 @@
               }
             ],
             "title": "Mirror Gap"
+          },
+          "responder_queue": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responder Queue"
           },
           "truncated": {
             "anyOf": [
@@ -55301,6 +55588,56 @@
         "title": "IssueQueueTruncated",
         "type": "object"
       },
+      "IssueReassign": {
+        "properties": {
+          "reason": {
+            "description": "Why it moves. Required; staff-only.",
+            "maxLength": 2000,
+            "title": "Reason",
+            "type": "string"
+          },
+          "to": {
+            "description": "The rubric id of the responder to move the report to; `default` for the coordinators.",
+            "maxLength": 64,
+            "title": "To",
+            "type": "string"
+          },
+          "version": {
+            "description": "The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "to",
+          "reason",
+          "version"
+        ],
+        "title": "IssueReassign",
+        "type": "object"
+      },
+      "IssueReassignResult": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "responder": {
+            "$ref": "#/components/schemas/IssueResponderRef"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "version",
+          "responder"
+        ],
+        "title": "IssueReassignResult",
+        "type": "object"
+      },
       "IssueResolve": {
         "properties": {
           "resolution_note": {
@@ -55317,6 +55654,147 @@
           }
         },
         "title": "IssueResolve",
+        "type": "object"
+      },
+      "IssueResponderMoveView": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "from_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Name"
+          },
+          "move": {
+            "title": "Move",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "to_kind": {
+            "title": "To Kind",
+            "type": "string"
+          },
+          "to_name": {
+            "title": "To Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "move",
+          "to_name",
+          "to_kind",
+          "created_at"
+        ],
+        "title": "IssueResponderMoveView",
+        "type": "object"
+      },
+      "IssueResponderRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "title": "IssueResponderRef",
+        "type": "object"
+      },
+      "IssueTriageView": {
+        "description": "Who has the report and how it got there. Only the report's responders and admins get it.",
+        "properties": {
+          "moves": {
+            "items": {
+              "$ref": "#/components/schemas/IssueResponderMoveView"
+            },
+            "title": "Moves",
+            "type": "array"
+          },
+          "reassign_to": {
+            "items": {
+              "$ref": "#/components/schemas/IssueResponderRef"
+            },
+            "title": "Reassign To",
+            "type": "array"
+          },
+          "responder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueResponderRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "version",
+          "moves",
+          "reassign_to"
+        ],
+        "title": "IssueTriageView",
         "type": "object"
       },
       "IssueUnlinkExternal": {
@@ -58917,6 +59395,123 @@
           "notes"
         ],
         "title": "LlmCostResponse",
+        "type": "object"
+      },
+      "LlmRouteRow": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cascade_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cascade Model"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "format_failures": {
+            "title": "Format Failures",
+            "type": "integer"
+          },
+          "max_input_tokens": {
+            "title": "Max Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "observed_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Observed Models",
+            "type": "array"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "workload": {
+            "title": "Workload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workload",
+          "purpose",
+          "model",
+          "cascade_model",
+          "source",
+          "observed_models",
+          "calls",
+          "cost_usd",
+          "format_failures",
+          "max_input_tokens",
+          "warnings"
+        ],
+        "title": "LlmRouteRow",
+        "type": "object"
+      },
+      "LlmRoutesResponse": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/LlmRouteRow"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "tiers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Tiers",
+            "type": "object"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "window",
+          "tiers",
+          "routes"
+        ],
+        "title": "LlmRoutesResponse",
         "type": "object"
       },
       "LocalMdRequest": {
@@ -66346,6 +66941,17 @@
           "metric_owner": {
             "title": "Metric Owner",
             "type": "boolean"
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questions"
           },
           "review_status": {
             "anyOf": [
@@ -116977,7 +117583,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -117794,65 +118400,6 @@
           }
         },
         "summary": "Admin Linked Apps Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/mcp-sources/{source_id}/edit": {
-      "get": {
-        "description": "The same builder, opened on a source that already exists.\n\nRegistering used to be a builder and revising was a different surface \u2014\nthe detail page's own form \u2014 so the connection, the tool curation and the\ngrants were entered in one vocabulary and changed in another. The detail\npage stays what it is (the operations console: secrets, per-user\nconnections, OAuth registration, classification, materialize); what moved\nhere is the part the builder created, so it is edited where it was made.",
-        "operationId": "admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "source_id",
-            "required": true,
-            "schema": {
-              "title": "Source Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mcp Builder Edit",
         "tags": [
           "web"
         ]
@@ -153314,6 +153861,74 @@
         ]
       }
     },
+    "/api/admin/telemetry/llm-routes": {
+      "get": {
+        "description": "Which model each LLM workload and purpose routes to, why, and what it\ncost in the window \u2014 the configured route beside the measured calls, with\na warning for each route that looks wrong. Postgres-backed instances only\n(typed 501 otherwise).",
+        "operationId": "llm_routes_api_admin_telemetry_llm_routes_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d|all",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d|all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmRoutesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Routes",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
     "/api/admin/telemetry/next-actions": {
       "get": {
         "description": "Offered / accepted / edited suggested-action chips per source (spec\n2026-09-16 \u00a71.4) \u2014 a measurement of whether the chips are any good.\n\nPostgres-only: the accept signal keys on ``turn_id``, which the frozen\nDuckDB backend does not store, so the typed 501 is the honest answer there\n(and it is raised before the window is even validated, as chat-cost does).",
@@ -171661,6 +172276,71 @@
         ]
       }
     },
+    "/api/content-systems/{ref}/page": {
+      "get": {
+        "description": "The `/artifacts/content-systems/{ref}` page: one content system with its\nworked example, showcase and links. A bare built-in slug opens its latest version.",
+        "operationId": "get_content_system_page_api_content_systems__ref__page_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSystemPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Content System Page",
+        "tags": [
+          "content-systems"
+        ]
+      }
+    },
     "/api/data-apps": {
       "get": {
         "operationId": "list_data_apps_api_data_apps_get",
@@ -178863,6 +179543,88 @@
         ]
       }
     },
+    "/api/issues/assigned": {
+      "get": {
+        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue.",
+        "operationId": "list_assigned_issues_api_issues_assigned_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Assigned Issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/mine": {
       "get": {
         "description": "The caller's own reports, newest activity first.",
@@ -178947,7 +179709,7 @@
     },
     "/api/issues/{issue_id}": {
       "get": {
-        "description": "One report and its comment thread \u2014 the reporter's own, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
+        "description": "One report and its comment thread \u2014 the reporter's own, one assigned to a responder group the caller is in, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
         "operationId": "get_issue_api_issues__issue_id__get",
         "parameters": [
           {
@@ -179254,9 +180016,159 @@
         ]
       }
     },
+    "/api/issues/{issue_id}/reassign": {
+      "post": {
+        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. A report\nalready linked to a support tracker ticket cannot move elsewhere (`409 withdraw_not_available`). Other refusals:\n`400 missing_reason`, `400 unknown_responder`, `409 restricted_report` (a report this instance withholds from\noutside services cannot go to the support tracker), `409 tracker_unavailable` (no tracker configured, or a report\nfiled before the cutover), `409 declined_by_support` (support declined it), `409 not_triaged`, `409 report_resolved`,\n`409 same_responder`. Needs responder queues on (`404 not_found`).",
+        "operationId": "reassign_issue_api_issues__issue_id__reassign_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueReassign"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueReassignResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reassign Issue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/resolve": {
+      "post": {
+        "description": "Close a report assigned to a responder group the caller is in, or any report as admin.\n\nThe admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support\ntracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a\nreport the caller does not respond to.",
+        "operationId": "resolve_assigned_issue_api_issues__issue_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Assigned Issue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}/screenshot": {
       "get": {
-        "description": "Stream the attached screenshot back \u2014 the reporter, or any admin.",
+        "description": "Stream the attached screenshot back \u2014 the reporter, a responder of the report, or any admin.",
         "operationId": "get_screenshot_api_issues__issue_id__screenshot_get",
         "parameters": [
           {
@@ -182029,6 +182941,71 @@
           }
         },
         "summary": "Flea Detail",
+        "tags": [
+          "marketplace"
+        ]
+      }
+    },
+    "/api/marketplace/flea/{entity_id}/edit": {
+      "get": {
+        "description": "What the edit page of a flea entity pre-fills: its metadata, the\ncurrent version, the review that locks Save while it runs, and the\nlinter's advisory findings. Owner or admin only; anyone else gets the\nsame 404 a missing entity gives, so the entity's existence does not leak.",
+        "operationId": "flea_edit_api_marketplace_flea__entity_id__edit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleaEditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Flea Edit",
         "tags": [
           "marketplace"
         ]
@@ -223108,64 +224085,6 @@
         ]
       }
     },
-    "/artifacts/content-systems/{ref}": {
-      "get": {
-        "operationId": "artifacts_content_system_detail_page_artifacts_content_systems__ref__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "ref",
-            "required": true,
-            "schema": {
-              "title": "Ref",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Artifacts Content System Detail Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/artifacts/design-systems": {
       "get": {
         "operationId": "artifacts_design_systems_alias_artifacts_design_systems_get",
@@ -225771,65 +226690,6 @@
         "summary": "Cowork Plugin Zip",
         "tags": [
           "marketplace"
-        ]
-      }
-    },
-    "/marketplace/flea/{entity_id}/edit": {
-      "get": {
-        "description": "Edit page for a flea-market entity (v37 edit feature).\n\nOwner or admin only. Pre-fills metadata + lets the submitter\noptionally upload a new bundle (creates v<N+1>). Skipping the\nbundle field updates only metadata. Edit is blocked while a\nprior version is under review \u2014 the form surfaces a banner and\ndisables Save in that case (the API gate also enforces 409\nserver-side).",
-        "operationId": "store_edit_marketplace_flea__entity_id__edit_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "entity_id",
-            "required": true,
-            "schema": {
-              "title": "Entity Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store Edit",
-        "tags": [
-          "web"
         ]
       }
     },

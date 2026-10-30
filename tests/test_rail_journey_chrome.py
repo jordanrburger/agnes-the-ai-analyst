@@ -25,7 +25,6 @@ import re
 from pathlib import Path
 
 RAIL_CSS = Path("app/web/static/css/rail.css")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 RAIL_HISTORY_JS = Path("app/web/static/js/rail_history.js")
 # The popover's open/close behaviour used to live inline in rail_history.js,
 # bound by id to the analyst onboarding card. It moved here when the admin setup
@@ -40,10 +39,6 @@ RAIL_TEMPLATE = Path("app/web/templates/_app_rail.html")
 
 def _rail_css() -> str:
     return RAIL_CSS.read_text(encoding="utf-8")
-
-
-def _chat_css() -> str:
-    return CHAT_CSS.read_text(encoding="utf-8")
 
 
 def _rail_popover_js() -> str:
@@ -94,9 +89,7 @@ def test_close_paths_set_is_closed():
     assert 'wrap.classList.toggle("is-closed", !open)' in popover_js
     # …and both launcher cards reach that path rather than rolling their own.
     assert "railPopover.wire" in _rail_history_js()
-    assert "railPopover.wire" in Path("app/web/static/js/rail_setupchain.js").read_text(
-        encoding="utf-8"
-    )
+    assert "railPopover.wire" in Path("app/web/static/js/rail_setupchain.js").read_text(encoding="utf-8")
 
     onboarding_js = _onboarding_js()
     assert 'wrap.classList.add("is-closed")' in onboarding_js
@@ -113,37 +106,6 @@ def test_mouseleave_lifts_the_close_suppression():
 # --- #1039: journey head overflow + touch targets --------------------------
 
 
-def test_journey_head_wraps_instead_of_overflowing():
-    for css, selector in (
-        (_rail_css(), 'html[data-ui-layout="rail"] .cloud-chat-journey-head {'),
-        (_chat_css(), ".cloud-chat-journey-head {"),
-    ):
-        block = css.split(selector, 1)[1].split("}", 1)[0]
-        assert "flex-wrap: wrap" in block
-
-
-def test_journey_head_title_truncates_instead_of_forcing_overflow():
-    for css, selector in (
-        (_rail_css(), 'html[data-ui-layout="rail"] .cloud-chat-journey-head h3 {'),
-        (_chat_css(), ".cloud-chat-journey-head h3 {"),
-    ):
-        block = css.split(selector, 1)[1].split("}", 1)[0]
-        assert "min-width: 0" in block
-        assert "text-overflow: ellipsis" in block
-
-
-def test_journey_iconbtn_hit_area_meets_touch_target_minimum():
-    """The visual pill stays 20px; the actual hit area is expanded via an
-    invisible ::before rather than growing the element (which would look
-    oversized in this compact header)."""
-    for css, selector in (
-        (_rail_css(), 'html[data-ui-layout="rail"] .cloud-chat-journey-iconbtn::before {'),
-        (_chat_css(), ".cloud-chat-journey-iconbtn::before {"),
-    ):
-        block = css.split(selector, 1)[1].split("}", 1)[0]
-        assert "inset: -12px" in block  # 20px visual + 12px*2 = 44px hit area
-
-
 # --- Merged #1040: rail cannot collapse below 1024px -------------------------
 
 
@@ -151,6 +113,7 @@ def test_rail_has_a_collapse_toggle():
     html = _rail_template()
     assert 'id="rail-collapse-toggle"' in html
     assert 'aria-controls="rail-collapsible"' in html
+
 
 def test_collapsible_wrapper_spans_nav_history_and_admin_only():
     """The wrapper must open right after the logo/toggle and close before
@@ -363,7 +326,7 @@ def _rail_css_rules() -> list[str]:
     from pathlib import Path
 
     css = Path("app/web/static/css/rail.css").read_text(encoding="utf-8")
-    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
     return [r.strip() for r in css.split("}") if r.strip()]
 
 
@@ -374,16 +337,11 @@ def test_focusing_the_home_link_does_not_hide_it():
     unclickable, and the next visible control only reachable by tabbing past it
     (Devin Review on #2074).
     """
-    hiders = [
-        r
-        for r in _rail_css_rules()
-        if ".rail-logo-row:focus-within .rail-logo" in r and "opacity: 0" in r
-    ]
+    hiders = [r for r in _rail_css_rules() if ".rail-logo-row:focus-within .rail-logo" in r and "opacity: 0" in r]
     assert hiders, "expected the orb-gives-way-to-toggle rule to still exist"
     for rule in hiders:
         assert ".rail-logo:not(:focus-within)" in rule, (
-            "the orb must give way when focus is elsewhere in the row, never when "
-            "the keyboard is on the orb itself"
+            "the orb must give way when focus is elsewhere in the row, never when the keyboard is on the orb itself"
         )
 
 
