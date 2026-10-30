@@ -14,7 +14,25 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "seed": "agent-builder"
+    "masks": [
+      "[data-sec=\"identity\"] .ag-field",
+      "#agent-builder-section-identity div:has(> label)",
+      ".ag-more-addr",
+      "div:has(> label):has([data-ag-field=\"address\"])",
+      "[data-ag-toggle-sec=\"knowledge\"]",
+      "[data-ag-toggle-sec=\"capabilities\"]",
+      "#agent-builder-section-knowledge > .builder-section__head",
+      "#agent-builder-section-capabilities > .builder-section__head",
+      "details[data-ag-more] > summary",
+      "[data-ag-more] > .builder-section__head",
+      ".ag-send",
+      "[data-testid=\"prompt-input\"] button[aria-label=\"Send message\"]",
+      "[data-testid=\"prompt-input\"] > label",
+      ".ag-back",
+      ".page-header__back",
+      ".site-footer"
+    ],
+    "seed": "agent-builder",
+    "reason": "Structure masks for the comparison against the deleted Jinja twin, rebuilt from agents.html before #6010 (TEAG-1076, 2026-10-30); with them the structure, a11y and twin a11y gates pass. Design-system FormGroup as shipped: the twin folds each Identity field's help into its label, React shows label plus FormGroup.Help as its accessible description. Design-system read-only TextInput for the address the twin prints as text. The twin nests the add glyph in the Data & resources and Capabilities toggles; React's add is a separate IconButton (D11 BuilderShell). Design-system Collapsible for More settings in place of details/summary. Design-system PromptInput: 'Send message' and its 'Prompt Input' label. PageHeader back link without the arrow character. SPA footer chrome."
   }
 }
