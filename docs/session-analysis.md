@@ -1741,7 +1741,8 @@ spec §3.6 and §9 (SA2-14).
     *Failed*.
   - A skill proposal's verdict is shown (`evaluation` in its summary) only
     while the switch is on, so turning it off returns the review page to its
-    unchecked view. A skill with no clear gain waits under *Needs your
+    unchecked view; a check run the switch paused mid-way still reads
+    *Checking* until it is turned back on. A skill with no clear gain waits under *Needs your
     input*, since it may still be approved.
 - **Approve and apply** (`PATCH /api/memory/proposals/{id}` with
   `decision=approve`, admin only). Approval is refused:

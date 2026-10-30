@@ -94,7 +94,8 @@ const couldNotCheck = (subject: CheckSubject, reason: string): CheckState => ({
 })
 
 export const skillChecked = (subject: CheckSubject): boolean =>
-  subject.target_kind === 'skill' && Boolean(subject.evaluation)
+  subject.target_kind === 'skill' &&
+  (subject.status === 'evaluating' || Boolean(subject.evaluation))
 
 export const checkState = (subject: CheckSubject): CheckState => {
   const evaluation = subject.evaluation
