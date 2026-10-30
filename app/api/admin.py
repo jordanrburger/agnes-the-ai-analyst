@@ -6109,6 +6109,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
+        "check_early_stop": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Stop a memory check once the proposal can no longer be verified, instead of running every "
+                "remaining attempt and the neighbouring-item checks."
+            ),
+        },
         "settle_unproven": {
             "kind": "bool",
             "default": False,
