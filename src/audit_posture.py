@@ -2650,6 +2650,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifact-starters/{kind}": "exempt:ui_support",
     "GET /api/content-systems": "exempt:ui_support",
     "GET /api/content-systems/{ref:path}": "content_system.read",
+    "GET /api/content-systems/{ref:path}/page": "content_system.read",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
@@ -2735,7 +2736,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/edit/{working_copy_id}": "exempt:ui_support",
-    "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
+    "GET /artifacts/content-systems/{_splat:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",

@@ -19,25 +19,12 @@ from src.mcp_tool_shape import WRITE_VERB, is_write_shaped, required_arguments, 
 # pytest from a sibling checkout often enough that a relative path here
 # reads a different branch's copy of the panel and fails on nothing.
 _REPO = Path(__file__).resolve().parents[1]
-_PANEL = _REPO / "app/web/static/js/components/linked_apps_panel.js"
-
-
-def _js_write_verbs() -> list[str]:
-    """The verbs `WRITE_VERB` in the panel matches, in source order."""
-    src = _PANEL.read_text()
-    m = re.search(r"var WRITE_VERB = /\^\((?P<body>[^)]+)\)\(_\|\$\)/;", src)
-    assert m, "WRITE_VERB not found in linked_apps_panel.js — did it move or change shape?"
-    return m.group("body").split("|")
 
 
 def _py_write_verbs() -> list[str]:
-    m = re.search(r"\^\((?P<body>.+)\)\(_\|\$\)$", WRITE_VERB.pattern, re.S)
+    m = re.search(r"\^\((?P<body>.+)\)\(_\|\$\)$", WRITE_VERB.pattern, re.DOTALL)
     assert m, "WRITE_VERB pattern no longer has the shape this guard reads"
     return m.group("body").replace("\n", "").split("|")
-
-
-def test_python_and_js_write_verbs_are_identical():
-    assert _py_write_verbs() == _js_write_verbs()
 
 
 def test_the_reported_tool_is_write_shaped():

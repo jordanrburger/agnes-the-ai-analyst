@@ -472,33 +472,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/mcp-sources/{source_id}/edit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Mcp Builder Edit
-         * @description The same builder, opened on a source that already exists.
-         *
-         *     Registering used to be a builder and revising was a different surface —
-         *     the detail page's own form — so the connection, the tool curation and the
-         *     grants were entered in one vocabulary and changed in another. The detail
-         *     page stays what it is (the operations console: secrets, per-user
-         *     connections, OAuth registration, classification, materialize); what moved
-         *     here is the part the builder created, so it is edited where it was made.
-         */
-        get: operations["admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/scheduler-runs": {
         parameters: {
             query?: never;
@@ -18110,6 +18083,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/content-systems/{ref}/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Content System Page
+         * @description The `/artifacts/content-systems/{ref}` page: one content system with its
+         *     worked example, showcase and links. A bare built-in slug opens its latest version.
+         */
+        get: operations["get_content_system_page_api_content_systems__ref__page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps": {
         parameters: {
             query?: never;
@@ -33289,23 +33283,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/artifacts/content-systems/{ref}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Artifacts Content System Detail Page */
-        get: operations["artifacts_content_system_detail_page_artifacts_content_systems__ref__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/artifacts/design-systems": {
         parameters: {
             query?: never;
@@ -45188,6 +45165,41 @@ export interface components {
         ContentSystemList: {
             /** Content Systems */
             content_systems: components["schemas"]["ContentSystemSummary"][];
+        };
+        /** ContentSystemPage */
+        ContentSystemPage: {
+            /** Back Href */
+            back_href: string;
+            /** Builtin */
+            builtin: boolean;
+            /** Content Kind */
+            content_kind: string;
+            /** Example */
+            example?: string | null;
+            /** Example Url */
+            example_url?: string | null;
+            /** Latest Link */
+            latest_link?: string | null;
+            /** Latest Ref */
+            latest_ref?: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Precedence Rules */
+            precedence_rules: string[];
+            /** Provenance */
+            provenance: string;
+            /** Publisher */
+            publisher: string;
+            /** Ref */
+            ref: string;
+            /** Showcase */
+            showcase?: string | null;
+            /** Showcase Url */
+            showcase_url?: string | null;
+            /** Title */
+            title: string;
         };
         /** ContentSystemSection */
         ContentSystemSection: {
@@ -75070,39 +75082,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -111535,6 +111514,53 @@ export interface operations {
             };
         };
     };
+    get_content_system_page_api_content_systems__ref__page_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_data_apps_api_data_apps_get: {
         parameters: {
             query?: {
@@ -146185,39 +146211,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    artifacts_content_system_detail_page_artifacts_content_systems__ref__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                ref: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
