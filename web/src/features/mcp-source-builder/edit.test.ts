@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { McpSourceBuilderApi } from './api'
 import { EMPTY_DRAFT } from './draft'
-import { editBlocker, isEdited, saveEdit, type EditBaseline } from './edit'
+import { editBlocker, isEdited, loadBaseline, saveEdit, type EditBaseline } from './edit'
 
 const tool = (name: string, enabled: boolean) => ({
   name,
@@ -90,6 +90,18 @@ describe('saveEdit', () => {
     expect(
       editBlocker(toolless, { ...toolless.draft, url: 'https://other.example/mcp' }),
     ).not.toBeNull()
+  })
+
+  it('an OAuth source whose member access cannot be read does not open', async () => {
+    const client = {
+      source: vi.fn(async () => ({ id: 'crm', name: 'crm', auth_method: 'oauth', tools: [] })),
+      memberAccess: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    }
+    await expect(loadBaseline(client as unknown as McpSourceBuilderApi, 'crm')).rejects.toThrow(
+      'boom',
+    )
   })
 
   it('an untouched source is not edited', () => {

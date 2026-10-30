@@ -36,15 +36,11 @@ export async function loadBaseline(client: McpSourceBuilderApi, id: string): Pro
   const source: SourceDetail = await client.source(id)
   let memberAccess: EditBaseline['memberAccess'] = NO_ACCESS
   if (source.auth_method === 'oauth') {
-    try {
-      const access: MemberAccess = await client.memberAccess(id)
-      memberAccess = {
-        enabled: access.enabled,
-        groupIds: access.group_ids,
-        allowWrites: access.allow_writes,
-      }
-    } catch {
-      memberAccess = NO_ACCESS
+    const access: MemberAccess = await client.memberAccess(id)
+    memberAccess = {
+      enabled: access.enabled,
+      groupIds: access.group_ids,
+      allowWrites: access.allow_writes,
     }
   }
   const tools: BuilderTool[] = (source.tools ?? []).map((tool) => ({
