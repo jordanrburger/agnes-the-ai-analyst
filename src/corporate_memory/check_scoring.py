@@ -184,6 +184,21 @@ def futile_verdict(results: Sequence[ArmResult], *, margin: float, revised: Coll
     )
 
 
+def _upper_rate(result: ArmResult) -> float:
+    return _rate(result) if _complete(result) else _best_rate(result)
+
+
+def proven_verdict(results: Sequence[ArmResult], verdict: Verdict) -> Verdict:
+    if verdict.reason != "no_lift" or verdict.candidate_rate is not None or verdict.baseline_rate is None:
+        return verdict
+    if got_worse(verdict.baseline_rate, 1.0):
+        return verdict
+    candidates = [r for r in results if r.role == ROLE_PROPOSAL and r.arm == ARM_CANDIDATE]
+    if any(got_worse(_upper_rate(r), verdict.baseline_rate) for r in candidates):
+        return _unverified("regression", verdict.baseline_rate, None)
+    return verdict
+
+
 def score_recheck(results: Sequence[ArmResult]) -> RecheckVerdict:
     if not results:
         return RecheckVerdict(STATUS_UNVERIFIED, "no_checks", (), None)

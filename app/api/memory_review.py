@@ -457,6 +457,11 @@ class MemoryVerificationOut(BaseModel):
     worse_checks: list[MemoryWorseCheckOut] = Field(
         description="Checks that got more answers wrong with the proposal than without it."
     )
+    stopped_early: bool = Field(
+        False,
+        description="The check stopped once the proposal could no longer pass, so the remaining runs were not paid for. "
+        "A null `baseline_rate` or `candidate_rate` is an arm whose runs did not finish.",
+    )
 
 
 class MemoryEvidenceSummaryOut(BaseModel):
@@ -1152,6 +1157,7 @@ def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVeri
         "baseline_passes": tally.without_item.passes if tally.without_item else None,
         "baseline_attempts": tally.without_item.attempts if tally.without_item else None,
         "worse_checks": [_worse_check(c, reviewer) for c in tally.worse],
+        "stopped_early": tally.stopped_early,
     }
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})
 

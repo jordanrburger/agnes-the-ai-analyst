@@ -67886,6 +67886,12 @@
             "title": "Status",
             "type": "string"
           },
+          "stopped_early": {
+            "default": false,
+            "description": "The check stopped once the proposal could no longer pass, so the remaining runs were not paid for. A null `baseline_rate` or `candidate_rate` is an arm whose runs did not finish.",
+            "title": "Stopped Early",
+            "type": "boolean"
+          },
           "worse_checks": {
             "description": "Checks that got more answers wrong with the proposal than without it.",
             "items": {

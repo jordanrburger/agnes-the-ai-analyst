@@ -15,6 +15,7 @@ from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CheckBudget, budget_usd
+from src.corporate_memory.check_summary import stopped_early
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
@@ -63,6 +64,10 @@ RETIRED_DIRECTLY_NOTE = "Closed when the item was retired directly."
 ALREADY_KNOWN_NOTE = (
     "Closed automatically as already known: the assistant answered every check right without this item, "
     "and no better with it."
+)
+ALREADY_KNOWN_EARLY_NOTE = (
+    "Closed automatically as already known: the assistant answered every check right without this item, "
+    "so the check stopped before the runs with it finished."
 )
 
 
@@ -770,18 +775,19 @@ def close_already_known(proposal_id: str) -> dict | None:
     latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     if not already_known(proposal, get_memory_config(), latest):
         return None
+    evaluation = latest or {}
+    note = ALREADY_KNOWN_NOTE if evaluation.get("candidate_rate") is not None else ALREADY_KNOWN_EARLY_NOTE
     try:
-        result = decide(
-            proposal_id, decision="reject", actor_id=None, note=ALREADY_KNOWN_NOTE, policy_decision="auto"
-        )
+        result = decide(proposal_id, decision="reject", actor_id=None, note=note, policy_decision="auto")
     except ReviewError as exc:
         logger.info("memory already-known close declined for %s: %s", proposal_id, exc.code)
         return None
-    _audit_already_known(proposal_id, latest or {})
+    runs = memory_checks_repo().runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+    _audit_already_known(proposal_id, evaluation, stopped=stopped_early(runs))
     return result
 
 
-def _audit_already_known(proposal_id: str, evaluation: dict) -> None:
+def _audit_already_known(proposal_id: str, evaluation: dict, *, stopped: bool) -> None:
     from src.audit_helpers import log_safe
 
     log_safe(
@@ -796,6 +802,7 @@ def _audit_already_known(proposal_id: str, evaluation: dict) -> None:
             "evaluation_id": evaluation.get("id"),
             "baseline_rate": evaluation.get("baseline_rate"),
             "candidate_rate": evaluation.get("candidate_rate"),
+            "stopped_early": stopped,
         },
         result="success",
         client_kind="system",

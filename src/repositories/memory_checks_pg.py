@@ -32,6 +32,7 @@ LEASE_LOST = {"reason": "lease_lost"}
 REMATERIALISED_MISMATCH = "rematerialised_mismatch"
 SANDBOX_FULL = "sandbox_full"
 CONCURRENCY_CAP = "concurrency_cap"
+STOPPED_EARLY = "stopped_early"
 BUDGET_WAIT = "budget_wait"
 
 
