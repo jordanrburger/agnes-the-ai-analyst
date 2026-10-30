@@ -1846,6 +1846,9 @@ _SUBMISSION_STATUS_LABEL: dict[str, str] = {
 }
 
 
+
+
+
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
     """Whether to offer this caller the ``/semantic-layer`` browse pages.
 
@@ -1885,6 +1888,7 @@ def _entity_facet_token(value: str) -> str:
     token, so the two can never disagree.
     """
     return value.replace("|", " ")
+
 
 
 #: How many collections `library_page` reads in its one flat
@@ -2037,9 +2041,6 @@ async def agents_page(
     ``knowledge_sources_for`` resolves the caller's own data packages, memory
     domains and artifact collections — the same list the builder assistant is
     given as its candidate set, so it can never offer access the picker does
-
-
-
     not — and capabilities hydrate client-side from
     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins)."""
     if not get_agent_profiles_enabled():
@@ -2081,7 +2082,6 @@ async def agents_page(
     from app.instance_config import get_agent_inbound_triggers_enabled
     from app.services.agent_activity import attention_by_agent
     from app.services.agent_builder_page import (
-
         agent_template_prefill,
         attached_knowledge_names,
         daily_spend_limit,
@@ -4020,6 +4020,10 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 
 
+
+
+
+
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
 async def store_edit(
     entity_id: str,
@@ -4211,10 +4215,6 @@ def marketplace_flea_detail(
         ),
         quarantine_sub=quarantine_sub,
         edit_in_flight=edit_in_flight,
-
-
-
-
         own_private=own_private,
         owner_may_withdraw=owner_may_withdraw,
         # Where the visitor came from, so the detail page's back link can point
@@ -9140,6 +9140,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     # People & access shows how many people each group holds — one count per
     # shared group, on this page only (list pages batch `shared_with` and
     # never pay for it). An unreadable count is simply not shown.
+    from src.repositories import user_group_members_repo
 
     for row in shared_with:
         if row.get("is_everyone"):
@@ -9329,7 +9330,6 @@ def _bound_artifact_chat_supported() -> bool:
 
 def _artifact_askable(request: Request, user: dict, pub: dict) -> bool:
     from app.api.chat import user_may_start_chat
-    from src.repositories import user_group_members_repo
     from app.instance_config import artifact_chat_enabled
 
     return bool(artifact_chat_enabled() and pub.get("chat_enabled") and user_may_start_chat(request.app, user))
