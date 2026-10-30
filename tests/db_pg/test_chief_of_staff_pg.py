@@ -89,11 +89,11 @@ def test_landing_is_onboarding_then_the_chief_of_staff_unless_the_operator_set_a
     from src.repositories import personal_agents_repo, users_repo
 
     assert resolve_post_login_redirect("owner1") == "/home#connect"
-    assert personal_agents_repo().get("owner1") is None
+    bound = personal_agents_repo().get("owner1")["agent_id"]
 
     users_repo().update("owner1", onboarded=True)
     landing = resolve_post_login_redirect("owner1")
-    assert landing == f"/agents?open={personal_agents_repo().get('owner1')['agent_id']}"
+    assert landing == f"/agents?open={bound}"
 
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/catalog")
     assert resolve_post_login_redirect("owner1") == "/catalog"

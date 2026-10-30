@@ -233,12 +233,12 @@ def _operator_home_route() -> bool:
 
 
 def home_route(user_id: str) -> str | None:
-    if not enabled() or _operator_home_route():
+    agent = ensure_if_enabled(user_id)
+    if agent is None or _operator_home_route():
         return None
     from urllib.parse import quote
 
-    agent = ensure_if_enabled(user_id)
-    return f"/agents?open={quote(str(agent['id']), safe='')}" if agent else None
+    return f"/agents?open={quote(str(agent['id']), safe='')}"
 
 
 def is_chief_of_staff(agent: dict[str, Any]) -> bool:
