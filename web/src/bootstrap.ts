@@ -140,6 +140,7 @@ export const BootstrapSchema = z.object({
     name: z.string().nullable(),
     is_admin: z.boolean(),
     can_chat: z.boolean().optional(),
+    can_read_transcripts: z.boolean().optional(),
   }),
   csrf_token: z.string(),
   instance: z.object({
@@ -214,6 +215,7 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      questions: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),

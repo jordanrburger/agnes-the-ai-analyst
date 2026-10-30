@@ -65,7 +65,8 @@ function QuestionsRoute() {
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const search = Route.useSearch()
-  const view = bootstrap.user.is_admin ? (search.view ?? 'open') : 'open'
+  const readOnly = !(bootstrap.user.is_admin && bootstrap.user.can_read_transcripts)
+  const view = readOnly ? 'open' : (search.view ?? 'open')
   const update = useCallback(
     (patch: ListSearch) =>
       void navigate({
@@ -76,7 +77,6 @@ function QuestionsRoute() {
     [navigate],
   )
   const { term, setTerm } = useListState(search, update)
-  const readOnly = !bootstrap.user.is_admin
   const columns = useMemo(
     () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id), topicFindingsOn(bootstrap)),
     [search, bootstrap],

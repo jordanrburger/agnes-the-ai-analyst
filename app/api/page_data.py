@@ -26,6 +26,7 @@ class MemoryReviewPageData(BaseModel):
     curated_domain_ids: list[str] | None = None
     five_tabs: bool | None = None
     review_status: bool | None = None
+    questions: bool | None = None
 
 
 class EditorAssistant(BaseModel):

@@ -57656,6 +57656,8 @@ export interface components {
             five_tabs?: boolean | null;
             /** Metric Owner */
             metric_owner: boolean;
+            /** Questions */
+            questions?: boolean | null;
             /** Review Status */
             review_status?: boolean | null;
             /** Topic Findings */

@@ -66470,6 +66470,17 @@
             "title": "Metric Owner",
             "type": "boolean"
           },
+          "questions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questions"
+          },
           "review_status": {
             "anyOf": [
               {
