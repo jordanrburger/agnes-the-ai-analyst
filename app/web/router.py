@@ -3903,57 +3903,6 @@ async def install_redirect(request: Request):
 
 
 
-@router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
-async def store_edit(
-    entity_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Edit page for a flea-market entity (v37 edit feature).
-
-    Owner or admin only. Pre-fills metadata + lets the submitter
-    optionally upload a new bundle (creates v<N+1>). Skipping the
-    bundle field updates only metadata. Edit is blocked while a
-    prior version is under review — the form surfaces a banner and
-    disables Save in that case (the API gate also enforces 409
-    server-side).
-    """
-    from app.auth.access import is_user_admin
-    from src.store_categories import STORE_CATEGORIES
-
-    entity = store_entities_repo().get(entity_id)
-    if not entity:
-        raise HTTPException(status_code=404, detail="entity_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if entity["owner_user_id"] != user["id"] and not is_admin:
-        # Same 404-no-leak as _enforce_visibility — strangers don't
-        # learn of the entity's existence.
-        raise HTTPException(status_code=404, detail="entity_not_found")
-
-    pending_sub = None
-    if entity.get("visibility_status") == "pending":
-        latest = store_submissions_repo().latest_for_entity(entity_id)
-        if latest and latest.get("status") in ("pending_inline", "pending_llm"):
-            pending_sub = latest
-
-    from src.store_naming import TITLE_ACRONYMS
-
-    ctx = _build_context(
-        request,
-        user=user,
-        entity=entity,
-        is_admin=is_admin,
-        is_owner=entity["owner_user_id"] == user["id"],
-        categories=list(STORE_CATEGORIES),
-        pending_sub=pending_sub,
-        title_acronyms=TITLE_ACRONYMS,
-        owner_username=entity.get("owner_username") or "",
-        lint_findings=store_lint_repo().latest_findings(entity_id, include_dismissed=False),
-    )
-    return templates.TemplateResponse(request, "store_edit.html", ctx)
-
-
 # Legacy /store/{id}, /store, and /my-ai-stack page surfaces all
 # removed. The unified /marketplace?tab=flea + /marketplace?tab=my views
 # replaced the listing pages, /marketplace/flea/{id} is the canonical

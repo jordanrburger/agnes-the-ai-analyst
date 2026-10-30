@@ -1394,6 +1394,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/marketplace/flea/{entity_id}/edit": (
+        "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
+        "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
+        "status`, and an agent edits with `store_update`, so the page-only pre-fill needs no surface of its own"
+    ),
     "/api/marketplace/flea/{entity_id}/viewer": (
         "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
         "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "

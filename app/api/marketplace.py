@@ -2364,6 +2364,85 @@ def flea_viewer(
     return response
 
 
+class FleaEditPending(BaseModel):
+    id: str
+    status: str
+
+
+class FleaEditLintFinding(BaseModel):
+    severity: str
+    message: str
+    doc_url: str = ""
+
+
+class FleaEditResponse(BaseModel):
+    entity_id: str
+    type: str
+    name: str
+    title: str = ""
+    tagline: str = ""
+    description: str = ""
+    category: str = ""
+    video_url: str = ""
+    has_photo: bool
+    version_no: int
+    version: str = ""
+    owner_username: str
+    categories: List[str]
+    title_acronyms: Dict[str, str]
+    pending: Optional[FleaEditPending] = None
+    lint_findings: List[FleaEditLintFinding] = []
+
+
+@router.get("/flea/{entity_id}/edit", response_model=FleaEditResponse)
+def flea_edit(
+    entity_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> FleaEditResponse:
+    """What the edit page of a flea entity pre-fills: its metadata, the
+    current version, the review that locks Save while it runs, and the
+    linter's advisory findings. Owner or admin only; anyone else gets the
+    same 404 a missing entity gives, so the entity's existence does not leak."""
+    from app.auth.elevation import admin_reach
+    from src.repositories import store_lint_repo
+    from src.store_categories import STORE_CATEGORIES
+    from src.store_naming import TITLE_ACRONYMS, strip_archive_suffix
+
+    entity = store_entities_repo().get(entity_id)
+    if not entity or (entity["owner_user_id"] != user["id"] and not admin_reach(user, conn)):
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    refuse_principal_read(user)
+
+    pending = None
+    if entity.get("visibility_status") == "pending":
+        latest = store_submissions_repo().latest_for_entity(entity_id)
+        if latest and latest.get("status") in ("pending_inline", "pending_llm"):
+            pending = FleaEditPending(id=latest["id"], status=latest["status"])
+
+    return FleaEditResponse(
+        entity_id=entity_id,
+        type=entity["type"],
+        name=strip_archive_suffix(entity.get("name") or ""),
+        title=entity.get("title") or "",
+        tagline=entity.get("tagline") or "",
+        description=entity.get("description") or "",
+        category=entity.get("category") or "",
+        video_url=entity.get("video_url") or "",
+        has_photo=bool(entity.get("photo_path")),
+        version_no=entity.get("version_no") or 1,
+        version=entity.get("version") or "",
+        owner_username=entity.get("owner_username") or "",
+        categories=list(STORE_CATEGORIES),
+        title_acronyms=dict(TITLE_ACRONYMS),
+        pending=pending,
+        lint_findings=[
+            FleaEditLintFinding(severity=f["severity"], message=f["message"], doc_url=f.get("doc_url") or "")
+            for f in store_lint_repo().latest_findings(entity_id, include_dismissed=False)
+        ],
+    )
+
+
 def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:
     """The mutation body of ``POST /curated/{marketplace_id}/{plugin_name}/
     install`` — see the route's own former docstring. Extracted so
