@@ -336,7 +336,7 @@ auth:
 #
 #   # Expose the user-facing MCP connector surface — Agnes's OWN server, i.e.
 #   # the /me/ai-connector and /mcp-connect install-instruction pages, the MCP
-#   # tab of /how-it-works#connect, and their nav/palette entries. On by
+#   # tab of /home#connect, and their nav/palette entries. On by
 #   # default (current behavior). Set false on a VPN/intranet-only instance
 #   # whose cloud-side MCP clients (e.g. a hosted connector resolved from
 #   # outside the network) can never reach the endpoint, so users are not
@@ -553,6 +553,7 @@ auth:
 #   recheck_interval_days: 14     # re-run each item's checks this often; 0 = only when asked
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
+#   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
 
 # company_decisions:
 #   enabled: false
@@ -2343,6 +2344,7 @@ studio:
 #     max_turns_ceiling: 200
 #     tool_timeout_s_ceiling: 3600
 #     run_budget_usd_ceiling: 50
+#     max_run_minutes_ceiling: 30  # max_run_minutes bound (scout_runtime); 60 suits Scout Runs
 
 
 # --- SharePoint ACL mirroring (optional, gated by sharepoint.enabled above) ---
@@ -2736,7 +2738,6 @@ studio:
 #   enabled: false
 #   provider: gemini
 #   model: gemini-3.1-flash-live-preview
-#   api_version: v1alpha
 #   max_concurrent_calls: 20
 #   agent_max_concurrent_calls: 10
 #   max_call_minutes: 20

@@ -135,6 +135,7 @@ from rich.table import Table
 
 from cli.client import api_get, api_patch, api_post
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
 
 admin_sharepoint_app = typer.Typer(help="Maintain SharePoint connections: crawls, facts, splits and permissions.")
@@ -676,7 +677,7 @@ def scope_bulk_add(
     paths: List[str] = list(path)
     if paths_file is not None:
         try:
-            raw = json.loads(paths_file.read_text(encoding="utf-8"))
+            raw = json.loads(decode_user_text(paths_file))
         except (OSError, ValueError) as exc:
             typer.echo(f"Error: could not read {paths_file}: {exc}", err=True)
             raise typer.Exit(1) from exc

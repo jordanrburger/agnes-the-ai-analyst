@@ -22,7 +22,49 @@ export function matchesTemplate(serverOrRouterTemplate: string, pathname: string
   return new RegExp(pattern).test(pathname)
 }
 
-export type ServerRoute = { path: string; spa: boolean; literal_siblings?: string[] }
+export function templateParams(
+  serverTemplate: string,
+  pathname: string,
+): Record<string, string> | null {
+  const template = serverTemplate.replace(TRAILING_PATH_PARAM, '/$')
+  const hasSplat = TRAILING_SPLAT.test(template)
+  const parts = (hasSplat ? template.slice(0, -2) : template).split(PARAM)
+  const names = parts.filter((_part, i) => i % 2 === 1)
+  const source = parts
+    .map((part, i) => (i % 2 === 1 ? '([^/]+)' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('')
+  const match = new RegExp(hasSplat ? `^${source}/(.+)$` : `^${source}$`).exec(pathname)
+  if (!match) return null
+  const values = match.slice(1).map((value) => {
+    try {
+      return decodeURIComponent(value)
+    } catch {
+      return value
+    }
+  })
+  const params: Record<string, string> = {}
+  names.forEach((name, i) => {
+    params[name] = values[i] ?? ''
+  })
+  if (hasSplat) params._splat = values[names.length] ?? ''
+  return params
+}
+
+export type ServerRoute = {
+  path: string
+  spa: boolean
+  literal_siblings?: string[]
+  chrome?: 'admin' | 'app' | 'bare'
+}
+
+export type ClientNavigation = { topbar: boolean } | null
+
+export function clientNavigation(bootstrap: {
+  client_navigation?: boolean
+  nav?: { style: string }
+}): ClientNavigation {
+  return bootstrap.client_navigation ? { topbar: bootstrap.nav?.style === 'topbar' } : null
+}
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
 // literal sibling the template would also match (`/admin/data-packages/new` under
@@ -38,6 +80,26 @@ export function servedAsSpa(routes: ServerRoute[], pathname: string): boolean {
   )
 }
 
+export function serverRouteFor<R extends ServerRoute>(routes: R[], path: string): R | undefined {
+  return (
+    routes.find((r) => r.path === path) ??
+    routes.find(
+      (r) => r.spa && matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
+    )
+  )
+}
+
+export function shellKey(
+  routes: ServerRoute[],
+  path: string,
+  navigation: ClientNavigation,
+): string {
+  if (!navigation) return shellSection(path)
+  const chrome = serverRouteFor(routes, path.split('?')[0] ?? path)?.chrome ?? 'app'
+  if (chrome !== 'admin') return chrome
+  return navigation.topbar ? `admin:${shellSection(path)}` : 'app'
+}
+
 export function shellSection(path: string): string {
   const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
   return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
@@ -48,9 +110,13 @@ export function leavesShell(
   currentRoute: string,
   href: string,
   embedded: boolean,
+  navigation: ClientNavigation = null,
 ): boolean {
   if (!href.startsWith('/') || href.startsWith('//')) return true
   const pathname = href.split(/[?#]/)[0] ?? href
   if (!servedAsSpa(routes, pathname)) return true
-  return !embedded && shellSection(pathname) !== shellSection(currentRoute)
+  return (
+    !embedded &&
+    shellKey(routes, pathname, navigation) !== shellKey(routes, currentRoute, navigation)
+  )
 }

@@ -69,7 +69,7 @@ def test_root_redirect_authed_user_uses_home_route(fresh_db, monkeypatch):
     the configured home route, not the hard-coded ``/dashboard``.
 
     A fresh user has never onboarded, so ``resolve_post_login_redirect``
-    sends them to the agent picker (``/how-it-works#connect``) regardless
+    sends them to the agent picker (``/home#connect``) regardless
     of ``AGNES_HOME_ROUTE`` — the configured route only takes over once
     onboarding is marked done.
     """

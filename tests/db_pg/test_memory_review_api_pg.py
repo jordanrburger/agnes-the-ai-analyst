@@ -6,7 +6,7 @@ import pytest
 
 from src.corporate_memory.scope import MemoryReader
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 
 _PERSON_CREDENTIAL_REQUIRED = "This endpoint requires a signed-in person's session or their own personal access token"

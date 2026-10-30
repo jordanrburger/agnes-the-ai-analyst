@@ -140,11 +140,21 @@ def test_an_evaluation_stops_only_when_even_the_best_remaining_outcome_misses_th
     assert cannot_verify(results, margin=0.5) is futile
 
 
-def test_a_futile_verdict_reports_the_rates_of_the_runs_that_happened():
-    verdict = futile_verdict([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 0, 0)])
+@pytest.mark.parametrize(
+    ("results", "reason", "rates"),
+    [
+        ([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 0, 2)], "no_lift", (0.0, 0.0)),
+        ([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 3, 3)], "regression", (1.0, 0.0)),
+        ([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 0, 1)], "no_lift", (None, 0.0)),
+        ([_open("c1", "candidate", 0, 0), _open("c1", "baseline", 3, 3)], "no_lift", (1.0, None)),
+    ],
+)
+def test_a_futile_verdict_matches_the_full_scoring_when_every_arm_is_complete_and_hides_partial_rates(
+    results, reason, rates
+):
+    verdict = futile_verdict(results, margin=0.5)
     assert (verdict.status, verdict.reason, verdict.baseline_rate, verdict.candidate_rate) == (
         "unverified",
-        "no_lift",
-        None,
-        0.0,
+        reason,
+        *rates,
     )

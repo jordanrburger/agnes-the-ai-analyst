@@ -1,6 +1,6 @@
 import { Collapsible, FormGroup, Label, TextInput } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { IdentitySection } from './IdentitySection'
 import { addressHint, type BuilderAgent, type WorkingCopy } from './model'
 
@@ -8,8 +8,12 @@ export interface ConfigPaneProps {
   agent: BuilderAgent
   isNew: boolean
   readOnly: boolean
-  moreOpenByDefault: boolean
+  moreOpen: boolean
+  onMoreOpenChange: (open: boolean) => void
   onEdit: <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) => void
+  sections?: ReactNode
+  banner?: ReactNode
+  moreSections?: ReactNode
   children?: ReactNode
 }
 
@@ -29,15 +33,20 @@ export function ConfigPane({
   agent,
   isNew,
   readOnly,
-  moreOpenByDefault,
+  moreOpen,
+  onMoreOpenChange,
   onEdit,
+  sections,
+  banner,
+  moreSections,
   children,
 }: ConfigPaneProps) {
-  const [moreOpen, setMoreOpen] = useState(moreOpenByDefault)
   return (
     <>
+      {banner}
       <IdentitySection number={1} agent={agent} readOnly={readOnly} onEdit={onEdit} />
-      <Collapsible open={moreOpen} onOpenChange={setMoreOpen} className="builder-section">
+      {sections}
+      <Collapsible open={moreOpen} onOpenChange={onMoreOpenChange} className="builder-section">
         <div className="builder-section__head">
           <Collapsible.Trigger className="builder-section__toggle">
             <h3>More settings</h3>
@@ -46,12 +55,12 @@ export function ConfigPane({
         </div>
         <Collapsible.Content forceMount hidden={!moreOpen}>
           <div className="builder-section__body">
-            {isNew ? (
+            {!isNew && <AddressField agent={agent} />}
+            {moreSections}
+            {isNew && (
               <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
                 Triggers, approvals, credentials and run limits are here once you save the draft.
               </p>
-            ) : (
-              <AddressField agent={agent} />
             )}
           </div>
         </Collapsible.Content>

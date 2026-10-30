@@ -100,7 +100,7 @@ def test_builder_creates_entity(video_ctx, domain, texts, selects):
     page = ctx.new_page()
     try:
         # LOCAL_DEV_MODE auto-logs in as admin, so we land straight on the page.
-        page.goto(f"{base}/admin/studio/{domain}", wait_until="domcontentloaded")
+        page.goto(f"{base}/_legacy/admin/studio/{domain}", wait_until="domcontentloaded")
         page.wait_for_selector("#studio-create", timeout=15_000)
         for key, val in texts.items():
             page.fill(f"#studio-f-{key}", val)
@@ -127,7 +127,7 @@ def test_skill_builder_shows_advisory_lint_then_publishes(video_ctx):
     )
     page = ctx.new_page()
     try:
-        page.goto(f"{base}/admin/studio/skill", wait_until="domcontentloaded")
+        page.goto(f"{base}/_legacy/admin/studio/skill", wait_until="domcontentloaded")
         page.wait_for_selector("#studio-create", timeout=15_000)
         page.fill("#studio-f-name", "e2e-bloated-skill")
         page.fill(
@@ -168,7 +168,7 @@ def test_live_agent_assists_in_data_package_builder(video_ctx):
     )
     page = ctx.new_page()
     try:
-        page.goto(f"{base}/admin/studio/data-package", wait_until="domcontentloaded")
+        page.goto(f"{base}/_legacy/admin/studio/data-package", wait_until="domcontentloaded")
         page.wait_for_selector("#studio-msg", timeout=15_000)
         # The assistant panel opens a profiled chat session on load; the
         # sandbox spawn takes a few seconds before it can receive a message.
@@ -205,7 +205,7 @@ def test_admin_review_approves_a_suggestion(video_ctx):
         assert seed.ok, seed.status
         sid = seed.json()["id"]
 
-        page.goto(f"{base}/admin/studio/suggestions", wait_until="domcontentloaded")
+        page.goto(f"{base}/_legacy/admin/studio/suggestions", wait_until="domcontentloaded")
         page.wait_for_selector(f'button[data-id="{sid}"][data-act="approve"]', timeout=15_000)
         page.click(f'button[data-id="{sid}"][data-act="approve"]')
         # After approval the pending list no longer shows the card.

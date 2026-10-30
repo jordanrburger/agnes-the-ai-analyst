@@ -1018,7 +1018,7 @@ supported responses, pick one:
      complete "Claude as my assistant" experience despite being VPN-only,
      expose `/api/mcp/http*` and `/.well-known/*` instead — the same
      general, OAuth-authenticated MCP connector already documented as the
-     normal manual-connector flow at `/how-it-works#connect` (any signed-in
+     normal manual-connector flow at `/home#connect` (any signed-in
      user, full RBAC access as that user). This is the option that actually
      shows up in Claude Desktop/Claude.ai's own connector settings (Option
      A's plain REST endpoint does not); once connected, the signed-in user
@@ -1032,7 +1032,7 @@ supported responses, pick one:
    set `mcp.connector_ui_enabled: false` in `instance.yaml` (or
    `AGNES_MCP_CONNECTOR_UI_ENABLED=0`) — see [`CONFIGURATION.md`](CONFIGURATION.md).
    This hides the user-facing install instructions (`/me/ai-connector`,
-   `/mcp-connect`, the MCP tab of `/how-it-works#connect`, and their nav
+   `/mcp-connect`, the MCP tab of `/home#connect`, and their nav
    entries) so users on a private-network-only instance are never shown a
    setup path that cannot work for them. **UI only** — the MCP endpoints
    themselves keep serving in-network clients exactly as before; this does

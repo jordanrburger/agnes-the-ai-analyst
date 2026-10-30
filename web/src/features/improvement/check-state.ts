@@ -45,7 +45,9 @@ const COULD_NOT_CHECK: Record<string, string> = {
   incomplete: 'the run never finished',
   stale: 'the run never finished',
   abandoned: 'the run stopped',
-  audience_not_checkable: 'checks cannot run as a group',
+  audience_not_checkable: 'it is shared with a group, and checks run only as everyone',
+  domains_deleted: 'every memory domain it names was deleted',
+  no_domain: 'it is in no memory domain',
   directive_flagged: 'it reads as an instruction',
 }
 
@@ -105,8 +107,10 @@ export const checkState = (subject: CheckSubject): CheckState => {
   if (evaluation.status === 'verified') return { ...plain('verified'), passed: true }
   if (evaluation.status === 'abandoned') return couldNotCheck(subject, 'abandoned')
   const reason = evaluation.reason ?? ''
-  if (reason === 'no_lift')
+  if (reason === 'no_lift' || reason === 'checks_redrafted')
     return { ...plain('no_gain'), reason: 'not enough gain to pass', failed: true }
+  if (reason === 'unproven')
+    return { ...plain('no_gain'), reason: 'checks could not show this helps', failed: true }
   if (reason === 'regression')
     return { ...plain('failed'), reason: 'a check got worse with it', failed: true }
   return couldNotCheck(subject, reason)

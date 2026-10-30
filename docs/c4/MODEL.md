@@ -980,6 +980,8 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — The caller's own repository row and Local-Only Paths [in-process]
   - → `stateDisk` Instance data disk — One bare repository per person under DATA_DIR/knowledge-repositories [git]
   - → `appState` App state — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
+- Used by:
+  - ← `apiBroker` Secret broker — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
 
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
@@ -995,6 +997,7 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
   - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
   - ← `apiMcp` MCP server — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
+  - ← `gwChatManager` ChatManager — Renews the writer lease of a live sandbox every minute, frees one whose run ended, and does not respawn a crashed run that holds it [in-process]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Personal Knowledge Repository counts and erase [HTTPS]
 
@@ -1004,7 +1007,7 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules (an agent may only propose one from the owner's live web chat with the agent_schedule_propose tool; the schedule exists once the owner presses Create on the confirmation page, a browser-only step that refuses every sandbox credential, PAT and connector token), signed inbound triggers, voice settings, pausing and resuming an agent (owner; a stored pause stops its schedules, runs, chat turns and brokered model calls), the agent tasks an unattended run keeps per subject (the task_continue and agent_task_list tools, the final delivery of post_to_conversation, and the owner's list, cancel and retry), the agent's contact list (owner consent that the agent may share what it worked on with a person who can run it) and the ask_contact tool, which asks one contact a question, puts the task to wait and yields the run, with the addressee's answer route (human credential only, the question's stored state decides between answer, late answer and ignored), the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules (an agent may only propose creating, changing, pausing, resuming or deleting one from the owner's live web chat with the agent_schedule_propose tool, after reading its schedules with the agent_schedule_list tool; the change happens once the owner presses the action button on the confirmation card or page, a browser-only step that refuses every sandbox credential, PAT and connector token and applies it in one transaction that checks the schedule's configuration revision), signed inbound triggers, voice settings, pausing and resuming an agent (owner; a stored pause stops its schedules, runs, chat turns and brokered model calls), the agent tasks an unattended run keeps per subject (the task_continue and agent_task_list tools, the final delivery of post_to_conversation, and the owner's list, cancel and retry), the agent's contact list (owner consent that the agent may share what it worked on with a person who can run it) and the ask_contact tool, which asks one contact a question, puts the task to wait and yields the run, with the addressee's answer route (human credential only, the question's stored state decides between answer, late answer and ignored), the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
@@ -1054,7 +1057,7 @@ One LLM turn per request for the agent, skill, data-package, MCP-source and sema
 
 *Component · FastAPI*
 
-Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly and per-run budget and usage metering; in-process replay of agnes API, MCP and data-app calls under the ticket's real identity; git smart HTTP with the agent's credential; and an OTLP relay. Plus /api/kai/\* for the kai-agent engine. Credentials are injected server-side and never enter the sandbox; replay adds no privilege.
+Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly and per-run budget and usage metering; in-process replay of agnes API, MCP and data-app calls under the ticket's real identity; git smart HTTP with the agent's credential; the sandbox repository route, which serves the session owner's own Personal Knowledge Repository in-process to a sandbox of an agent they own and takes the writer lease for the run; and an OTLP relay. Plus /api/kai/\* for the kai-agent engine. Credentials are injected server-side and never enter the sandbox; replay adds no privilege.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Binds the restricted principal to every brokered request [in-process]
@@ -1062,6 +1065,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `gwChatChannels` Chat Channels — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
   - → `apiAppFactory` App factory and process roles — Replays agnes API and MCP calls in-process under a minted session token [ASGI]
   - → `apiDataApps` Hosted data apps — Data-app control-plane replay [in-process]
+  - → `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
   - → `apiMcp` MCP server — Relays the kai engine's MCP requests [HTTP]
   - → `apiLlmObservability` LLM observability and cost — One record per model call; scrubs relayed sandbox OTLP [in-process]
   - → `anthropic` Anthropic API — Forwards the prompt with a server-side key or federated token [HTTPS]
@@ -1983,6 +1987,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `stateDisk` Instance data disk — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — Renews the writer lease of a live sandbox every minute, frees one whose run ended, and does not respawn a crashed run that holds it [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Constructs ChatManager when the gateway role is enabled [in-process]
   - ← `apiSemanticApi` Semantic layer API — Auto-draft sweep runs headless sessions [in-process]

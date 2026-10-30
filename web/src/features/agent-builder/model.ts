@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { parseToolsHealth, type ToolsHealth } from './ingredients'
 
 export type PageContext = components['schemas']['AgentBuilderPageContext']
 export type KnowledgeSource = components['schemas']['KnowledgeSource']
@@ -45,6 +46,7 @@ export interface BuilderAgent extends WorkingCopy {
   mine: boolean
   prompt_binding: { git_path: string } | null
   voice_enabled: boolean
+  tools_health: ToolsHealth
 }
 
 export const NEW_AGENT_ID = 'new-agent'
@@ -83,6 +85,7 @@ export function parseAgent(raw: unknown): BuilderAgent {
     mine: row.mine !== false,
     prompt_binding: binding(row.prompt_binding),
     voice_enabled: row.voice_enabled === true,
+    tools_health: parseToolsHealth(row),
     name: text(row.name),
     role: text(row.role),
     instructions: text(row.instructions),
@@ -105,6 +108,7 @@ export function newAgent(prefill?: TemplatePrefill['fields'] | null): BuilderAge
     mine: true,
     prompt_binding: null,
     voice_enabled: false,
+    tools_health: parseToolsHealth(null),
     name: prefill?.name ?? '',
     role: prefill?.role ?? '',
     instructions: prefill?.instructions ?? '',

@@ -81,7 +81,7 @@ export const ChatLanding = ({
       {starters}
       {view.offerTools && (
         <AppLink
-          href="/how-it-works#connect"
+          href="/home#connect"
           className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-primary"
         >
           <Link2 aria-hidden size={14} />

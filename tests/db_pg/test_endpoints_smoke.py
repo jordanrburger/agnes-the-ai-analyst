@@ -542,7 +542,18 @@ class TestMemorySignalsSmoke:
         assert c.get("/api/memory/signals", headers=h).status_code == 403
 
 
+@pytest.mark.usefixtures("corporate_memory_on")
 class TestMemoryReviewSmoke:
+    def test_refused_while_corporate_memory_is_off(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.memory_review.delivery_enabled", lambda: False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/memory/proposals", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            return
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == {"code": "feature_disabled", "feature": "corporate_memory"}
+
     def test_lists(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         for path, key in (("/api/memory/proposals", "proposals"), ("/api/memory/items", "items")):
@@ -570,6 +581,8 @@ class TestMemoryReviewSmoke:
 
     def test_merge_is_off_until_switched_on(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
         body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
         r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
         assert r.status_code == 404, r.text
@@ -577,18 +590,24 @@ class TestMemoryReviewSmoke:
 
     def test_reach_preview_is_off_until_switched_on(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
         r = c.get("/api/memory/reach", params={"scope": "all"}, headers=h)
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == {"error": "memory_decision_effects_disabled"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
         r = c.get("/api/memory/proposals", headers=h)
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
     def test_curator_tools_are_off_until_switched_on(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
         responses = [
             c.get("/api/memory/curated-questions", headers=h),
             c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),
@@ -644,6 +663,7 @@ class TestMemoryReceivedSmoke:
         assert [r.status_code for r in responses[1:]] == [404] * 3, [r.text for r in responses]
 
 
+@pytest.mark.usefixtures("corporate_memory_on")
 class TestMemoryChecksSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
@@ -662,6 +682,10 @@ class TestMemoryChecksSmoke:
         assert responses[2].json()["detail"] == {"error": "proposal_not_found"}
 
     def test_requires_a_curator(self, seeded_app_both):
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip(
+                "the memory review API answers the typed 501 on DuckDB (test_every_route_answers_on_both_backends)"
+            )
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         responses = [
             c.get("/api/memory/checks", headers=h),
@@ -757,6 +781,22 @@ class TestArtifactAccessRequestsSmoke:
             assert r.status_code == 404
         assert c.get(f"{self._BASE}/mine?share_id=abc", headers=owner).status_code == 404
         assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
+
+
+class TestArtifactPageContextSmoke:
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_unknown_artifact(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/artifacts/missing/page-context", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == (501 if seeded_app_both["backend"] == "duckdb" else 404), r.text
 
 
 class TestArtifactsStoreCredentialsSmoke:
@@ -1093,6 +1133,11 @@ class TestMeSmoke:
         r = seeded_app_both["client"].post("/api/me/onboarded", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 204)
 
+    def test_me_journey_use_anywhere(self, seeded_app_both):
+        r = seeded_app_both["client"].post("/api/me/journey/use-anywhere", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json() == {"use_anywhere": True}
+
     def test_me_elevation_toggle(self, seeded_app_both):
         c = seeded_app_both["client"]
         r = c.post(
@@ -1119,6 +1164,12 @@ class TestStudioDomainsSmoke:
         assert r.status_code == 200, r.text
         body = r.json()
         assert body and all(set(d) == {"slug", "title", "subtitle"} for d in body)
+
+    def test_get_domain(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
+        r = seeded_app_both["client"].get("/api/studio/domains/skill", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["submit_directly"] is True
 
     def test_list_domains_403s_when_studio_disabled(self, seeded_app_both, monkeypatch):
         monkeypatch.setenv("AGNES_STUDIO_ENABLED", "0")
@@ -3013,6 +3064,43 @@ class TestLibrarySmoke:
         assert rr.status_code == 200
         assert rr.json()["row"]["access"]["member"] is False
 
+    def test_collection_page_and_facts_answer_on_both_backends(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        h = _analyst_headers(seeded_app_both)
+        rc = client.post("/api/collections", json={"name": "Collection Page Smoke"}, headers=h)
+        assert rc.status_code == 201, rc.text
+        slug = rc.json()["slug"]
+
+        page = client.get(f"/api/library/collections/{slug}", headers=h)
+        assert page.status_code == 200, page.text
+        assert page.json()["files_total_all"] == 0
+        facts = client.get(f"/api/library/collections/{slug}/facts", headers=h)
+        assert facts.status_code == 200, facts.text
+        assert client.get("/api/library/collections/no-such-slug", headers=h).status_code == 404
+
+    def test_collection_file_page_answers_on_both_backends(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        h = _analyst_headers(seeded_app_both)
+        rc = client.post("/api/collections", json={"name": "File Page Smoke"}, headers=h)
+        assert rc.status_code == 201, rc.text
+        slug = rc.json()["slug"]
+
+        corpus_id = rc.json()["id"]
+        up = client.post(
+            f"/api/collections/{corpus_id}/files",
+            files=[("files", ("notes.txt", b"hello", "text/plain"))],
+            headers=h,
+        )
+        assert up.status_code == 201, up.text
+        file_id = up.json()[0]["file_id"]
+
+        page = client.get(f"/api/library/collections/{slug}/files/{file_id}", headers=h)
+        assert page.status_code == 200, page.text
+        assert page.json()["filename"] == "notes.txt"
+        graph = client.get(f"/api/library/collections/{slug}/files/{file_id}/graph", headers=h)
+        assert graph.status_code == 200, graph.text
+        assert client.get(f"/api/library/collections/{slug}/files/no-such-file", headers=h).status_code == 404
+
 
 # ---------------------------------------------------------------------------
 # CLI — CliRunner through in-process transport
@@ -3057,7 +3145,14 @@ class TestLibraryConnectionsSmoke:
         shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)
         assert shown.status_code == 200, shown.text
         assert shown.json()["detail"]["tools"] == [
-            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True, "agents_allowed": True, "agents_refusal": None}
+            {
+                "name": "smoke_create_task",
+                "description": "Create a task.",
+                "mutating": True,
+                "allowed": True,
+                "agents_allowed": True,
+                "agents_refusal": None,
+            }
         ]
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)
@@ -4084,6 +4179,7 @@ class TestWalletFinance:
             c.get("/api/v1/wallet/overview", headers=h),
             c.get("/api/v1/wallet/finance/purchases", headers=h),
             c.get("/api/v1/wallet/merchants", headers=h),
+            c.get("/api/v1/wallet/merchants/missing", headers=h),
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
             c.get("/api/v1/wallet/notices", headers=h),
             c.post("/api/v1/wallet/freeze", headers=h, json={"reason": "smoke"}),
@@ -4103,6 +4199,7 @@ class TestWalletFinance:
             overview,
             purchases,
             merchants,
+            merchant,
             patched,
             notices,
             freeze,
@@ -4117,6 +4214,7 @@ class TestWalletFinance:
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json()["purchases"] == []
         assert merchants.status_code == 200 and merchants.json() == []
+        assert merchant.status_code == 404 and merchant.json()["detail"] == {"code": "merchant_not_found"}
         assert patched.status_code == 404
         assert freeze.status_code == 404 and unfreeze.status_code == 404
         assert resume.status_code == 404

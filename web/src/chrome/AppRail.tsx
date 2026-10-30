@@ -1,5 +1,6 @@
 import { useLocation } from '@tanstack/react-router'
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import { railPlaceOf } from './history/model'
 import { RailHistory } from './history/RailHistory'
 import { attention, useStatusVersion } from './history/sessionStatus'
 import { RailAccount } from './RailAccount'
+import { RailFootCards, useRailCards, usePopover } from './RailCards'
 import {
   activeRows,
   holderActiveHref,
@@ -136,6 +138,8 @@ export function AppRail({ nav }: { nav: Nav }) {
   const bell = nav.bell
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
+  const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true
+  const sectioned = can.home_dashboard === true
   const review = nav.memory_review ?? null
   const reviewHint = review
     ? `${review.ready} ${plural(review.ready, 'proposal', 'proposals')} ready to decide`
@@ -147,6 +151,30 @@ export function AppRail({ nav }: { nav: Nav }) {
   const [agentUnread, setAgentUnread] = useState(false)
   useStatusVersion()
   const chatsAttention = attention()
+  const topbar = nav.style === 'topbar'
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1025px)').matches)
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)')
+    const apply = () => setWide(query.matches)
+    query.addEventListener('change', apply)
+    return () => query.removeEventListener('change', apply)
+  }, [])
+  const tucked = topbar && wide
+  const setMenuOpen = menus.setOpen
+  const closeMenus = useCallback(() => setMenuOpen(null), [setMenuOpen])
+  const cards = useRailCards(nav, pathname, adminPage, closeMenus)
+  const overflowPanel = useRef<HTMLDivElement>(null)
+  const placeOverflow = useCallback(() => {
+    closeMenus()
+    const panel = overflowPanel.current
+    const toggle = document.getElementById('rail-overflow-toggle')
+    const rail = navRef.current
+    if (!panel || !toggle || !rail) return
+    const r = toggle.getBoundingClientRect()
+    panel.style.top = `${Math.round(rail.getBoundingClientRect().bottom + 6)}px`
+    panel.style.right = `${Math.round(Math.max(12, window.innerWidth - r.right))}px`
+  }, [closeMenus])
+  const overflow = usePopover(placeOverflow)
 
   const toggleCollapsed = () => {
     setHeld(false)
@@ -241,7 +269,8 @@ export function AppRail({ nav }: { nav: Nav }) {
       } else if (mod && e.shiftKey && !e.altKey && e.code === 'KeyO' && can.can_chat) {
         if (document.querySelector('dialog[open]')) return
         e.preventDefault()
-        document.getElementById('new-chat')?.click()
+        if (askUnified) openSearch()
+        else document.getElementById('new-chat')?.click()
       } else if (e.key === '?' && !mod && !e.altKey && !editable(e.target)) {
         if (document.querySelector('dialog[open]')) return
         e.preventDefault()
@@ -280,10 +309,12 @@ export function AppRail({ nav }: { nav: Nav }) {
     panel.style.top = `${Math.max(16, Math.min(top, window.innerHeight - 16 - maxH))}px`
   }, [chats.isOpen])
 
-  const iconMode = !adminMode && (collapsed || held)
+  const overflowRows = !!can.can_chat || !!can.can_agent_profiles
+  const iconMode = !adminMode && !topbar && (collapsed || held)
   const navClass = [
     'rail',
     adminMode ? 'rail-admin-mode' : '',
+    topbar ? 'rail-topbar' : '',
     named ? 'rail-flat' : '',
     iconMode ? 'rail-icon-mode' : '',
     navOpen ? 'is-nav-open' : '',
@@ -294,6 +325,15 @@ export function AppRail({ nav }: { nav: Nav }) {
   const agentsHint = nav.agent_attention
     ? `${nav.agent_attention} ${plural(nav.agent_attention, 'schedule needs', 'schedules need')} you`
     : ''
+  const workflowsRow = can.can_workflows ? (
+    <Row
+      id="nav-workflows"
+      href="/workflows"
+      on={is('workflows')}
+      icon={<Glyphs.workflows />}
+      label="Workflows"
+    />
+  ) : null
   const agentsRow = (
     <Row
       id="nav-agents"
@@ -303,6 +343,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       label="Agents"
       hint={agentsHint}
       ariaLabel={agentsHint ? `Agents — ${agentsHint}` : undefined}
+      extra={tucked ? { role: 'menuitem' } : undefined}
     >
       {nav.agent_attention ? (
         <span className="rail-i-attn" aria-hidden="true" title={agentsHint}>
@@ -322,6 +363,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       linkRef={chats.trigger.ref}
       extra={{
         'data-chats-flyout-trigger': '',
+        role: tucked ? 'menuitem' : undefined,
         'data-attention': chatsAttention > 0 ? String(chatsAttention) : undefined,
         ...(history
           ? {
@@ -343,7 +385,11 @@ export function AppRail({ nav }: { nav: Nav }) {
   const searchRow = (
     <button
       type="button"
-      className="rail-i rail-search-row"
+      className={
+        askUnified
+          ? 'rail-i rail-search-row rail-search-row--shown rail-search-row--field'
+          : 'rail-i rail-search-row'
+      }
       id="rail-search-trigger"
       aria-haspopup="dialog"
       aria-controls="agnes-search"
@@ -352,7 +398,7 @@ export function AppRail({ nav }: { nav: Nav }) {
     >
       <AgnesIcon name="search" />
       <span className="rail-i-label" data-shortcut-label="search" data-shortcut-text="⌘K">
-        Search
+        {askUnified ? 'Ask or search' : 'Search'}
       </span>
       <kbd className="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-search-shortcut>
         ⌘K
@@ -407,11 +453,15 @@ export function AppRail({ nav }: { nav: Nav }) {
         </AppLink>
         <button
           type="button"
-          className="rail-toggle rail-search-icon"
+          className={
+            askUnified
+              ? 'rail-toggle rail-search-icon rail-search-icon--row'
+              : 'rail-toggle rail-search-icon'
+          }
           data-search-trigger
           aria-haspopup="dialog"
           aria-controls="agnes-search"
-          aria-label="Search"
+          aria-label={askUnified ? 'Ask or search' : 'Search'}
           aria-keyshortcuts="Meta+K Control+K"
           onClick={openSearch}
         >
@@ -422,7 +472,7 @@ export function AppRail({ nav }: { nav: Nav }) {
             data-shortcut-label="search"
             data-shortcut-text="⌘K"
           >
-            Search
+            {askUnified ? 'Ask or search' : 'Search'}
           </span>
         </button>
         {adminMode ? null : (
@@ -510,6 +560,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 <Row
                   id="new-chat"
                   href="/chat"
+                  className={askUnified ? 'rail-i--unified-hidden' : undefined}
                   on={is('new-chat')}
                   icon={icon('new-chat', is('new-chat'))}
                   label="New chat"
@@ -524,8 +575,9 @@ export function AppRail({ nav }: { nav: Nav }) {
                   </kbd>
                 </Row>
               ) : null}
+              {askUnified ? searchRow : null}
               {lookNext ? null : inboxRow}
-              {searchRow}
+              {askUnified ? null : searchRow}
               {can.home_dashboard ? (
                 <Row
                   id="nav-home"
@@ -536,11 +588,19 @@ export function AppRail({ nav }: { nav: Nav }) {
                 />
               ) : null}
               {lookNext ? inboxRow : null}
-              {named || !lookNext ? chatsRow : null}
-              {named && can.can_agent_profiles ? agentsRow : null}
+              {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
+              {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
             </div>
-            <div className="rail-nav rail-nav-browse">
-              {lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+            <div
+              className={
+                sectioned
+                  ? 'rail-nav rail-nav-browse rail-nav--sectioned'
+                  : 'rail-nav rail-nav-browse'
+              }
+            >
+              {!tucked && can.can_agent_profiles && (sectioned || (lookNext && !named))
+                ? agentsRow
+                : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -559,6 +619,8 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Apps"
                 />
               ) : null}
+              {sectioned ? workflowsRow : null}
+              {sectioned ? <div className="rail-gap" aria-hidden="true" /> : null}
               {can.can_company_decisions ? (
                 <Row
                   id="nav-decisions"
@@ -584,16 +646,10 @@ export function AppRail({ nav }: { nav: Nav }) {
                   ) : null}
                 </Row>
               ) : null}
-              {can.can_workflows ? (
-                <Row
-                  id="nav-workflows"
-                  href="/workflows"
-                  on={is('workflows')}
-                  icon={<Glyphs.workflows />}
-                  label="Workflows"
-                />
-              ) : null}
-              {!lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+              {sectioned ? null : workflowsRow}
+              {!tucked && !lookNext && can.can_agent_profiles && !named && !sectioned
+                ? agentsRow
+                : null}
               {named ? (
                 <>
                   <Row
@@ -628,19 +684,21 @@ export function AppRail({ nav }: { nav: Nav }) {
               />
               {can.rail_library_bands && !named ? (
                 <>
-                  <Row
-                    id="nav-marketplace"
-                    href="/library?scope=available"
-                    on={is('marketplace')}
-                    icon={icon('marketplace', is('marketplace'))}
-                    label="Marketplace"
-                  />
+                  {can.plugins_destination ? null : (
+                    <Row
+                      id="nav-marketplace"
+                      href="/library?scope=available"
+                      on={is('marketplace')}
+                      icon={icon('marketplace', is('marketplace'))}
+                      label="Marketplace"
+                    />
+                  )}
                   <Row
                     id="nav-data-packages"
                     href="/library?section=data_package"
                     on={is('data-packages')}
                     icon={icon('data', is('data-packages'))}
-                    label="Data Packages"
+                    label="Data packages"
                   />
                   <Row
                     id="nav-memory"
@@ -651,7 +709,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   />
                 </>
               ) : null}
-              {can.can_wallet ? (
+              {can.can_wallet && !can.home_dashboard ? (
                 <Row
                   id="nav-wallet"
                   href="/wallet"
@@ -669,8 +727,8 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Plugins"
                 />
               ) : null}
-              {lookNext && !named ? chatsRow : null}
-              {named ? (
+              {!tucked && lookNext && !named && !sectioned ? chatsRow : null}
+              {named && !can.home_dashboard ? (
                 <>
                   <div className="rail-divider" aria-hidden="true" />
                   <Row
@@ -743,9 +801,45 @@ export function AppRail({ nav }: { nav: Nav }) {
             ))}
           </>
         )}
+        <div
+          className={`rail-overflow${overflow.className}`}
+          id="rail-overflow"
+          ref={overflow.wrap}
+          hidden={topbar && !overflowRows}
+          onMouseLeave={overflow.onMouseLeave}
+        >
+          <button
+            type="button"
+            className={`rail-i rail-overflow-toggle${is('chats') || is('agents') ? ' on' : ''}`}
+            id="rail-overflow-toggle"
+            ref={overflow.toggle}
+            aria-expanded={overflow.isOpen}
+            aria-label="More navigation items"
+            {...(topbar && overflowRows
+              ? { 'aria-haspopup': 'true' as const, 'aria-controls': 'rail-overflow-panel' }
+              : {})}
+            onClick={topbar ? overflow.onToggle : undefined}
+          >
+            <Glyphs.dots />
+          </button>
+          <div
+            className="rail-overflow-panel"
+            id="rail-overflow-panel"
+            role="menu"
+            ref={overflowPanel}
+          >
+            {tucked ? (
+              <>
+                {chatsRow}
+                {can.can_agent_profiles ? agentsRow : null}
+              </>
+            ) : null}
+          </div>
+        </div>
       </div>
       <div className="rail-foot">
-        <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} />
+        <RailFootCards nav={nav} cards={cards} />
+        <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} cards={cards} />
       </div>
       <span className="rail-tab" ref={tabRef} aria-hidden="true" hidden />
     </nav>

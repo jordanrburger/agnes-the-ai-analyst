@@ -74,7 +74,8 @@ Each table or collection a workflow reads counts as a source, and every place th
 workflow writes to (a Slack channel, a Linear issue, an artifact) may then show
 data from it. You acknowledge each of these pairs when you activate. A query
 whose tables cannot be identified at that moment blocks the places it could
-reach.
+reach. When the place is an artifact you can open, the dialog and the readiness
+check name it by its title and id; if you cannot open it, you see only the id.
 
 ## Tips
 

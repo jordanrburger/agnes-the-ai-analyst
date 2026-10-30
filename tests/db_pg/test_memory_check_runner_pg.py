@@ -709,7 +709,7 @@ def test_a_check_job_while_a_run_holds_the_lock_is_skipped(world, monkeypatch):
 
     monkeypatch.setattr(job, "get_memory_config", lambda: world.config)
     monkeypatch.setattr(job, "_chat_runtime", lambda: (object(), object()))
-    monkeypatch.setattr(job, "_catalog", lambda: None)
+    monkeypatch.setattr(job, "_catalog", lambda _runner: None)
     monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: DraftingExtractor())
     proposal = _create_proposal("BENCH-NEW waiting.")
     with memory_checks_repo().exclusive(CHECK_RUN_LOCK) as held:
@@ -1111,9 +1111,8 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
 
 
-def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_verified(world, monkeypatch):
+def _early_stop_on(monkeypatch):
     from app import instance_config
-    from src.repositories import memory_checks_repo
 
     real = instance_config.get_value
     monkeypatch.setattr(
@@ -1121,6 +1120,12 @@ def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_veri
         "get_value",
         lambda *keys, default=None: True if keys == ("corporate_memory_v2", "check_early_stop") else real(*keys, default=default),
     )
+
+
+def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_verified(world, monkeypatch):
+    from src.repositories import memory_checks_repo
+
+    _early_stop_on(monkeypatch)
     proposal, item_id = _update_proposal(world)
     checks = memory_checks_repo()
     own = checks.create_check(
@@ -1139,6 +1144,19 @@ def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_veri
     assert executor.calls == PLANNED_ONE_CHECK
     verdicts = {(r["check_id"], r["arm"]): r["verdict"] for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
     assert verdicts[(own["id"], "baseline")] is None and verdicts[(own["id"], "candidate")] is None
+
+
+def test_an_early_stopped_check_that_failed_in_both_arms_is_redrafted_under_auto(world, monkeypatch):
+    _early_stop_on(monkeypatch)
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True, check_runs_per_arm=3)
+    proposal, _ = _update_proposal(world)
+    executor = _executor(marker="NEVER-DELIVERED")
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "checks_redrafted")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 0.0)
+    assert executor.calls == PLANNED_ONE_CHECK
+    assert _status(proposal["id"]) == "drafted"
 
 
 REVISED = {"check": 1, "must_state": "Bench is counted with the is_bench flag.", "must_not_contain": []}
@@ -1257,8 +1275,11 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-@pytest.mark.parametrize("payload", [{"scope": "group:g_finance"}, {"domain_ids": ["md_deleted"]}])
-def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [({"scope": "group:g_finance"}, "audience_not_checkable"), ({"domain_ids": ["md_deleted"]}, "domains_deleted")],
+)
+def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload, reason):
     from src.repositories import memory_checks_repo, memory_domains_repo
 
     world.add_domain("md_deleted", "md_deleted", "md_deleted")
@@ -1268,10 +1289,25 @@ def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(w
     extractor = DraftingExtractor()
     _run(executor, extractor=extractor)
     latest = _latest(proposal["id"])
-    assert (latest["status"], latest["reason"]) == ("unverified", "audience_not_checkable")
+    assert (latest["status"], latest["reason"]) == ("unverified", reason)
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
     assert memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
+
+
+def test_a_stale_not_checkable_verdict_is_checked_on_the_next_tick(world):
+    world.add_domain("md_staff", "md_staff", "md_staff")
+    staff = _create_proposal(domain_ids=["md_staff"])
+    group = _create_proposal("Group BENCH-NEW statement", scope="group:g_finance")
+    _settled(staff["id"], "audience_not_checkable")
+    _settled(group["id"], "audience_not_checkable")
+    executor = _executor()
+    stats = _run(executor)
+    assert stats["requeued"] == 1
+    assert (_latest(staff["id"])["status"], _latest(staff["id"])["reason"]) == ("verified", "verified")
+    assert executor.calls == PLANNED_ONE_CHECK
+    assert _status(group["id"]) == "unverified"
+    assert _latest(group["id"])["reason"] == "audience_not_checkable"
 
 
 def test_a_proposal_with_no_usable_draft_ends_no_checks(world):
@@ -1646,3 +1682,27 @@ def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
     _run(_executor(), extractor=DraftingExtractor(checks=[]))
     assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())] == [legacy["id"]]
     assert _latest(proposal["id"])["reason"] == "verified"
+
+
+def test_an_already_known_create_closes_as_rejected_by_policy(world, monkeypatch):
+    from src.repositories import audit_repo, improvement_proposals_repo
+
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal = _create_proposal()
+    _run(_executor(wrong=RIGHT))
+    latest = _latest(proposal["id"])
+    decided = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
+    assert (latest["reason"], latest["baseline_rate"], latest["candidate_rate"]) == ("no_lift", 1.0, 1.0)
+    assert (decided["status"], decided["policy_decision"], decided["decided_by"]) == ("rejected", "auto", None)
+    rows, _ = audit_repo().query(action="memory.proposal_decide", limit=10)
+    assert [(r["resource"], r["params"]["reason"]) for r in rows] == [
+        (f"improvement_proposal:{proposal['id']}", "already_known")
+    ]
+
+
+def test_an_already_known_update_still_waits_for_a_person(world, monkeypatch):
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal, _ = _update_proposal(world)
+    _run(_executor(wrong=RIGHT))
+    assert _status(proposal["id"]) == "unverified"
+    assert _latest(proposal["id"])["reason"] == "no_lift"

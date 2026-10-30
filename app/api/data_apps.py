@@ -3252,8 +3252,8 @@ async def _deploy_locked(
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
             except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
-                logger.warning("deploy_data_app: apply_tables_file failed for %s: %s", slug, exc)
-                tables_result = {"status": "error", "error": "internal_error"}
+                logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
+                tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
 
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous

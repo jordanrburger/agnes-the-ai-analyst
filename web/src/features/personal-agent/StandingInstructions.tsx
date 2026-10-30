@@ -1,6 +1,6 @@
 import { Button, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   ConfirmAction,
   FactList,
@@ -143,6 +143,7 @@ export function StandingInstructions({
   inPanel = false,
   canShare = false,
   active = true,
+  intro,
   onEditing,
 }: {
   api: StandingApi
@@ -150,6 +151,7 @@ export function StandingInstructions({
   inPanel?: boolean
   canShare?: boolean
   active?: boolean
+  intro?: ReactNode
   onEditing?: (editing: boolean) => void
 }) {
   const queryClient = useQueryClient()
@@ -308,7 +310,9 @@ export function StandingInstructions({
 
   return (
     <>
-      {inPanel ? (
+      {intro !== undefined ? (
+        intro
+      ) : inPanel ? (
         <p>
           What this agent does for you every time. Say it in a chat, for example “from now on answer
           in Czech”, or add it here. These instructions are not used in team channels.
@@ -320,24 +324,30 @@ export function StandingInstructions({
         </p>
       )}
       {inPanel && list.data.shared_with_you.length > 0 ? (
-        <LongList
-          rows={list.data.shared_with_you.map((shared, index) => ({
-            label: `Shared with you ${index + 1}`,
-            key: shared.id,
-            value: shared.text,
-          }))}
-          noun={{ one: 'shared instruction', other: 'shared instructions' }}
-          searchFrom={QUICK_FILTER_THRESHOLD}
-          matches={(fact, term) => matchesAllTerms([fact.label, String(fact.value)], term)}
-        >
-          {(visible, state) =>
-            state === 'nothing_found' ? (
-              <StateView state="nothing_found" message="Nothing matches your search." />
-            ) : (
-              <FactList facts={visible} />
-            )
-          }
-        </LongList>
+        <>
+          <h4 className="tw:m-0">Shared by the owner</h4>
+          <p>
+            The owner shared these with everyone who uses this agent. Yours win when they disagree.
+          </p>
+          <LongList
+            rows={list.data.shared_with_you.map((shared, index) => ({
+              label: `Shared with you ${index + 1}`,
+              key: shared.id,
+              value: shared.text,
+            }))}
+            noun={{ one: 'shared instruction', other: 'shared instructions' }}
+            searchFrom={QUICK_FILTER_THRESHOLD}
+            matches={(fact, term) => matchesAllTerms([fact.label, String(fact.value)], term)}
+          >
+            {(visible, state) =>
+              state === 'nothing_found' ? (
+                <StateView state="nothing_found" message="Nothing matches your search." />
+              ) : (
+                <FactList facts={visible} />
+              )
+            }
+          </LongList>
+        </>
       ) : null}
       <AddInstruction adding={add.isPending} onAdd={(text) => add.mutateAsync(text)} />
       {facts.length === 0 ? (
