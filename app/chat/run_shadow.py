@@ -233,13 +233,19 @@ def _real_cost(turn_id: str) -> float | None:
         return None
 
 
+def _private(session: Any) -> bool:
+    return bool(getattr(session, "private_since", None) or getattr(session, "knowledge_repository_touched_at", None))
+
+
 def _session_state(session_id: str) -> str:
     from src.repositories import chat_session_repo
 
-    session = chat_session_repo().get_session(session_id)
+    repo = chat_session_repo()
+    session = repo.get_session(session_id)
     if session is None:
         return "gone"
-    if getattr(session, "private_since", None) or getattr(session, "knowledge_repository_touched_at", None):
+    parent_id = getattr(session, "delegated_from", None)
+    if _private(session) or (parent_id and _private(repo.get_session(parent_id))):
         return "private"
     return "open"
 

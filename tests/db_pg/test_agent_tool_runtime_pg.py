@@ -268,9 +268,21 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
         )
         assert spent > 0, purpose
 
+    import sqlalchemy as sa
+
+    from app.chat.types import Surface
+    from src.db_pg import get_engine
+    from src.repositories import chat_session_repo
     from src.source_access.session_audience import mark_repository_touched
 
-    mark_repository_touched([session])
+    owner = chat_session_repo().get_session(session).user_email
+    parent = chat_session_repo().create_session(user_email=owner, surface=Surface.WEB, origin="session")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET delegated_from = :p, delegation_depth = 1 WHERE id = :s"),
+            {"p": parent.id, "s": session},
+        )
+    mark_repository_touched([parent.id])
     (private,) = agent_run_shadows_repo().list_for_turn(messages[-1].turn_id)
     assert private["answer"] is None
     assert [(v["verdict"], v["reasons"]) for v in private["review_verdicts"]] == [("revise", ""), ("approve", "")]

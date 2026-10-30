@@ -229,8 +229,9 @@ own model and no review is skipped. A shadow run:
   and `subject_id`, the shadow run's id (so the admin cost view grouped by
   agent shows it under the `agent_review` workload);
 - is never started for a private conversation or one that read a Personal
-  Knowledge Repository, and refuses the repository's tools, because reading
-  them would make the real conversation private;
+  Knowledge Repository (a delegated conversation counts as private when the
+  conversation it was delegated from is), and refuses the repository's tools,
+  because reading them would make the real conversation private;
 - stops before its next model call when the switch is off or the sample rate
   is 0, the day's budget is used up (read from the ledger each time), the
   run's deadline or turn limit is reached, the agent was paused or deleted,
