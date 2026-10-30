@@ -18,7 +18,7 @@ In a team channel the agent uses only data every member may read and never anyth
 | Connection | Read-only tools of a connection you are signed in to, for example your Linear or Slack |
 | Skill, plugin | A Store skill or plugin you own or that is approved; the agent reads its instructions |
 | File | A file you uploaded to chat (text only) |
-| Note | One of your own memory notes |
+| Note | One of your own memory notes, never one captured from your Personal Knowledge Repository; Collaborative Sessions take no notes at all |
 | Instructions | Text you write for this channel, such as "report every amount in EUR" |
 
 Every contribution shows who brought it, and the agent says whose it is when it relies on it ("from Matyáš's Linear").

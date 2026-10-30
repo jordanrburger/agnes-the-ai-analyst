@@ -871,7 +871,7 @@ class ChatChannelContributionsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT i.id, i.status, i.scope_kind, i.scope_user_id, i.scope_agent_id, r.title, r.statement "
+                        "SELECT i.id, i.status, i.scope_kind, i.scope_user_id, i.scope_agent_id, i.source_kind, r.title, r.statement "
                         "FROM memory_items i JOIN memory_item_revisions r "
                         "ON r.item_id = i.id AND r.revision = i.current_revision WHERE i.id = :id"
                     ),
@@ -890,6 +890,7 @@ class ChatChannelContributionsPgRepository:
                         "SELECT i.id, r.title FROM memory_items i JOIN memory_item_revisions r "
                         "ON r.item_id = i.id AND r.revision = i.current_revision "
                         "WHERE i.status = 'active' AND i.scope_user_id = :u AND i.scope_kind IN ('user', 'agent_user') "
+                        "AND i.source_kind IS DISTINCT FROM 'personal_repo' "
                         "ORDER BY i.updated_at DESC LIMIT :limit"
                     ),
                     {"u": user_id, "limit": limit},

@@ -76,6 +76,7 @@ REASON_PERSONAL = "item_became_personal"
 REASON_KIND_CHANNEL = "kind_not_allowed"
 REASON_KIND_INSTANCE = "kind_not_allowed_by_instance"
 REASON_KIND_SESSION = "kind_not_lent_in_sessions"
+REASON_REPOSITORY_NOTE = "repository_derived_note"
 SESSION_EXCLUDED_KINDS = frozenset({KIND_NOTE, KIND_INSTRUCTIONS})
 REASON_BLOCKED = "blocked_by_policy"
 REASON_SECRET = "contains_secret"
@@ -519,10 +520,13 @@ def check_item(kind: str, ref_id: str | None, options: dict, contributor: dict) 
         return None, {"upload": row, "path": path}
     if kind == KIND_NOTE:
         from src.corporate_memory.scope import KIND_AGENT_USER, KIND_USER
+        from src.corporate_memory.scope_moves import PERSONAL_REPO
 
         note = memoized(("contrib_note", ref_id), lambda: _repo().get_memory_note(ref_id))
         if note is None or note.get("status") != "active":
             return REASON_MISSING, {}
+        if note.get("source_kind") == PERSONAL_REPO:
+            return REASON_REPOSITORY_NOTE, {}
         if note.get("scope_user_id") != uid or note.get("scope_kind") not in (KIND_USER, KIND_AGENT_USER):
             return REASON_LOST_ACCESS, {}
         return None, {"note": note}
@@ -742,6 +746,8 @@ def _text_limit_check(text: str) -> None:
 def _require_usable(reason: str | None, kind: str, ref_id: str | None) -> None:
     if reason is None:
         return
+    if reason == REASON_REPOSITORY_NOTE:
+        raise ContributionError(422, "contribution_kind_not_allowed", kind=kind, id=ref_id, reason=reason)
     code = {
         REASON_MISSING: "contribution_item_not_found",
         REASON_PERSONAL: "contribution_personal_data",

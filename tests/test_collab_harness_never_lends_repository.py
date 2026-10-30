@@ -96,3 +96,25 @@ def test_a_lent_harness_never_carries_the_lenders_repository_and_a_seat_cannot_r
             assert refused.value.status_code == 404
         else:
             assert refused.value.reason == "session_not_private"
+
+
+def test_a_note_captured_from_the_repository_is_never_contributed(monkeypatch):
+    note = {
+        "id": "mi-1",
+        "status": "active",
+        "scope_kind": "user",
+        "scope_user_id": LENDER["id"],
+        "source_kind": "personal_repo",
+        "title": "From the vault",
+        "statement": "Something the lender wrote in their repository.",
+    }
+    monkeypatch.setattr(cc, "_repo", lambda: SimpleNamespace(get_memory_note=lambda ref: note))
+
+    with pytest.raises(cc.ContributionError) as refused:
+        cc.prepare(kind=cc.KIND_NOTE, ref_id="mi-1", title=None, body=None, tools=None, contributor=LENDER)
+    assert (refused.value.status, refused.value.code) == (422, "contribution_kind_not_allowed")
+    assert refused.value.detail["reason"] == "repository_derived_note"
+
+    assert cc.check_item(cc.KIND_NOTE, "mi-1", {}, LENDER) == ("repository_derived_note", {})
+    note["source_kind"] = None
+    assert cc.check_item(cc.KIND_NOTE, "mi-1", {}, LENDER)[0] is None

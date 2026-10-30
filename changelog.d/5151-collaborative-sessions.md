@@ -17,6 +17,6 @@
   Collaborative Sessions in the ⋯ menu, the invitation with what you lend and your guard rails, the
   main session and member sessions beside each other, and Uses of what you lend. A lender picks what
   they lend (connections, data, skills; never memory notes, standing instructions or the Personal
-  Knowledge Repository), the lender's own use in their member session is checked too, fixed rules refuse any change and any
-  deleting, granting, sending or administering tool before the judge, and when the judge cannot
+  Knowledge Repository, and no channel accepts a memory note captured from the repository), fixed
+  rules refuse any change and any deleting, granting, sending or administering tool before the judge, and when the judge cannot
   answer only a read inside the picked scope goes ahead. Migration `0407_channel_shared_context`.
