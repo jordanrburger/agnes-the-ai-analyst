@@ -1,6 +1,3 @@
-"""The /library/{slug} page API: file status and failure reasons, and which
-management controls each caller is offered."""
-
 from __future__ import annotations
 
 from pathlib import Path

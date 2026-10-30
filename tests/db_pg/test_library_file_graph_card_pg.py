@@ -1,11 +1,3 @@
-"""The Library file page's "Knowledge graph" card
-(TEAG-237): `graph_available` on `GET /api/library/collections/{slug}/files/{file_id}`
-and the card it loads from `GET /api/library/collections/{slug}/files/{file_id}/graph`.
-
-PG-only (the graph is). Non-admin cases use the seeded ``analyst1``
-account, never the admin short-circuit alone.
-"""
-
 from __future__ import annotations
 
 import json
@@ -192,8 +184,6 @@ def test_a_restricted_principal_gets_a_404_not_a_crash(tmp_path, monkeypatch, pg
 
 
 def test_the_collection_pages_refuse_a_restricted_principal_with_a_404(tmp_path, monkeypatch, pg_engine):
-    """The collection page and its Facts section share the file page's
-    guard: a live agent-session principal gets a 404, never a 500."""
     from fastapi import HTTPException
 
     from app.api.library_collection import get_collection_facts, get_collection_page

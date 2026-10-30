@@ -1,15 +1,3 @@
-"""The /library/{slug} page API: Files pagination and order, and the Facts
-section's clamping of an out-of-range page.
-
-Covers:
-  - identity trap: a page slice landing on exactly one row must not make a
-    multi-file collection read as a single-file artifact
-  - default Files order is newest-first
-  - an out-of-range `facts_page` clamps to the last real page instead of
-    answering an empty numbered page — exercised with a stubbed facts repo
-    so this file needs no Postgres backend.
-"""
-
 from __future__ import annotations
 
 from src.db import get_system_db
@@ -85,10 +73,6 @@ def test_default_files_order_is_newest_first(seeded_app):
 
 
 class _FakeFactsRepo:
-    """Enough of `graph_repo()`'s surface for the facts endpoint:
-    a fixed `total` and empty per-page rows (the pager math and the query
-    string it builds don't depend on row content)."""
-
     def __init__(self, total: int):
         self.total = total
         self.calls: list[tuple[int, int]] = []
