@@ -117870,65 +117870,6 @@
         ]
       }
     },
-    "/admin/studio/{domain}": {
-      "get": {
-        "description": "Authoring-agent studio \u2014 available to all signed-in users while the\ninstance-level Studio toggle is on (off \u2192 redirect home).\n\nA generic form-based builder with an embedded assistant panel. The domain\nconfig (``app/web/studio.py``) drives the fields, the chat profile, and the\ncreate endpoint, so all five authoring agents share one surface. Most\ndomains: admins create directly, non-admins submit a suggestion to the\nmoderation queue (the page renders the right action via ``is_admin``).\nDomains with ``submit_directly=True`` (e.g. the Skill Builder) skip the\nqueue entirely \u2014 everyone posts straight to ``endpoint``, which runs its\nown guardrail/review pipeline instead.",
-        "operationId": "studio_admin_studio__domain__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "domain",
-            "required": true,
-            "schema": {
-              "title": "Domain",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Studio",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/usage": {
       "get": {
         "description": "Legacy URL \u2014 308 to /admin/telemetry. The page was renamed in the\nplatform-telemetry epic to match what's actually shown (tool/skill\ninvocations from session JSONLs). Old bookmarks land on the right\nplace without breaking.",
@@ -225880,56 +225821,6 @@
           }
         },
         "summary": "Me Ai Connector Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/me/artifact-watches": {
-      "get": {
-        "description": "A reader's artifact watches: their channels (Test, Pause, Remove),\nevery artifact they watch, and a form for a new channel. A static shell \u2014\njs/artifact_watch.js fetches everything from\n``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.",
-        "operationId": "me_artifact_watches_page_me_artifact_watches_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Artifact Watches Page",
         "tags": [
           "web"
         ]

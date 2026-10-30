@@ -522,36 +522,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/studio/{domain}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Studio
-         * @description Authoring-agent studio — available to all signed-in users while the
-         *     instance-level Studio toggle is on (off → redirect home).
-         *
-         *     A generic form-based builder with an embedded assistant panel. The domain
-         *     config (``app/web/studio.py``) drives the fields, the chat profile, and the
-         *     create endpoint, so all five authoring agents share one surface. Most
-         *     domains: admins create directly, non-admins submit a suggestion to the
-         *     moderation queue (the page renders the right action via ``is_admin``).
-         *     Domains with ``submit_directly=True`` (e.g. the Skill Builder) skip the
-         *     queue entirely — everyone posts straight to ``endpoint``, which runs its
-         *     own guardrail/review pipeline instead.
-         */
-        get: operations["studio_admin_studio__domain__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/usage": {
         parameters: {
             query?: never;
@@ -34756,29 +34726,6 @@ export interface paths {
          *     the surface being hidden, so it bounces home instead.
          */
         get: operations["me_ai_connector_page_me_ai_connector_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/artifact-watches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Me Artifact Watches Page
-         * @description A reader's artifact watches: their channels (Test, Pause, Remove),
-         *     every artifact they watch, and a form for a new channel. A static shell —
-         *     js/artifact_watch.js fetches everything from
-         *     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.
-         */
-        get: operations["me_artifact_watches_page_me_artifact_watches_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -75187,39 +75134,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    studio_admin_studio__domain__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                domain: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -148169,37 +148083,6 @@ export interface operations {
         };
     };
     me_ai_connector_page_me_ai_connector_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    me_artifact_watches_page_me_artifact_watches_get: {
         parameters: {
             query?: never;
             header?: {

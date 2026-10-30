@@ -106,7 +106,6 @@ from app.web.nav_availability import (
     workflows_available,
 )
 from app.web.static_assets import static_url
-from app.web.studio import get_domain as get_studio_domain
 from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -2941,59 +2940,6 @@ def _feature_off_page(request: Request, user: dict | None, guard: str) -> Respon
     payload = off_payload(off, user, request.url.path)
     chrome = "admin" if request.url.path.startswith("/admin") else "app"
     return render_state_shell(request, user, str(payload["name"]), chrome=chrome, off_page=payload)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/me/artifact-watches", response_class=HTMLResponse)
-async def me_artifact_watches_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """A reader's artifact watches: their channels (Test, Pause, Remove),
-    every artifact they watch, and a form for a new channel. A static shell —
-    js/artifact_watch.js fetches everything from
-    ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
-    if not artifacts_nav_enabled():
-        return _feature_off_page(request, user, "artifacts") or RedirectResponse(url="/", status_code=302)
-    return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/studio/{{domain}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/studio/{domain}", response_class=HTMLResponse)
-async def studio(
-    domain: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Authoring-agent studio — available to all signed-in users while the
-    instance-level Studio toggle is on (off → redirect home).
-
-    A generic form-based builder with an embedded assistant panel. The domain
-    config (``app/web/studio.py``) drives the fields, the chat profile, and the
-    create endpoint, so all five authoring agents share one surface. Most
-    domains: admins create directly, non-admins submit a suggestion to the
-    moderation queue (the page renders the right action via ``is_admin``).
-    Domains with ``submit_directly=True`` (e.g. the Skill Builder) skip the
-    queue entirely — everyone posts straight to ``endpoint``, which runs its
-    own guardrail/review pipeline instead.
-    """
-    if not get_studio_enabled():
-        return _feature_off_page(request, user, "studio") or RedirectResponse("/", status_code=302)
-    spec = get_studio_domain(domain)
-    if spec is None:
-        raise HTTPException(status_code=404, detail="unknown studio domain")
-    return templates.TemplateResponse(
-        request,
-        "admin_studio.html",
-        {
-            **_chrome_ctx(request, user),
-            "domain": spec,
-            "profile_slug": spec.profile,
-            # Not a chrome key (see _chrome_ctx's docstring) — this page's own
-            # template is the one place that needs it, so it's set here.
-            "is_admin": is_user_admin(user["id"]),
-        },
-    )
 
 
 def _simulate_preview_ctx(request: Request) -> dict | None:
