@@ -79,7 +79,16 @@ export function TopBar({
         ]
       : []),
     { label: 'Download as Markdown', onSelect: onDownload, separator: narrow },
-    { label: 'Discard unpublished changes…', onSelect: onDiscard, danger: true, separator: true },
+    ...(narrow
+      ? [
+          {
+            label: 'Discard unpublished changes…',
+            onSelect: onDiscard,
+            danger: true,
+            separator: true,
+          },
+        ]
+      : []),
   ]
   return (
     <RecordBar
@@ -151,6 +160,17 @@ export function TopBar({
       primaryAction={
         <>
           {narrow && actions}
+          {!narrow && !(publishedAs !== null && status.state === 'saved') && (
+            <Button
+              type="button"
+              size="small"
+              variant="invisible"
+              disabled={busy}
+              onClick={onDiscard}
+            >
+              Discard
+            </Button>
+          )}
           <Button
             type="button"
             size="small"

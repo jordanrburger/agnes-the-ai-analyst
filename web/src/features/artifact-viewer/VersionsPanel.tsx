@@ -1,4 +1,5 @@
-import { Button, Checkbox, FormGroup, Label, Select } from '@keboola/design'
+import { Button, Label, Select } from '@keboola/design'
+import { ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -7,7 +8,7 @@ import {
   ArtifactFrame,
   CodeBlock,
   ConfirmAction,
-  DialogShell,
+  IconButton,
   ListRow,
   OverflowMenu,
   Segmented,
@@ -172,7 +173,13 @@ async function readText(api: ApiClient, id: string, version: number): Promise<st
   return body.content ?? ''
 }
 
-export function CompareDialog({
+function versionHeading(v: VersionRow | undefined, n: number, head: number | null): string {
+  return [`Version ${n}`, n === head ? 'current' : null, v?.author_name, v ? versionWhen(v) : null]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function CompareView({
   ctx,
   pair,
   onClose,
@@ -183,11 +190,10 @@ export function CompareDialog({
 }) {
   const fromId = useId()
   const toId = useId()
-  const syncId = useId()
   const [from, setFrom] = useState(pair.from)
   const [to, setTo] = useState(pair.to)
-  const [tab, setTab] = useState<'changes' | 'side'>('changes')
-  const [together, setTogether] = useState(true)
+  const [tab, setTab] = useState<'side' | 'source'>('side')
+  const [count, setCount] = useState<number | null>(null)
   const a = Math.min(from, to)
   const b = Math.max(from, to)
   const same = a === b
@@ -214,18 +220,33 @@ export function CompareDialog({
       ])
       return { before, after }
     },
-    enabled: !same && tab === 'changes',
+    enabled: !same && tab === 'source',
   })
   const frames = useRef<{ left: HTMLIFrameElement | null; right: HTMLIFrameElement | null }>({
     left: null,
     right: null,
   })
   useEffect(() => {
-    if (tab !== 'side' || !together) return
+    setCount(null)
+  }, [a, b])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+  useEffect(() => {
+    if (tab !== 'side') return
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; ratio?: number } | null
-      if (!data || data.type !== 'agnes-embed-scroll') return
+      const data = event.data as { type?: string; ratio?: number; count?: number } | null
       const { left, right } = frames.current
+      if (!data) return
+      if (data.type === 'agnes-embed-diff-count' && right && event.source === right.contentWindow) {
+        setCount(Number(data.count) || 0)
+        return
+      }
+      if (data.type !== 'agnes-embed-scroll') return
       const other =
         left && event.source === left.contentWindow
           ? right
@@ -239,10 +260,13 @@ export function CompareDialog({
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [tab, together])
+  }, [tab])
+  const step = (dir: 1 | -1) =>
+    frames.current.right?.contentWindow?.postMessage({ type: 'agnes-embed-diff-step', dir }, '*')
   const items = [...ctx.versions]
     .sort((x, y) => y.number - x.number)
-    .map((v) => ({ value: String(v.number), label: `v${v.number}` }))
+    .map((v) => ({ value: String(v.number), label: `Version ${v.number}` }))
+  const row = (n: number) => ctx.versions.find((v) => v.number === n)
   const stats = diff.data?.stats
   const queries = diff.data?.queries_diff as
     | {
@@ -252,51 +276,140 @@ export function CompareDialog({
       }
     | undefined
   return (
-    <DialogShell
-      open
-      size="large"
-      title="Compare versions"
-      onDismiss={onClose}
-      actions={
-        <Button variant="invisible" onClick={onClose}>
-          Close
-        </Button>
-      }
+    <section
+      aria-label="Compare versions"
+      className="tw:flex tw:flex-col"
+      style={{ height: '100%', minHeight: 0 }}
     >
-      <div className="tw:flex tw:flex-wrap tw:items-end tw:gap-3">
-        <FormGroup>
-          <Label htmlFor={fromId}>From</Label>
+      <div
+        className="tw:flex tw:flex-wrap tw:items-center tw:gap-3"
+        style={{ padding: '10px 16px', borderBottom: '1px solid var(--ds-border-light)' }}
+      >
+        <span className="tw:font-semibold">Compare</span>
+        <Label htmlFor={fromId} className="tw:sr-only">
+          From
+        </Label>
+        <div style={{ width: 150 }}>
           <Select
             id={fromId}
             items={items}
             value={String(from)}
             onValueChange={(v) => setFrom(Number(v))}
           />
-        </FormGroup>
-        <FormGroup>
-          <Label htmlFor={toId}>To</Label>
+        </div>
+        <span aria-hidden className="tw:text-muted-foreground">
+          →
+        </span>
+        <Label htmlFor={toId} className="tw:sr-only">
+          To
+        </Label>
+        <div style={{ width: 150 }}>
           <Select
             id={toId}
             items={items}
             value={String(to)}
             onValueChange={(v) => setTo(Number(v))}
           />
-        </FormGroup>
+        </div>
+        {tab === 'side' && !same && count !== null && (
+          <span className="tw:flex tw:items-center tw:gap-1 tw:text-sm tw:text-muted-foreground">
+            <span role="status">
+              {count === 0 ? 'No text changes' : `${count} ${count === 1 ? 'change' : 'changes'}`}
+            </span>
+            {count > 0 && (
+              <>
+                <IconButton
+                  label="Previous change"
+                  variant="invisible"
+                  size="icon-sm"
+                  onClick={() => step(-1)}
+                >
+                  <ChevronUp aria-hidden size={16} />
+                </IconButton>
+                <IconButton
+                  label="Next change"
+                  variant="invisible"
+                  size="icon-sm"
+                  onClick={() => step(1)}
+                >
+                  <ChevronDown aria-hidden size={16} />
+                </IconButton>
+              </>
+            )}
+          </span>
+        )}
+        {tab === 'source' && stats && (
+          <span className="tw:text-sm tw:text-muted-foreground">
+            {`+${stats.added ?? 0} −${stats.removed ?? 0} lines`}
+          </span>
+        )}
+        <span className="tw:flex-1" />
         <Segmented
           type="single"
           size="small"
           aria-label="How to compare"
           value={tab}
-          onValueChange={(v: string) => v && setTab(v as 'changes' | 'side')}
+          onValueChange={(v: string) => v && setTab(v as 'side' | 'source')}
         >
-          <Segmented.Item value="changes">Changes</Segmented.Item>
           <Segmented.Item value="side">Side by side</Segmented.Item>
+          <Segmented.Item value="source">Source</Segmented.Item>
         </Segmented>
+        <Button size="small" variant="secondary" onClick={onClose}>
+          Done
+        </Button>
       </div>
       {same ? (
-        <StateView state="empty" message="Pick two different versions." />
-      ) : tab === 'changes' ? (
-        <div className="tw:flex tw:flex-col tw:gap-3">
+        <StateView size="page" state="empty" message="Pick two different versions." />
+      ) : tab === 'side' ? (
+        <div
+          className="tw:grid tw:md:grid-cols-2"
+          style={{ flex: 1, minHeight: 0, gap: 1, background: 'var(--ds-border-light)' }}
+        >
+          {[a, b].map((n, i) => (
+            <div
+              key={n}
+              className="tw:flex tw:flex-col"
+              style={{ minHeight: 0, background: 'var(--ds-surface)' }}
+            >
+              <div className="tw:text-sm tw:text-muted-foreground" style={{ padding: '8px 16px' }}>
+                {versionHeading(row(n), n, ctx.head)}
+              </div>
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  display: 'grid',
+                  gridTemplateRows: 'minmax(0, 1fr)',
+                }}
+              >
+                <ArtifactFrame
+                  bare
+                  title={`Version ${n}`}
+                  seed={`${ctx.id}-${n}`}
+                  openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
+                  loadKey={`${n}:${i === 0 ? b : a}`}
+                  load={async () => {
+                    const src = await embedSrc(
+                      ctx.api,
+                      { id: ctx.id, url: ctx.url },
+                      n,
+                      i === 0 ? b : a,
+                    )
+                    return src ? `${src}&pill=0` : src
+                  }}
+                  onFrame={(node) => {
+                    frames.current[i === 0 ? 'left' : 'right'] = node
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div
+          className="tw:flex tw:flex-col tw:gap-3"
+          style={{ flex: 1, overflow: 'auto', padding: 16 }}
+        >
           {texts.isPending ? (
             <StateView state="loading" message="Loading the two versions…" />
           ) : texts.isError ? (
@@ -304,8 +417,7 @@ export function CompareDialog({
           ) : (
             <CodeBlock
               label={[
-                `v${a} → v${b}`,
-                stats ? `+${stats.added ?? 0} −${stats.removed ?? 0} lines` : null,
+                `Version ${a} → ${b}`,
                 diff.data?.kind === 'markdown' ? 'Markdown source' : 'built HTML',
               ]
                 .filter(Boolean)
@@ -341,30 +453,7 @@ export function CompareDialog({
             </SettingGroup>
           )}
         </div>
-      ) : (
-        <div className="tw:flex tw:flex-col tw:gap-2">
-          <Checkbox id={syncId} checked={together} onCheckedChange={(v) => setTogether(v === true)}>
-            Scroll together
-          </Checkbox>
-          <div className="tw:grid tw:gap-3 tw:md:grid-cols-2">
-            {[a, b].map((n, i) => (
-              <div key={n} className="tw:flex tw:flex-col" style={{ height: '32rem' }}>
-                <ArtifactFrame
-                  title={`Version ${n}`}
-                  note={`v${n}`}
-                  seed={`${ctx.id}-${n}`}
-                  openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
-                  loadKey={`${n}:${i === 0 ? b : a}`}
-                  load={() => embedSrc(ctx.api, { id: ctx.id, url: ctx.url }, n, i === 0 ? b : a)}
-                  onFrame={(node) => {
-                    frames.current[i === 0 ? 'left' : 'right'] = node
-                  }}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
       )}
-    </DialogShell>
+    </section>
   )
 }

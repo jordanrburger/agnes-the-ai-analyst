@@ -2,13 +2,14 @@ import { Button, copyToClipboard } from '@keboola/design'
 import { MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
   ArtifactFrame,
   AskAgnesButton,
   StateView,
+  useNarrow,
   type ViewerPageProps,
   type ViewerPanel,
 } from '../../patterns'
@@ -20,12 +21,23 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
-import { CompareDialog, VersionsBody } from './VersionsPanel'
+import { CompareView, VersionsBody } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import { DetailsBody } from './DetailsPanel'
-import { EditTool, Lead, editLabel, Marks, VersionChip, at, readerHides, viewerMenu } from './bar'
+import {
+  EditTool,
+  Lead,
+  editLabel,
+  Marks,
+  ShareButton,
+  VersionChip,
+  at,
+  readerHides,
+  viewerMenu,
+} from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
+import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
 
 function storage(): Storage | null {
   try {
@@ -116,6 +128,7 @@ export function useArtifactViewer(
   enabled = true,
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
+  const narrow = useNarrow()
   const queryClient = useQueryClient()
   const artifact = useQuery({
     queryKey: VIEWER_KEYS.artifact(id),
@@ -165,6 +178,7 @@ export function useArtifactViewer(
   const [sharing, setSharing] = useState(false)
   const [watching, setWatching] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
+  const closeCompare = useCallback(() => setComparing(null), [])
   const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
   const [detailFocus, setDetailFocus] = useState<string | null>(() =>
     focusFor(window.location.hash),
@@ -296,6 +310,24 @@ export function useArtifactViewer(
     purge: { call: client.purge, done: 'Purged' },
     rotate: { call: client.rotateLink, done: 'Link rotated' },
     'clear-password': { call: client.clearPassword, done: 'Password cleared' },
+    discard: {
+      call: async () => {
+        const editor = editorApi(api)
+        let cursor: string | undefined
+        for (let page = 0; page < 20; page++) {
+          const mine = await editor.mine(cursor)
+          const copy = mine.data.find((c) => c.artifact_id === id)
+          if (copy) {
+            await editor.remove(copy.id)
+            break
+          }
+          if (!mine.has_more || !mine.next_cursor) break
+          cursor = mine.next_cursor
+        }
+        await queryClient.invalidateQueries({ queryKey: EDITOR_KEYS.mine })
+      },
+      done: 'Unpublished changes discarded',
+    },
   }
 
   const decide = useMutation({
@@ -496,6 +528,7 @@ export function useArtifactViewer(
         <>
           <Marks
             artifact={a}
+            sharing={!at(a.viewer?.level, 'owner') || trashed}
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
           />
@@ -539,8 +572,7 @@ export function useArtifactViewer(
         icon: <MessageSquare aria-hidden size={14} />,
         count: comments.counts?.open || undefined,
       },
-      present:
-        !trashed && head !== null && !!a.url && a.presentation !== 'off' && !hides.has('present'),
+      present: false,
       primaryAction: trashed ? (
         at(a.viewer?.level, 'manage') ? (
           <Button size="small" onClick={() => setDialog({ kind: 'confirm', action: 'restore' })}>
@@ -548,12 +580,20 @@ export function useArtifactViewer(
           </Button>
         ) : undefined
       ) : at(a.viewer?.level, 'owner') ? (
-        <Button size="small" onClick={() => setSharing(true)}>
-          Share
-        </Button>
+        <ShareButton
+          artifact={a}
+          publicLinks={bootstrap.artifacts?.public_links !== false}
+          instanceName={bootstrap.instance.name}
+          onClick={() => setSharing(true)}
+        />
       ) : undefined,
       menu: viewerMenu(a, a.viewer, {
         brand,
+        narrow,
+        present:
+          head !== null && a.presentation !== 'off' && !hides.has('present')
+            ? () => setPresenting(true)
+            : undefined,
         edit: a.viewer?.edit
           ? a.viewer.edit.state === 'edit' &&
             a.viewer.edit.route === 'agnes' &&
@@ -575,29 +615,38 @@ export function useArtifactViewer(
         purge: () => setDialog({ kind: 'confirm', action: 'purge' }),
       }),
     }),
-    banners: (a) => (
-      <Banners
-        trashed={trashed}
-        showing={showing}
-        head={head}
-        showingNote={showingRow?.note}
-        onBackToCurrent={() => setPicked(null)}
-        onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
-        changes={changesShut ? null : changes}
-        highlight={highlight}
-        onHighlight={setHighlight}
-        onDismissChanges={() => setChangesShut(true)}
-        onOpenComments={() => setPanel('comments')}
-        onCompare={(from, to) => setComparing({ from, to })}
-        requests={requests.data ?? []}
-        onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
-        draftSavedAt={
-          !trashed && a.viewer?.edit?.state === 'edit' ? a.viewer.edit.draft_saved_at : null
-        }
-      />
-    ),
+    banners: (a) =>
+      comparing ? null : (
+        <Banners
+          trashed={trashed}
+          showing={showing}
+          head={head}
+          showingNote={showingRow?.note}
+          onBackToCurrent={() => setPicked(null)}
+          onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
+          changes={changesShut ? null : changes}
+          highlight={highlight}
+          onHighlight={setHighlight}
+          onDismissChanges={() => setChangesShut(true)}
+          onOpenComments={() => setPanel('comments')}
+          onCompare={(from, to) => setComparing({ from, to })}
+          requests={requests.data ?? []}
+          onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
+          draftSavedAt={
+            !trashed && a.viewer?.edit?.state === 'edit' ? a.viewer.edit.draft_saved_at : null
+          }
+          onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
+        />
+      ),
     canvas: (a) =>
-      trashed || showing === null || !a.url ? (
+      comparing && !trashed && a.url ? (
+        <CompareView
+          key={`${comparing.from}-${comparing.to}`}
+          ctx={versionsCtx}
+          pair={comparing}
+          onClose={closeCompare}
+        />
+      ) : trashed || showing === null || !a.url ? (
         <StateView
           size="page"
           state="empty"
@@ -725,9 +774,7 @@ export function useArtifactViewer(
           onShare={() => setSharing(true)}
         />
       )}
-      {comparing && (
-        <CompareDialog ctx={versionsCtx} pair={comparing} onClose={() => setComparing(null)} />
-      )}
+
       {watching && (
         <WatchChannelDialog
           open

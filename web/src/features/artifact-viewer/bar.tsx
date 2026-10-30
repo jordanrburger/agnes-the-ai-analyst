@@ -1,5 +1,5 @@
 import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
-import { ChevronDown, Pencil } from '@keboola/design/icons'
+import { ChevronDown, Globe, Lock, Pencil, Users } from '@keboola/design/icons'
 import {
   AccessCell,
   AppLink,
@@ -28,10 +28,12 @@ export function readerHides(
 
 export function Marks({
   artifact,
+  sharing,
   publicLinks,
   instanceName,
 }: {
   artifact: ArtifactView
+  sharing: boolean
   publicLinks: boolean
   instanceName: string
 }) {
@@ -56,8 +58,50 @@ export function Marks({
           </Tooltip>
         </TooltipProvider>
       )}
-      <SharingMark artifact={artifact} publicLinks={publicLinks} instanceName={instanceName} />
+      {sharing && (
+        <SharingMark artifact={artifact} publicLinks={publicLinks} instanceName={instanceName} />
+      )}
     </>
+  )
+}
+
+function sharingOf(artifact: ArtifactView, publicLinks: boolean) {
+  const sharing = artifact.viewer?.sharing
+  const level: SharingLevel = sharing
+    ? sharing.level
+    : artifact.visibility === 'public' && publicLinks
+      ? 'public'
+      : artifact.instance_audience === 'everyone'
+        ? 'everyone'
+        : 'groups'
+  return { level, groups: { names: sharing?.groups ?? [] } }
+}
+
+const SHARE_ICONS = { private: Lock, groups: Users, everyone: Globe, public: Globe } as const
+
+export function ShareButton({
+  artifact,
+  publicLinks,
+  instanceName,
+  onClick,
+}: {
+  artifact: ArtifactView
+  publicLinks: boolean
+  instanceName: string
+  onClick: () => void
+}) {
+  const { level, groups } = sharingOf(artifact, publicLinks)
+  const Icon = SHARE_ICONS[level]
+  const now = `${sharingLabel(level, groups)}. ${sharingTooltip(level, { instanceName, groups })}`
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={now} placement="bottom" triggerAsChild>
+        <Button size="small" onClick={onClick} aria-label={`Share. ${now}`}>
+          <Icon aria-hidden size={14} />
+          Share
+        </Button>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 
@@ -70,15 +114,7 @@ function SharingMark({
   publicLinks: boolean
   instanceName: string
 }) {
-  const sharing = artifact.viewer?.sharing
-  const level: SharingLevel = sharing
-    ? sharing.level
-    : artifact.visibility === 'public' && publicLinks
-      ? 'public'
-      : artifact.instance_audience === 'everyone'
-        ? 'everyone'
-        : 'groups'
-  const groups = { names: sharing?.groups ?? [] }
+  const { level, groups } = sharingOf(artifact, publicLinks)
   return (
     <TooltipProvider>
       <AccessCell
@@ -230,6 +266,8 @@ export function Lead() {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  narrow: boolean
+  present?: () => void
   brand: string
   copy: (text: string, what: string) => void
   watch: () => void
@@ -261,56 +299,52 @@ export function viewerMenu(
   const owner = at(level, 'owner')
   const trashed = artifact.status === 'trashed'
   const hides = readerHides(artifact, level)
-  const items: OverflowMenuItem[] = []
-  if (on.edit && !trashed) items.push(on.edit)
-  if (artifact.url && !trashed) {
-    items.push({
-      label: 'Open in new tab',
-      href: artifact.url,
-      external: true,
-      separator: items.length > 0,
-    })
-    if (artifact.review_url && !hides.has('comment'))
-      items.push({ label: 'Open review page', href: artifact.review_url, external: true })
-    items.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
+  const live = !!artifact.url && !trashed
+  const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
+  const links: OverflowMenuItem[] = []
+  if (live) {
+    links.push({ label: 'Open in new tab', href: artifact.url!, external: true })
+    links.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
     const more: OverflowMenuItem[] = []
-    if (!hides.has('comment'))
+    if (artifact.review_url && !hides.has('comment')) {
+      more.push({ label: 'Open review page', href: artifact.review_url, external: true })
       more.push({
-        label: 'Review link',
-        onSelect: () => on.copy(artifact.review_url ?? artifact.url!, 'Review link'),
+        label: 'Copy review link',
+        onSelect: () => on.copy(artifact.review_url!, 'Review link'),
       })
+    }
     if (!hides.has('present') && artifact.presentation !== 'off')
       more.push({
-        label: 'Presentation link',
+        label: 'Copy presentation link',
         onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
       })
     if (artifact.raw_url)
-      more.push({ label: 'Raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
-    if (more.length) items.push({ label: 'Copy another link', items: more })
-    const take: OverflowMenuItem[] = []
-    if (!hides.has('markdown'))
-      take.push({
-        label: 'Download Markdown',
-        href: `${artifact.url}/export/markdown`,
-        external: true,
-      })
-    if (viewer?.numbers)
-      take.push({ label: 'Check numbers', href: `${artifact.url}/numbers`, external: true })
-    if (!hides.has('copy_for_ai'))
-      take.push({
-        label: 'Copy for an AI assistant',
-        onSelect: () => on.copy(aiHandover(artifact, on.brand), 'Text for your assistant'),
-      })
-    if (take.length) items.push({ ...take[0]!, separator: true }, ...take.slice(1))
+      more.push({ label: 'Copy raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
+    if (more.length) links.push({ label: 'More links', items: more })
   }
-  if (!trashed) items.push({ label: 'Watch…', onSelect: on.watch, separator: items.length > 0 })
-  items.push({
+  const take: OverflowMenuItem[] = []
+  if (live && on.present) take.push({ label: 'Present', onSelect: on.present })
+  if (live && !hides.has('markdown'))
+    take.push({
+      label: 'Download Markdown',
+      href: `${artifact.url}/export/markdown`,
+      external: true,
+    })
+  if (live && viewer?.numbers)
+    take.push({ label: 'Check numbers', href: `${artifact.url}/numbers`, external: true })
+  if (live && !hides.has('copy_for_ai'))
+    take.push({
+      label: 'Copy for an AI assistant',
+      onSelect: () => on.copy(aiHandover(artifact, on.brand), 'Text for your assistant'),
+    })
+  const manageItems: OverflowMenuItem[] = []
+  if (!trashed) manageItems.push({ label: 'Watch…', onSelect: on.watch })
+  if (manage && !trashed) manageItems.push({ label: 'Rename…', onSelect: on.rename })
+  manageItems.push({
     label: manage ? 'Settings…' : 'Access and settings…',
     onSelect: on.settings,
-    separator: trashed && items.length > 0,
   })
-  if (manage && !trashed) items.push({ label: 'Rename…', onSelect: on.rename })
-  if (owner && artifact.url && !trashed) {
+  if (owner && live) {
     const link: OverflowMenuItem[] = [{ label: 'Rotate link…', onSelect: on.rotate }]
     if (artifact.has_password) {
       if (artifact.visibility === 'public')
@@ -319,11 +353,15 @@ export function viewerMenu(
     } else if (artifact.visibility === 'public') {
       link.push({ label: 'Set password…', onSelect: on.setPassword })
     }
-    items.push({ label: 'Link and password', items: link })
+    manageItems.push({ label: 'Link and password', items: link })
   }
-  if (manage && !trashed)
-    items.push({ label: 'Move to trash', onSelect: on.trash, danger: true, separator: true })
+  const danger: OverflowMenuItem[] = []
+  if (manage && !trashed) danger.push({ label: 'Move to trash', onSelect: on.trash, danger: true })
   if (owner && trashed)
-    items.push({ label: 'Purge permanently', onSelect: on.purge, danger: true, separator: true })
-  return items
+    danger.push({ label: 'Purge permanently', onSelect: on.purge, danger: true })
+  return [edit, links, take, manageItems, danger]
+    .filter((group) => group.length > 0)
+    .flatMap((group, g) =>
+      group.map((item, k) => (g > 0 && k === 0 ? { ...item, separator: true } : item)),
+    )
 }

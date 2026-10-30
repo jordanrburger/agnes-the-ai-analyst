@@ -55,11 +55,10 @@ describe('editor TopBar', () => {
     expect(onToggle).toHaveBeenCalled()
   })
 
-  it('keeps Discard in ⋯ as the last, dangerous item', async () => {
+  it('shows Discard next to Publish', async () => {
     const user = userEvent.setup()
     const props = bar()
-    await user.click(screen.getByRole('button', { name: 'More actions' }))
-    await user.click(await screen.findByRole('menuitem', { name: 'Discard unpublished changes…' }))
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
     expect(props.onDiscard).toHaveBeenCalled()
   })
 })

@@ -116,20 +116,20 @@ describe('artifact viewer', () => {
     const user = userEvent.setup()
     mount('owner')
     expect(await screen.findByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     for (const name of [
       'Copy link',
-      'Copy another link',
+      'More links',
       'Watch…',
       'Rename…',
       'Link and password',
     ]) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
-    await user.hover(screen.getByRole('menuitem', { name: 'Copy another link' }))
-    expect(await screen.findByRole('menuitem', { name: 'Review link' })).toBeInTheDocument()
+    await user.hover(screen.getByRole('menuitem', { name: 'More links' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy review link' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Move to trash' })).toBeInTheDocument()
   })
 
@@ -137,14 +137,14 @@ describe('artifact viewer', () => {
     mount('owner', {}, `/artifacts/${ID}`, true)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('link', { name: 'Back to Artifacts' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
   })
 
   it('gives a reader no Share, rename or trash', async () => {
     const user = userEvent.setup()
     mount('read')
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
-    expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Share/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Rename…' })).not.toBeInTheDocument()
@@ -156,7 +156,6 @@ describe('artifact viewer', () => {
     const user = userEvent.setup()
     mount('read', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
-    expect(screen.queryByRole('button', { name: /^Present/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
     expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
@@ -165,10 +164,14 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Copy for an AI assistant' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Download Markdown' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Present' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
     cleanup()
     mount('manage', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
-    expect(screen.getByRole('button', { name: /^Present/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Present' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
     expect(await screen.findByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
   })
@@ -203,7 +206,8 @@ describe('artifact viewer', () => {
     expect(await screen.findByText(/Added EMEA/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Actions for v1' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Compare with current version' }))
-    expect(await screen.findByRole('dialog', { name: 'Compare versions' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Compare versions' })).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Source' }))
     expect(await screen.findByText(/new line/)).toBeInTheDocument()
   })
 
@@ -242,7 +246,7 @@ describe('artifact viewer', () => {
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     await user.click(await screen.findByRole('button', { name: /^Version 2/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'Compare versions…' }))
-    expect(await screen.findByRole('dialog', { name: 'Compare versions' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Compare versions' })).toBeInTheDocument()
   })
 
   it('shows recorded decisions and the facts in Details', async () => {
@@ -357,7 +361,7 @@ describe('artifact viewer', () => {
       viewer: { level, is_admin: false, may_start_chat: true, last_read: null, edit },
     })
 
-    it('opens the web editor from Edit in the bar or ⋯, and shows no Edit to a reader', async () => {
+    it('opens the web editor from Edit in the bar, and shows no Edit to a reader', async () => {
       const assign = vi.fn()
       vi.stubGlobal('location', { ...window.location, assign })
       handlers.set('POST /api/artifacts/working-copies', async (req) => {
@@ -367,9 +371,6 @@ describe('artifact viewer', () => {
       const user = userEvent.setup()
       mount('manage', editor({ state: 'edit', route: 'editor' }))
       await screen.findByRole('heading', { name: 'Q3 revenue review' })
-      await user.click(screen.getByRole('button', { name: 'More actions' }))
-      expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeInTheDocument()
-      await user.keyboard('{Escape}')
       await user.click(screen.getByRole('button', { name: 'Edit' }))
       await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc1'))
       cleanup()
@@ -378,7 +379,7 @@ describe('artifact viewer', () => {
       expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
     })
 
-    it('says unpublished changes wait and offers Continue editing in the bar and ⋯', async () => {
+    it('says unpublished changes wait, offers Continue editing in the bar and Discard in the note', async () => {
       handlers.set('POST /api/artifacts/working-copies', () => json({ id: 'wc3' }, 200))
       const user = userEvent.setup()
       const { history } = mount(
@@ -386,9 +387,7 @@ describe('artifact viewer', () => {
         editor({ state: 'edit', route: 'editor', draft_saved_at: new Date().toISOString() }),
       )
       expect(await screen.findByText('You have unpublished changes')).toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: 'More actions' }))
-      expect(await screen.findByRole('menuitem', { name: 'Continue editing' })).toBeInTheDocument()
-      await user.keyboard('{Escape}')
+      expect(screen.getByRole('button', { name: 'Discard…' })).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Continue editing' }))
       await waitFor(() => expect(history.location.pathname).toBe('/artifacts/edit/wc3'))
     })

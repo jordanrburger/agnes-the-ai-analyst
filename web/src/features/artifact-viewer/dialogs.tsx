@@ -8,7 +8,7 @@ export type ViewerDialog =
   | { kind: 'confirm'; action: ConfirmKind }
   | null
 
-export type ConfirmKind = 'trash' | 'restore' | 'purge' | 'rotate' | 'clear-password'
+export type ConfirmKind = 'trash' | 'restore' | 'purge' | 'rotate' | 'clear-password' | 'discard'
 
 const CONFIRM: Record<
   ConfirmKind,
@@ -40,6 +40,13 @@ const CONFIRM: Record<
     body: 'The old link stops working immediately. Anyone who needs the new one has to be told.',
     label: 'Rotate',
     busy: 'Rotating…',
+    tone: 'danger',
+  },
+  discard: {
+    title: 'Discard your unpublished changes?',
+    body: 'Your edits in the editor are deleted. Published versions are not affected.',
+    label: 'Discard',
+    busy: 'Discarding…',
     tone: 'danger',
   },
   'clear-password': {

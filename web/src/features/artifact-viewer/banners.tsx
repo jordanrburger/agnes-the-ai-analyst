@@ -18,6 +18,7 @@ export interface BannerInput {
   requests: AccessRequest[]
   onDecide: (id: string, decision: 'approve' | 'decline') => void
   draftSavedAt?: string | null
+  onDiscardDraft?: () => void
 }
 
 function requester(r: AccessRequest): string {
@@ -56,6 +57,9 @@ export function Banners(input: BannerInput) {
       tone: 'neutral',
       title: 'You have unpublished changes',
       detail: `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them from the editor.`,
+      action: input.onDiscardDraft
+        ? { label: 'Discard…', onClick: input.onDiscardDraft }
+        : undefined,
     })
   }
   if (items.length === 0) return null
