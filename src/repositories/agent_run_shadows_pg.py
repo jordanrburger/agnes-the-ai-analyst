@@ -66,6 +66,15 @@ class AgentRunShadowsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(_INSERT, params)
 
+    def delete_for_sessions(self, session_ids: list[str]) -> int:
+        if not session_ids:
+            return 0
+        with self._engine.begin() as conn:
+            deleted = conn.execute(
+                sa.text("DELETE FROM agent_run_shadows WHERE session_id = ANY(:ids)"), {"ids": list(session_ids)}
+            )
+        return deleted.rowcount or 0
+
     def list_for_turn(self, turn_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
