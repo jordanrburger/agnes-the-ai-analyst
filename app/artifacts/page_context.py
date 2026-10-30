@@ -44,7 +44,7 @@ def _my_tags(user: Any, pub: dict) -> list[str] | None:
         from src.repositories import artifact_user_tags_repo
 
         return artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("artifact tags unavailable for this caller", exc_info=True)
         return None
 
@@ -85,12 +85,58 @@ def _can_edit_summary(svc: Any, pub: dict, actor: dict) -> bool:
     return True
 
 
+def _remind_agent_ref(pub: dict, level: str) -> str:
+    ref = pub.get("expiry_reminder_agent_id") or ""
+    if not ref or not at_least(level, "manage"):
+        return ref
+    try:
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(ref)
+    except Exception:  # noqa: BLE001
+        return ref
+    return (agent or {}).get("slug") or ref
+
+
+def _author_slides(svc: Any, pub: dict, level: str) -> int | None:
+    if not (at_least(level, "manage") and pub.get("head_version")):
+        return None
+    try:
+        from src.artifacts.slides import author_slide_count
+
+        return author_slide_count(svc.read_html_text(pub["id"])) or 0
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _chat_agent_options(user: Any, decorated: dict, level: str, chat_switch: bool) -> list[dict]:
+    if not (chat_switch and at_least(level, "manage")):
+        return []
+    options = [{"value": "", "label": "None"}]
+    pinned = decorated.get("chat_agent_id") or ""
+    try:
+        from src.repositories import agents_repo
+
+        own = agents_repo().list_for_user(human_id(user))
+    except Exception:  # noqa: BLE001
+        own = []
+    for agent in own:
+        label = str(agent.get("name") or agent.get("slug") or agent["id"])
+        if agent.get("slug"):
+            label = f"{label} ({agent['slug']})"
+        options.append({"value": agent["id"], "label": label})
+    if pinned and all(o["value"] != pinned for o in options):
+        name = decorated.get("chat_agent_name") or pinned
+        options.append({"value": pinned, "label": f"{name} — pinned by another editor"})
+    return options
+
+
 def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
     from app.api.artifacts import _actor
     from app.artifacts.edit_entry import edit_entry
     from app.artifacts.reach_summary import reach_summary_for
     from app.auth.elevation import admin_reach
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifact_chat_enabled, artifacts_config, get_instance_brand_short
     from app.switches import switch_value
     from app.web.router import _artifact_shared_with, _summary_ai_available
 
@@ -125,4 +171,67 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         if entry is None
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
         "reach": reach,
+        **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
+    }
+
+
+def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bool, brand: str) -> dict:
+    from app.api.artifacts import _drop_manager_only
+    from app.web.router import _chat_questions_limits, _reader_menu_items_context
+
+    decorated = svc._decorated(pub)
+    if not at_least(level, "manage"):
+        _drop_manager_only(decorated)
+        return {"chat_switch": chat_switch}
+    return {
+        "chat_switch": chat_switch,
+        "remind_agent_ref": _remind_agent_ref(pub, level),
+        "author_slides": _author_slides(svc, pub, level),
+        "chat_agent_options": _chat_agent_options(user, decorated, level, chat_switch),
+        "chat_questions_limits": _chat_questions_limits(),
+        "reader_menu_items": [
+            {k: item[k] for k in ("key", "group", "group_label", "label", "hint", "checked")}
+            for item in _reader_menu_items_context(decorated, brand)
+        ],
+        "data_panel": _data_panel(svc, user, pub),
+    }
+
+
+def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
+    from app.auth.elevation import admin_reach
+    from app.web.router import (
+        _ARTIFACT_CADENCE_CHOICES,
+        _any_remote_table_registered,
+        _artifact_backing_accounts,
+        _artifact_unoffered_service_accounts,
+        _mark_unreadable_tables,
+    )
+    from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+
+    try:
+        settings = svc.data_settings(pub["id"])
+    except Exception:
+        settings = None
+    accounts = _artifact_backing_accounts()
+    _mark_unreadable_tables(accounts, svc, pub)
+    page_admin = admin_reach(user, rolling_out=True)
+    return {
+        "settings": settings,
+        "backing_accounts": [
+            {
+                "id": a["id"],
+                "label": a.get("name") or a.get("email") or a["id"],
+                "audience_names": a.get("audience_names") or [],
+                "unreadable_tables": a.get("unreadable_tables"),
+            }
+            for a in accounts
+        ],
+        "other_service_accounts": _artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
+        "remote_tables_available": _any_remote_table_registered(),
+        "viewer_authors": {
+            "approved": is_approved_author(human_id(user)),
+            "group": AUTHORS_GROUP,
+            "group_id": authors_group_id() if page_admin else None,
+        },
+        "cadence_choices": [{"seconds": s, "label": label} for s, label in _ARTIFACT_CADENCE_CHOICES],
     }

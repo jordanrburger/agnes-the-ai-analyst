@@ -5881,6 +5881,52 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 3,
                     "hint": "Repeated teaching: distinct people teaching or correcting in the Topic. Clamped 1-10000.",
                 },
+                "agent": {
+                    "kind": "object",
+                    "hint": (
+                        "Agent findings: the same daily job also flags a named agent whose conversations succeed "
+                        "well below the rest of the instance on the same Topics. Needs "
+                        "`features.agent_instruction_proposals` on. The floors on people, Topics and one person's "
+                        "share can be made stricter, never looser."
+                    ),
+                    "fields": {
+                        "gap_points": {
+                            "kind": "float",
+                            "default": 15.0,
+                            "hint": "Percentage points below the rest of the instance on the same Topics. Clamped 1-100.",
+                        },
+                        "min_conversations": {
+                            "kind": "int",
+                            "default": 20,
+                            "hint": "The agent's conversations within the window. Clamped 1-100000.",
+                        },
+                        "min_users": {
+                            "kind": "int",
+                            "default": 3,
+                            "hint": "Distinct people among them, and behind the failures. Clamped 3-10000.",
+                        },
+                        "min_behavioral_share": {
+                            "kind": "float",
+                            "default": 0.6,
+                            "hint": "Share of failures that are misunderstanding, incomplete or poor answers. Clamped 0-1.",
+                        },
+                        "min_topics": {
+                            "kind": "int",
+                            "default": 2,
+                            "hint": "Topics the failures must span before an Instruction Proposal. Clamped 2-1000.",
+                        },
+                        "min_failures_per_topic": {
+                            "kind": "int",
+                            "default": 2,
+                            "hint": "Behavioural failures a Topic needs to count towards that span. Clamped 1-100000.",
+                        },
+                        "max_person_share": {
+                            "kind": "float",
+                            "default": 0.333,
+                            "hint": "Largest share of the failures one person may hold. Clamped 0.05-0.333.",
+                        },
+                    },
+                },
             },
         },
     },
@@ -7400,6 +7446,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
                 "instead of being refused. OFF by default. Turn it on only once the support intake "
                 "answers op rebind. Takes effect on the next reply."
+            ),
+        },
+        "agent_instruction_proposals": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_instruction_proposals", False),
+            "hint": (
+                "Agent findings: the daily Topic Findings job also lists named agents whose conversations keep "
+                "failing across Topics, and whether each qualifies for an Instruction Proposal. Needs Topic "
+                "Findings on. OFF by default. Takes effect on the next daily run and page load."
             ),
         },
         "review_status_column": {

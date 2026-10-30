@@ -7,15 +7,25 @@ import { AppLink, ConfirmAction, type DetailPageProps, type OverflowMenuItem } f
 import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
+import { AccessRequestsSection } from './AccessRequestsSection'
+import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
+import { DataSection } from './DataSection'
+import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
+import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
-import { listHref, metaLine, plural, shareLinks } from './model'
+import { atLeast, listHref, metaLine, plural, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
+import { ShareLinks } from './ShareLinks'
+import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
+import { TransferSection } from './TransferSection'
 import { VersionsSection } from './VersionsSection'
+import { WatchSection } from './WatchSection'
+import { WebhooksSection } from './WebhooksSection'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -34,6 +44,13 @@ const copy = (text: string) =>
     () => toast.success('Link copied'),
     () => toast('Could not copy — select and copy manually', 'error'),
   )
+
+const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
+  const mode = panel.settings?.data_mode
+  return isDataMode(mode) ? mode : 'none'
+}
+
+const DECISIONS_ANCHOR = 'pd-decisions'
 
 export function useArtifactDetailPage(
   api: ApiClient,
@@ -62,15 +79,31 @@ export function useArtifactDetailPage(
     queryKey: KEYS.decisions(artifactId),
     queryFn: () => client.decisions(artifactId),
   })
+  const owner = page.data ? atLeast(page.data.context.level, 'owner') : false
+  const requests = useQuery({
+    queryKey: KEYS.accessRequests(artifactId),
+    queryFn: () => client.accessRequests(artifactId),
+    enabled: owner,
+  })
+  const settings = useSettingsSections(client, artifactId)
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
+  const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
+
+  const showDecision = (id: string) => {
+    if (window.location.hash === `#${DECISIONS_ANCHOR}`)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    else window.location.hash = DECISIONS_ANCHOR
+    window.setTimeout(() => setDecisionFocus({ id, at: Date.now() }))
+  }
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.versions(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.decisions(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.graph(artifactId) })
   }
 
   const run = useMutation({
@@ -340,6 +373,7 @@ export function useArtifactDetailPage(
                     aiAvailable={context.summary_ai_available}
                     head={head}
                     liveVersions={liveVersions}
+                    focus={decisionFocus}
                     onChanged={refresh}
                   />
                 ),
@@ -365,10 +399,137 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        {
+          id: 'pd-connections-section',
+          title: 'Knowledge map',
+          meta: 'related artifacts, references and decisions',
+          collapsible: 'open',
+          body: (
+            <KnowledgeSection
+              client={client}
+              artifactId={artifactId}
+              canEdit={can.manage && !can.trashed}
+              onShowDecision={showDecision}
+            />
+          ),
+        },
+        ...(artifact.url
+          ? [
+              {
+                id: 'pd-links',
+                title: 'Links to share',
+                meta: 'where this artifact can be opened: reader, review, presentation, raw',
+                collapsible: 'closed' as const,
+                body: <ShareLinks links={shareLinks(artifact)} />,
+              },
+            ]
+          : []),
+        ...(can.manage && !can.trashed ? settings.sections(artifact, context, brand) : []),
+        ...(can.manage && !can.trashed && context.data_panel
+          ? [
+              {
+                id: 'pd-data',
+                title: 'Data',
+                meta: dataMeta(dataModeOf(context.data_panel), undefined),
+                collapsible:
+                  dataModeOf(context.data_panel) === 'none'
+                    ? ('closed' as const)
+                    : ('open' as const),
+                body: (
+                  <DataSection
+                    client={client}
+                    artifactId={artifactId}
+                    panel={context.data_panel}
+                    pageAdmin={context.is_page_admin}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(can.owner && !can.trashed && (requests.data ?? []).length > 0
+          ? [
+              {
+                id: 'access-requests',
+                title: 'Access requests',
+                meta: plural((requests.data ?? []).length, 'pending request'),
+                collapsible: 'open' as const,
+                body: (
+                  <AccessRequestsSection
+                    client={client}
+                    artifactId={artifactId}
+                    requests={requests.data ?? []}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(can.manage
+          ? [
+              {
+                id: 'pd-analytics',
+                title: 'Access analytics',
+                meta: artifact.readership_enabled ? 'recording on' : 'recording off',
+                collapsible: artifact.readership_enabled ? ('open' as const) : ('closed' as const),
+                body: (
+                  <AnalyticsSection
+                    client={client}
+                    artifactId={artifactId}
+                    recording={Boolean(artifact.readership_enabled)}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(can.manage && (context.is_owner || !context.is_page_admin)
+          ? [
+              {
+                id: 'pd-notifications',
+                title: 'Webhooks',
+                meta: 'a URL or your agent hears what happens here',
+                collapsible: 'closed' as const,
+                body: (
+                  <WebhooksSection
+                    client={client}
+                    apiClient={api}
+                    artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                    trashed={can.trashed}
+                  />
+                ),
+              },
+            ]
+          : can.trashed
+            ? []
+            : [
+                {
+                  id: 'pd-notifications',
+                  title: 'Watch this artifact',
+                  meta: 'only you see this',
+                  collapsible: 'closed' as const,
+                  body: (
+                    <WatchSection
+                      client={client}
+                      apiClient={api}
+                      artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                    />
+                  ),
+                },
+              ]),
+        ...(context.is_page_admin
+          ? [
+              {
+                id: 'pd-transfer',
+                title: 'Transfer ownership (Admin)',
+                meta: 'admin only',
+                collapsible: 'closed' as const,
+                body: <TransferSection client={client} artifactId={artifactId} />,
+              },
+            ]
+          : []),
       ]
     },
     children: page.data ? (
       <>
+        {settings.guard}
         {confirm && (
           <ConfirmAction
             open

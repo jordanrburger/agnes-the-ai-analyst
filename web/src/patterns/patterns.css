@@ -8,6 +8,10 @@
    tokens yet, so gaps/padding below are literal pixels, matching the rest
    of the codebase. */
 
+.timestamp-tooltip[data-state='closed'] {
+  display: none;
+}
+
 .page-action-menu {
   max-width: 360px;
 }

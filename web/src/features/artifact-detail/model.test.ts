@@ -97,5 +97,6 @@ const baseContext: PageContext = {
   summary_ai_available: false,
   tags_link_to_list: false,
   public_links: true,
+  chat_switch: false,
   reach: { who: { text: 'Only Dana' }, data: { text: 'No live data.' }, checks: [], ok: true },
 }
