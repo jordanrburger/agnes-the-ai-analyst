@@ -959,15 +959,15 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
         escalations = by_model[cascade]["ok_calls"] if cascade in by_model else 0
         cost_per_call = round(row["cost_usd"] / ok_calls, 6) if ok_calls else None
         cascade_only = None
-        if cascade is not None and ok_calls:
-            primary = by_model.get(decision.model, {})
+        primary = by_model.get(decision.model)
+        if cascade is not None and ok_calls and primary is not None:
             cascade_only = round(
                 aggregate_cost_usd(
                     model=cascade,
-                    input_tokens=primary.get("input_tokens", 0),
-                    output_tokens=primary.get("output_tokens", 0),
-                    cache_read_tokens=primary.get("cache_read_tokens", 0),
-                    cache_creation_tokens=primary.get("cache_creation_tokens", 0),
+                    input_tokens=primary["input_tokens"],
+                    output_tokens=primary["output_tokens"],
+                    cache_read_tokens=primary["cache_read_tokens"],
+                    cache_creation_tokens=primary["cache_creation_tokens"],
                 )
                 / ok_calls,
                 6,

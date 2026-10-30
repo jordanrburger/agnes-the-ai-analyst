@@ -205,3 +205,17 @@ def test_routes_without_a_cascade_have_no_cascade_cost(seeded_app_both):
     assert (row["ok_calls"], row["escalations"]) == (1, 0)
     assert row["escalation_rate"] == 0
     assert row["cascade_only_cost_per_call_usd"] is None
+
+
+def test_routes_without_primary_model_calls_have_no_cascade_cost(seeded_app_both):
+    _pg_only(seeded_app_both)
+    ai = {
+        "routes": {"session_analysis/session_facets": "claude-haiku-5-5"},
+        "cascades": {"session_analysis/session_facets": "claude-sonnet-5-5"},
+    }
+    _seed(*[("session_analysis", "session_facets", "claude-opus-5-5", 10_000, "ok", None)] * 3)
+    row = _row(_routes(seeded_app_both, ai=ai), "session_analysis", "session_facets")
+    assert row["ok_calls"] == 3
+    assert row["cost_per_call_usd"] > 0
+    assert row["cascade_only_cost_per_call_usd"] is None
+    assert "cascade_costs_more" not in row["warnings"]
