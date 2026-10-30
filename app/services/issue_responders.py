@@ -105,20 +105,6 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     }
 
 
-def _admin_ids() -> set[str]:
-    from app.auth.access import _get_group_id_by_name
-    from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP
-    from src.repositories import user_group_members_repo
-
-    members = user_group_members_repo()
-    ids: set[str] = set()
-    for name in (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP):
-        group_id = _get_group_id_by_name(name)
-        if group_id:
-            ids.update(str(m["id"]) for m in members.list_members_for_group(str(group_id)))
-    return ids
-
-
 def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
     if not group_id:
         return []
@@ -129,7 +115,9 @@ def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
     from src.service_accounts import is_person
 
     right = issue_right(row)
-    admins = _admin_ids()
+    from app.notifications import admin_recipients
+
+    admins = {str(r["id"]) for r in admin_recipients()}
     out: list[str] = []
     for member in user_group_members_repo().list_members_for_group(group_id):
         member_id = str(member["id"])

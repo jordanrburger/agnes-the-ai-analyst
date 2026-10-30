@@ -631,7 +631,7 @@ whole thread with its files. Only people (no service account) count as
 members. A responder opens, replies to (author kind `admin`, as an admin's reply) and
 resolves (`POST /api/issues/{id}/resolve`, the admin Resolve's rules) the
 reports in their queue, and nothing else. Each report assigned to a group
-gives the group's members, except admins, who have the admin queue, a Needs
+gives the group's members, except those who get the admin queue's items, a Needs
 you item in the Inbox (a report withheld from outside services included, which
 goes to the coordinators when it is filed); it closes when the report is
 resolved (here or by support) or moves on; with responder queues off, the
