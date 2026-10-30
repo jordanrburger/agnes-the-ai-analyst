@@ -262,7 +262,7 @@ def get_collection_page(
     or folder with `q`, narrowed by processing `status`, paged by `files_page`),
     the counts, sharing, what the caller may change and the folder reindex panel.
     404 for a missing collection and for one the caller cannot open."""
-    from app.web.router import collection_page_state
+    from app.web.library_state import collection_page_state
 
     return _page_out(collection_page_state(slug, user, conn, scope, files_page=files_page, q=q, status=status))
 
@@ -279,11 +279,11 @@ def get_collection_facts(
     evidenced by this collection, paged by `facts_page`, with their conflicts
     and review items. `section` is null when the knowledge graph is off, the
     backend has none, or the caller can read no facts here."""
-    from app.web.router import _FACTS_SECTION_PAGE_SIZE, collection_facts_state, readable_collection_by_slug
+    from app.web.library_state import FACTS_SECTION_PAGE_SIZE, collection_facts_state, readable_collection_by_slug
 
     col, _is_admin = readable_collection_by_slug(slug, user, conn, scope)
     facts = collection_facts_state(col, user, scope, facts_page)
     if facts is None:
         return CollectionFactsResponse()
     summary, page = facts
-    return CollectionFactsResponse(section=_facts_out(summary, page, _FACTS_SECTION_PAGE_SIZE))
+    return CollectionFactsResponse(section=_facts_out(summary, page, FACTS_SECTION_PAGE_SIZE))
