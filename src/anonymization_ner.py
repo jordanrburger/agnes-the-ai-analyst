@@ -1054,6 +1054,7 @@ class LLMDetector:
                         purpose="ner_detect",
                         usage=None,
                         error_type="temperature_rejected",
+                        error_reason="unsupported_parameter",
                     )
                     self._send_temperature = False
                     kwargs.pop("temperature", None)
