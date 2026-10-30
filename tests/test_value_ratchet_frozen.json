@@ -420,7 +420,6 @@
     "tests/test_chat_cache_token_accounting.py": 1,
     "tests/test_chat_citation_panel.py": 2,
     "tests/test_chat_connect_skill.py": 1,
-    "tests/test_chat_file_preview_ui.py": 2,
     "tests/test_chat_history_failed_state.py": 2,
     "tests/test_chat_notify_nudge.py": 2,
     "tests/test_chat_onboarding_gap_resolver_resubmit.py": 4,
