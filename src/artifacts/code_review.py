@@ -662,11 +662,6 @@ def _parser_differential(html: str, scan: ScanResult, chunks: list[str]) -> bool
 
 
 def _extractor(cfg: dict | None = None, purpose: str = "artifact_code_review", pinned: str | None = None) -> Any:
-    """The routed structured-output client for an ``artifacts`` call with this
-    purpose: a pinned model (the probe's) wins, then an ``ai.routes`` entry
-    while model routing is on, then ``artifacts.code_review.model``, then the
-    ``ai:`` block's model. Raises ``ValueError`` when no provider is
-    configured. A seam for tests."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_routed_extractor
 

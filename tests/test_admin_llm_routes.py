@@ -67,6 +67,14 @@ def test_llm_routes_requires_admin(seeded_app_both):
     assert resp.status_code == 403
 
 
+def test_llm_routes_is_hidden_while_routing_is_off(seeded_app_both):
+    _pg_only(seeded_app_both)
+    with patch(ENABLED, return_value=False):
+        resp = seeded_app_both["client"].get(PATH, headers=_h(seeded_app_both))
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "llm_model_routing_disabled"
+
+
 def test_llm_routes_lists_seen_purposes(seeded_app_both):
     _pg_only(seeded_app_both)
     _seed(

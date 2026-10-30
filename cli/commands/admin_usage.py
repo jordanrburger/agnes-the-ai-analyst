@@ -409,6 +409,9 @@ def llm_routes(
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
         raise typer.Exit(1)
+    if resp.status_code == 404:
+        typer.echo("[err] llm-routes needs the llm_model_routing switch on", err=True)
+        raise typer.Exit(1)
     _handle_llm_error(resp, "llm-routes")
     data = resp.json()
 

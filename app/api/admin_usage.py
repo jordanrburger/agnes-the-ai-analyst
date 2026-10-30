@@ -964,6 +964,8 @@ def llm_routes(
     a warning for each route that looks wrong. Postgres-backed instances only
     (typed 501 otherwise).
     """
+    if not routing_enabled():
+        raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
     if window not in _CHAT_COST_WINDOWS:
         raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
     days = _CHAT_COST_WINDOWS[window]

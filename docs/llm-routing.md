@@ -643,7 +643,8 @@ leave a stored route inconsistent; the routes view below flags that.
 
 `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` and
 `agnes admin telemetry llm-routes [--window 7d] [--json]` (admin only,
-Postgres-backed instances) show one row per workload and purpose that the
+Postgres-backed instances, and only while the `llm_model_routing` switch is
+on; with it off the endpoint answers `404 llm_model_routing_disabled`) show one row per workload and purpose that the
 ledger saw in the window or that `ai.routes` or `ai.cascades` names:
 
 - `model`, `cascade_model` and `source`, as the resolver gives them now;

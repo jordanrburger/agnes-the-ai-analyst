@@ -1657,7 +1657,8 @@ window, use `GET /export`.
   `tier_unset_on_gateway` and `claude_only_non_claude`. `model` and `source` are what the routing
   config resolves to, while `observed_models` is what the ledger recorded,
   which can differ where a feature still uses its own model setting.
-  Admin-only, Postgres-backed only, mirrored by
+  Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while
+  the `llm_model_routing` switch is off, mirrored by
   `agnes admin telemetry llm-routes`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
