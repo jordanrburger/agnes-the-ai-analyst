@@ -65,7 +65,12 @@ def test_admin_review_approves_a_suggestion(video_ctx):
     )
     page = ctx.new_page()
     try:
-        # Seed a pending suggestion through the real submit endpoint.
+        studio_on = page.request.post(
+            f"{base}/api/admin/server-config",
+            data=json.dumps({"sections": {"studio": {"enabled": True}}}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert studio_on.ok, studio_on.status
         seed = page.request.post(
             f"{base}/api/studio/suggestions",
             data=json.dumps({"domain": "data-package", "payload": {"name": "Reviewed", "slug": "reviewed"}}),
@@ -75,13 +80,12 @@ def test_admin_review_approves_a_suggestion(video_ctx):
         sid = seed.json()["id"]
 
         page.goto(f"{base}/admin/studio/suggestions", wait_until="domcontentloaded")
-        row = page.locator("tr, article", has=page.locator(".sug-payload", has_text='"slug": "reviewed"'))
+        row = page.get_by_role("row").filter(has_text="reviewed")
         row.get_by_role("button", name="Approve").click(timeout=15_000)
         row.get_by_role("button", name="Approve").wait_for(state="detached", timeout=15_000)
 
-        # Verify via the API that it is now approved.
         resp = page.request.get(f"{base}/api/admin/authoring-suggestions?status=approved")
         assert resp.ok
         assert any(s["id"] == sid for s in resp.json())
     finally:
-        ctx.close()  # finalizes the .webm
+        ctx.close()
