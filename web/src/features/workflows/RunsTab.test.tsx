@@ -104,6 +104,80 @@ describe('Workflow runs', () => {
     expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
   })
 
+  const withPlanned = (planned: unknown) => ({
+    ...RUN_TEST_DETAIL,
+    steps: RUN_TEST_DETAIL.steps.map((step) =>
+      step.step_path === 'notify' ? { ...step, decision: { ...step.decision, planned } } : step,
+    ),
+  })
+
+  it('shows what a test run planned to send, and that nothing was sent', async () => {
+    renderAt(RUNS, {
+      [`GET /api/workflow-runs/${RUN_TEST.id}`]: () =>
+        json(
+          withPlanned({
+            payload: {
+              contract: 'slack.post_message',
+              input: { text: 'Cloud cost is up 12% this week' },
+            },
+            destination: { channel: 'C-finance' },
+          }),
+        ),
+    })
+    await openRun(/Test/)
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
+    expect(await screen.findByText('Planned in this test')).toBeInTheDocument()
+    expect(screen.getByText('Cloud cost is up 12% this week')).toBeInTheDocument()
+    expect(screen.getByText('C-finance')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'What this test would have sent' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Exactly what is sent')).toBeNull()
+    expect(screen.queryByText('Simulated receipt')).toBeNull()
+  })
+
+  it('says a planned action was too large to keep and shows its hash', async () => {
+    renderAt(RUNS, {
+      [`GET /api/workflow-runs/${RUN_TEST.id}`]: () =>
+        json(
+          withPlanned({
+            too_large: true,
+            bytes: 300000,
+            characters: 200000,
+            payload_hash: 'abc123',
+          }),
+        ),
+    })
+    await openRun(/Test/)
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
+    expect(await screen.findByText(/Too large to show \(292 KB\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Live runs still check permissions/)).toBeInTheDocument()
+    expect(screen.queryByText('Simulated receipt')).toBeNull()
+    fireEvent.click(screen.getByText('Show technical details'))
+    expect(screen.getByText(/abc123/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['an array', ['x']],
+    ['a string', 'x'],
+  ])('falls back to the old view when planned is %s', async (_name, planned) => {
+    renderAt(RUNS, {
+      [`GET /api/workflow-runs/${RUN_TEST.id}`]: () => json(withPlanned(planned)),
+    })
+    await openRun(/Test/)
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
+    expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
+    expect(screen.queryByText('Planned in this test')).toBeNull()
+  })
+
+  it('keeps the old view for a test run stored without a planned action', async () => {
+    renderAt(RUNS)
+    await openRun(/Test/)
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
+    expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
+    expect(screen.queryByText('Planned in this test')).toBeNull()
+  })
+
   it('shows the attempts and receipts of a live step and cancels an open run after confirming', async () => {
     let cancelled = false
     renderAt(RUNS, {

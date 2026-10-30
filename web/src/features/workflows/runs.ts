@@ -162,6 +162,25 @@ export function simulatedReceipt(step: Pick<RunStep, 'decision'>): SimulatedRece
   }
 }
 
+export type PlannedTestAction =
+  | { kind: 'action'; content: Record<string, unknown> }
+  | { kind: 'too_large'; bytes: number | null; hash: string | null }
+
+export function plannedAction(step: Pick<RunStep, 'decision'>): PlannedTestAction | null {
+  const raw: unknown = step.decision?.planned
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const planned = raw as Record<string, unknown>
+  if (planned.too_large === true) {
+    return {
+      kind: 'too_large',
+      bytes: typeof planned.bytes === 'number' ? planned.bytes : null,
+      hash: typeof planned.payload_hash === 'string' ? planned.payload_hash : null,
+    }
+  }
+  if (!('payload' in planned)) return null
+  return { kind: 'action', content: planned }
+}
+
 export function invocationsOf(invocations: RunInvocation[], step: Pick<RunStep, 'id'>) {
   return invocations.filter((invocation) => invocation.step_run_id === step.id)
 }
