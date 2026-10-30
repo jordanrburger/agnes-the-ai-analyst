@@ -95,6 +95,7 @@ class BuilderSwitches(BaseModel):
     artifact_reach: bool
     inbound_triggers: bool | None = None
     tools_runtime: bool
+    agent_panel: bool = False
 
 
 class BuilderViewer(BaseModel):
@@ -129,6 +130,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
     from app.services.agent_ingredients import knowledge_sources_for
     from app.web.router import (
         _agent_artifact_reach_enabled,
+        _agent_panel_nav_enabled,
         _instruction_history_enabled,
         _report_actions_enabled,
         _standing_instructions_enabled,
@@ -155,6 +157,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
             artifact_reach=_agent_artifact_reach_enabled(),
             inbound_triggers=get_agent_inbound_triggers_enabled(),
             tools_runtime=tools_runtime_available(),
+            agent_panel=_agent_panel_nav_enabled(),
         ),
         wallet=WalletSpending.model_validate(w) if (w := wallet_spending(user["id"])) else None,
         daily_limit=DailySpendLimit.model_validate(d)

@@ -3,6 +3,7 @@ import { BuilderSection } from '../../patterns/BuilderShell'
 import { SURFACE_DEFS, surfaceSummary } from './ingredients'
 import { IngredientRow, RowText, ToggleButton } from './IngredientRow'
 import type { Surfaces } from './model'
+import { useSectionLink } from './sectionLink'
 
 export interface SurfacesSectionProps {
   number: number
@@ -12,8 +13,10 @@ export interface SurfacesSectionProps {
 }
 
 export function SurfacesSection({ number, surfaces, readOnly, onChange }: SurfacesSectionProps) {
+  const link = useSectionLink('surfaces')
   return (
     <BuilderSection
+      {...link}
       number={number}
       title="Surfaces"
       note="where it runs"

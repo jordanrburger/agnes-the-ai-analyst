@@ -79,29 +79,31 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
 )
+from app.library_page import data_apps_nav_enabled
 from app.web.admin_nav import resolve_section_tabs
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
+from app.web.nav_availability import (
+    artifacts_enabled,
+    artifacts_nav_enabled,
+    company_decisions_available,
+    issue_reporting_available,
+    notifications_nav_enabled,
+    personal_agent_conversation_agent_id,
+    workflows_available,
+)
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
 from app.web.router import (
-    _artifacts_enabled,
-    _artifacts_nav_enabled,
     _build_context,
-    _company_decisions_available,
-    _data_apps_nav_enabled,
     _detail_back,
     _get_or_mint_web_csrf,
-    _issue_reporting_available,
-    _notifications_nav_enabled,
-    _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
-    _static_url,
-    _workflows_available,
     access_view_target,
     instance_initialized,
     templates,
 )
+from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
 
 log = logging.getLogger(__name__)
@@ -186,7 +188,7 @@ def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
 def _artifacts_available() -> bool:
     from src.repositories import use_pg
 
-    return _artifacts_enabled() and use_pg()
+    return artifacts_enabled() and use_pg()
 
 
 def _sharepoint_available() -> bool:
@@ -247,7 +249,7 @@ def _telemetry_health_enabled() -> bool:
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
-    "issue_reports": _issue_reporting_available,
+    "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
@@ -256,7 +258,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
-    "company_decisions": _company_decisions_available,
+    "company_decisions": company_decisions_available,
     "news": get_news_enabled,
     "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
@@ -266,10 +268,10 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
-    "data_apps": _data_apps_nav_enabled,
+    "data_apps": data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
-    "agent_workflows": _workflows_available,
+    "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -545,7 +547,7 @@ _APP_SORT: Final = {"name": "title", "created": "created"}
 
 
 def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
-    if not get_artifacts_apps_merged_enabled() or not _artifacts_available() or not _data_apps_nav_enabled():
+    if not get_artifacts_apps_merged_enabled() or not _artifacts_available() or not data_apps_nav_enabled():
         return None
     params = request.query_params
     view = params.get("view")
@@ -1691,7 +1693,7 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: boo
     if route.detail_back:
         entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
-        entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
+        entry["stylesheets"] = [static_url(sheet) for sheet in route.stylesheets]
     if route.app_screen:
         entry["app_screen"] = True
     for key in ("guard", "access", "entity", "redirect"):
@@ -1936,16 +1938,16 @@ def _settings_flags(request: Request | None, user: dict[str, Any]) -> dict[str, 
 
     return {
         "memory": safe(lambda: _chat_user_memory_available() and _user_memory_page_visible(user)),
-        "watches": safe(_artifacts_nav_enabled),
+        "watches": safe(artifacts_nav_enabled),
         "personal_agent": safe(lambda: request is not None and _personal_agent_available(request, user)),
         "personal_agent_href": _personal_agent_href(user),
-        "inbox": safe(lambda: _notifications_nav_enabled(user)),
+        "inbox": safe(lambda: notifications_nav_enabled(user)),
     }
 
 
 def _personal_agent_href(user: dict[str, Any]) -> str:
     try:
-        agent_id = _personal_agent_conversation_agent_id(user)
+        agent_id = personal_agent_conversation_agent_id(user)
     except Exception:
         agent_id = None
     return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"

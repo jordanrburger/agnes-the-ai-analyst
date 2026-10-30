@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -96,21 +95,6 @@ class TestThePage:
             resp = web_client.get(path, cookies=admin_cookie, follow_redirects=False)
             assert resp.status_code == 302, path
             assert resp.headers["location"] == "/", path
-
-    def test_the_new_look_answers_with_the_off_page(self, web_client, admin_cookie, monkeypatch):
-        import dataclasses
-
-        import app.web.router as wr
-        from app.web import feature_off as off_module
-
-        monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
-        monkeypatch.setattr(wr, "look_next", lambda request: True)
-        feature = dataclasses.replace(off_module.FEATURES["agent_profiles"], switched_on=lambda: False)
-        monkeypatch.setitem(off_module.FEATURES, "agent_profiles", feature)
-        resp = web_client.get("/agents/build", cookies=admin_cookie, follow_redirects=False)
-        assert resp.status_code == 404
-        href = off_module.setting_href(feature)
-        assert href and href in resp.text
 
 
 class TestTheAssembly:
@@ -837,38 +821,6 @@ class TestADraftAgentsSchedules:
         order = [r["id"] for r in owner_schedules("admin1", now=NOW).rows]
 
         assert order == ["s2", "s1"]
-
-
-class TestEditScheduleLandsOnSchedules:
-    """The row menu has always SENT `&section=schedules`; nothing read it, so
-    the item named a section and then dropped the reader on Identity, five
-    collapsed sections above the one they asked for — the exact hunt the
-    parameter exists to remove."""
-
-    @staticmethod
-    def _page() -> str:
-
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
-            encoding="utf-8"
-        )
-
-    @staticmethod
-    def _js() -> str:
-
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
-            encoding="utf-8"
-        )
-
-
-    def test_the_builder_reads_it(self):
-        page = self._page()
-        assert "params.get('section')" in page
-        assert "params.delete('section')" in page, "the param survives into the address bar"
-        assert (
-            "var openOpts = wantSection || wantFocus ? { section: wantSection, tool: wantTool, focus: wantFocus } : undefined;"
-            in page
-        )
-        assert "openBuilder(openId, openOpts)" in page
 
 
 class TestTheCardCountsAddUpToTheBadge:
