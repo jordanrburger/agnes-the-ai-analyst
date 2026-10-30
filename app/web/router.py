@@ -8916,6 +8916,56 @@ def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
     return "/chat?" + urlencode([*params.multi_items(), ("ask", "1")])
 
 
+def artifact_ask_target(artifact_id: str, user: dict, v: str | None) -> tuple[dict, int | None]:
+    from app.api.artifacts import _service
+    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+
+    pub = resolve_agent_artifact(artifact_id)
+    level = agent_read_level(user, pub, artifact_id) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    number: int | None = None
+    if v is not None:
+        try:
+            number = int(v)
+        except ValueError:
+            number = None
+        live = {int(row["number"]) for row in _service().repo.list_versions(pub["id"])}
+        if number is None or not 1 <= number <= ARTIFACT_VERSION_MAX or number not in live:
+            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
+    return pub, number
+
+
+def artifact_ask_redirect(request: Request, user: dict, artifact_id: str, pub: dict, number: int | None) -> str | None:
+    if pub.get("head_version") is None or not _artifact_askable(request, user, pub):
+        return None
+    if _bound_artifact_chat_supported():
+        return _bound_artifact_chat_url(artifact_id, number)
+    return f"/chat?artifact={quote(str(artifact_id), safe='')}"
+
+
+def artifact_ask_refusal(request: Request, user: dict, pub: dict) -> dict:
+    from app.api.artifacts import _service
+    from app.api.chat import user_may_start_chat
+    from app.artifacts.access import effective_level
+
+    decorated = _service()._decorated(pub)
+    back_url = (
+        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
+    )
+    may_chat = user_may_start_chat(request.app, user)
+    return {
+        "title": str(pub.get("title") or ""),
+        "back_url": back_url,
+        "discuss_url": (
+            f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
+        ),
+    }
+
+
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/artifacts/{{artifact_id}}/ask", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)
 async def artifact_ask_page(
     artifact_id: str,
@@ -8945,58 +8995,16 @@ async def artifact_ask_page(
     """
     from app.instance_config import artifacts_config
 
-    cfg = artifacts_config()
-    if not cfg.get("enabled"):
+    if not artifacts_config().get("enabled"):
         return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.api.chat import user_may_start_chat
-    from app.artifacts.access import agent_read_level, at_least, effective_level, resolve_agent_artifact
-
-    pub = resolve_agent_artifact(artifact_id)
-    level = agent_read_level(user, pub, artifact_id) if pub else None
-    if pub is None or level is None or not at_least(level, "read"):
-        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    svc = _service()
-
-    head = pub.get("head_version")
-    # `?v=N` must name a PUBLISHED version the reader can read; anything
-    # else — an unpublished number, a deleted one, garbage — is the same 404
-    # an unknown artifact gets. No `v` is the head.
-    number: int | None = None
-    if v is not None:
-        try:
-            number = int(v)
-        except ValueError:
-            number = None
-        live = {int(row["number"]) for row in svc.repo.list_versions(pub["id"])}
-        if number is None or not 1 <= number <= ARTIFACT_VERSION_MAX or number not in live:
-            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
-
-    if head is not None and _artifact_askable(request, user, pub):
-        if _bound_artifact_chat_supported():
-            return RedirectResponse(url=_bound_artifact_chat_url(artifact_id, number), status_code=302)
-        return RedirectResponse(url=f"/chat?artifact={quote(str(artifact_id), safe='')}", status_code=302)
-
-    decorated = svc._decorated(pub)
-    # The way back. A reader admitted only through the public link (no
-    # level of their own — `effective_level` is None) gets 404 from
-    # `/artifacts/{id}`, so their back links point at the reader host.
-    back_url = (
-        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
-    )
-    may_chat = user_may_start_chat(request.app, user)
+    pub, number = artifact_ask_target(artifact_id, user, v)
+    target = artifact_ask_redirect(request, user, artifact_id, pub, number)
+    if target is not None:
+        return RedirectResponse(url=target, status_code=302)
     return templates.TemplateResponse(
         request,
         "artifact_ask.html",
-        {
-            **_chrome_ctx(request, user),
-            "title": str(pub.get("title") or ""),
-            "back_url": back_url,
-            "discuss_url": (
-                f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
-            ),
-        },
+        {**_chrome_ctx(request, user), **artifact_ask_refusal(request, user, pub)},
     )
 
 

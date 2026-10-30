@@ -9743,6 +9743,37 @@
         "title": "AreaStatus",
         "type": "object"
       },
+      "ArtifactAskContext": {
+        "properties": {
+          "back_url": {
+            "description": "The artifact page, or its reader link for a caller admitted only by the public link.",
+            "title": "Back Url",
+            "type": "string"
+          },
+          "discuss_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's Discuss conversation; null when the caller may not start a chat.",
+            "title": "Discuss Url"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "back_url"
+        ],
+        "title": "ArtifactAskContext",
+        "type": "object"
+      },
       "ArtifactAudienceRequest": {
         "description": "``None`` clears the account's authority to back a ``shared`` artifact\nentirely; ``[]`` is a real, narrower value \u2014 \"may serve no group\" \u2014 see\n``src.repositories.users_pg.UsersPgRepository.set_artifact_audience``.",
         "properties": {
@@ -159550,6 +159581,89 @@
           }
         },
         "summary": "Read Action Preview",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/ask-context": {
+      "get": {
+        "description": "What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is.",
+        "operationId": "get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A published version to ask about (default: the head).",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A published version to ask about (default: the head).",
+              "title": "V"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactAskContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Ask Context",
         "tags": [
           "artifacts"
         ]
