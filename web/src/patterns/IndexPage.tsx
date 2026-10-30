@@ -92,10 +92,7 @@ export type PageAction = {
   group?: string
   icon?: ReactNode
   tourAnchor?: string
-} & (
-  | { onClick: () => void }
-  | { href: string }
-)
+} & ({ onClick: () => void } | { href: string })
 
 export type PrimaryAction = PageAction | { label: string; menu: PageAction[]; tourAnchor?: string }
 
