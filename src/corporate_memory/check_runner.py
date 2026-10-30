@@ -21,7 +21,7 @@ from app.switches import switch_value
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.company_decisions.memory_conflicts import file_for_proposal
-from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget, next_reset
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
@@ -80,6 +80,7 @@ EVALUATION_ABANDONED = "abandoned"
 REASON_DECIDED = "decided"
 FINISHED = "finished"
 PAUSED = "paused"
+WAITING = "waiting"
 STALLED = "stalled"
 EXHAUSTED = "exhausted"
 FAILED = "failed"
@@ -905,7 +906,7 @@ def evaluate_proposal(
     runs = _ensure_runs(evaluation["id"], proposal_id, plan)
     if budget.waits_for_reset(_open_positions(plan, runs)):
         logger.info("memory checks: %s does not fit what is left of today's check budget; it waits", proposal_id)
-        return PAUSED
+        return WAITING
     return _execute(
         evaluation,
         proposal_id,
@@ -941,7 +942,16 @@ def _tick(
     moment: datetime,
     proposal_ids: Sequence[str] | None,
 ) -> dict:
-    stats = {"stale": 0, "orphaned": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0, "failed": 0}
+    stats = {
+        "stale": 0,
+        "orphaned": 0,
+        "resumed": 0,
+        "claimed": 0,
+        "finished": 0,
+        "paused": 0,
+        "waiting": 0,
+        "failed": 0,
+    }
     stats["costs_settled"] = _settle_costs(moment)
     stats["stale"] = _sweep_stale(moment, owner)
     stats["orphaned"] = _requeue_orphans(moment)
@@ -963,6 +973,10 @@ def _tick(
                 owner=owner,
                 budget=budget,
             )
+            if outcome == WAITING:
+                checks.park_evaluation(evaluation["id"], owner=owner, until=next_reset(moment))
+                stats[WAITING] += 1
+                continue
             settled = PAUSED if outcome == STALLED else outcome if outcome in (PAUSED, FAILED) else FINISHED
             if settled != FINISHED:
                 checks.release_evaluation(evaluation["id"], owner=owner, progressed=outcome == PAUSED)

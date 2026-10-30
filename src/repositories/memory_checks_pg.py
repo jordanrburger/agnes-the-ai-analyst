@@ -32,6 +32,7 @@ LEASE_LOST = {"reason": "lease_lost"}
 REMATERIALISED_MISMATCH = "rematerialised_mismatch"
 SANDBOX_FULL = "sandbox_full"
 CONCURRENCY_CAP = "concurrency_cap"
+BUDGET_WAIT = "budget_wait"
 
 
 def _new_id(prefix: str) -> str:
@@ -451,6 +452,31 @@ class MemoryChecksPgRepository:
                 .values(leased_by=None, lease_expires_at=sa.func.now() if progressed else None)
             )
 
+    def park_evaluation(self, evaluation_id: str, *, owner: str, until: datetime) -> None:
+        evaluations = self._evaluations
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(evaluations)
+                .where(evaluations.c.id == evaluation_id, evaluations.c.leased_by == owner)
+                .values(leased_by=BUDGET_WAIT, lease_expires_at=until)
+            )
+
+    def budget_waiting_evaluations(self, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        evaluations = self._evaluations
+        stmt = (
+            sa.select(evaluations)
+            .where(
+                evaluations.c.status == EVALUATION_RUNNING,
+                evaluations.c.leased_by == BUDGET_WAIT,
+                _not_recheck(evaluations),
+                _visible_source(reader, evaluations),
+            )
+            .order_by(evaluations.c.started_at, evaluations.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [_row(r) for r in conn.execute(stmt)]
+
     @contextmanager
     def exclusive(self, name: str) -> Iterator[bool]:
         key = _advisory_key(name)
@@ -559,6 +585,7 @@ class MemoryChecksPgRepository:
             .where(
                 evaluations.c.status == EVALUATION_RUNNING,
                 _lease_is_free(evaluations),
+                evaluations.c.leased_by.is_distinct_from(BUDGET_WAIT),
                 sa.func.coalesce(evaluations.c.lease_expires_at, evaluations.c.started_at) < idle_before,
                 _not_recheck(evaluations),
                 _visible_source(reader, evaluations),

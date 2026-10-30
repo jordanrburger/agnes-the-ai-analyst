@@ -1130,10 +1130,15 @@ there rather than moving on to the next proposal.
 Before an evaluation's first attempt, and again each time it resumes, its open
 attempts are priced at the mean cost of a check attempt over the last 7 days
 (`$0.50` with no history). When that total would fit a whole day's budget but
-not what is left of today's, no attempt starts: the evaluation stays open, the
-proposal stays `evaluating`, and each tick checks again until the budget has
-room, usually after the reset at 00:00 UTC. An evaluation larger than a whole
-day's budget is not held back; it runs until the budget stops it.
+not what is left of today's, no attempt starts. The evaluation stays open, the
+proposal stays `evaluating`, and the evaluation is parked until the reset at
+00:00 UTC (its lease is held by `budget_wait` until then). The tick moves on:
+smaller proposals that fit today's budget are still claimed and checked, and
+the stale sweep leaves a parked evaluation alone. A parked evaluation reads
+`budget_wait` as its reason in the API, and its check wait gives the reset time
+and its place, ahead of the queued proposals because it resumes first. A budget
+raised during the day reaches it only after the reset. An evaluation larger
+than a whole day's budget is not held back; it runs until the budget stops it.
 
 ### The runner
 

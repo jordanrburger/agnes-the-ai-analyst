@@ -115,20 +115,41 @@ def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
 def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> dict[str, dict]:
     from src.corporate_memory.check_budget import CheckBudget, budget_usd, fits_a_check, next_reset
 
+    from src.repositories import memory_checks_repo
+
     if budget_usd(config) <= 0:
         return {}
     wanted = set(proposal_ids)
+    parked = memory_checks_repo().budget_waiting_evaluations(reader=MemoryReader.organisation())
     queue = check_queue()
-    if not wanted.intersection(row["id"] for row in queue):
+    if not wanted.intersection([*(e["proposal_id"] for e in parked), *(row["id"] for row in queue)]):
         return {}
+    waits = {
+        e["proposal_id"]: {
+            "position": index,
+            "runs_at": e["lease_expires_at"],
+            "budget_spent": False,
+            "budget_too_small": False,
+        }
+        for index, e in enumerate(parked, start=1)
+        if e["proposal_id"] in wanted
+    }
     too_small = not fits_a_check(config, now)
     blocked = too_small or CheckBudget(config, clock=lambda: now).spent()
     runs_at = next_reset(now) if blocked and not too_small else None
-    return {
-        row["id"]: {"position": index, "runs_at": runs_at, "budget_spent": blocked, "budget_too_small": too_small}
-        for index, row in enumerate(queue, start=1)
-        if row["id"] in wanted and (blocked or row["status"] != "drafted")
-    }
+    waits.update(
+        {
+            row["id"]: {
+                "position": len(parked) + index,
+                "runs_at": runs_at,
+                "budget_spent": blocked,
+                "budget_too_small": too_small,
+            }
+            for index, row in enumerate(queue, start=1)
+            if row["id"] in wanted and (blocked or row["status"] != "drafted")
+        }
+    )
+    return waits
 
 
 def _enqueue(proposals: Sequence[Mapping]) -> dict | None:
