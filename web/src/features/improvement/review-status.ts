@@ -49,6 +49,7 @@ const needsReviewer = (proposal: StatusSubject): boolean =>
 const deciderGroup = (proposal: StatusSubject): StatusGroup => {
   if (needsReviewer(proposal)) return 'input'
   const check = checkState(proposal)
+  if (proposal.target_kind === 'skill' && check.kind === 'no_gain') return 'input'
   if (check.failed) return 'fix'
   if (check.kind === 'could_not_check' || proposal.retargeted_from) return 'input'
   return isPending(check) ? 'checks' : 'ready'

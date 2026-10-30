@@ -9557,7 +9557,8 @@ it, and anyone else gets `403 widening_needs_admin` and may approve it with
 
 Every proposal summary also carries `evaluation`, the latest memory-check
 evaluation in short (`{status, reason, baseline_rate, candidate_rate,
-finished_at}`, `null` when never evaluated), and `retargeted_from`, the id of
+finished_at}`, `null` when never evaluated, and `null` for a skill proposal
+while `session_analysis_skill_apply` is off), and `retargeted_from`, the id of
 the semantic-layer proposal it was moved over from (`null` otherwise). An
 approval records on the proposal's payload `edited_fields`, the sorted list of
 `title`, `statement`, `entities`, `scope` and `domain_ids` whose approved

@@ -1739,6 +1739,10 @@ spec §3.6 and §9 (SA2-14).
   - Regression checks are the two memory items nearest the skill's
     description, as for memory. A check that got worse makes the verdict
     *Failed*.
+  - A skill proposal's verdict is shown (`evaluation` in its summary) only
+    while the switch is on, so turning it off returns the review page to its
+    unchecked view. A skill with no clear gain waits under *Needs your
+    input*, since it may still be approved.
 - **Approve and apply** (`PATCH /api/memory/proposals/{id}` with
   `decision=approve`, admin only). Approval is refused:
   - while the checks run (`409 skill_checks_running`);

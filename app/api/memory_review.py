@@ -943,6 +943,12 @@ def _gap_route(payload: Mapping[str, Any], owners: Mapping[str, str], names: Map
     return {"to": "admins", "metric_id": metric_id, "owner_user_id": None, "owner_name": None}
 
 
+def _checks_shown(row: Mapping[str, Any]) -> bool:
+    from src.session_analysis.skill_checks import skill_apply_enabled
+
+    return row["target_kind"] != TARGET_KIND_SKILL or skill_apply_enabled()
+
+
 def _summary(
     row: dict[str, Any],
     evaluation: dict[str, Any] | None,
@@ -995,7 +1001,7 @@ def _summary(
         "decision_note": row.get("decision_note"),
         "created_at": _iso(row.get("created_at")),
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
-        "evaluation": _evaluation(evaluation),
+        "evaluation": _evaluation(evaluation) if _checks_shown(row) else None,
         "check_wait": {**wait, "runs_at": _iso(wait["runs_at"])} if wait else None,
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
