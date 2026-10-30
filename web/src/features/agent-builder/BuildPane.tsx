@@ -23,8 +23,9 @@ import { TurnCard } from './TurnCard'
 import { useBuildConversation, type BuildConversation } from './useBuildConversation'
 import type { AgentPatch } from './conversation'
 
-const MEASURE_WIDTH = 'tw:mx-auto tw:w-full tw:max-w-[780px]'
+const MEASURE_WIDTH = 'tw:mx-auto tw:w-full'
 const MEASURE = `${MEASURE_WIDTH} tw:flex tw:flex-col tw:gap-3`
+const MEASURE_STYLE = { maxWidth: 780 }
 
 export interface BuildPaneProps {
   api: ApiClient
@@ -114,7 +115,7 @@ function Transcript({ conv, agent }: { conv: BuildConversation; agent: BuilderAg
       tabIndex={0}
       aria-label="Conversation"
     >
-      <div className={MEASURE}>
+      <div className={MEASURE} style={MEASURE_STYLE}>
         <About />
         {conv.opening.kind === 'new' ? (
           <Assistant text={openingMessage(conv.opening)} />
@@ -294,7 +295,7 @@ export function BuildPane(props: BuildPaneProps) {
         </Note>
       )}
       <Transcript conv={conv} agent={props.agent} />
-      <div className={`builder-shell__composer ${MEASURE_WIDTH}`}>
+      <div className={`builder-shell__composer ${MEASURE_WIDTH}`} style={MEASURE_STYLE}>
         {isNew && !conv.noModel && (
           <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
             {conv.prefilled && conv.draft === conv.prefilled

@@ -49,7 +49,7 @@ export function ConfigPane({
       <Collapsible
         open={moreOpen}
         onOpenChange={onMoreOpenChange}
-        className="builder-section"
+        className="builder-section builder-section--group"
         data-ag-more=""
       >
         <div className="builder-section__head">

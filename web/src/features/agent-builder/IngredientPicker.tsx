@@ -32,6 +32,7 @@ export type PickerKind = 'knowledge' | 'capabilities'
 
 const ADDED = 'Already added'
 const FILL_ROWS = 8
+const FILL_STYLE = { minHeight: '60vh' }
 
 const kindWord = (value: string): string =>
   value === 'data' || value === 'memory' || value === 'file' ? KIND_LABEL[value] : value
@@ -65,7 +66,7 @@ function PickerShell({
         </Button>
       }
     >
-      <div className={`tw:flex tw:flex-col tw:gap-3 ${fill ? 'tw:min-h-[60vh]' : ''}`}>
+      <div className="tw:flex tw:flex-col tw:gap-3" style={fill ? FILL_STYLE : undefined}>
         {children}
       </div>
     </DialogShell>
