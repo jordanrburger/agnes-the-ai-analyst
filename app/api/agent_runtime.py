@@ -1136,6 +1136,8 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
+                    if run_result.get("review") is not None:
+                        result_body["review"] = run_result["review"]
                     result_body.update(
                         await asyncio.to_thread(snapshot_for_chat, run_result["chat_id"], agent, user["id"], "api")
                         or {}

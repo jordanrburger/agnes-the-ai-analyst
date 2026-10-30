@@ -3615,7 +3615,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agent run review",
         "tier": "advanced",
         "help": "The Claude model that checks an agent run's answer before it is delivered. Set here for the whole "
-        "instance, never taken from the agent's own model setting.",
+        "instance, never taken from the agent's own model setting; a model route for agent_review/run_review wins.",
     },
     "agent_review.shadow.sample_rate": {
         "label": "Shadow run sample rate",
@@ -4863,6 +4863,20 @@ FIELDS: dict[str, _Field] = {
         "help": "How many different people's conversations must support a proposal before "
         "it is applied automatically. Between 1 and 50.",
     },
+    "corporate_memory_v2.auto_audience_hints": {
+        "label": "Knowledge applied automatically",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Which knowledge automatic approval may apply, by who it was learned to concern. Knowledge "
+        "about one person always waits for a reviewer. An item applied this way reaches who its proposal "
+        "names, usually everyone, without a reviewer narrowing it to a group.",
+        "control": "checks",
+        "option_labels": {
+            "org-wide": ["Everyone in the organization", ""],
+            "team": ["One team, group or project", ""],
+        },
+    },
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",
@@ -4996,7 +5010,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
-    (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
+    (
+        ("corporate_memory_v2.min_distinct_users", "corporate_memory_v2.auto_audience_hints"),
+        {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]},
+    ),
     (
         ("company_decisions.bundle_token_budget", "company_decisions.request_file_per_minute"),
         {"key": "company_decisions.enabled", "values": [True]},

@@ -47,7 +47,7 @@ from src.corporate_memory.check_sessions import check_audience, not_checkable_re
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.policy import redrafts_unproven
-from src.corporate_memory.review import auto_apply_if_allowed, close_already_known
+from src.corporate_memory.review import auto_apply_if_allowed, close_already_known, sweep_verified
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
@@ -658,6 +658,14 @@ def _auto_apply(proposal_id: str) -> dict | None:
         return None
 
 
+def _sweep_verified() -> int:
+    try:
+        return sweep_verified()["applied"]
+    except Exception:
+        logger.exception("memory checks: re-applying verified proposals failed; they wait for the next tick")
+        return 0
+
+
 def _close_known(proposal_id: str) -> dict | None:
     try:
         return close_already_known(proposal_id)
@@ -920,6 +928,7 @@ def _tick(
     stats["costs_settled"] = _settle_costs(moment)
     stats["stale"] = _sweep_stale(moment, owner)
     stats["orphaned"] = _requeue_orphans(moment)
+    stats["auto_applied"] = _sweep_verified()
     if not _room_for_an_attempt(deadline):
         return stats
     budget = CheckBudget(config)

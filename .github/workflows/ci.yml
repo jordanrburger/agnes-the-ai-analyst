@@ -1236,7 +1236,15 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
-          docker pull python:3.13-slim
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
+          pull python:3.13-slim
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1344,11 +1352,19 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
           compose_files=(-f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml)
           touch .env
           { awk 'toupper($1)=="FROM"{print $2}' Dockerfile; docker compose "${compose_files[@]}" config --images; } \
             | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
-            | xargs -n1 docker pull
+            | while read -r image; do pull "$image"; done
 
       - name: Log in to GHCR for the layer cache
         continue-on-error: true
