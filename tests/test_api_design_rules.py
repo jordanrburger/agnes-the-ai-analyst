@@ -21,8 +21,6 @@ _HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 
 @pytest.fixture(scope="module")
 def spec():
-    """The committed OpenAPI snapshot, which ``test_openapi_snapshot`` keeps
-    equal to the live app's schema."""
     return json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
 
 
