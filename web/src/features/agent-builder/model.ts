@@ -236,15 +236,30 @@ export function sharingTip(row: Pick<IndexRow, 'sharing'> | undefined): string {
   return parts.join(' ')
 }
 
-export function sharingChip(row: Pick<IndexRow, 'sharing'> | undefined): string {
-  const sharing = row?.sharing
-  if (!sharing) return 'Not shared'
-  if (sharing.rejected.length) return `${groupWords(sharing.rejected)}: declined by an admin`
-  if (sharing.pending.length) return `${groupWords(sharing.pending)}: waiting for approval`
-  if (sharing.visibility === 'workspace') return 'Everyone'
-  if (sharing.groups.length) return groupWords(sharing.groups)
-  return 'Not shared'
+export type ShareChipTone = 'shared' | 'declined' | 'waiting' | 'none'
+
+export interface ShareChip {
+  label: string
+  tone: ShareChipTone
 }
+
+export function sharingChips(row: Pick<IndexRow, 'sharing'> | undefined): ShareChip[] {
+  const sharing = row?.sharing
+  if (!sharing) return [{ label: 'Not shared', tone: 'none' }]
+  const out: ShareChip[] = []
+  if (sharing.visibility === 'workspace') out.push({ label: 'Everyone', tone: 'shared' })
+  else if (sharing.groups.length) out.push({ label: groupWords(sharing.groups), tone: 'shared' })
+  if (sharing.rejected.length)
+    out.push({ label: `${groupWords(sharing.rejected)}: declined by an admin`, tone: 'declined' })
+  if (sharing.pending.length)
+    out.push({ label: `${groupWords(sharing.pending)}: waiting for approval`, tone: 'waiting' })
+  return out.length ? out : [{ label: 'Not shared', tone: 'none' }]
+}
+
+export const sharingChip = (row: Pick<IndexRow, 'sharing'> | undefined): string =>
+  sharingChips(row)
+    .map((chip) => chip.label)
+    .join(', ')
 
 export function addressHint(status: AgentStatusWord): string {
   return status === 'ready'
