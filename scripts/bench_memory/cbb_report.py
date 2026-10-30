@@ -75,6 +75,7 @@ def _load_json(path: Path, default: Any) -> Any:
 
 
 def _stated(state: Any) -> list[dict[str, Any]]:
+    from src.corporate_memory.policy import OWNER_ACTIONS
     from src.repositories.improvement_proposals_pg import STATUS_APPLIED, normalise_statement
     from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
 
@@ -91,7 +92,7 @@ def _stated(state: Any) -> list[dict[str, Any]]:
                     and row.get("confirmed_by_user") is True
                     and row.get("signal_user_id") == row["author_user_id"],
                     "word_for_word": word_for_word,
-                    "owner_resolved": row.get("proposal_action") == "resolve_conflict"
+                    "owner_resolved": row.get("proposal_action") in OWNER_ACTIONS
                     and row.get("proposal_status") == STATUS_APPLIED
                     and row.get("decided_by") == row["author_user_id"],
                 }
@@ -294,7 +295,7 @@ def _stated_lines(stated: list[dict[str, Any]]) -> list[str]:
         "",
         (
             "| Lesson | Author | Channel | Confirmed signal by its author | Proposal | Status | Word for word | "
-            "Resolved by its Decision Owner |"
+            "Applied by its Decision Owner |"
         ),
         "|---|---|---|---|---|---|---|---|",
     ]

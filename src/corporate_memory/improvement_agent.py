@@ -14,9 +14,11 @@ from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
     STATEMENT_AUTHOR_KEY,
     authored_by,
-    conflict_owner,
     could_settle,
+    decision_owner,
     is_conflict,
+    is_owner_update,
+    on_owner_path,
     statement_author,
 )
 from src.corporate_memory.improvement_decision import (
@@ -30,7 +32,7 @@ from src.corporate_memory.improvement_decision import (
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.promotion import settle_promotions_quietly
-from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, OWNER_ACTIONS, SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.proposal_combine import (
     COMBINABLE_ACTION,
     MAX_COMBINE_CANDIDATES,
@@ -259,7 +261,7 @@ class _Run:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation())
         if proposal is None or not is_conflict(proposal):
             return
-        if conflict_owner(proposal) is None or checks_disabled_reason() is not None:
+        if decision_owner(proposal) is None or checks_disabled_reason() is not None:
             file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
@@ -294,7 +296,7 @@ class _Run:
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
         author = authored_by(signal, decision.statement)
-        if author is not None and (decision.action == RESOLVE_CONFLICT or decision.conflict_item_ids):
+        if author is not None and (decision.action in OWNER_ACTIONS or decision.conflict_item_ids):
             payload[STATEMENT_AUTHOR_KEY] = author
         if reopen is not None:
             payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
@@ -346,7 +348,7 @@ class _Run:
             return decision
         statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
         author = authored_by(signal, statement)
-        if author is None or decision.fallback or decision.action != RESOLVE_CONFLICT:
+        if author is None or decision.fallback:
             return decision
         if decision.statement_kind != STATEMENT_RULE:
             return decision
@@ -361,11 +363,15 @@ class _Run:
                 "conflict_item_ids": list(decision.conflict_item_ids),
             },
         }
+        if decision.action != RESOLVE_CONFLICT and not is_owner_update(candidate):
+            return decision
         return replace(decision, statement=statement) if could_settle(author["user_id"], candidate) else decision
 
     def _withholds_owner_path(self, proposal_id: str, signal: dict) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
-        if not is_conflict(proposal):
+        if not on_owner_path(proposal):
+            return False
+        if is_owner_update(proposal) and signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
             return False
         author = authored_by(signal, (proposal.get("payload") or {}).get("statement"))
         if author is None or author["user_id"] == statement_author(proposal):

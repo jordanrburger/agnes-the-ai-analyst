@@ -83,6 +83,17 @@ corporate_memory_v2:
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
+  An `update` takes the owner path too, without `min_distinct_users`: a
+  `verified` update that names no `conflict_item_ids`, names one of the domains
+  its item is already in, reaches everyone, and whose statement is, word for
+  word, a confirmed organization Memory Note (origin `explicit_capture`) by a
+  Decision Owner of every domain of the item it revises, applies with that
+  owner as the decider (`conflict_owner.decision_owner`). `decided_as` is
+  `policy` and the audit row names the owner as `resolving_author`, as for a
+  conflict. An item report or open-question answer never puts an `update` on
+  the owner path, an `update` naming `conflict_item_ids` never takes it (it
+  would revise its target without retiring the other items), and neither do
+  `retire` and `create`.
   `auto` never widens an item: an `update` or `resolve_conflict` whose scope
   would reach more people than the item it revises (a `group:` item proposed
   for `all`, or for another group) always waits for a person. The improvement
@@ -281,7 +292,7 @@ owner path with them as its author, here or through the same-statement shortcut
 proposal of their own, so the owner path stays open to them. Where the owner
 path is closed anyway, such as a proposal naming two domains, they join.
 
-A contradiction drawn from a confirmed Memory Note (origin
+A contradiction or an `update` drawn from a confirmed Memory Note (origin
 `explicit_capture`) carries the note's statement word for word when its author
 could settle it through the owner path, whatever wording the model chose
 (`_Run._in_owner_words`). The model still picks the action, target, domains and
