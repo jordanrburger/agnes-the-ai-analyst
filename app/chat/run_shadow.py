@@ -51,7 +51,6 @@ REASONS_MAX_CHARS = 4_000
 JUDGE_DIGEST_MAX_CHARS = 150_000
 JUDGE_MAX_TOKENS = 1_500
 JUDGE_TIMEOUT_S = 300.0
-VERDICTS = ("same", "both_supported", "real_better", "shadow_better", "neither")
 
 AGREE_PROMPT = """You compare two answers that two AI agents gave to the same task over the same data. Decide \
 whether they give the same result: the same numbers (allowing for rounding), the same items, the same conclusions \
@@ -227,10 +226,28 @@ def _real_cost(turn_id: str) -> float | None:
         return None
 
 
+def _session_state(session_id: str) -> str:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    if session is None:
+        return "gone"
+    if getattr(session, "private_since", None) or getattr(session, "knowledge_repository_touched_at", None):
+        return "private"
+    return "open"
+
+
+def _without_text(row: dict[str, Any]) -> dict[str, Any]:
+    verdicts = [{**verdict, "reasons": ""} for verdict in row["review_verdicts"]]
+    return {**row, "answer": None, "judge_reasons": None, "review_verdicts": verdicts}
+
+
 def compare(real: RealRun, config: ShadowConfig) -> None:
     from app.chat.tool_runtime_turn import model_for
     from src.repositories import agent_run_shadows_repo
 
+    if _session_state(real.turn.session_id) != "open":
+        return
     comparison_id = uuid.uuid4().hex
     pinned = model_for(real.turn.agent)
     origin = _origin(real.turn.session_id)
@@ -238,13 +255,15 @@ def compare(real: RealRun, config: ShadowConfig) -> None:
     for arm in config.arms:
         if not arm.review and arm.executor == pinned:
             continue
-        remaining = config.daily_budget_usd - spent_today()
-        if remaining <= 0:
+        if spent_today() >= config.daily_budget_usd:
             logger.info("run shadow: today's budget of %.2f USD is used up", config.daily_budget_usd)
             return
-        row = run_arm(real, arm, config, comparison_id=comparison_id, budget_usd=remaining)
+        row = run_arm(real, arm, config, comparison_id=comparison_id)
         row.update(origin=origin, real_cost_usd=real_cost)
-        agent_run_shadows_repo().insert(row)
+        state = _session_state(real.turn.session_id)
+        if state == "gone":
+            return
+        agent_run_shadows_repo().insert(_without_text(row) if state == "private" else row)
         logger.info(
             "run shadow: turn %s arm %s ended %s, judged %s",
             real.turn.turn_id,
@@ -258,9 +277,9 @@ def compare(real: RealRun, config: ShadowConfig) -> None:
 class ShadowState:
     agent_id: str
     caller_id: str
+    session_id: str
     limits: TurnLimits
     deadline: float
-    budget_usd: float
     meters: list[Meter] = field(default_factory=list)
     executor: Meter | None = None
     loop: ReviewLoop | None = None
@@ -275,17 +294,20 @@ class ShadowState:
         from app.chat.tool_runtime import tools_runtime_available
         from src.repositories import agents_repo
 
-        if shadow_config() is None or not tools_runtime_available():
+        config = shadow_config()
+        if config is None or not tools_runtime_available():
             raise ShadowStopped("switched_off")
         if time.monotonic() >= self.deadline:
             raise ShadowStopped("timeout")
-        if sum(each.cost_usd for each in self.meters) >= self.budget_usd:
+        if spent_today() >= config.daily_budget_usd:
             raise ShadowStopped("budget")
         if meter is self.executor and len(meter.calls) >= self.limits.max_requests:
             raise ShadowStopped("max_turns")
         agent = agents_repo().get_by_id(self.agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None or agent_run_block(agent, self.caller_id):
             raise ShadowStopped("agent_unavailable")
+        if _session_state(self.session_id) == "gone":
+            raise ShadowStopped("session_deleted")
 
 
 @dataclass
@@ -295,10 +317,11 @@ class ShadowGate(WrapperToolset[None]):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[None], tool: ToolsetTool[None]
     ) -> Any:
+        from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES
         from app.chat.tool_runtime_turn import unattended_refusal
 
         state = self.state
-        if not (tool.tool_def.metadata or {}).get("read_only"):
+        if not (tool.tool_def.metadata or {}).get("read_only") or name in KNOWLEDGE_REPOSITORY_TOOL_NAMES:
             state.write_attempts += 1
             raise ToolFailed(unattended_refusal(name))
         if state.tool_calls >= state.limits.max_tool_calls:
@@ -402,7 +425,7 @@ async def judge_answers(real: RealRun, answer: str, messages: Sequence[ModelMess
     return verdict, reasons
 
 
-def run_arm(real: RealRun, arm: Arm, config: ShadowConfig, *, comparison_id: str, budget_usd: float) -> dict[str, Any]:
+def run_arm(real: RealRun, arm: Arm, config: ShadowConfig, *, comparison_id: str) -> dict[str, Any]:
     from connectors.llm.runtime import run_coroutine
     from src.personal_agent.model_client import runtime_spec
 
@@ -412,9 +435,9 @@ def run_arm(real: RealRun, arm: Arm, config: ShadowConfig, *, comparison_id: str
     state = ShadowState(
         agent_id=str(turn.agent["id"]),
         caller_id=turn.caller_id,
+        session_id=turn.session_id,
         limits=real.limits,
         deadline=time.monotonic() + real.limits.deadline_s,
-        budget_usd=budget_usd,
     )
     reviewer = (arm.reviewer or reviewer_model()) if arm.review else None
     answer, messages = "", list[ModelMessage]()
@@ -494,7 +517,6 @@ __all__ = [
     "SHADOW_JUDGE",
     "SHADOW_REVIEW",
     "SHADOW_RUN",
-    "VERDICTS",
     "Arm",
     "ShadowConfig",
     "compare",

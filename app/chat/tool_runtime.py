@@ -240,7 +240,6 @@ def memory_text(turn: ToolTurn) -> str:
 
 def execute(turn: ToolTurn) -> TurnOutcome:
     from app.chat.agent_profile import record_snapshot, tool_runtime_prompt
-    from app.chat.run_shadow import offer
     from app.chat.tool_runtime_turn import run_turn, turn_limits
 
     record_snapshot(turn.session_id, turn.agent, turn.caller_email)
@@ -253,7 +252,12 @@ def execute(turn: ToolTurn) -> TurnOutcome:
     started = time.monotonic()
     outcome = run_turn(turn, limits=limits, instructions=instructions)
     duration_ms = int((time.monotonic() - started) * 1000)
-    offer(turn, instructions=instructions, limits=limits, outcome=outcome, duration_ms=duration_ms)
+    try:
+        from app.chat.run_shadow import offer
+
+        offer(turn, instructions=instructions, limits=limits, outcome=outcome, duration_ms=duration_ms)
+    except Exception:
+        logger.warning("tool runtime: turn %s could not be offered for a shadow run", turn.turn_id, exc_info=True)
     return outcome
 
 

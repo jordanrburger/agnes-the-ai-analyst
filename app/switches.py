@@ -2523,7 +2523,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflow rework loops: a `rework` block in a workflow returns the flow to the start of the block "
             "when an approval inside it is rejected, with the rejection reason, up to a declared number of "
-            'repeats, and an approver agent may answer "not sure, ask a person" in an `agent(...) or '
+            "repeats, and an approver agent may answer \"not sure, ask a person\" in an `agent(...) or "
             "person(...)` approval. Needs `agent_workflows`. Off by default. Off: a definition with a "
             "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
             "waits until the switch is turned on. Read on every request."
@@ -3222,7 +3222,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Per-task model routing. On, an agent run on the tools runtime may be repeated in the background on "
             "other models (a shadow run) when `agent_review.shadow` sets a sample rate and a daily budget: the "
-            "shadow run can only read, is never delivered, shown to the run's user or charged to the agent, its "
+            "shadow run can only read, is never delivered or shown to the run's user, counts against no budget, its "
             "answer may first get a run review by a stronger model, and a judge model compares it with the real "
             "answer. The calls are in `llm_calls` under the `agent_review` workload and each comparison is a row "
             "of `agent_run_shadows`. Off, or on with no sample rate or budget, nothing changes. Needs the "
@@ -3366,7 +3366,7 @@ SWITCHES: tuple[Switch, ...] = (
             "chats. On: the run-start tool check lists those tools as unavailable with the reason; each tool in "
             "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries `agents_allowed` "
             "and `agents_refusal`; the Library row counts the tools agents the admin creates get; and the "
-            'connection page marks the rest "Not granted to your groups" or "Writes not allowed" with the '
+            "connection page marks the rest \"Not granted to your groups\" or \"Writes not allowed\" with the "
             "fix. Off: an admin sees every tool as usable by their agents, as before. Read on every request."
         ),
     ),

@@ -1099,7 +1099,6 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
 
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
-    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
     from app.instance_config import (
         COMPANY_DECISIONS_BOUNDS,
         SESSION_ANALYSIS_CLUSTERING_BOUNDS,
@@ -1107,6 +1106,8 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
+
+    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
@@ -4890,9 +4891,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-opus-5-5",
             "hint": (
-                "The model that reviews an agent run's answer before it is delivered (a run review), never the "
-                "agent's own model. A Claude model id. Used by the shadow runs' reviews while the "
-                "llm_model_routing switch is on. Read on every review."
+                "The model that reviews an agent run's answer before it is delivered (a run review). It is set "
+                "here for the whole instance and never taken from the agent's own model setting. A Claude model "
+                "id. Used by the shadow runs' reviews while the llm_model_routing switch is on. Read on every review."
             ),
         },
         "shadow": {

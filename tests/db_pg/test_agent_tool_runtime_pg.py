@@ -76,9 +76,14 @@ def env(seeded_app_both, monkeypatch):
     everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
     user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
     resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
-    server, seen = _serve_mcp({"catalog": True, "artifact_create": False})
+    server, seen = _serve_mcp({"catalog": True, "artifact_create": False, "knowledge_repository_search": True})
     monkeypatch.setenv("AGNES_MCP_INTERNAL_URL", f"http://127.0.0.1:{server.server_port}")
-    yield SimpleNamespace(client=seeded_app_both["client"], token=seeded_app_both["analyst_token"], peer=seen)
+    yield SimpleNamespace(
+        client=seeded_app_both["client"],
+        token=seeded_app_both["analyst_token"],
+        admin=seeded_app_both["admin_token"],
+        peer=seen,
+    )
     server.shutdown()
     server.server_close()
 
@@ -200,25 +205,16 @@ class _Inline:
         fn(*args)
 
 
-def _shadow_on(monkeypatch, **shadow) -> None:
-    from app import instance_config, switches
+def _shadow_on(env, monkeypatch) -> None:
     from app.chat import run_shadow
 
-    settings = {"sample_rate": 1.0, "daily_budget_usd": 1.0, "arms": ["claude-haiku-5-5+review"], **shadow}
-    real_value = instance_config.get_value
-    monkeypatch.setattr(
-        instance_config,
-        "get_value",
-        lambda *keys, default=None: (
-            settings.get(keys[2], default)
-            if keys[:2] == ("agent_review", "shadow")
-            else real_value(*keys, default=default)
-        ),
+    shadow = {"sample_rate": 1.0, "daily_budget_usd": 1.0, "arms": ["claude-haiku-5-5+review"]}
+    saved = env.client.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"llm_model_routing_enabled": True}, "agent_review": {"shadow": shadow}}},
+        headers=_auth(env.admin),
     )
-    real_switch = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "llm_model_routing" else real_switch(name)
-    )
+    assert saved.status_code == 200, saved.text
     monkeypatch.setattr(run_shadow, "_pool", _Inline())
 
 
@@ -232,7 +228,7 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
         [
             reply(tool("catalog", "t1")),
             reply(text("There are three tables.")),
-            reply(tool("artifact_create", "s1", title="Tables")),
+            reply(tool("artifact_create", "s1", title="Tables"), tool("knowledge_repository_search", "s1b", query="x")),
             reply(tool("catalog", "s2")),
             reply(text("There are two tables.")),
             reply(tool("submit_review", "r1", verdict="revise", reasons="The catalog lists three tables.")),
@@ -241,7 +237,7 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
             reply(tool("submit_comparison", "j1", same=True, differences="")),
         ],
     )
-    _shadow_on(monkeypatch)
+    _shadow_on(env, monkeypatch)
     agent = _agent(env)
 
     answered = _ask(env, agent)
@@ -260,7 +256,7 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
         "claude-haiku-5-5+review",
         "claude-opus-5-5",
     )
-    assert (row["llm_calls"], row["tool_calls"], row["write_attempts"]) == (4, 1, 1)
+    assert (row["llm_calls"], row["tool_calls"], row["write_attempts"]) == (4, 1, 2)
     assert (row["reviews"], row["revised"], row["judge_verdict"]) == (2, True, "same")
     assert [v["verdict"] for v in row["review_verdicts"]] == ["revise", "approve"]
     assert (row["real_llm_calls"], row["real_tool_calls"], row["answer"]) == (2, 1, "There are three tables.")
@@ -280,7 +276,7 @@ def test_a_run_that_tried_a_write_is_never_repeated(env, monkeypatch):
         monkeypatch,
         [reply(tool("artifact_create", "t1", title="Report", visibility="instance")), reply(text("I could not."))],
     )
-    _shadow_on(monkeypatch)
+    _shadow_on(env, monkeypatch)
     agent = _agent(env)
 
     answered = _ask(env, agent)

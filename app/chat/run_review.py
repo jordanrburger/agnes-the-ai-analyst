@@ -23,7 +23,6 @@ from pydantic_ai.messages import (
 from connectors.llm.runtime import ModelSpec, ledger_usage, opened_model
 
 WORKLOAD = "agent_review"
-REVIEW_PURPOSE = "run_review"
 DEFAULT_REVIEWER_MODEL = "claude-opus-5-5"
 MAX_REVIEWS = 2
 DIGEST_MAX_CHARS = 400_000
@@ -143,7 +142,7 @@ def _steps(messages: Sequence[ModelMessage]) -> tuple[str, list[tuple[str, bool,
 def digest(messages: Sequence[ModelMessage], *, max_chars: int = DIGEST_MAX_CHARS) -> Digest:
     task, steps = _steps(messages)
     texts = [text for text, _, _ in steps]
-    total = sum(len(text) for text in texts)
+    total = sum(len(text) for text in texts) + 2 * max(len(texts) - 1, 0)
     results = [index for index, (_, result, _) in enumerate(steps) if result]
     protected = set(results[-KEEP_LAST_RESULTS:])
     failed_first = [index for index in results if index not in protected and steps[index][2]]
@@ -153,6 +152,8 @@ def digest(messages: Sequence[ModelMessage], *, max_chars: int = DIGEST_MAX_CHAR
         if total <= max_chars:
             break
         marker = OMITTED_RESULT.format(chars=len(texts[index]))
+        if len(marker) >= len(texts[index]):
+            continue
         total -= len(texts[index]) - len(marker)
         texts[index] = marker
         omitted += 1
@@ -299,7 +300,6 @@ class ReviewLoop:
 __all__ = [
     "DEFAULT_REVIEWER_MODEL",
     "MAX_REVIEWS",
-    "REVIEW_PURPOSE",
     "WORKLOAD",
     "Digest",
     "Meter",

@@ -3587,8 +3587,8 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agent run review",
         "tier": "advanced",
-        "help": "The stronger Claude model that checks an agent run's answer before it is delivered, never the "
-        "agent's own model.",
+        "help": "The Claude model that checks an agent run's answer before it is delivered. Set here for the whole "
+        "instance, never taken from the agent's own model setting.",
     },
     "agent_review.shadow.sample_rate": {
         "label": "Shadow run sample rate",

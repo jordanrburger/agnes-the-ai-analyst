@@ -195,14 +195,16 @@ instructions the agent was given, every tool call with its full result, and
 the proposed answer. Only when all of that exceeds 400,000 characters are
 whole results left out, failed ones first and then the oldest, never the
 last three, each replaced by a marker that tells the reviewer not to hold it
-against the answer. Its verdict is `approve` or `revise` with reasons. A
+against the answer; if the last three alone are still too long, the middle
+of the transcript is cut and marked. Its verdict is `approve` or `revise` with reasons. A
 `revise` sends the answer back to the executor once, with the reasons, and
 the executor may use its tools again; the revised answer gets the second and
 last review, whose verdict is recorded but not acted on. The reviewer is a
 call of its own with its own prompt, so the executor's prompt cache is kept.
 It is a call about the run, not by the agent: it runs on
-`agent_review.reviewer_model` (default `claude-opus-5-5`), never on the
-agent's pin, under the `agent_review` workload. That key maps onto a model
+`agent_review.reviewer_model` (default `claude-opus-5-5`), set for the whole
+instance and never taken from the agent's pin, under the `agent_review`
+workload. That key maps onto a model
 route for workload `agent_review`, purpose `run_review`, once routes exist.
 
 **Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
@@ -224,10 +226,18 @@ own model and no review is skipped. A shadow run:
 - is never delivered: it writes no chat message, run frame or event, adds
   nothing to the agent's monthly budget, the run budget or the person's daily
   spend, and its `llm_calls` rows carry no session or turn, only `agent_id`
-  and `subject_id`, the shadow run's id;
+  and `subject_id`, the shadow run's id (so the admin cost view grouped by
+  agent shows it under the `agent_review` workload);
+- is never started for a private conversation or one that read a Personal
+  Knowledge Repository, and refuses the repository's tools, because reading
+  them would make the real conversation private;
 - stops before its next model call when the switch is off or the sample rate
-  is 0, the day's budget is used up, the run's deadline or turn limit is
-  reached, or the agent was paused or deleted.
+  is 0, the day's budget is used up (read from the ledger each time), the
+  run's deadline or turn limit is reached, the agent was paused or deleted,
+  or the conversation was deleted, which also leaves no row.
+
+A row of a conversation that became private meanwhile is stored without its
+texts. Deleting a conversation, or purging the account, deletes its rows.
 
 The judge (`agent_review.shadow.judge_model`, default `claude-opus-5-5`)
 first sees only the task and both answers, in random order, and decides
@@ -259,8 +269,8 @@ UTC. `run_review` is kept for reviews of real runs.
   real answer is the run's chat message (`session_id`, `turn_id`).
 
 This query shows, per setup and run length, how often the shadow answer
-agreed (`same` or `both_supported`) and what it cost against the real run,
-judge excluded:
+agreed (`same` or `both_supported`, as a share of the judged runs) and what
+it cost against the real run, judge excluded:
 
 ```sql
 SELECT arm,
@@ -268,6 +278,7 @@ SELECT arm,
             WHEN real_llm_calls <= 10 THEN '6-10' ELSE '11+' END AS real_model_calls,
        COUNT(*) AS runs,
        COUNT(*) FILTER (WHERE status <> 'completed') AS not_completed,
+       COUNT(judge_verdict) AS judged,
        ROUND(AVG((judge_verdict IN ('same', 'both_supported'))::int), 3) AS agree_share,
        COUNT(*) FILTER (WHERE judge_verdict = 'real_better') AS real_better,
        COUNT(*) FILTER (WHERE judge_verdict = 'shadow_better') AS shadow_better,
