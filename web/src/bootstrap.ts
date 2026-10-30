@@ -133,6 +133,10 @@ export const BootstrapSchema = z.object({
     z.object({
       path: z.string(),
       spa: z.boolean(),
+      chrome: z.enum(['admin', 'app', 'bare']).optional(),
+      title: z.string().optional(),
+      sheet: z.boolean().optional(),
+      full_width: z.boolean().optional(),
       // On a parameterized entry only: the literal paths the server answers ahead of it.
       literal_siblings: z.array(z.string()).optional(),
       // Only on an entry that opted in (`"section_tabs": true` in
@@ -221,6 +225,7 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   client_navigation: z.boolean().optional(),
+  not_found: z.boolean().optional(),
   nav: NavSchema.optional(),
 })
 

@@ -1,7 +1,7 @@
 import { useRouter } from '@tanstack/react-router'
 import type { AnchorHTMLAttributes, MouseEvent, ReactNode, Ref } from 'react'
 import type { RouterContext } from '../router'
-import { leavesShell } from '../routePattern'
+import { clientNavigation, leavesShell } from '../routePattern'
 
 export type AppLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'children'> & {
   href: string
@@ -20,7 +20,13 @@ export function AppLink({ href, children, onClick: onClickProp, ...rest }: AppLi
     const bootstrap = context?.bootstrap
     if (
       bootstrap &&
-      leavesShell(bootstrap.routes, bootstrap.route, href, context.embedded === true)
+      leavesShell(
+        bootstrap.routes,
+        bootstrap.route,
+        href,
+        context.embedded === true,
+        clientNavigation(bootstrap),
+      )
     )
       return
     e.preventDefault()
