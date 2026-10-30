@@ -17,7 +17,6 @@ REASONS: tuple[str, ...] = (
 )
 
 _MAX_MESSAGE_CHARS = 4096
-_MAX_CAUSE_DEPTH = 3
 
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (reason, re.compile(pattern, re.IGNORECASE))
@@ -25,29 +24,29 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("invalid_tool_sequence", r"tool_use.{0,80}tool_result|tool_result.{0,80}tool_use"),
         (
             "prompt_too_long",
-            r"prompt is too long|exceed(?:s|ed)? context|context (?:length|limit|window)|too many tokens",
+            r"prompt is too long|exceed(?:s|ed)? (?:the )?context (?:window|limit)|input length and `max_tokens` exceed",
         ),
-        ("max_tokens_too_large", r"max_tokens.{0,80}(?:maximum|exceed|must be)"),
+        ("max_tokens_too_large", r"max_tokens:? .{0,40}maximum allowed"),
+        ("invalid_image", r"\bimage\b.{0,60}(?:exceeds|too large|media type|could not be processed)"),
         (
             "unsupported_parameter",
             (
-                r"extra inputs are not permitted|not supported|unsupported|deprecated|cannot both be specified"
-                r"|temperature|top_p|top_k|thinking"
+                r"extra inputs are not permitted|cannot both be specified"
+                r"|\b(?:temperature|top_p|top_k|thinking)\b.{0,60}(?:deprecated|not supported|unsupported|not allowed)"
             ),
         ),
-        ("invalid_image", r"\bimage\b.{0,80}(?:exceed|too large|media type|could not|invalid)"),
-        (
-            "invalid_content",
-            (
-                r"non-empty|non-whitespace|must (?:not )?be empty|at least one message|content blocks?"
-                r"|input should be|roles must alternate"
-            ),
-        ),
-        ("billing", r"credit balance|billing|payment"),
-        ("quota_exceeded", r"quota|rate.?limit|resource_exhausted|usage limit"),
-        ("model_not_found", r"not found|does not have access|no_entitlement|unknown model"),
+        ("invalid_content", r"must be non-empty|non-whitespace|at least one message|roles must alternate"),
+        ("model_not_found", r"model\b.{0,200}(?:not found|does not have access)|no_entitlement"),
     )
 )
+
+_TYPE_REASONS = {
+    "LLMQuotaExhaustedError": "billing",
+    "LLMRateLimitError": "quota_exceeded",
+    "RateLimitError": "quota_exceeded",
+    "LLMModelNotFoundError": "model_not_found",
+    "NotFoundError": "model_not_found",
+}
 
 _STATUS_REASONS = {404: "model_not_found", 429: "quota_exceeded"}
 
@@ -59,30 +58,39 @@ def classify_error_reason(
     for reason, pattern in _PATTERNS:
         if pattern.search(text):
             return reason
-    if http_status in _STATUS_REASONS:
-        return _STATUS_REASONS[http_status]
-    if error_type == "NotFoundError":
-        return "model_not_found"
-    if error_type in ("RateLimitError", "rate_limit_error"):
-        return "quota_exceeded"
-    return "other"
+    if text:
+        from connectors.llm.anthropic_provider import _QUOTA_RE
+
+        if _QUOTA_RE.search(text):
+            return "billing"
+    return _TYPE_REASONS.get(error_type or "") or _STATUS_REASONS.get(http_status or 0) or "other"
 
 
 def describe_exception(exc: BaseException, *, error_type: str | None = None) -> tuple[int | None, str]:
-    http_status: int | None = None
-    message: str | None = None
+    chain: list[BaseException] = []
     current: BaseException | None = exc
-    for _ in range(_MAX_CAUSE_DEPTH):
-        if current is None:
-            break
-        status = getattr(current, "status_code", None)
-        if http_status is None and isinstance(status, int):
-            http_status = status
-        if message is None:
-            candidate: Any = getattr(current, "message", None)
-            message = candidate if isinstance(candidate, str) else str(current)
+    while current is not None and len(chain) < 3:
+        chain.append(current)
         current = current.__cause__
-    return http_status, classify_error_reason(message, http_status=http_status, error_type=error_type)
+    http_status = next(
+        (status for link in chain if isinstance(status := getattr(link, "status_code", None), int)), None
+    )
+    reasons = (
+        classify_error_reason(
+            message if isinstance(message := getattr(link, "message", None), str) else str(link),
+            http_status=http_status,
+            error_type=error_type,
+        )
+        for link in chain
+    )
+    return http_status, next((reason for reason in reasons if reason != "other"), "other")
 
 
-__all__ = ["REASONS", "classify_error_reason", "describe_exception"]
+def exception_reason(exc: BaseException, error_type: str | None) -> tuple[int | None, str]:
+    recorded: Any = getattr(exc, "recorded_reason", None)
+    if isinstance(recorded, str):
+        return None, recorded
+    return describe_exception(exc, error_type=error_type)
+
+
+__all__ = ["REASONS", "classify_error_reason", "describe_exception", "exception_reason"]

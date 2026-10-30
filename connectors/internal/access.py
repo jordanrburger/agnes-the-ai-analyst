@@ -32,6 +32,7 @@ from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
+from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
@@ -614,7 +615,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "latency_ms": "Call duration in milliseconds, when measured.",
             "status": "ok or error.",
             "error_type": "Error classification, when status=error.",
-            "error_reason": "Why the call failed, from a closed list (prompt_too_long, max_tokens_too_large, invalid_tool_sequence, unsupported_parameter, invalid_content, invalid_image, model_not_found, quota_exceeded, billing, other); never the provider's message. NULL when status is ok and on calls recorded before this column existed.",
+            "error_reason": f"Why the call failed, from a closed list ({', '.join(LLM_ERROR_REASONS)}); never the provider's message. A failure with no message to read (a stream that broke after it started) is `other` unless the status says more. NULL when status is ok and on calls recorded before this column existed.",
             "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "prompt_chars": "Character length of the prompt content, when captured.",
             "completion_chars": "Character length of the completion content, when captured.",
@@ -832,7 +833,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "trace_id": "Exported span's trace id (hex), when OTLP export is on.",
             "span_id": "Exported span's own id (hex), when OTLP export is on.",
             "job_id": "Worker job id, when the call ran inside a background job.",
-            "error_reason": "Why the call failed, from a closed list: prompt_too_long, max_tokens_too_large, invalid_tool_sequence, unsupported_parameter, invalid_content, invalid_image, model_not_found, quota_exceeded, billing, other. Never the provider's message.",
+            "error_reason": f"Why the call failed, from a closed list: {', '.join(LLM_ERROR_REASONS)}. Never the provider's message.",
         },
     ),
     _ops_table(

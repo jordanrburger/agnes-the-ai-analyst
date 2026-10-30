@@ -2599,10 +2599,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # on the other. Every failing status lands here (the streaming branch
     # above is 2xx-only), so this is the one place a refusal is read.
     refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
-    refusal_reason = (
-        _upstream_error_reason(resp.content, resp.status_code, refusal) if resp.status_code >= 400 else None
-    )
     if completion_context is not None:
+        refusal_reason = (
+            _upstream_error_reason(resp.content, resp.status_code, refusal) if resp.status_code >= 400 else None
+        )
         summary = _otel.describe_completion(
             request_body=raw_body,
             response_body=resp.content,

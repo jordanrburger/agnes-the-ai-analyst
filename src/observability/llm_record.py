@@ -233,7 +233,7 @@ def build_record(
         stop_reason=stop_reason,
         stream_complete=stream_complete,
         response_truncated=response_truncated,
-        error_reason=error_reason,
+        error_reason=error_reason or ("other" if status == "error" else None),
         **tokens,
     )
 

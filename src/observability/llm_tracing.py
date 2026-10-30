@@ -43,7 +43,7 @@ from typing import Any
 
 from src.observability import otel as _otel
 from src.observability.llm_context import current_llm_context
-from src.observability.llm_error_reason import describe_exception
+from src.observability.llm_error_reason import exception_reason
 from src.observability.llm_ledger import record_call
 from src.observability.llm_record import build_record, usage_from_anthropic, usage_from_openai
 
@@ -69,9 +69,10 @@ class _RecordedError(Exception):
     so a result collected after the fact (a batch job) is recorded as an
     error without a live exception to re-raise."""
 
-    def __init__(self, recorded_type: str) -> None:
+    def __init__(self, recorded_type: str, recorded_reason: str | None = None) -> None:
         super().__init__(recorded_type)
         self.recorded_type = recorded_type
+        self.recorded_reason = recorded_reason
 
 
 class _Capture:
@@ -205,7 +206,7 @@ def trace_generation(
         yield capture
     except BaseException as exc:
         error_type = getattr(exc, "recorded_type", None) or type(exc).__name__
-        http_status, error_reason = describe_exception(exc, error_type=error_type)
+        http_status, error_reason = exception_reason(exc, error_type)
         raise
     finally:
         latency_ms = int((time.monotonic() - started) * 1000)
@@ -297,6 +298,7 @@ def record_generation(
     subject_id: str | None = None,
     batch: bool = False,
     error_type: str | None = None,
+    error_reason: str | None = None,
     model_response: str | None = None,
     stop_reason: str | None = None,
 ) -> None:
@@ -327,7 +329,7 @@ def record_generation(
             if latency_ms is not None:
                 cap.extra["reported_latency_ms"] = latency_ms
             if error_type:
-                raise _RecordedError(error_type)
+                raise _RecordedError(error_type, error_reason)
     except _RecordedError:
         pass
     except Exception:
