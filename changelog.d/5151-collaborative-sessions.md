@@ -18,5 +18,4 @@
   main session and member sessions beside each other, and Uses of what you lend. A lender picks what
   they lend (connections, data, skills; nothing else), fixed rules refuse any change and any
   deleting, granting, sending or administering tool before the judge, and when the judge cannot
-  answer only a read inside the picked scope goes ahead. Migrations `0407_channel_contributions` to
-  `0412_harness_uses_index`.
+  answer only a read inside the picked scope goes ahead. Migration `0407_channel_shared_context`.
