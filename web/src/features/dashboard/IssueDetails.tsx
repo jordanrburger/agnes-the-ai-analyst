@@ -180,7 +180,7 @@ function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now
           Show {hidden} more
         </ButtonInline>
       ) : (
-        more > 0 &&
+        (more > 0 || detail.more_comments) &&
         (url ? (
           <AppLink
             href={url}
@@ -188,10 +188,12 @@ function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now
             rel="noopener noreferrer"
             className="landing-card__more"
           >
-            {more} older in Linear
+            {detail.more_comments ? 'Older comments' : `${more} older`} in Linear
           </AppLink>
         ) : (
-          <p className="landing-card__more tw:m-0">{more} older in Linear</p>
+          <p className="landing-card__more tw:m-0">
+            {detail.more_comments ? 'Older comments' : `${more} older`} in Linear
+          </p>
         ))
       )}
     </div>

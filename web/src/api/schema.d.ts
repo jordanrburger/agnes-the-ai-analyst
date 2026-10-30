@@ -55123,6 +55123,12 @@ export interface components {
              * @default []
              */
             links: components["schemas"]["LinearIssueLink"][];
+            /**
+             * More Comments
+             * @description Linear holds more comments than were counted.
+             * @default false
+             */
+            more_comments: boolean;
             parent?: components["schemas"]["LinearIssueRef"] | null;
             /**
              * State

@@ -1379,6 +1379,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/effective-access": "exempt:self",
     "GET /api/me/super-admins": "exempt:ui_support",
     "GET /api/me/home/day/{kind}": "exempt:self",
+    "GET /api/me/home/day/tasks/{key}": "exempt:self",
     "GET /api/me/home/layout": "exempt:self",
     "GET /api/page-data/settings": "exempt:ui_support",
     "GET /api/page-data/memory-review": "exempt:ui_support",

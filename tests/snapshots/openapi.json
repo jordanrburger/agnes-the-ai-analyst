@@ -58327,6 +58327,12 @@
             "title": "Links",
             "type": "array"
           },
+          "more_comments": {
+            "default": false,
+            "description": "Linear holds more comments than were counted.",
+            "title": "More Comments",
+            "type": "boolean"
+          },
           "parent": {
             "anyOf": [
               {

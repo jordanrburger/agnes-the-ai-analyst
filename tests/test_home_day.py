@@ -409,3 +409,23 @@ def test_issue_detail_follows_a_disconnect_past_the_cache(client, connected, mon
     monkeypatch.setattr(home_day, "_source_for", lambda user, kind: (None, "not_connected"))
     assert c.get("/api/me/home/day/tasks/TEAG-369", headers=h).json()["state"] == "not_connected"
     assert c.get("/api/me/home/day/tasks/TEAG-1%0A", headers=h).status_code == 422
+
+
+def test_a_blocked_backlog_issue_stays_parked():
+    data = {"issues": [{"id": "P-1", "title": "Parked", "statusType": "backlog", "labels": ["Blocked"]}]}
+    assert [i.stage for i in parse_issues(data)] == ["backlog"] and backlog_count(data) == 1
+
+
+def test_comments_beyond_one_page_are_flagged():
+    detail = parse_issue_detail(ISSUE, {"comments": [{"body": "x"}], "hasNextPage": True, "cursor": "c"})
+    assert detail.comment_count == 1 and detail.more_comments is True
+
+
+def test_issue_detail_follows_a_revoked_grant_past_the_cache(client, connected, monkeypatch):
+    c, h = client
+    monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: {"tool_id": f"lin.{name}"})
+    call = AsyncMock(return_value=ToolCallResult(text="", data=ISSUE, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        assert c.get("/api/me/home/day/tasks/TEAG-369", headers=h).json()["state"] == "ready"
+    monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: None)
+    assert c.get("/api/me/home/day/tasks/TEAG-369", headers=h).json()["state"] == "unavailable"

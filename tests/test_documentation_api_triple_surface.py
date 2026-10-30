@@ -2494,6 +2494,7 @@ _EXEMPT: dict[str, str] = {
         "identity binding, session-only"
     ),
     "/api/me/home/day/brief": "the Home day panel's on-request brief, written for the person looking at their own meeting or issue - an agent or the CLI asks chat, which reads the same connections and writes its own brief",
+    "/api/me/home/day/tasks/{key}": "the Home issue panel's detail view (one of the caller's own Linear issues, trimmed for that panel) - the underlying data is already MCP-exposed as the get_issue and list_comments passthrough rows, which agents and CLI call directly",
     "/api/me/home/day/{kind}": "presentation feed for the Home Today and Tasks cards (filtered, sorted and capped for that layout, like the other Home endpoints) - the underlying data is already MCP-exposed as the list_events and list_issues passthrough rows, which agents and CLI query directly with their own filters",
     "/api/page-data/settings": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/memory-review": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",

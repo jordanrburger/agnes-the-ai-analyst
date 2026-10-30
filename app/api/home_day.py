@@ -305,14 +305,14 @@ STAGE_ORDER: dict[str, int] = {"blocked": 0, "in_progress": 1, "triage": 2, "tod
 
 
 def _stage(issue: dict, labels: list[str]) -> Stage:
+    kind = _status_type(issue)
+    if kind == "backlog":
+        return "backlog"
     if _task_status(issue, labels) == "blocked":
         return "blocked"
-    kind = _status_type(issue)
     if kind == "started":
         name = (_status_name(issue) or "").lower()
         return "in_review" if any(word in name for word in REVIEW_WORDS) else "in_progress"
-    if kind == "backlog":
-        return "backlog"
     return "triage" if kind == "triage" else "todo"
 
 
@@ -505,6 +505,7 @@ class LinearIssueDetail(BaseModel):
     links: list[LinearIssueLink] = Field(default=[], description="Pull requests and other attachments on the issue.")
     comments: list[LinearIssueComment] = Field(default=[], description="The newest comments first.")
     comment_count: int | None = Field(default=None, description="None when comments couldn't be read.")
+    more_comments: bool = Field(default=False, description="Linear holds more comments than were counted.")
 
 
 _issue_cache = TTLCache(maxsize=1024, ttl_seconds=120)
@@ -574,6 +575,7 @@ def parse_issue_detail(issue: Any, comments: Any) -> LinearIssueDetail:
             for c in rows[:COMMENTS_SHOWN]
         ],
         comment_count=len(rows) if comments is not None else None,
+        more_comments=_next_cursor(comments) is not None,
     )
 
 
@@ -648,6 +650,9 @@ async def get_issue_detail(
     if isinstance(target := _target(user, "tasks"), DayFeed):
         _issue_cache.invalidate(cache_key)
         return LinearIssueDetail(state=target.state)
+    if _named_tool(target.source, "get_issue", user) is None:
+        _issue_cache.invalidate(cache_key)
+        return LinearIssueDetail(state="unavailable")
     if not fresh and (cached := _issue_cache.get(cache_key)) is not None:
         return cached
     detail = await read_issue(key.upper(), request, user)
