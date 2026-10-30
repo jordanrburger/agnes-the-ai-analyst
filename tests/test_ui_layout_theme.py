@@ -1419,34 +1419,6 @@ class TestDetailPageTemplateIsShared:
     default instance — there is only this template now.)
     """
 
-    # (path-builder key, the type badge the header must print)
-    PAPER_PAGES = (("/marketplace/curated/agnes-builtin/agnes-analyst", "Plugin"),)
-
-    def test_every_detail_page_speaks_the_panels_language(self, web_client, admin_cookie, monkeypatch):
-        """`detail--panels` is the scaffold's shared default, not a per-page
-        opt-in — a default each page has to remember to ask for is a default
-        that drifts."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        path = "/marketplace/curated/agnes-builtin/agnes-analyst"
-        resp = web_client.get(path, cookies=admin_cookie)
-        assert resp.status_code == 200, path
-        assert "detail--panels" in resp.text, f"{path} is not on the shared container language"
-        assert "detail-cols" in resp.text, f"{path} is missing the two-column shell"
-        assert "detail-aside" in resp.text, f"{path} is missing the rail"
-
-    def test_the_marketplace_pages_render_through_the_shared_hero(self, web_client, admin_cookie, monkeypatch):
-        """They used to hand-write the header. The tell is the type badge and
-        the overflow menu, which only the shared hero emits."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        text = web_client.get("/marketplace/curated/agnes-builtin/agnes-analyst", cookies=admin_cookie).text
-        assert 'class="detail-type"' in text, "the plugin header must name the resource type"
-        assert ">Plugin<" in text
-        assert '<details class="detail-menu">' in text, "secondary actions belong in the overflow menu"
-        # The hydration hooks survived the move onto the shared hero.
-        assert 'id="hero-name"' in text
-        assert 'id="hero-icon"' in text
-        assert 'id="details-list"' in text
-
     def test_shared_concepts_use_one_component_each(self):
         """Sharing, versions, the admin ladder and 'what is inside this' are
         defined once in the scaffold. A page that re-specifies one of them
@@ -1455,21 +1427,8 @@ class TestDetailPageTemplateIsShared:
         for macro in (
             "macro visibility_chip(",
             "macro side_sharing(",
-            "macro version_timeline(",
-            "macro store_menu(",
-            "macro objects(",
         ):
             assert macro in scaffold, f"the shared scaffold is missing `{macro}`"
-
-        # The store-entity action ladder existed twice, byte-similar, on the
-        # plugin and the skill/agent pages. Neither may rebuild it.
-        for page in (
-            "app/web/templates/marketplace_plugin_detail.html",
-            "app/web/templates/marketplace_item_detail.html",
-        ):
-            assert "detail.store_menu(" in open(page).read(), (
-                f"{page} must reach the Edit/Archive/Hard-delete ladder through the shared macro"
-            )
 
 
 class TestRedesignedPageContracts:

@@ -24,12 +24,12 @@ question.
 
 from __future__ import annotations
 
+import importlib
 import json
 
 import pytest
 
 from app.web import router as web_router
-
 
 # ---------------------------------------------------------------------------
 # Who is reading
@@ -240,6 +240,11 @@ class TestTheOfferRule:
 # ---------------------------------------------------------------------------
 # End to end over the resolvers
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _every_app_module_binds_the_real_repositories():
+    importlib.import_module("app.main")
 
 
 class _AgentsRepo:

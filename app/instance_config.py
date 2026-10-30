@@ -2121,9 +2121,9 @@ def get_instance_favicon() -> str:
     if value.startswith("data:") or "://" in value:
         return value
 
-    from app.web.router import _static_url
+    from app.web.static_assets import static_url
 
-    return _static_url(value or "img/agnes-orb.png")
+    return static_url(value or "img/agnes-orb.png")
 
 
 def get_instance_overview() -> str:

@@ -463,9 +463,9 @@ class TestInstanceFavicon:
     def test_default_resolves_orb_via_static_url(self, tmp_path, monkeypatch):
         monkeypatch.delenv("AGNES_INSTANCE_FAVICON", raising=False)
         mod = self._reload(tmp_path, monkeypatch)
-        from app.web.router import _static_url
+        from app.web.static_assets import static_url
 
-        assert mod.get_instance_favicon() == _static_url("img/agnes-orb.png")
+        assert mod.get_instance_favicon() == static_url("img/agnes-orb.png")
         mod._instance_config = None
 
     def test_yaml_static_path_resolved_through_static_url(self, tmp_path, monkeypatch):
@@ -474,9 +474,9 @@ class TestInstanceFavicon:
         state_dir.mkdir(exist_ok=True)
         (state_dir / "instance.yaml").write_text("instance:\n  favicon: img/agnes-orb.png\n")
         mod = self._reload(tmp_path, monkeypatch)
-        from app.web.router import _static_url
+        from app.web.static_assets import static_url
 
-        assert mod.get_instance_favicon() == _static_url("img/agnes-orb.png")
+        assert mod.get_instance_favicon() == static_url("img/agnes-orb.png")
         mod._instance_config = None
 
     def test_env_overrides_yaml(self, tmp_path, monkeypatch):
@@ -505,9 +505,9 @@ class TestInstanceFavicon:
     def test_empty_env_falls_back_to_default(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "   ")
         mod = self._reload(tmp_path, monkeypatch)
-        from app.web.router import _static_url
+        from app.web.static_assets import static_url
 
-        assert mod.get_instance_favicon() == _static_url("img/agnes-orb.png")
+        assert mod.get_instance_favicon() == static_url("img/agnes-orb.png")
         mod._instance_config = None
 
 
