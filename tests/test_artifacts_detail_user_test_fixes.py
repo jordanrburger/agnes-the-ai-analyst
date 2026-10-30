@@ -40,7 +40,7 @@ def _tag_with(text: str, marker: str) -> str:
 def test_a_reader_who_sees_only_their_own_comments_is_told_so(web_client, viewer_headers, fake_service, fake_repo):  # noqa: F811
     pub = _make_pub(fake_service, "Private comments")
     fake_repo.update_settings(pub["id"], comments_visible=False)
-    section = _comments(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    section = _comments(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text)
     assert _OWN_NOTICE in section
     assert " hidden" not in _tag_with(section, "data-pd-comment-scope-own")
     # It does not also claim the list holds everyone's comments.
@@ -52,7 +52,7 @@ def test_a_reader_who_sees_only_their_own_comments_is_told_so(web_client, viewer
 
 def test_with_comments_visible_to_everyone_a_reader_sees_them_all(web_client, viewer_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Open comments")
-    section = _comments(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    section = _comments(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text)
     assert " hidden" in _tag_with(section, "data-pd-comment-scope-own")
     assert " hidden" not in _tag_with(section, "data-pd-comment-scope-all")
     assert "Comments from everyone who works on this artifact." in section
@@ -61,7 +61,7 @@ def test_with_comments_visible_to_everyone_a_reader_sees_them_all(web_client, vi
 def test_a_reader_who_may_not_comment_is_told_so(web_client, viewer_headers, fake_service, fake_repo):  # noqa: F811
     pub = _make_pub(fake_service, "Closed comments")
     fake_repo.update_settings(pub["id"], comments_open=False)
-    section = _comments(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    section = _comments(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text)
     assert " hidden" in _tag_with(section, "data-pd-comment-invite")
     assert " hidden" not in _tag_with(section, "data-pd-comment-closed")
     assert "Your access lets you read this artifact but not comment on it." in section
@@ -70,7 +70,7 @@ def test_a_reader_who_may_not_comment_is_told_so(web_client, viewer_headers, fak
 def test_an_editor_gets_the_editor_intro_and_no_own_notice(web_client, owner_headers, fake_service, fake_repo):  # noqa: F811
     pub = _make_pub(fake_service, "Editor view")
     fake_repo.update_settings(pub["id"], comments_visible=False)
-    section = _comments(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    section = _comments(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
     assert "Fold them into a new version" in section
     assert "only Editors see every comment" in section
     assert _OWN_NOTICE not in section and "Comments from everyone" not in section
@@ -84,7 +84,7 @@ def test_an_editor_gets_the_editor_intro_and_no_own_notice(web_client, owner_hea
 
 def test_every_section_opens_or_folds_at_once(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Many sections")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'data-sections-all="open">Expand all</button>' in text
     assert 'data-sections-all="closed">Collapse all</button>' in text
     js = Path("app/web/static/js/detail_sections.js").read_text(encoding="utf-8")

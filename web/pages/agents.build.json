@@ -1,53 +1,20 @@
 {
   "path": "/agents/build",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Agents",
     "chrome": "app",
     "guard": "agent_profiles",
     "admin": false,
-    "redirect": "agent_builder"
+    "redirect": "agent_builder",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "The builder only renders with an agent to open: without ?open, ?new or ?template it returns to /agents, and each of those needs an agent, which a seed would add to what /agents and /admin/agents list depending on which spec ran first. /agents is gated directly; the builder's server-rendered page is covered by the pytest suites that request /agents/build."
-  },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/agents.html",
-        "app/web/static/css/approval_preview.css",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/css/share_dialog.css",
-        "app/web/static/css/voice_call.css",
-        "app/web/static/js/agents_action_policy.js",
-        "app/web/static/js/agents_autonomy.js",
-        "app/web/static/js/agents_channels.js",
-        "app/web/static/js/agents_instruction_history.js",
-        "app/web/static/js/agents_spending.js",
-        "app/web/static/js/agents_voice.js",
-        "app/web/static/js/components/agent_boundaries.js",
-        "app/web/static/js/components/approval_preview.js",
-        "app/web/static/js/components/builder_preview.js",
-        "app/web/static/js/components/builder_shell.js",
-        "app/web/static/js/filter_toolbar.js",
-        "app/web/static/js/tour.js",
-        "app/web/static/js/voice_call.js",
-        "app/web/static/js/voice_worklet.js"
-      ],
-      "react": [
-        "web/src/routes/agents/build.tsx",
-        "web/src/features/agent-builder/"
-      ]
-    },
-    "shared": []
+    "seed": "agent-builder"
   }
 }

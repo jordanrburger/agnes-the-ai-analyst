@@ -31,6 +31,8 @@ import type { KnowledgeSource } from './model'
 export type PickerKind = 'knowledge' | 'capabilities'
 
 const ADDED = 'Already added'
+const FILL_ROWS = 8
+const FILL_STYLE = { minHeight: '60vh' }
 
 const kindWord = (value: string): string =>
   value === 'data' || value === 'memory' || value === 'file' ? KIND_LABEL[value] : value
@@ -39,12 +41,14 @@ function PickerShell({
   title,
   sub,
   searchId,
+  fill,
   onClose,
   children,
 }: {
   title: string
   sub: string
   searchId: string
+  fill: boolean
   onClose: () => void
   children: ReactNode
 }) {
@@ -57,12 +61,14 @@ function PickerShell({
       initialFocusId={searchId}
       onDismiss={onClose}
       actions={
-        <Button variant="invisible" onClick={onClose}>
-          Close
+        <Button variant="primary" onClick={onClose}>
+          Done
         </Button>
       }
     >
-      {children}
+      <div className="tw:flex tw:flex-col tw:gap-3" style={fill ? FILL_STYLE : undefined}>
+        {children}
+      </div>
     </DialogShell>
   )
 }
@@ -107,6 +113,7 @@ export function KnowledgePicker({ pool, attached, onChange, onClose }: Knowledge
       title="Add data, memory or files"
       sub="Everything you can reach. Adding it here never widens what the person talking to the agent may see."
       searchId={searchId}
+      fill={pool.length > FILL_ROWS}
       onClose={onClose}
     >
       {pool.length === 0 ? (
@@ -153,6 +160,7 @@ export function KnowledgePicker({ pool, attached, onChange, onClose }: Knowledge
               return (
                 <IngredientRow
                   key={source.id}
+                  onToggle={() => onChange(toggled(attached, source.id))}
                   name={source.name}
                   kind={{ label: KIND_LABEL[source.kind], color: KIND_COLOR[source.kind] }}
                   meta={source.meta ? [source.meta] : undefined}
@@ -228,6 +236,7 @@ export function CapabilitiesPicker({
       title="Add a plugin, skill or connection"
       sub="Any plugin, skill or connected system (MCP server) available to you — not only the ones your agents already use."
       searchId={searchId}
+      fill={total > FILL_ROWS}
       onClose={onClose}
     >
       <ListSearch
@@ -244,6 +253,7 @@ export function CapabilitiesPicker({
         return (
           <IngredientRow
             key={item.id}
+            onToggle={() => onPlugins(toggled(attachedPlugins, item.id))}
             name={item.name}
             kind={{ label: TYPE_LABEL[item.type], color: TYPE_COLOR[item.type] }}
             meta={[
@@ -281,6 +291,7 @@ export function CapabilitiesPicker({
         return (
           <IngredientRow
             key={connection.id}
+            onToggle={() => onConnections(toggled(attachedConnections, connection.id))}
             name={connection.name}
             kind={{ label: 'Connection', color: 'blue-inverse' }}
             meta={[connectionTag(connection)]}

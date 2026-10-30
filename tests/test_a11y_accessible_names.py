@@ -148,13 +148,3 @@ console.log(JSON.stringify({ stayed: document.activeElement === other, refocused
 """,
         )
         assert r == {"stayed": True, "refocused": 0}
-
-    def test_the_agent_builder_live_update_keeps_focus(self):
-        page = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
-        block = re.search(r"function renderConvPane\(\) \{(.*?)\n  \}\n", page, re.DOTALL)
-        assert block
-        in_place = block.group(1).split("} else {", 1)[1]
-        assert re.search(
-            r"BuilderShell\.keepFocus\(function \(\) \{\s*while \(tabs\.nextSibling && tabs\.nextSibling !== comp\)",
-            in_place,
-        )

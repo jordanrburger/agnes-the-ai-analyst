@@ -20,7 +20,7 @@ def test_the_rail_shows_the_bell_only_on_postgres(seeded_app, monkeypatch):
     client = seeded_app["client"]
     headers = _auth(seeded_app["analyst_token"])
 
-    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(12, 2, 0))
     on = client.get("/dashboard", headers=headers)
     assert on.status_code == 200
@@ -33,7 +33,7 @@ def test_the_rail_shows_the_bell_only_on_postgres(seeded_app, monkeypatch):
     assert 'id="nav-notifications"' in quiet.text
     assert 'aria-label="Inbox"' in quiet.text
 
-    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: False)
+    monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: False)
     off = client.get("/dashboard", headers=headers)
     assert 'id="nav-notifications"' not in off.text
 
@@ -42,7 +42,7 @@ def test_the_bell_number_stops_at_99_plus_and_the_label_follows(seeded_app, monk
     import app.web.router as router_mod
 
     headers = _auth(seeded_app["analyst_token"])
-    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(99, 3, 0))
     at_cap = seeded_app["client"].get("/dashboard", headers=headers).text
     assert 'data-rail-badge="notifications" aria-hidden="true" title="99 items need you">99</span>' in at_cap
@@ -68,7 +68,7 @@ def test_the_bell_is_empty_when_the_read_fails(monkeypatch):
         def counts(self, user_id, kinds):
             raise RuntimeError("pool exhausted")
 
-    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Boom())
     assert router_mod._notifications_bell({"id": "u1"})["needs_you"] == 0
     assert router_mod._notifications_bell({"id": "u1"})["label"] == "Inbox"
@@ -101,7 +101,7 @@ def test_the_spa_shell_reads_the_unread_count_off_the_event_loop(seeded_app, mon
         return _counts(3, 1, 0)
 
     monkeypatch.setitem(spa_mod.GUARDS, "notifications", lambda: True)
-    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.notifications.bell_counts", count)
     resp = seeded_app["client"].get("/inbox", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200, resp.text
@@ -122,7 +122,7 @@ def test_the_bell_counts_agents_with_the_agents_inbox_switch_alone(seeded_app, m
     import app.web.router as router_mod
 
     headers = _auth(seeded_app["analyst_token"])
-    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr(router_mod, "_agent_attention_count", lambda user: 2)
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 1, 0))
 
