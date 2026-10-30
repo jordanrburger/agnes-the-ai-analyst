@@ -1217,6 +1217,23 @@ FIELDS: dict[str, _Field] = {
         "type. Each one is an AI call, so this caps spend "
         "per run. 1 to 10000.",
     },
+    "session_analysis.quiet_window_enabled": {
+        "label": "Use a longer wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turn on to apply the wait below. Off: chat conversations are analysed after 5 quiet minutes.",
+        "control": "toggle",
+    },
+    "session_analysis.quiet_minutes": {
+        "label": "Wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long a chat conversation must be quiet before it is analysed. A longer wait merges "
+        "bursts of one conversation into one AI call. 5 to 1440.",
+    },
     "session_analysis.max_concurrent": {
         "label": "Parallel extractions",
         "area": "server",

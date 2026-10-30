@@ -982,6 +982,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_quiet_window",
+        purpose="rollout",
+        issue=5924,
+        introduced="2026-10-29",
+        config_keys=("session_analysis", "quiet_window_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `session_analysis.quiet_minutes` lengthen how long a chat conversation must be quiet before "
+            "it is analysed, so a conversation that pauses and resumes is analysed once instead of once per "
+            "burst. Needs `session_analysis` on. Off: the setting is ignored and the existing 5-minute wait "
+            "applies."
+        ),
+    ),
+    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
