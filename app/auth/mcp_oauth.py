@@ -741,6 +741,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             repo.revoke_access_token(token.token)
         else:
             repo.revoke_refresh_token(token.token)
+        if token.subject:
+            repo.revoke_client_grant(token.client_id, token.subject)
 
 
 # ---------------------------------------------------------------------------

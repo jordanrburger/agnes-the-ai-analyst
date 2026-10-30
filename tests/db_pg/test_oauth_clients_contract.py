@@ -244,3 +244,20 @@ def test_revoke_refresh_token(repo):
     row = repo.get_refresh_token("ref-rev")
     assert row is not None
     assert row["revoked_at"] is not None
+
+
+def test_revoke_client_grant_ends_only_that_clients_tokens_for_that_subject(repo):
+    expires = int(time.time()) + 3600
+    for client_id, subject, suffix in (("c1", "u1", "a"), ("c1", "u2", "b"), ("c2", "u1", "c")):
+        repo.save_access_token(
+            token=f"acc-{suffix}", client_id=client_id, scopes=[], expires_at=expires, subject=subject
+        )
+        repo.save_refresh_token(token=f"ref-{suffix}", client_id=client_id, scopes=[], subject=subject)
+
+    repo.revoke_client_grant("c1", "u1")
+
+    assert repo.get_access_token("acc-a")["revoked_at"] is not None
+    assert repo.get_refresh_token("ref-a")["revoked_at"] is not None
+    for suffix in ("b", "c"):
+        assert repo.get_access_token(f"acc-{suffix}")["revoked_at"] is None
+        assert repo.get_refresh_token(f"ref-{suffix}")["revoked_at"] is None

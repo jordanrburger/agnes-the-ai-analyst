@@ -286,3 +286,15 @@ class OAuthClientsPgRepository:
                 sa.text("UPDATE oauth_refresh_tokens SET revoked_at = :now WHERE token = :t"),
                 {"now": now, "t": _hash(token)},
             )
+
+    def revoke_client_grant(self, client_id: str, subject: str) -> None:
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
+                conn.execute(
+                    sa.text(
+                        f"UPDATE {table} SET revoked_at = :now "
+                        "WHERE client_id = :c AND subject = :s AND revoked_at IS NULL"
+                    ),
+                    {"now": now, "c": client_id, "s": subject},
+                )

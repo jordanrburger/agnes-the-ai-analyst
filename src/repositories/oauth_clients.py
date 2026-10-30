@@ -250,3 +250,11 @@ class OAuthClientsRepository:
             "UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token = ?",
             [now, _hash(token)],
         )
+
+    def revoke_client_grant(self, client_id: str, subject: str) -> None:
+        now = datetime.now(timezone.utc)
+        for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
+            self.conn.execute(
+                f"UPDATE {table} SET revoked_at = ? WHERE client_id = ? AND subject = ? AND revoked_at IS NULL",
+                [now, client_id, subject],
+            )
