@@ -407,7 +407,8 @@ def shadow_runs(
 ):
     """Show how shadow runs on other models compared with the real agent runs.
 
-    Per model setup and real-run length in model calls: runs, judged runs, the
+    Per model setup (the shadow model and the reviewer model it used) and
+    real-run length in model calls: runs, judged runs, the
     share the judge found as good as the real answer, how often the real or
     the shadow answer was better, the average cost and wall time of the real
     run against the shadow run (judge excluded), and the share of answers a
@@ -434,7 +435,7 @@ def shadow_runs(
     data = resp.json()
 
     if json_out:
-        typer.echo(json.dumps(data, indent=2, default=str))
+        typer.echo(json.dumps({**data, "source": "server"}, indent=2, default=str))
         return
 
     t = data.get("totals") or {}
@@ -446,12 +447,13 @@ def shadow_runs(
     if groups:
         typer.echo("")
         typer.echo(
-            f"  {'setup':<30} {'calls':>5} {'runs':>5} {'judged':>6} {'as good':>7} {'real+':>5} {'shadow+':>7} "
-            f"{'real $':>9} {'shadow $':>9} {'real':>7} {'shadow':>7} {'revised':>7}"
+            f"  {'setup':<30} {'reviewer':<16} {'calls':>5} {'runs':>5} {'judged':>6} {'as good':>7} "
+            f"{'real+':>5} {'shadow+':>7} {'real $':>9} {'shadow $':>9} {'real':>7} {'shadow':>7} {'revised':>7}"
         )
         for g in groups:
             typer.echo(
-                f"  {str(g.get('arm') or '-')[:29]:<30} {g.get('real_model_calls', ''):>5} {g.get('runs', 0):>5} "
+                f"  {str(g.get('arm') or '-')[:29]:<30} {str(g.get('reviewer_model') or '-')[:15]:<16} "
+                f"{g.get('real_model_calls', ''):>5} {g.get('runs', 0):>5} "
                 f"{g.get('judged', 0):>6} {_share_text(g.get('agree_share')):>7} {g.get('real_better', 0):>5} "
                 f"{g.get('shadow_better', 0):>7} {_usd_text(g.get('real_usd')):>9} "
                 f"{_usd_text(g.get('shadow_usd')):>9} {_seconds_text(g.get('real_s')):>7} "

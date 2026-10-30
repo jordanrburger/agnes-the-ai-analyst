@@ -12604,8 +12604,9 @@ export interface paths {
         };
         /**
          * Shadow Runs
-         * @description How shadow runs compared with the real agent runs they repeated, per model setup (``arm``) and real-run
-         *     length in model calls (``real_model_calls``): the judge's verdicts, ``agree_share`` (``same`` or
+         * @description How shadow runs compared with the real agent runs they repeated, per model setup (``arm`` and the
+         *     ``reviewer_model`` it actually used) and real-run length in model calls (``real_model_calls``): the judge's
+         *     verdicts, ``agree_share`` (``same`` or
          *     ``both_supported`` as a share of judged runs), the average cost and wall time of the real run against the
          *     shadow run (judge excluded), what the shadow runs spent with the judge, and the share of revised answers.
          *     Reads ``agent_run_shadows``: Postgres-backed instances only (typed 501 otherwise), and only while the

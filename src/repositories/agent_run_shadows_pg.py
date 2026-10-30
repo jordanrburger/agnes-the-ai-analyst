@@ -73,7 +73,7 @@ _SCRUB_PRIVATE = sa.text(
 
 
 _SUMMARY = (
-    "SELECT arm, CASE WHEN real_llm_calls <= 2 THEN '1-2' WHEN real_llm_calls <= 5 THEN '3-5' "
+    "SELECT arm, reviewer_model, CASE WHEN real_llm_calls <= 2 THEN '1-2' WHEN real_llm_calls <= 5 THEN '3-5' "
     "WHEN real_llm_calls <= 10 THEN '6-10' ELSE '11+' END AS real_model_calls, "
     "COUNT(*) AS runs, COUNT(*) FILTER (WHERE status <> 'completed') AS not_completed, "
     "COUNT(judge_verdict) AS judged, "
@@ -86,7 +86,7 @@ _SUMMARY = (
     "SUM(executor_cost_usd + review_cost_usd + judge_cost_usd) AS spent_usd, "
     "AVG(real_duration_ms) AS real_ms, AVG(duration_ms) AS shadow_ms, "
     "AVG(CAST(revised AS INTEGER)) AS revised_share "
-    "FROM agent_run_shadows {where} GROUP BY 1, 2 ORDER BY 1, MIN(real_llm_calls)"
+    "FROM agent_run_shadows {where} GROUP BY 1, 2, 3 ORDER BY 1, 2, MIN(real_llm_calls)"
 )
 
 

@@ -271,8 +271,9 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
     summary = env.client.get("/api/admin/telemetry/shadow-runs", headers=_auth(env.admin))
     assert summary.status_code == 200, summary.text
     (group,) = summary.json()["groups"]
-    assert (group["arm"], group["real_model_calls"], group["runs"], group["judged"]) == (
+    assert (group["arm"], group["reviewer_model"], group["real_model_calls"], group["runs"], group["judged"]) == (
         "claude-haiku-5-5+review",
+        "claude-opus-5-5",
         "1-2",
         1,
         1,
