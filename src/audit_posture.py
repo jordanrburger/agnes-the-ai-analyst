@@ -2436,8 +2436,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
-    "GET /_legacy/artifacts/{artifact_id}": "exempt:ui_support",
-    "GET /_legacy/artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",

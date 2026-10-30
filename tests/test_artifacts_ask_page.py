@@ -41,6 +41,13 @@ def on_pg(monkeypatch):
     monkeypatch.setattr("app.web.router._bound_artifact_chat_supported", lambda: True)
 
 
+@pytest.fixture
+def artifacts_guard(monkeypatch):
+    from app.web import spa
+
+    monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
+
+
 def _ask_pub(fake_service, title="Ask doc", *, visibility="instance", audience="everyone"):
     pub = fake_service.create(
         actor={"id": "analyst1"},
@@ -85,27 +92,31 @@ def test_anonymous_is_sent_to_login(web_client, fake_service, chat_on, on_pg):
     assert "/login" in r.headers["location"]
 
 
-def test_a_non_reader_gets_the_normal_404(web_client, viewer_headers, fake_service, chat_on, on_pg):
+def test_a_non_reader_gets_the_normal_404(web_client, viewer_headers, fake_service, chat_on, on_pg, artifacts_guard):
     pub = _ask_pub(fake_service, visibility="instance", audience="shared")
-    r = _get(web_client, f"/_legacy/artifacts/{pub['id']}/ask", viewer_headers)
+    r = _get(web_client, f"/artifacts/{pub['id']}/ask", viewer_headers)
     assert r.status_code == 404
-    unknown = _get(web_client, "/_legacy/artifacts/no-such-artifact/ask", viewer_headers)
+    unknown = _get(web_client, "/artifacts/no-such-artifact/ask", viewer_headers)
     assert unknown.status_code == 404
 
 
-def test_a_public_link_opens_by_the_current_share_id_only(web_client, viewer_headers, fake_service, chat_on, on_pg):
+def test_a_public_link_opens_by_the_current_share_id_only(
+    web_client, viewer_headers, fake_service, chat_on, on_pg, artifacts_guard
+):
     pub = _ask_pub(fake_service, visibility="public")
     by_share = _get(web_client, f"/artifacts/{pub['share_id']}/ask", viewer_headers)
     assert by_share.status_code == 302, by_share.text
     assert by_share.headers["location"] == f"/chat?artifact={pub['share_id']}&ask=1"
-    by_id = _get(web_client, f"/_legacy/artifacts/{pub['id']}/ask", viewer_headers)
+    by_id = _get(web_client, f"/artifacts/{pub['id']}/ask", viewer_headers)
     assert by_id.status_code == 404
 
 
 @pytest.mark.parametrize("v", ["9", "0", "abc", "-1", "2147483648", "99999999999999999999"])
-def test_a_version_the_reader_cannot_read_is_a_404(web_client, owner_headers, fake_service, chat_on, on_pg, v):
+def test_a_version_the_reader_cannot_read_is_a_404(
+    web_client, owner_headers, fake_service, chat_on, on_pg, artifacts_guard, v
+):
     pub = _ask_pub(fake_service)
-    r = _get(web_client, f"/_legacy/artifacts/{pub['share_id']}/ask?v={v}", owner_headers)
+    r = _get(web_client, f"/artifacts/{pub['share_id']}/ask?v={v}", owner_headers)
     assert r.status_code == 404
 
 
@@ -153,34 +164,24 @@ def test_artifacts_off_goes_home(web_client, owner_headers, fake_service, fake_c
 # ---------------------------------------------------------------------------
 # Refusal state — readable, but no chat here
 # ---------------------------------------------------------------------------
-def _assert_refusal(r, pub: dict):
-    assert r.status_code == 200, r.text
-    assert "is not enabled for this artifact" in r.text
-    assert f'href="/artifacts/{pub["id"]}"' in r.text
-    for gone in ("ask-frame", "ask-chat", "artifact_ask.js", "builder_preview.js"):
-        assert gone not in r.text, gone
-
-
 def test_a_reader_who_may_not_chat_gets_the_refusal_without_a_discuss_link(
-    web_client, owner_headers, fake_service, chat_on, on_pg, monkeypatch
+    web_client, owner_headers, fake_service, chat_on, on_pg, artifacts_guard, monkeypatch
 ):
-    """Restricted principals and users without the chat grant: the same
-    predicate the reader menu uses says no, and no "Discuss" door either."""
     monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: False)
     pub = _ask_pub(fake_service)
-    r = _get(web_client, f"/_legacy/artifacts/{pub['share_id']}/ask", owner_headers)
-    _assert_refusal(r, pub)
-    assert "/chat?artifact=" not in r.text
+    r = _get(web_client, f"/artifacts/{pub['share_id']}/ask", owner_headers)
+    assert r.status_code == 200 and 'id="agnes-spa"' in r.text
+    context = _get(web_client, f"/api/artifacts/{pub['share_id']}/ask-context", owner_headers)
+    assert context.status_code == 200, context.text
+    assert context.json()["back_url"] == f"/artifacts/{pub['id']}"
+    assert context.json()["discuss_url"] is None
 
 
 def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_headers, fake_service, chat_on, on_pg):
     pub = _ask_pub(fake_service, visibility="public")
     fake_service.repo.update_settings(pub["id"], chat_enabled=False)
-    r = _get(web_client, f"/_legacy/artifacts/{pub['share_id']}/ask", viewer_headers)
-    assert r.status_code == 200 and "is not enabled for this artifact" in r.text
     reader_url = fake_service._decorated(pub)["url"]
-    assert reader_url.startswith("https://") and f'href="{reader_url}"' in r.text
-    assert f'href="/artifacts/{pub["id"]}"' not in r.text
+    assert reader_url.startswith("https://")
     context = _get(web_client, f"/api/artifacts/{pub['share_id']}/ask-context", viewer_headers)
     assert context.status_code == 200, context.text
     assert context.json()["back_url"] == reader_url
