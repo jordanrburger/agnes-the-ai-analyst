@@ -168,7 +168,8 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     from src.repositories import issue_triage_repo
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "issue_triage" else real(name))
+    on = {"issue_triage", "issue_responders"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     _boot()
     _grant_usage_package(ANALYST_ID)
     issue_triage_repo().save_rubric(responders=[], coordinators_group_id=None, enabled=True, updated_by="admin1")
@@ -188,7 +189,12 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     resp = _query(seeded_app_both, token, f"SELECT * FROM {ISSUES_ID}")
     assert resp.status_code == 200, resp.text
     columns = {str(c).lower() for c in resp.json()["columns"]}
-    assert not {c for c in columns if "responder" in c or "triage" in c or c in {"state", "confidence", "set_by"}}
+    assert not {
+        c for c in columns if "responder" in c or "triage" in c or c in {"state", "confidence", "set_by", "version"}
+    }
+    detail = seeded_app_both["client"].get(f"/api/issues/{mine['id']}", headers={"Authorization": f"Bearer {token}"})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["triage"] is None
     for table, key in (
         ("issue_triage", "issue_id"),
         ("issue_responder_moves", "issue_id"),

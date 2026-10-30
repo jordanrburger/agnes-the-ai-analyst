@@ -20393,6 +20393,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/assigned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Assigned Issues
+         * @description The reports assigned to a responder group the caller is in, newest activity first.
+         *
+         *     A group the rubric names as a responder, or the coordinators group behind the default responder (which also
+         *     takes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on
+         *     (`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports
+         *     are filtered by the caller's rights, as on the admin queue.
+         */
+        get: operations["list_assigned_issues_api_issues_assigned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/mine": {
         parameters: {
             query?: never;
@@ -20422,7 +20447,7 @@ export interface paths {
         };
         /**
          * Get Issue
-         * @description One report and its comment thread — the reporter's own, or any as admin.
+         * @description One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, or any as admin.
          *
          *     Each upload carries ``deletable``: whether THIS caller may delete it
          *     (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
@@ -20562,6 +20587,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/{issue_id}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reassign Issue
+         * @description Move a report to another responder of the rubric, with a reason, on the record.
+         *
+         *     A member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller
+         *     read: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at
+         *     once cannot both win. Moving it to the support tracker sends it there through the usual send path. A report
+         *     already linked to a support tracker ticket cannot move elsewhere (`409 withdraw_not_available`). Other refusals:
+         *     `400 missing_reason`, `400 unknown_responder`, `409 restricted_report` (a report this instance withholds from
+         *     outside services cannot go to the support tracker), `409 tracker_unavailable` (no tracker configured, or a report
+         *     filed before the cutover), `409 declined_by_support` (support declined it), `409 not_triaged`, `409 report_resolved`,
+         *     `409 same_responder`. Needs responder queues on (`404 not_found`).
+         */
+        post: operations["reassign_issue_api_issues__issue_id__reassign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Assigned Issue
+         * @description Close a report assigned to a responder group the caller is in, or any report as admin.
+         *
+         *     The admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support
+         *     tracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a
+         *     report the caller does not respond to.
+         */
+        post: operations["resolve_assigned_issue_api_issues__issue_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}/screenshot": {
         parameters: {
             query?: never;
@@ -20571,7 +20649,7 @@ export interface paths {
         };
         /**
          * Get Screenshot
-         * @description Stream the attached screenshot back — the reporter, or any admin.
+         * @description Stream the attached screenshot back — the reporter, a responder of the report, or any admin.
          */
         get: operations["get_screenshot_api_issues__issue_id__screenshot_get"];
         /**
@@ -53305,6 +53383,7 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+            triage?: components["schemas"]["IssueTriageView"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -53349,6 +53428,8 @@ export interface components {
             data: components["schemas"]["IssueQueueRow"][];
             /** Mirror Gap */
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
+            /** Responder Queue */
+            responder_queue?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         /**
@@ -53447,10 +53528,82 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** IssueReassign */
+        IssueReassign: {
+            /**
+             * Reason
+             * @description Why it moves. Required; staff-only.
+             */
+            reason: string;
+            /**
+             * To
+             * @description The rubric id of the responder to move the report to; `default` for the coordinators.
+             */
+            to: string;
+            /**
+             * Version
+             * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
+             */
+            version: number;
+        };
+        /** IssueReassignResult */
+        IssueReassignResult: {
+            /** Number */
+            number: number;
+            responder: components["schemas"]["IssueResponderRef"];
+            /** Version */
+            version: number;
+        };
         /** IssueResolve */
         IssueResolve: {
             /** Resolution Note */
             resolution_note?: string | null;
+        };
+        /** IssueResponderMoveView */
+        IssueResponderMoveView: {
+            /** Actor */
+            actor?: string | null;
+            /** Confidence */
+            confidence?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** From Name */
+            from_name?: string | null;
+            /** Move */
+            move: string;
+            /** Reason */
+            reason?: string | null;
+            /** To Kind */
+            to_kind: string;
+            /** To Name */
+            to_name: string;
+        };
+        /** IssueResponderRef */
+        IssueResponderRef: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * IssueTriageView
+         * @description Who has the report and how it got there. Only the report's responders and admins get it.
+         */
+        IssueTriageView: {
+            /** Moves */
+            moves: components["schemas"]["IssueResponderMoveView"][];
+            /** Reassign To */
+            reassign_to: components["schemas"]["IssueResponderRef"][];
+            responder?: components["schemas"]["IssueResponderRef"] | null;
+            /** State */
+            state: string;
+            /** Version */
+            version: number;
         };
         /**
          * IssueUnlinkExternal
@@ -116452,6 +116605,54 @@ export interface operations {
             };
         };
     };
+    list_assigned_issues_api_issues_assigned_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_my_issues_api_issues_mine_get: {
         parameters: {
             query?: {
@@ -116670,6 +116871,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_issue_api_issues__issue_id__reassign_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueReassign"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueReassignResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_assigned_issue_api_issues__issue_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueRow"];
                 };
             };
             /** @description Not authenticated */

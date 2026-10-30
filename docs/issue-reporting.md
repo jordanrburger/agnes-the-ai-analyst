@@ -446,6 +446,10 @@ agnes issue list [--status active|open|awaiting_customer|resolved|all] [--limit 
                                     # active (the default) = everything not resolved
 agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker key
 agnes issue comment ID "some text"
+
+agnes issue assigned [--status ...] [--limit N] [--json]   # reports assigned to your teams
+agnes issue resolve ID [--note TEXT]                       # a report assigned to your team
+agnes issue reassign ID --to RESPONDER --reason TEXT --version N
 ```
 
 Any agent (the sandbox's own assistant, or an agent profile) can also answer
@@ -600,12 +604,76 @@ when) live in tables of their own, `issue_triage`,
 reads `agnes_issues` with every column, and a reporter's SQL cannot reach
 any of them.
 
+## Responder queues: who works a report
+
+Behind the `issue_responders` rollout switch, and only while `issue_triage`
+and its rubric are on; with either off, only admins work other people's
+reports, as before, and the routes below answer 404. With `issue_triage` on
+and `issue_responders` off, reports are triaged and held as described above,
+and only admins can open the ones assigned to a group.
+
+**Who responds.** The rubric is the grant: a member of the group a rubric
+responder names, or of the coordinators group behind the default responder,
+responds to the reports assigned to that responder. The coordinators also take
+reports whose responder left the rubric or whose group is gone, the same
+fallback triage uses. Membership is read on every request, so adding a person
+to the group is enough. Admins respond to every report.
+
+**The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
+anyone who responds to at least one responder (`GET /api/issues/assigned`;
+`/api/issues/mine` says whether to offer it, as `responder_queue`). It lists
+the reports currently assigned to the caller's responders, with the same
+restricted-report rights filter the admin queue applies, so a member without
+the matching right does not see a report filed from a restricted page. A
+responder sees a report in their queue as an admin does: the reporter's email,
+the captured page context, the support tracker key and send error, and the
+whole thread with its files. Only people (no service account) count as
+members. A responder opens, replies to (author kind `admin`, as an admin's reply) and
+resolves (`POST /api/issues/{id}/resolve`, the admin Resolve's rules) the
+reports in their queue, and nothing else. Each report assigned to a group
+gives the group's members, except admins, who have the admin queue, a Needs
+you item in the Inbox (a report withheld from outside services included, which
+goes to the coordinators when it is filed); it closes when the report is
+resolved or moves on, also once the switch is off.
+
+**Reassign.** `POST /api/issues/{id}/reassign` with `to` (a rubric responder
+id, or `default`), a required `reason` and the `version` the caller read from
+the report's `triage`. A responder of the report or an admin may do it. Every
+assignment (triage, reassign, and decline once it lands) bumps the version, so
+a reassign made from a stale view answers `409 changed_meanwhile` and of two
+people acting at once only the first wins. The move is recorded in
+`issue_responder_moves` with its reason and actor. Moving a report to the
+support tracker sends it there through the usual send path: the gate no
+longer holds it, so the background send and the retry worker file it.
+Refusals: `400 missing_reason`, `400 unknown_responder`, `409 not_triaged`,
+`409 report_resolved`, `409 same_responder`, `409 restricted_report` (a report
+withheld from outside services cannot go to the support tracker),
+`409 tracker_unavailable` (the outbound mirror is not configured, or the report
+was filed before its cutover, so the sender would never file it),
+`409 declined_by_support` (support declined it and released its key; sending
+it back needs a relink) and
+`409 withdraw_not_available`: a report already linked to a support tracker
+ticket cannot move elsewhere, because that withdraws it from the tracker,
+which needs a message to the tracker side that this instance does not send
+yet. The filing write itself checks the hold, so a report moved away while it
+was being filed is not linked to the ticket the tracker created; the sender
+logs that ticket as one to check.
+
+**Who sees the history.** The report's `triage` block (current responder,
+version, moves with their reasons and actors, and the responders it can move
+to: never one whose group is gone, nor the support tracker when it would be
+refused) is in
+`GET /api/issues/{id}` only for its responders and admins; the reporter
+never gets it, and it stays off the analyst tables like the rest of the
+triage state.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
 sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
-`issue_resolve`.
+`issue_resolve`. On the HTTP server only, for responders: `assigned_issues_list`,
+`assigned_issue_resolve`, `issue_reassign`.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

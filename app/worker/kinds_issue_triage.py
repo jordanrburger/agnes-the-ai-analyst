@@ -97,6 +97,10 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         return {"skipped": "not_waiting"}
     if responder.kind == "support_tracker":
         _deliver(issue_id)
+    else:
+        from app.services.issue_responders import announce_assignment
+
+        announce_assignment(report, responder, assigned)
     return {"state": state, "responder_id": responder.id}
 
 

@@ -325,6 +325,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_responders",
+        purpose="rollout",
+        issue=6012,
+        introduced="2026-10-30",
+        config_keys=("features", "issue_responders"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Responder queues for issue reports, with issue triage on and its rubric on: a member of a "
+            "group the rubric names as a responder, or of the coordinators group, sees the reports assigned "
+            "to that group on /me/issues under Assigned to my teams, and can reply to, resolve and reassign "
+            "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
+            "reassign names another responder and a reason, is refused when the report changed since it was "
+            "read, and sends a report reassigned to the support tracker there; moving a report the support "
+            "tracker already holds is refused. The responder history is shown to responders and admins only. "
+            "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
+            "Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,

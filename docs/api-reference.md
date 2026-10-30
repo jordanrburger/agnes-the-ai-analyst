@@ -4919,6 +4919,9 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/{issue_id}/comments
 - /api/issues/{issue_id}/comments/{comment_id}/uploads
 - /api/issues/mine
+- /api/issues/assigned
+- /api/issues/{issue_id}/resolve
+- /api/issues/{issue_id}/reassign
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
@@ -5143,6 +5146,21 @@ exist, `409 coordinators_empty` when the group behind the default responder
 has no active members. Both answer `404` while the `issue_triage` switch is
 off. CLI: `agnes admin issue rubric show|set`. No MCP tool: the rubric decides
 which reports leave the instance. See `docs/issue-reporting.md` (Triage).
+
+`GET /api/issues/assigned` (a member of a responder group) lists the reports
+assigned to the caller's responder groups, as `/api/issues/mine` does the
+caller's own; `403 not_a_responder` for anyone in none. `POST
+/api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
+rules, and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
+responder with `{to, reason, version}`, answering `{number, version,
+responder}` or `409 changed_meanwhile` for a stale `version`. A responder of
+the report, and an admin, also gets its staff-only `triage` block on `GET
+/api/issues/{issue_id}`. All answer `404` while the `issue_responders`
+switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
+`agnes issue resolve`, `agnes issue reassign`. MCP (HTTP server only, like
+the admin queue tools): `assigned_issues_list`, `assigned_issue_resolve`,
+`issue_reassign`. See `docs/issue-reporting.md` (Responder
+queues).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships

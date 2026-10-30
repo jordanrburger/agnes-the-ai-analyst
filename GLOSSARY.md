@@ -1615,3 +1615,11 @@ _Avoid_: Fallback queue, catch-all
 **Released Key**:
 A support tracker key an issue report has let go of, when support declined the report. The report keeps the key in its history, goes to the default responder, and ignores every later push for that key; it is not filed with support again while the key stays released.
 _Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
+
+**Responder Queue**:
+The issue reports currently assigned to the responders a person answers for, shown on My reports as "Assigned to my teams". A person answers for a responder by being in the group it names, or in the coordinators group for the default responder.
+_Avoid_: Team inbox, assigned list, my queue
+
+**Reassign**:
+Moving an issue report from its responder to another one of the rubric, with a reason, by a person who answers for it or an admin. Recorded in the report's responder history, which only its responders and admins see.
+_Avoid_: Transfer, forward, route (routing is what triage does)

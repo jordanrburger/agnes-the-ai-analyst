@@ -2344,6 +2344,15 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.issue_responders": {
+        "label": "Responder queues for issue reports",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
+        "to their group on My reports, and can reassign them. Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",
