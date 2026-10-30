@@ -95,11 +95,9 @@ from app.web.nav_availability import (
 )
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
+from app.web.route_helpers import access_view_target, detail_back, instance_initialized
 from app.web.router import (
     _build_context,
-    _detail_back,
-    access_view_target,
-    instance_initialized,
     templates,
 )
 from app.web.static_assets import static_url
@@ -348,9 +346,9 @@ def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> s
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
     if user is None:
         return None
-    from app.web.router import _agent_conversation_redirect, _upgrade_discuss_to_bound
+    from app.web.route_helpers import agent_conversation_redirect, upgrade_discuss_to_bound
 
-    return _upgrade_discuss_to_bound(request, user) or _agent_conversation_redirect(request, user)
+    return upgrade_discuss_to_bound(request, user) or agent_conversation_redirect(request, user)
 
 
 _CONNECT_RESULT_PARAMS: Final = ("connected", "connect_error", "retry")
@@ -411,9 +409,9 @@ def _moved_out_of_library(request: Request) -> str | None:
 
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.instance_config import get_named_browse_destinations_enabled
-    from app.web.router import _agent_template_redirect, _library_redirect_when_named
+    from app.web.route_helpers import agent_template_redirect, library_redirect_when_named
 
-    template = _agent_template_redirect(request)
+    template = agent_template_redirect(request)
     if template is not None:
         return template.headers["location"]
     if not get_named_browse_destinations_enabled():
@@ -421,7 +419,7 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     connections = _connections_when_named(request)
     if connections is not None:
         return connections
-    redirect = _library_redirect_when_named(request)
+    redirect = library_redirect_when_named(request)
     return redirect.headers["location"] if redirect is not None else None
 
 
@@ -1142,10 +1140,10 @@ def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str
     from contextlib import contextmanager
 
     from app.auth.dependencies import _get_db
-    from app.web.router import _readable_model_for_link
+    from app.web.route_helpers import readable_model_for_link
 
     with contextmanager(_get_db)() as conn:
-        return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
+        return readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
 
 
 def _metric_readable(_: str, metric_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
@@ -1779,7 +1777,7 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: boo
         # lenses (a package's detail) leaves the strip out on purpose.
         entry["section_tabs"] = resolve_section_tabs(route.path)
     if route.detail_back:
-        entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
+        entry["detail_back"] = detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
         entry["stylesheets"] = [static_url(sheet) for sheet in route.stylesheets]
     if route.app_screen:

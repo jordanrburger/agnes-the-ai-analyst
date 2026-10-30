@@ -74,9 +74,9 @@ def source(seeded_app):
 
 
 def _next_step(conn_id: str) -> dict | None:
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    return (_source_pipelines()[conn_id].get("feeds") or {}).get("next")
+    return (source_pipelines()[conn_id].get("feeds") or {}).get("next")
 
 
 def _package_the_table(table_id: str, name: str = "Sales") -> str:
@@ -226,7 +226,7 @@ class TestEveryStepCarriesTheHonestCheck:
         assert "library" in step["verify_cta"].lower()
 
     def test_every_step_is_guidance_with_a_real_destination(self, seeded_app):
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
         states = [
             ({"count": 1, "distributable": 1, "unpackaged": 1}, {"packages": 0, "groups": 0, "people": 0}),
@@ -239,7 +239,7 @@ class TestEveryStepCarriesTheHonestCheck:
         routes |= {r["path"] for r in spa_manifest["routes"] if r["spa"] and r["path"].startswith("/admin")}
         seen = []
         for tables, feeds in states:
-            step = _source_next_step("keboola", tables, feeds)
+            step = source_next_step("keboola", tables, feeds)
             assert step is not None
             assert len(step["text"]) > 40, f"{step['key']} has no real sentence"
             assert step["cta"] and step["href"]
@@ -253,9 +253,9 @@ class TestEveryStepCarriesTheHonestCheck:
         source whose remote rows are bundled and shared while its local ones
         are not is still caught — the coarser `feeds` counts alone would have
         read that as delivered."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
-        step = _source_next_step(
+        step = source_next_step(
             "keboola",
             {"count": 5, "distributable": 4, "unpackaged": 3},
             {"packages": 1, "groups": 1, "people": 7},
@@ -266,9 +266,9 @@ class TestEveryStepCarriesTheHonestCheck:
     def test_a_wholly_unbundled_source_does_not_say_five_of_five(self, seeded_app):
         """On the common fresh-connection path every row is unpackaged, and
         "5 of 5" is a riddle where "This source's 5 tables" is a sentence."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
-        step = _source_next_step(
+        step = source_next_step(
             "keboola",
             {"count": 5, "distributable": 5, "unpackaged": 5},
             {"packages": 0, "groups": 0, "people": 0},
@@ -279,10 +279,10 @@ class TestEveryStepCarriesTheHonestCheck:
         """`people == -1` is the "granted to Everyone" sentinel the strip
         already uses; reading it as a falsy zero would nag the one setup that
         reaches the most people."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
         assert (
-            _source_next_step(
+            source_next_step(
                 "keboola",
                 {"count": 3, "distributable": 3, "unpackaged": 0},
                 {"packages": 1, "groups": 1, "people": -1},
@@ -294,10 +294,10 @@ class TestEveryStepCarriesTheHonestCheck:
         """SharePoint delivers through collections + groups, not packages —
         its card carries its own sharing rows, so the package chain must not
         speak over them."""
-        from app.web.router import _source_next_step
+        from app.web.source_state import source_next_step
 
         assert (
-            _source_next_step(
+            source_next_step(
                 "sharepoint",
                 {"count": 4, "distributable": 4, "unpackaged": 4},
                 {"packages": 0, "groups": 0, "people": 0},
