@@ -898,6 +898,10 @@ class IssueReportsPgRepository:
         unlink_removed_files(issue_id, files)
         if outcome["declined"] and decline is not None:
             self._announce_decline(issue_id, decline)
+        elif (outcome.get("current") or {}).get("status") == "resolved":
+            from app.services.issue_responders import RESOLVED, close_items
+
+            close_items(issue_id, RESOLVED)
         return outcome
 
     def _announce_decline(self, issue_id: str, decline: Decline) -> None:

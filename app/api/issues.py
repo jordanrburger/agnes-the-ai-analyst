@@ -675,13 +675,19 @@ def _queues_off() -> HTTPException:
     return _err(404, "not_found", "Responder queues are off on this instance.")
 
 
-def _staffed(repo: Any, issue_ref: str, user: Any) -> dict:
-    if active_rubric() is None:
+def _staffed(repo: Any, issue_ref: str, user: Any) -> tuple[dict, dict | None]:
+    rubric = active_rubric()
+    if rubric is None:
         raise _queues_off()
     row = repo.get(issue_ref)
-    if row is None or _is_withheld(row, user) or not (_is_admin(user) or _responds_to(row, user)):
+    if row is None or _is_withheld(row, user):
         raise _not_found(issue_ref)
-    return row
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo().get(row["id"])
+    if not (_is_admin(user) or responds_to(user, triage, rubric)):
+        raise _not_found(issue_ref)
+    return row, triage
 
 
 def _is_comment_author(comment: dict | None, user: Any) -> bool:
@@ -2042,7 +2048,7 @@ async def resolve_assigned_issue(
     tracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a
     report the caller does not respond to.
     """
-    row = await run_in_threadpool(_staffed, repo, issue_id, user)
+    row, _ = await run_in_threadpool(_staffed, repo, issue_id, user)
     return await run_in_threadpool(_resolve_report, repo, row, user, body)
 
 
@@ -2095,7 +2101,10 @@ async def reassign_issue(
     from src.issue_triage import ReassignRefused
     from src.repositories import issue_triage_repo
 
-    row = await run_in_threadpool(_staffed, repo, issue_id, user)
+    row, seen = await run_in_threadpool(_staffed, repo, issue_id, user)
+    if seen is not None and seen["version"] != body.version:
+        message, hint = _REASSIGN_REFUSALS[REFUSED_CHANGED]
+        raise _err(409, REFUSED_CHANGED, message.format(n=row["number"]), hint=hint)
     reason = _clean(body.reason)
     if not reason:
         raise _err(400, "missing_reason", "reason is required: it is what the responder history records")

@@ -22,6 +22,7 @@ KIND = "issue_responder"
 TARGET_TYPE = "issue_report"
 RESOLVED = "Resolved"
 MOVED_ON = "Assigned to another responder"
+SWITCHED_OFF = "Responder queues are off"
 
 
 def event_key(issue_id: str, version: int) -> str:
@@ -142,6 +143,14 @@ def close_items(issue_id: str, resolution: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
+
+
+def close_all_if_off() -> None:
+    if active_rubric() is not None:
+        return
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
 
 
 def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:

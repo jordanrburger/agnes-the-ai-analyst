@@ -242,8 +242,13 @@ def test_a_restricted_report_stays_out_of_a_queue_without_the_right(env):
 
 @pytest.mark.parametrize("off", ["issue_responders", "issue_triage"])
 def test_with_either_switch_off_only_admins_work_other_peoples_reports(env, off):
+    from app.worker.kinds_issue_triage import sweep
+
     row = _triaged(env)
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
     env["flags"][off] = False
+    sweep({})
+    assert _open_items("member1") == []
 
     assert _get(env, ASSIGNED, env["member"]).status_code == 404
     assert _get(env, f"/api/issues/{row['id']}", env["member"]).status_code == 404
