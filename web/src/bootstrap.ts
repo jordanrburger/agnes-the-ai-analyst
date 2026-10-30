@@ -101,6 +101,26 @@ const FeatureOffSchema = z.object({
   setting_href: z.string().nullable(),
 })
 
+const PageErrorSchema = z.object({
+  code: z.number(),
+  title: z.string(),
+  explain: z.string(),
+  tone: z.enum(['gone', 'locked', 'broken', 'wait']),
+  reason: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('not_shared'), object_kind: z.string(), name: z.string() }),
+      z.object({ kind: z.literal('bridge'), href: z.string(), name: z.string() }),
+      z.object({ kind: z.literal('view_as_self') }),
+      z.object({ kind: z.literal('view_as'), target_email: z.string() }),
+      z.object({ kind: z.literal('admin_elevation_paused') }),
+    ])
+    .nullable(),
+  request_id: z.string().nullable(),
+  debug: z
+    .object({ path: z.string(), message: z.string(), traceback: z.string().nullable() })
+    .nullable(),
+})
+
 export const FlagsSchema = z.object({
   guards: z.record(z.string(), z.boolean()),
   not_found: z.array(z.string()),
@@ -111,6 +131,7 @@ export const FlagsSchema = z.object({
 
 export type Flags = z.infer<typeof FlagsSchema>
 export type FeatureOffInfo = z.infer<typeof FeatureOffSchema>
+export type PageError = z.infer<typeof PageErrorSchema>
 
 export const BootstrapSchema = z.object({
   user: z.object({
@@ -204,6 +225,7 @@ export const BootstrapSchema = z.object({
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
   feature_off: FeatureOffSchema.optional(),
+  error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
     .object({

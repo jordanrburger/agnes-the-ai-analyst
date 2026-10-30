@@ -11,8 +11,6 @@ import pytest
 COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
-PREVIEW_CSS = Path("app/web/static/css/approval_preview.css")
-AGENTS_HTML = Path("app/web/templates/agents.html")
 BUILDER_JS = Path("app/web/static/js/components/builder_shell.js")
 BUILDER_CSS = Path("app/web/static/css/builder.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
@@ -665,8 +663,6 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
         "cloud-chat-approval-preview-plain",
     ):
         assert cls in res["classes"], cls
-    for cls in ("-queries", "-query", "-query-name"):
-        assert f".cloud-chat-approval-preview{cls}" in _read(PREVIEW_CSS), cls
 
 
 # ── every argument is on the card (review round 4) ───────────────────────────
@@ -767,7 +763,6 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
     assert any(s.startswith("Also sets flag ") and ("val " + hostile) in s for s in res["strings"])
     assert ("Ignored: prefix " + hostile + " (no quote to anchor to).") in res["strings"]
     assert "cloud-chat-approval-preview-source" in res["classes"]
-    assert ".cloud-chat-approval-preview-source" in _read(PREVIEW_CSS)
 
 
 # ── a refused write is said; every cut field is said (review round 6) ────────
@@ -864,7 +859,6 @@ def test_render_puts_the_refusal_and_export_label_in_text_nodes():
     assert "Markdown export (same text as the page)" in res["strings"]
     assert ("This version will be refused: the note is longer than 500 characters " + hostile + ".") in res["strings"]
     assert "cloud-chat-approval-preview-refused" in res["classes"]
-    assert ".cloud-chat-approval-preview-refused" in _read(PREVIEW_CSS)
 
 
 # ── #3020 folded in: require_head and the carried-forward bundle ─────────────
@@ -1019,12 +1013,6 @@ def test_action_card_render_keeps_every_string_a_text_node():
     assert {"dl", "dt", "dd"} <= set(res["tags"])
 
 
-def test_chat_css_styles_the_action_facts():
-    css = _read(PREVIEW_CSS)
-    assert ".cloud-chat-approval-preview-facts {" in css
-    assert ".cloud-chat-approval-preview-facts dd" in css
-
-
 def test_action_card_says_a_dead_call_will_fail_and_styles_risk_apart():
     preview = {
         **ACTION_PREVIEW,
@@ -1038,17 +1026,9 @@ def test_action_card_says_a_dead_call_will_fail_and_styles_risk_apart():
     )
     src = _read(COMPONENT)
     assert 'el(doc, "p", prefix + "-warning", w)' in src
-    assert ".cloud-chat-approval-preview-warning {" in _read(PREVIEW_CSS)
 
 
 # ── the agent builder's preview pane draws the same body (TEAG-374) ─────────
-
-
-def test_agents_page_loads_the_shared_component_and_sheet_before_the_shell():
-    html = _read(AGENTS_HTML)
-    assert "css/approval_preview.css" in html
-    component = html.index("js/components/approval_preview.js")
-    assert html.index("js/components/markdown_safe.js") < component < html.index("js/components/builder_shell.js")
 
 
 def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclosure():
@@ -1108,11 +1088,6 @@ def test_long_unbroken_text_wraps_inside_every_part_of_the_card():
     """A title, email, address or document line with no spaces must wrap
     inside the card on every surface, never run past its edge (TEAG-374:
     measured with stress values at 760/560/360 px in the card gallery)."""
-    preview = _read(PREVIEW_CSS)
-    root = preview[preview.index(".cloud-chat-approval-preview {") :]
-    root = root[: root.index("}")]
-    assert "overflow-wrap: anywhere" in root and "min-width: 0" in root
-    assert ".cloud-chat-approval-preview-body :is(code, pre)" in preview
     chat = _read(CHAT_CSS)
     for rule in (
         ".cloud-chat-approval-question {",

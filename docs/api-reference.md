@@ -5324,6 +5324,19 @@ other bad field. Removals apply even when the change itself is out of date
 never gives a deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
+A change may carry `declined`: `{reason, by, at}`, sent beside status
+`resolved` when support declined the ticket rather than answering it.
+`reason` is markdown or `null`, `by` the decliner's display name (up to 300
+characters), `at` an ISO-8601 timestamp with an offset. The change must
+carry `issue_key`. Any other shape, or `declined` beside another status,
+refuses the change like any bad field; unknown keys inside it are ignored.
+With the `issue_triage` switch and an enabled rubric, the change applies its
+comments and fields, keeps the report open, hands it to the default
+responder, clears its key into `external_key_history` and releases the key
+(`docs/issue-reporting.md`, "When the support tracker declines a report").
+Otherwise the key is ignored and the change resolves the report as before.
+An instance older than the key ignores it the same way.
+
 A comment `body` may hold up to 65,536 characters, and a longer one refuses
 the batch with `400 invalid_payload` (or, with per-change results, that
 change). That is deliberately wider than the
@@ -5401,9 +5414,10 @@ and listed:
   nothing because the report would not take it (below). Each entry has
   `index`, the change's `issue_id`, its `issue_key` as received, trimmed
   (`null` when the change had none), `reason` and `linked_key`. `reason` is
-  `other_ticket` (the report is linked to the key in `linked_key`) or
+  `other_ticket` (the report is linked to the key in `linked_key`),
   `resolved_unlinked` (the report was resolved here while it had no key;
-  `linked_key` is `null`). Such a change is also counted in `stale` and
+  `linked_key` is `null`) or `released` (the key was released from the
+  report by a decline; `linked_key` is the report's current key, or `null`). Such a change is also counted in `stale` and
   leaves `ok` alone. Re-sending it changes nothing while the report stays as
   it is, so a sender should surface it to a person rather than retry, and
   treat an unknown `reason` the same way. For `other_ticket`, an unlink lets
@@ -5432,6 +5446,12 @@ clears the key so that the next filing or push links the report again. The
 same applies when the tracker changes a ticket's key (a project key rename,
 or a ticket moved to another project): its pushes are ignored until the
 report is unlinked, and the next push then links the new key.
+
+A change whose `issue_key` the report released (or, with no `issue_key`, for
+a report that released any key and has none now) applies nothing, removals
+included, and is counted `stale`, before any other check. Each is logged with
+the issue id and, with per-change results, listed in `ignored_changes` as
+`released`.
 
 A change for a report resolved here while it had no `external_key` applies
 nothing, removals included, and is counted `stale`: the report is not linked,

@@ -192,7 +192,7 @@ def test_artifact_detail_page_404_not_403_for_no_access(web_client, viewer_heade
         password=None,
         design_system_ref=None,
     )
-    r = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers)
+    r = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers)
     assert r.status_code == 404
 
 
@@ -216,7 +216,7 @@ def test_detail_page_hides_the_share_control_from_a_plain_reader(web_client, vie
     """A control that cannot act is worse than no control — same rule the
     Library table's read-only visibility badge follows."""
     pub = _make_pub(fake_service, "Read-only doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text
     assert "data-share-open" not in text
     assert "js/components/share_dialog.js" not in text
 
@@ -235,7 +235,7 @@ def test_header_offers_open_and_copy_link_to_every_reader(web_client, viewer_hea
     """Open + copy link sit in the header for anyone who can read — not
     only for managers, and not below the fold in a Links panel."""
     pub = _make_pub(fake_service, "Readable doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text
     assert 'id="pd-open"' in text and 'target="_blank"' in text
     assert 'id="pd-copy-link"' in text
     assert f'data-copy="https://hub.agnes.example.com/p/{pub["share_id"]}"' in text
@@ -249,7 +249,7 @@ def test_side_by_side_frames_the_reader_embed_sandboxed(web_client, owner_header
     from pathlib import Path
 
     pub = _make_pub(fake_service, "Framed doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     frames = re.findall(r"<iframe[^>]*pd-compare__frame[^>]*>", text)
     assert len(frames) == 2
     for tag in frames:
@@ -281,7 +281,7 @@ def test_viewer_mode_tells_an_unapproved_author_which_group_grants_it(
 ):
     monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda _uid: False)
     pub = _make_pub(fake_service, "Unapproved doc")
-    card = _viewer_card(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    card = _viewer_card(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
     assert "Only members of the “Artifact live-data authors” group and Admins can choose this" in card
     assert "Ask an admin to add you." in card
     # Disabled rather than failing with 403 on save; no admin link for a non-admin.
@@ -295,7 +295,7 @@ def test_viewer_mode_stays_selectable_when_already_on_for_an_unapproved_manager(
     monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda _uid: False)
     pub = _make_pub(fake_service, "Already viewer doc")
     fake_service.repo.update_settings(pub["id"], data_mode="viewer")
-    card = _viewer_card(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    card = _viewer_card(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
     assert "disabled" not in card.split(">", 2)[1]
     assert "checked" in card
 
@@ -303,7 +303,7 @@ def test_viewer_mode_stays_selectable_when_already_on_for_an_unapproved_manager(
 def test_viewer_mode_confirms_an_approved_author(web_client, owner_headers, fake_service, monkeypatch):
     monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda _uid: True)
     pub = _make_pub(fake_service, "Approved doc")
-    card = _viewer_card(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    card = _viewer_card(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
     assert "You can choose this — you're in the “Artifact live-data authors” group." in card
     assert 'value="viewer" disabled' not in card
 
@@ -311,7 +311,7 @@ def test_viewer_mode_confirms_an_approved_author(web_client, owner_headers, fake
 def test_cadence_is_a_select_that_keeps_a_non_standard_value(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Cadence doc")
     fake_service.repo.update_settings(pub["id"], refresh_min_interval_s=120)
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     for value in ("900", "3600", "21600", "86400"):
         assert f'value="{value}"' in text
     assert "Every 15 minutes" in text and "Every 6 hours" in text
@@ -340,7 +340,7 @@ def test_data_panel_explains_whose_access_fetches_the_numbers(web_client, owner_
         lambda: [{"id": "svc1", "name": "svc-finance", "email": "svc@example.com", "audience_names": ["Finance"]}],
     )
     pub = _make_pub(fake_service, "Data doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert "The numbers are fetched with this account" in text
     assert "Artifact audience" in text
 
@@ -368,7 +368,7 @@ def _create_summarized(fake_service, **over):
 def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fake_service, fake_repo):
     pub = _create_summarized(fake_service)
     fake_repo._versions[(pub["id"], 1)]["summary_source"] = "llm"
-    r = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers)
+    r = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers)
     assert "Generated by the assistant from the document." in r.text
 
 
@@ -417,7 +417,7 @@ def _notifications(text: str) -> str:
 
 def test_owner_webhooks_offer_every_event_each_explained(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Travel policy")
-    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    body = _notifications(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text)
     events = body.split('id="pd-webhook-events"', 1)[1].split("</fieldset>", 1)[0]
     for value in ("version", "comment", "read", "expiry"):
         assert f'value="{value}"' in events, value
@@ -431,7 +431,7 @@ def test_owner_webhooks_offer_every_event_each_explained(web_client, owner_heade
 
 def test_the_agent_answer_setting_is_explained_and_lists_every_surface(web_client, viewer_headers, fake_service):
     pub = _make_pub(fake_service, "Travel policy")
-    body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text)
+    body = _notifications(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text)
     assert "Send the answer to" not in body
     deliver = body.split("data-aw-deliver", 1)[1].split("</fieldset>", 1)[0]
     assert "Where your agent&#39;s answer goes" in deliver or "Where your agent's answer goes" in deliver
@@ -459,7 +459,7 @@ def test_webhook_guide_python_snippet_verifies_a_real_delivery(web_client, owner
     from src.artifacts.secrets import new_signing_key
 
     pub = _make_pub(fake_service, "Hooked")
-    code = _snippet(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text, "python")
+    code = _snippet(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text, "python")
     secret = new_signing_key()
     namespace: dict = {}
     exec(code.replace("whsec_your-secret", secret), namespace)  # noqa: S102 — our own snippet
@@ -477,7 +477,7 @@ def test_webhook_guide_node_and_shell_snippets_use_the_same_recipe(web_client, o
     from app.chat.webhook_delivery import sign
 
     pub = _make_pub(fake_service, "Hooked")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     node = _snippet(text, "node")
     assert 'createHmac("sha256", SECRET)' in node and "timingSafeEqual" in node and '"sha256="' in node
     assert "x-agnes-signature" in node and "express.raw" in node
@@ -527,7 +527,7 @@ def test_owner_access_panel_marks_a_foreign_group_server_side(web_client, owner_
     _with_groups(monkeypatch, _ACCESS_GROUPS)
     monkeypatch.setattr("app.services.library_sharing.shareable_group_ids", lambda *a, **k: {"grp-finance"})
     pub = _make_pub(fake_service, "Foreign group doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     sales_row = text.split('data-access-group="grp-sales"', 1)[1].split("</tr>", 1)[0]
     finance_row = text.split('data-access-group="grp-finance"', 1)[1].split("</tr>", 1)[0]
     assert 'data-foreign="true"' in sales_row
@@ -546,14 +546,14 @@ def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, f
             return {"id": agent_id, "slug": "reminder-bot"} if agent_id == "agt_internal1" else None
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: _Agents())
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
     field = lifecycle.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
     assert 'value="reminder-bot"' in field
     assert "agt_internal1" not in field
 
     fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_unknown")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     field = text.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
     assert 'value="agt_unknown"' in field
 
@@ -596,7 +596,7 @@ def _chat_section(text: str) -> str:
 
 def test_chat_block_lists_only_the_viewers_own_agents_plus_none(web_client, owner_headers, fake_service, chat_on):
     pub = _make_pub(fake_service, "Chat doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     section = _chat_section(text)
     assert 'id="pd-chat-enabled"' in section
     assert "checked" not in section.split('id="pd-chat-enabled"', 1)[1].split(">", 1)[0]
@@ -618,7 +618,7 @@ def test_chat_block_shows_another_editors_pin_without_offering_their_agents(
     `chat_agent_not_owned`."""
     pub = _make_pub(fake_service, "Pinned doc")
     fake_service.repo.update_settings(pub["id"], chat_enabled=True, chat_agent_id="agt_theirs")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     section = _chat_section(text)
     assert "checked" in section.split('id="pd-chat-enabled"', 1)[1].split(">", 1)[0]
     select = section.split('id="pd-chat-agent"', 1)[1].split("</select>", 1)[0]
@@ -638,7 +638,7 @@ def test_chat_block_carries_the_suggested_questions_one_per_line(web_client, own
     fake_service.repo.update_settings(
         pub["id"], chat_enabled=True, chat_suggested_questions=["Why <b>this</b>?", "How much?"]
     )
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     section = _chat_section(text)
     textarea = section.split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
     assert "Why &lt;b&gt;this&lt;/b&gt;?\nHow much?" in textarea
@@ -651,7 +651,7 @@ def test_chat_block_carries_the_suggested_questions_one_per_line(web_client, own
 
 def test_chat_block_textarea_is_empty_without_questions(web_client, owner_headers, fake_service, chat_on):
     pub = _make_pub(fake_service, "No questions")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     textarea = _chat_section(text).split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
     assert textarea.endswith(">"), textarea  # nothing between the tags
 
@@ -668,7 +668,7 @@ def test_a_reader_gets_the_ask_button_but_no_chat_block(web_client, viewer_heade
         design_system_ref=None,
     )
     fake_service.repo.update_settings(pub["id"], chat_enabled=True, chat_agent_id="agt_mine")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text
     assert 'id="pd-ask"' in text
     assert 'id="pd-chat"' not in text and "agt_mine" not in text
 
@@ -678,7 +678,7 @@ def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(web_cl
     select's label must stack above it like the date field beside it, or
     the Status control sits lower than Valid until."""
     pub = _make_pub(fake_service, "Grid doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
     assert lifecycle.count('class="ds-drawer__row"') == 2 and "pd-grid2" not in text
     assert ".detail-section .ds-drawer__row .ds-drawer__select { display: block; }" in text
@@ -690,11 +690,11 @@ def test_lifecycle_agent_field_is_owner_only(web_client, owner_headers, fake_ser
     """The reminder agent runs as the owner, so an Editor sees the field
     disabled with the reason; the owner can edit it (PR #2972 review)."""
     pub = _make_pub(fake_service, "Agent owner doc")
-    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    owner_text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     owner_field = owner_text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
     assert "disabled" not in owner_field and "Only the owner" not in owner_field
     _as_level(monkeypatch, fake_repo, "manage")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     field = text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
     assert "disabled" in field
     assert "Only the owner can choose the agent" in field
@@ -704,7 +704,7 @@ def test_lifecycle_reminder_days_disabled_when_enforced(web_client, owner_header
     fake_config["expiry_reminders_enforce"] = True
     fake_config["expiry_reminders_default_days"] = 21
     pub = _make_pub(fake_service, "Enforced doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
     remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
     assert "disabled" in remind_days_field
@@ -717,7 +717,7 @@ def test_lifecycle_reminder_days_field_constrains_to_whole_days(web_client, owne
     browser's native number-stepper and validation UI reject a fraction
     before the save handler ever sees it."""
     pub = _make_pub(fake_service, "Range doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
     remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
     assert 'min="0"' in remind_days_field
@@ -817,7 +817,7 @@ def test_save_settings_js_rejects_fractional_reminder_days():
 
 def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Pinned title")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
     assert "Pinned title" in bar and "Open ↗" in bar and "Copy link" in bar and "data-access-jump" in bar
     assert "data-pd-restore" not in bar  # only on a trashed artifact
@@ -827,7 +827,7 @@ def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves
     web_client, owner_headers, fake_service
 ):
     pub = _make_pub(fake_service, "Pinned early")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert text.index('id="pd-stickybar"') < text.index('class="detail-hero')
 
 
@@ -838,14 +838,14 @@ def test_detail_page_has_people_section(web_client, owner_headers, viewer_header
     pub = _make_pub(fake_service, "People doc")
     fake_repo.set_user_grant(pub["id"], "user-viewer", "viewer@example.com", "Viewer One", "read")
 
-    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    owner_text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-people-add-input"' in owner_text
     assert 'id="pd-people-list"' in owner_text
     add_box = owner_text[owner_text.index('id="pd-people-add-input"') :]
     assert add_box.index('id="pd-people-err"') < add_box.index('id="pd-access-err"')
     assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
 
-    reader_text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    reader_text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=viewer_headers).text
     assert 'id="pd-people-add-input"' not in reader_text
     assert 'id="pd-people-list"' not in reader_text
 
@@ -1233,13 +1233,13 @@ def test_artifact_settings_return_to_the_list_only(web_client, owner_headers, fa
     pub = _make_pub(fake_service, title="Return doc")
     back = "/artifacts?view=mine&amp;sel=" + pub["id"]
     r = web_client.get(
-        f"/artifacts/{pub['id']}?return=%2Fartifacts%3Fview%3Dmine%26sel%3D{pub['id']}",
+        f"/_legacy/artifacts/{pub['id']}?return=%2Fartifacts%3Fview%3Dmine%26sel%3D{pub['id']}",
         headers=owner_headers,
     )
     assert r.status_code == 200
     assert f'href="{back}"' in r.text
     for evil in ("https://evil.example/x", "//evil.example/x", "/artifacts//evil.example"):
-        page = web_client.get(f"/artifacts/{pub['id']}", params={"return": evil}, headers=owner_headers).text
+        page = web_client.get(f"/_legacy/artifacts/{pub['id']}", params={"return": evil}, headers=owner_headers).text
         assert "evil.example" not in page
 
 
@@ -1280,17 +1280,17 @@ def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(
     web_client, owner_headers, fake_service, fake_config
 ):
     pub = _make_pub(fake_service, "Private-ish doc")
-    allowed = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    allowed = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'data-reach-card="public"' in allowed
     fake_config["external_access"] = "deny"
-    denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    denied = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'data-reach-card="public"' not in denied
     assert 'data-reach-card="everyone"' in denied
 
 
 def test_detail_page_sharing_block_does_not_read_private_for_a_public_link(web_client, owner_headers, fake_service):
     pub = _make_public_pub(fake_service)
-    html = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    html = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     chip = re.search(r'id="pd-vis-chip"[^>]*>(.*?)</span>', html, re.DOTALL).group(1)
     assert "Private" not in chip
 
@@ -1299,10 +1299,10 @@ def test_detail_page_explains_a_stored_public_artifact_when_links_are_denied(
     web_client, owner_headers, fake_service, fake_config
 ):
     pub = _make_public_pub(fake_service)
-    allowed = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    allowed = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-access-public-off"' not in allowed
     fake_config["external_access"] = "deny"
-    denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    denied = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-access-public-off"' in denied
     assert "only signed-in people it is shared with can open it" in denied
     assert 'data-reach-card="public"' not in denied

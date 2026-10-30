@@ -16,7 +16,7 @@ def _auth_client(seeded_app, token: str):
 
 class TestMeIssuesPage:
     def test_redirects_home_when_reporting_unavailable(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
+        monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: False)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
             resp = client.get("/me/issues", follow_redirects=False)
@@ -34,7 +34,7 @@ class TestMeIssuesPage:
 
 class TestAdminIssuesPage:
     def test_redirects_home_when_reporting_unavailable(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
+        monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: False)
         client = _auth_client(seeded_app, seeded_app["admin_token"])
         try:
             resp = client.get("/admin/issues", follow_redirects=False)
@@ -44,7 +44,7 @@ class TestAdminIssuesPage:
         assert resp.headers["location"] == "/"
 
     def test_refuses_non_admin(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: True)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
             resp = client.get("/admin/issues", follow_redirects=False)

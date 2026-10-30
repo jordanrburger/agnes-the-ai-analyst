@@ -229,7 +229,7 @@ def test_list_shows_the_escaped_snippet_and_the_links_card(state_backend, seeded
     (row,) = [r for r in listed.json()["data"] if r["id"] == pub["id"]]
     assert "<mark>okapi</mark>" in row["search_snippet"] and "<b>okapi</b>" not in row["search_snippet"]
 
-    detail = c.get(f"/artifacts/{pub['id']}", headers=me)
+    detail = c.get(f"/_legacy/artifacts/{pub['id']}", headers=me)
     assert detail.status_code == 200
     assert 'id="pd-links-panel"' in detail.text and 'data-can-manage="true"' in detail.text
 

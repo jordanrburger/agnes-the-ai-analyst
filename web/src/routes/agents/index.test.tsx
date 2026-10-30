@@ -2296,6 +2296,63 @@ describe('AgentsPage conversation messages', () => {
     expect(history.location.search).toContain('view=templates')
   })
 
+  it('shows the agent list from a link before the conversation paints, holding back the rest', async () => {
+    let scheduleCalls = 0
+    window.history.replaceState(null, '', '/agents?open=a1')
+    onTestFinished(() => window.history.replaceState(null, '', '/'))
+    mount(
+      {
+        'GET /api/v1/agent-schedules': () => {
+          scheduleCalls += 1
+          return json({
+            data: [],
+            attention_total: 0,
+            lapsed_connections: [],
+            runs_available: true,
+          })
+        },
+      },
+      '/agents?open=a1',
+      true,
+    )
+    expect(await screen.findByRole('link', { name: /Partner deal-desk/ })).toBeInTheDocument()
+    expect(scheduleCalls).toBe(0)
+    const frame = (await screen.findByTitle('Conversation with Close checker')) as HTMLIFrameElement
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: null })
+    await waitFor(() => expect(scheduleCalls).toBe(1))
+  })
+
+  it('keeps a conversation opened by slug in place until it paints', async () => {
+    let scheduleCalls = 0
+    window.history.replaceState(null, '', '/agents?open=partner')
+    onTestFinished(() => window.history.replaceState(null, '', '/'))
+    const { history } = mount(
+      {
+        'GET /api/v1/agent-schedules': () => {
+          scheduleCalls += 1
+          return json({
+            data: [],
+            attention_total: 0,
+            lapsed_connections: [],
+            runs_available: true,
+          })
+        },
+      },
+      '/agents?open=partner',
+      true,
+    )
+    const frame = (await screen.findByTitle(
+      'Conversation with Partner deal-desk',
+    )) as HTMLIFrameElement
+    await screen.findByRole('link', { name: /Pipeline digest/ })
+    expect(scheduleCalls).toBe(0)
+    expect(history.location.search).toContain('open=partner')
+    expect(screen.getByTitle('Conversation with Partner deal-desk')).toBe(frame)
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: null })
+    await waitFor(() => expect(history.location.search).toContain('open=a4'))
+    await waitFor(() => expect(scheduleCalls).toBe(1))
+  })
+
   it('keeps the conversation the frame reports before the agents load', async () => {
     const { history } = mount({}, '/agents?open=a1&session=s-9', true)
     const frame = (await screen.findByTitle('Conversation')) as HTMLIFrameElement
