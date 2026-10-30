@@ -30,7 +30,9 @@ export function agentPageMenu(
   const named = !agent.is_default
   const say = (type: string) => () => tell({ type, agentId: agent.id })
   return [
-    ...(owner && named ? [{ label: 'Share…', onSelect: say(SHARE_MESSAGE) }] : []),
+    ...(owner && named && !agent.personal_agent
+      ? [{ label: 'Share…', onSelect: say(SHARE_MESSAGE) }]
+      : []),
     ...(owner && named && agent.editable
       ? [{ label: 'Edit agent', onSelect: () => goTo(builderHref(agent)) }]
       : []),

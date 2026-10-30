@@ -584,10 +584,11 @@ function AgentsRoute() {
   const menuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
     const items: OverflowMenuItem[] = []
     if (agent.mine && agent.ownership.kind === 'mine') {
-      items.push({
-        label: 'Share…',
-        onSelect: () => openShare(agent),
-      })
+      if (!agent.personal_agent)
+        items.push({
+          label: 'Share…',
+          onSelect: () => openShare(agent),
+        })
       if (canChangeLook(agent))
         items.push({ label: 'Change look…', onSelect: () => openLook(agent) })
       items.push({ label: 'Save as template…', onSelect: () => openSaveTemplate(agent) })
@@ -1159,7 +1160,7 @@ function AgentsRoute() {
         fullScreen={narrow}
         onClose={close}
         onShare={
-          openAgent.mine && openAgent.ownership.kind === 'mine'
+          openAgent.mine && openAgent.ownership.kind === 'mine' && !openAgent.personal_agent
             ? () => openShare(openAgent)
             : undefined
         }
@@ -1213,7 +1214,7 @@ function AgentsRoute() {
         }
         onChangeLook={canChangeLook(openAgent) ? () => openLook(openAgent) : undefined}
         onShare={
-          openAgent.mine && openAgent.ownership.kind === 'mine'
+          openAgent.mine && openAgent.ownership.kind === 'mine' && !openAgent.personal_agent
             ? () => openShare(openAgent)
             : undefined
         }

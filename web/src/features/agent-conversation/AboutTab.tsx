@@ -157,7 +157,7 @@ export function AboutTab({
       ) : null}
       <Ledger>
         <LedgerRow label="Owner" text>
-          {recipient ? owner : 'You'}
+          {recipient ? owner : agent.personal_agent ? 'You · your personal agent' : 'You'}
         </LedgerRow>
         {recipient ? null : (
           <LedgerRow label="Schedules" text>
