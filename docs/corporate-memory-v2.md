@@ -119,9 +119,13 @@ corporate_memory_v2:
   its check finishes and when the improvement agent writes it. Every memory
   check tick (every 10 minutes) also offers it again: the tick runs
   `review.sweep_verified()` over open `verified` memory proposals, oldest
-  first, looking at up to 500 and applying at most 20 a pass, so a proposal
+  first, looking at up to 500 and applying at most 20 a pass. Each pass
+  continues after the last proposal the previous pass looked at and starts
+  again from the oldest once it reaches the newest, so proposals the policy
+  keeps declining never hide newer ones; the position lives in the worker's
+  memory and a restart starts again from the oldest. A proposal
   verified before an admin switched to `auto`, lowered `min_distinct_users`
-  or allowed `team` applies on the next tick. `policy_decision` stays the
+  or allowed `team` applies on a coming tick. `policy_decision` stays the
   only decider: under `review` the sweep applies nothing (it does not even
   read the queue unless `auto` or `trust_upstream_approval` is on), and it
   runs no checks and makes no model calls. Every automatic apply, from the

@@ -546,7 +546,6 @@ auth:
 #   model: ""
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
-#   auto_audience_hints: [org-wide]  # under auto only: org-wide and/or team; personal never applies
 #   check_daily_budget_usd: 5.0   # memory checks, USD per UTC day; 0 = none run
 #   check_runs_per_arm: 3         # runs without and with each proposal, 1-10
 #   check_margin: 0.5             # pass-rate lift a proposal must show, 0.1-1.0

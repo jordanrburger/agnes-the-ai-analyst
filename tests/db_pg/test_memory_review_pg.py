@@ -525,6 +525,22 @@ def test_the_sweep_applies_a_waiting_verified_create_only_for_an_allowed_audienc
         assert items.list_active_for_delivery(reader=MemoryReader.organisation())[0]["scope"] == "all"
 
 
+def test_the_sweep_moves_past_older_proposals_the_policy_declines(store, monkeypatch, pg_engine_with_schema):
+    from src.corporate_memory import review
+
+    proposals, items = store
+    config = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 1}
+    monkeypatch.setattr(review, "get_memory_config", lambda: config)
+    monkeypatch.setattr(review, "AUTO_APPLY_SWEEP_SCAN", 1)
+    monkeypatch.setitem(review._sweep_cursor, "after", None)
+    _verified_auto_proposal(proposals, pg_engine_with_schema, "Bench means the is_bench flag.", audience_hint="personal")
+    newer = _verified_auto_proposal(proposals, pg_engine_with_schema, "Churn counts cancelled seats.")
+    assert review.sweep_verified() == {"considered": 1, "applied": 0}
+    assert review.sweep_verified() == {"considered": 1, "applied": 1}
+    assert proposals.get(newer["id"], reader=MemoryReader.organisation())["status"] == "applied"
+    assert items.count(reader=MemoryReader.organisation()) == 1
+
+
 def test_an_approved_edit_keeps_a_multi_line_statement_verbatim(store):
     from src.corporate_memory.review import decide
 

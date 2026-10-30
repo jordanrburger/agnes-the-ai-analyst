@@ -5,6 +5,7 @@ from src.corporate_memory.scope import MemoryReader
 import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.engine import Connection
@@ -56,6 +57,7 @@ CHECKS_UNCHANGED = "unchanged"
 MERGEABLE_ACTIONS = frozenset({COMBINABLE_ACTION, "update"})
 AUTO_APPLY_SWEEP_SCAN = 500
 AUTO_APPLY_SWEEP_LIMIT = 20
+_sweep_cursor: dict[str, tuple[datetime, str] | None] = {"after": None}
 RETIRED_DIRECTLY_NOTE = "Closed when the item was retired directly."
 ALREADY_KNOWN_NOTE = (
     "Closed automatically as already known: the assistant answered every check right without this item, "
@@ -709,20 +711,27 @@ def sweep_verified() -> dict[str, int]:
     stats = {"considered": 0, "applied": 0}
     if not may_auto_apply(get_memory_config()):
         return stats
-    waiting = improvement_proposals_repo().oldest_verified_ids(
-        limit=AUTO_APPLY_SWEEP_SCAN, reader=MemoryReader.organisation()
-    )
-    for proposal_id in waiting:
+    proposals = improvement_proposals_repo()
+    reader = MemoryReader.organisation()
+    after = _sweep_cursor["after"]
+    waiting = proposals.oldest_verified(limit=AUTO_APPLY_SWEEP_SCAN, reader=reader, after=after)
+    if not waiting and after is not None:
+        waiting = proposals.oldest_verified(limit=AUTO_APPLY_SWEEP_SCAN, reader=reader)
+    for position in waiting:
         if stats["applied"] >= AUTO_APPLY_SWEEP_LIMIT:
             break
+        _sweep_cursor["after"] = position
         stats["considered"] += 1
         try:
-            applied = auto_apply_if_allowed(proposal_id)
+            applied = auto_apply_if_allowed(position[1])
         except Exception:
-            logger.exception("memory auto-apply sweep: proposal %s failed; it waits for the next pass", proposal_id)
+            logger.exception("memory auto-apply sweep: proposal %s failed; it waits for the next pass", position[1])
             continue
         if applied is not None:
             stats["applied"] += 1
+    else:
+        if len(waiting) < AUTO_APPLY_SWEEP_SCAN:
+            _sweep_cursor["after"] = None
     return stats
 
 
