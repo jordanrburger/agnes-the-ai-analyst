@@ -2,17 +2,20 @@
 """Compare a purpose's stored verdicts with the same purpose on another model.
 
     python3 scripts/dev/route_shadow_compare.py --purpose session_facets --model claude-haiku-5-5 --sample 50 --dry-run
-    python3 scripts/dev/route_shadow_compare.py --purpose session_facets --model claude-haiku-5-5 --sample 50
+    python3 scripts/dev/route_shadow_compare.py --purpose session_facets --model claude-haiku-5-5 --sample 50 --yes
 
 Run it before routing a purpose to a cheaper tier. It re-extracts the facets of
 the N most recent stored chat conversations on --model, pinned regardless of
-any route, and prints how often task category, outcome and success verdict
-agree with the stored rows, plus what the calls cost. It writes nothing: the
-re-extracted rows are discarded and the calls it makes are kept out of the
-llm_calls ledger. --dry-run prints the sample size and an estimated cost from
-the last 30 days of session_facets calls, and makes no LLM call.
+any route, and prints how often task category, outcome, the model's own
+task-completed verdict and the reconciled success verdict agree with the stored
+rows, plus what the calls cost. The re-extracted rows are discarded; the calls
+it makes are recorded in the llm_calls ledger under workload session_analysis,
+purpose shadow_compare. --dry-run prints the sample size and an estimated cost
+from the last 30 days of session_facets calls, and makes no LLM call.
 
-A real run spends money on the instance it points at (DATABASE_URL).
+A real run spends money on the instance it points at (DATABASE_URL), so it
+needs --yes; without it the script prints the estimate and exits 2. It needs
+the Postgres backend.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,13 +34,15 @@ if str(ROOT) not in sys.path:
 
 SUPPORTED_PURPOSES = ("session_facets",)
 WORKLOAD = "session_analysis"
+SHADOW_PURPOSE = "shadow_compare"
 ESTIMATE_WINDOW = timedelta(days=30)
 MAX_SAMPLE = 500
 CALL_TIMEOUT_S = 120.0
 COMPARED_FIELDS = (
     ("task category", "task_category"),
     ("outcome", "outcome_type"),
-    ("success verdict", "task_succeeded"),
+    ("task completed, the model's own verdict", "task_completed"),
+    ("success verdict, reconciled (rules can force agreement)", "task_succeeded"),
 )
 
 
@@ -55,6 +61,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", required=True, help="Model to re-run the purpose on, e.g. claude-haiku-5-5.")
     parser.add_argument("--sample", type=_positive_sample, default=50, help="Most recent conversations to compare.")
     parser.add_argument("--dry-run", action="store_true", help="Print the estimated cost and make no LLM call.")
+    parser.add_argument("--yes", action="store_true", help="Confirm a real run, which spends money.")
     return parser
 
 
@@ -104,17 +111,19 @@ def _extractor(model: str) -> Any:
     from connectors.llm import create_routed_extractor
     from src.corporate_memory.llm_client import ai_block
 
-    return create_routed_extractor(WORKLOAD, purpose="session_facets", agent_model=model, ai_config=ai_block() or {})
+    return create_routed_extractor(WORKLOAD, purpose=SHADOW_PURPOSE, agent_model=model, ai_config=ai_block() or {})
 
 
 class _CostMeter:
-    def __init__(self) -> None:
+    def __init__(self, record: Callable[[Any], None]) -> None:
+        self._record = record
         self.cost_usd = 0.0
         self.calls = 0
 
     def __call__(self, record: Any) -> None:
         self.calls += 1
         self.cost_usd += float(record.cost_usd or 0.0)
+        self._record(record)
 
 
 def _compare(stored: dict[str, Any], fresh: dict[str, Any]) -> dict[str, bool]:
@@ -124,17 +133,19 @@ def _compare(stored: dict[str, Any], fresh: dict[str, Any]) -> dict[str, bool]:
 def run_comparison(model: str, sample: int) -> dict[str, Any]:
     from unittest.mock import patch
 
+    from src.observability import llm_tracing
+    from src.observability.llm_context import llm_context
     from src.session_analysis.extract import FacetExtractionError, extract_facets
 
     stored_rows = _stored_rows(sample)
     records = _conversation_records([row["thread_id"] for row in stored_rows])
     extractor = _extractor(model)
-    meter = _CostMeter()
+    meter = _CostMeter(llm_tracing.record_call)
     agreed: Counter[str] = Counter()
     skipped: Counter[str] = Counter()
     compared = 0
 
-    with patch("src.observability.llm_tracing.record_call", meter):
+    with patch.object(llm_tracing, "record_call", meter), llm_context(workload=WORKLOAD, purpose=SHADOW_PURPOSE):
         for stored in stored_rows:
             if stored.get("is_probe"):
                 skipped["probe conversation, no model call to compare"] += 1
@@ -214,10 +225,19 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    if args.dry_run:
-        _print_dry_run(args.model, args.sample, estimate_cost(args.model, args.sample))
-        return 0
-    _print_result(run_comparison(args.model, args.sample))
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        if args.dry_run or not args.yes:
+            _print_dry_run(args.model, args.sample, estimate_cost(args.model, args.sample))
+            if args.dry_run:
+                return 0
+            print("a real run spends money; re-run with --yes to make the calls", file=sys.stderr)
+            return 2
+        _print_result(run_comparison(args.model, args.sample))
+    except RequiresPostgresBackend:
+        print("route_shadow_compare needs the Postgres backend", file=sys.stderr)
+        return 2
     return 0
 
 
