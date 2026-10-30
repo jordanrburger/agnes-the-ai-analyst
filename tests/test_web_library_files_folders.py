@@ -69,24 +69,6 @@ def _folder(seeded_app, name: str, token: str, names=("a.md", "b.md")) -> dict:
 # ---------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_nested_files_use_the_plain_row_with_a_connector(seeded_app):
     """Nesting is carried by indentation + a connector rail, not a tinted band:
     a child row is the same white row as any other, and the last child is marked
@@ -132,9 +114,6 @@ def test_sharing_vocabulary_has_one_source():
     }
 
 
-
-
-
 # ---------------------------------------------------------------------------
 # Per-file detail page + per-file sharing
 # ---------------------------------------------------------------------------
@@ -174,14 +153,11 @@ def test_a_single_file_can_be_shared_without_its_folder(seeded_app):
     assert 'data-share-type="corpus_file"' in text
 
 
-def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app, monkeypatch):
+def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app):
     """A badge that opens a dialog whose save would 404 is worse than a plain
     read-out, so the control is only rendered for a caller who owns the item.
     An admin-owned collection granted to the analyst's group is readable by
     them — and re-shareable by nobody but its owner."""
-    import re
-
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
     from src.db import get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
@@ -200,16 +176,10 @@ def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app, 
         group_id=grp["id"], resource_type="collection", resource_id=col["id"], assigned_by="admin1"
     )
 
-    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])).text
-    # A plain read-out (`<span>`), not the control (`<button>`) — matched on the
-    # markup, since the scaffold's stylesheet always carries the editable rule.
-    chip = re.search(r'<(span|button)[^>]*class="detail-vis[^"]*"', text)
-    assert chip, "the reader still learns who can see this"
-    assert chip.group(1) == "span"
-    assert "detail-vis--editable" not in chip.group(0)
-    assert "data-share-open" not in text
-    # Nothing to open, so the dialog is not shipped either.
-    assert "js/components/share_dialog.js" not in text
+    r = seeded_app["client"].get(f"/api/library/collections/{col['slug']}", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["visibility"], "the reader still learns who can see this"
+    assert r.json()["can_share"] is False
 
 
 def test_per_file_sharing_is_owner_scoped(seeded_app):
@@ -225,8 +195,6 @@ def test_per_file_sharing_is_owner_scoped(seeded_app):
 # ---------------------------------------------------------------------------
 # Drag-and-drop move
 # ---------------------------------------------------------------------------
-
-
 
 
 def test_move_between_folders_keeps_both(seeded_app):
@@ -285,11 +253,3 @@ def test_move_requires_access_to_the_target(seeded_app):
 # ---------------------------------------------------------------------------
 # Drop one file on another: propose a new collection
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-

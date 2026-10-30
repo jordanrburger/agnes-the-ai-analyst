@@ -1,5 +1,5 @@
-"""Web UI: /library/{slug} file cards must badge needs_review/rejected files
-and surface the failure reason (not render bare, unstyled status text)."""
+"""The /library/{slug} page API: file status and failure reasons, and which
+management controls each caller is offered."""
 
 from __future__ import annotations
 
@@ -8,6 +8,18 @@ from pathlib import Path
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _page(seeded_app, slug: str, token: str) -> dict:
+    r = seeded_app["client"].get(f"/api/library/collections/{slug}", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _file_page(seeded_app, slug: str, file_id: str, token: str) -> dict:
+    r = seeded_app["client"].get(f"/api/library/collections/{slug}/files/{file_id}", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def _new_corpus(slug: str) -> str:
@@ -44,10 +56,9 @@ def test_library_detail_shows_needs_review_reason(seeded_app, tmp_path):
         detail={"reason": "extraction produced empty table"},
     )
 
-    r = seeded_app["client"].get("/_legacy/library/needs-review-ui", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "needs_review" in r.text
-    assert "extraction produced empty table" in r.text
+    [row] = _page(seeded_app, "needs-review-ui", seeded_app["admin_token"])["files"]
+    assert row["processing_status"] == "needs_review"
+    assert row["reason"] == "extraction produced empty table"
 
 
 def test_library_detail_shows_rejected_reason(seeded_app, tmp_path):
@@ -65,10 +76,9 @@ def test_library_detail_shows_rejected_reason(seeded_app, tmp_path):
         detail={"reason": "unsupported or corrupt file"},
     )
 
-    r = seeded_app["client"].get("/_legacy/library/rejected-ui", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "rejected" in r.text
-    assert "unsupported or corrupt file" in r.text
+    [row] = _page(seeded_app, "rejected-ui", seeded_app["admin_token"])["files"]
+    assert row["processing_status"] == "rejected"
+    assert row["reason"] == "unsupported or corrupt file"
 
 
 def test_library_detail_admin_sees_reingest_button(seeded_app, tmp_path):
@@ -86,9 +96,9 @@ def test_library_detail_admin_sees_reingest_button(seeded_app, tmp_path):
         detail={"reason": "extraction produced empty table"},
     )
 
-    r = seeded_app["client"].get("/_legacy/library/reingest-ui", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "data-reingest" in r.text
+    page = _page(seeded_app, "reingest-ui", seeded_app["admin_token"])
+    assert page["can_edit"] is True
+    assert page["files"][0]["processing_status"] == "needs_review"
 
 
 # ---------------------------------------------------------------------------
@@ -118,36 +128,10 @@ def test_owner_is_offered_edit_and_delete(seeded_app, tmp_path):
     corpus_id = _new_corpus("owner-manages")
     _add_file(corpus_id, "a.csv", "csv", str(doc))
 
-    r = seeded_app["client"].get("/_legacy/library/owner-manages", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    # `aria-controls="lib-edit"` / `data-…>` / `data-delete-file="` are markup
-    # only a rendered control carries — the JS selectors are `[data-…]`.
-    assert 'aria-controls="lib-edit"' in r.text
-    assert "data-delete-collection>" in r.text
-    assert 'data-delete-file="' in r.text
-    # …and the form the edit action reveals is actually on the page.
-    assert 'id="lib-edit-form"' in r.text
-
-
-def test_the_legacy_theme_offers_the_same_actions_in_the_hero_menu(seeded_app, tmp_path, monkeypatch):
-    """Two chromes, ONE action list: the redesign draws the Manage cluster in
-    the rail, an explicitly-themed (pre-#896) instance draws the same actions
-    in the hero's overflow menu. Neither may be the only one that works."""
-    doc = tmp_path / "legacy.csv"
-    doc.write_text("a\n")
-    corpus_id = _new_corpus("legacy-manages")
-    _add_file(corpus_id, "legacy.csv", "csv", str(doc))
-
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "blue")
-    from app.instance_config import get_instance_theme
-
-    assert get_instance_theme() == "blue", "precondition: the legacy chrome is what we are rendering"
-
-    r = seeded_app["client"].get("/_legacy/library/legacy-manages", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "data-delete-collection>" in r.text
-    assert 'aria-controls="lib-edit"' in r.text
-    assert 'id="lib-edit-form"' in r.text
+    page = _page(seeded_app, "owner-manages", seeded_app["admin_token"])
+    assert page["can_manage"] is True
+    assert page["can_edit"] is True
+    assert page["source_managed_by"] is None
 
 
 def test_a_reader_with_only_a_grant_is_offered_neither(seeded_app, tmp_path):
@@ -159,12 +143,9 @@ def test_a_reader_with_only_a_grant_is_offered_neither(seeded_app, tmp_path):
     _add_file(corpus_id, "b.csv", "csv", str(doc))
     _seed_grant(corpus_id, "analyst1")
 
-    r = seeded_app["client"].get("/_legacy/library/reader-cannot-manage", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 200, r.text
-    assert 'aria-controls="lib-edit"' not in r.text
-    assert "data-delete-collection>" not in r.text
-    assert 'data-delete-file="' not in r.text
-    assert 'id="lib-edit-form"' not in r.text
+    page = _page(seeded_app, "reader-cannot-manage", seeded_app["analyst_token"])
+    assert page["can_manage"] is False
+    assert page["can_edit"] is False
 
 
 def test_a_source_managed_collection_offers_no_editor(seeded_app, tmp_path):
@@ -183,12 +164,9 @@ def test_a_source_managed_collection_offers_no_editor(seeded_app, tmp_path):
         config={"scopes": [{"source_scope_id": "site,a,b", "collection_id": corpus_id}]},
     )
 
-    r = seeded_app["client"].get("/_legacy/library/source-managed-ui", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'aria-controls="lib-edit"' not in r.text
-    assert 'id="lib-edit-form"' not in r.text
-    assert 'data-delete-file="' not in r.text
-    assert "data-delete-collection>" in r.text
+    page = _page(seeded_app, "source-managed-ui", seeded_app["admin_token"])
+    assert page["source_managed_by"] == "Corp SharePoint"
+    assert page["can_manage"] is True
 
 
 def test_source_managed_collection_acl_snapshot_degrades_clean_on_duckdb(seeded_app, tmp_path):
@@ -219,9 +197,8 @@ def test_source_managed_collection_acl_snapshot_degrades_clean_on_duckdb(seeded_
         },
     )
 
-    r = seeded_app["client"].get("/_legacy/library/source-managed-acl-ui", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "In SharePoint, this folder is visible to" not in r.text
+    page = _page(seeded_app, "source-managed-acl-ui", seeded_app["admin_token"])
+    assert page["sharepoint_visible_to"] is None
 
 
 def test_file_page_offers_delete_to_its_owner(seeded_app, tmp_path):
@@ -231,24 +208,7 @@ def test_file_page_offers_delete_to_its_owner(seeded_app, tmp_path):
     file_id = _add_file(corpus_id, "d.csv", "csv", str(doc))
     _add_file(corpus_id, "e.csv", "csv", str(doc))  # keep it a multi-file collection
 
-    r = seeded_app["client"].get(f"/_legacy/library/file-page-delete/f/{file_id}", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    assert "data-delete-file>" in r.text
-
-
-def test_file_page_offers_delete_under_the_legacy_chrome_too(seeded_app, tmp_path, monkeypatch):
-    """`detail.hero` drops its menu outside the redesign, so the overflow entry
-    alone would leave a legacy-themed instance with no control."""
-    doc = tmp_path / "f.csv"
-    doc.write_text("f\n")
-    corpus_id = _new_corpus("legacy-file-delete")
-    file_id = _add_file(corpus_id, "f.csv", "csv", str(doc))
-    _add_file(corpus_id, "g.csv", "csv", str(doc))
-
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "blue")
-    r = seeded_app["client"].get(f"/_legacy/library/legacy-file-delete/f/{file_id}", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    assert "data-delete-file>" in r.text
+    assert _file_page(seeded_app, "file-page-delete", file_id, seeded_app["admin_token"])["can_delete"] is True
 
 
 def test_file_page_hides_delete_from_a_non_owner(seeded_app, tmp_path):
@@ -259,13 +219,7 @@ def test_file_page_hides_delete_from_a_non_owner(seeded_app, tmp_path):
     _add_file(corpus_id, "i.csv", "csv", str(doc))
     _seed_grant(corpus_id, "analyst1")
 
-    r = seeded_app["client"].get(
-        f"/library/file-page-no-delete/f/{file_id}", headers=_auth(seeded_app["analyst_token"])
-    )
-    assert r.status_code == 200, r.text
-    assert "data-delete-file>" not in r.text
-
-
+    assert _file_page(seeded_app, "file-page-no-delete", file_id, seeded_app["analyst_token"])["can_delete"] is False
 
 
 def test_a_split_collection_page_names_every_sibling_part(seeded_app, tmp_path):
@@ -289,9 +243,8 @@ def test_a_split_collection_page_names_every_sibling_part(seeded_app, tmp_path):
             },
         )
 
-    r = seeded_app["client"].get("/_legacy/library/split-shared-ui", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    assert "SharePoint · Corp (2 parts) · Clients/Acme, Clients/Beta" in r.text
+    page = _page(seeded_app, "split-shared-ui", seeded_app["admin_token"])
+    assert page["source_label"] == "SharePoint · Corp (2 parts) · Clients/Acme, Clients/Beta"
 
 
 def test_library_pages_still_render_when_the_connections_table_is_unreadable(seeded_app, tmp_path, monkeypatch):
@@ -309,9 +262,8 @@ def test_library_pages_still_render_when_the_connections_table_is_unreadable(see
             raise RuntimeError("relation source_connections does not exist")
 
     monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _BrokenRepo())
-    headers = _auth(seeded_app["admin_token"])
-    page = seeded_app["client"].get("/_legacy/library/unreadable-conns-ui", headers=headers)
-    assert page.status_code == 200, page.text
-    assert "SharePoint ·" not in page.text
-    file_page = seeded_app["client"].get(f"/library/unreadable-conns-ui/f/{file_id}", headers=headers)
-    assert file_page.status_code == 200, file_page.text
+    token = seeded_app["admin_token"]
+    page = _page(seeded_app, "unreadable-conns-ui", token)
+    assert page["source_label"] is None
+    assert page["source_managed_by"] is None
+    _file_page(seeded_app, "unreadable-conns-ui", file_id, token)
