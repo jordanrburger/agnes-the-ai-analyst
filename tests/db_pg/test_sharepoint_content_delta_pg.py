@@ -82,7 +82,17 @@ class FakeGraph:
 
 class PgIngestor:
     def ingest(
-        self, *, collection_id, stable_id, path, filename, markdown, source_sha256, image_count=0, source_url=None
+        self,
+        *,
+        collection_id,
+        stable_id,
+        path,
+        filename,
+        markdown,
+        source_sha256,
+        image_count=0,
+        source_url=None,
+        modified_at=None,
     ):
         file_id = f"f-{stable_id.removeprefix('graph:')}"
         _seed_corpus_file(corpus_id=collection_id, file_id=file_id, sha256=source_sha256, path=path)

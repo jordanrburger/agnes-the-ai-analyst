@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -161,7 +161,7 @@ describe('AgentPanelIsland', () => {
     const get = vi.fn().mockRejectedValue(new ApiError('Agent not found', 404))
     setup(get)
     open()
-    await vi.waitFor(() => expect(get).toHaveBeenCalled())
+    await waitFor(() => expect(get).toHaveBeenCalled())
     expect(screen.queryByText('Digests the pipeline')).toBeNull()
     expect(builderLink()).toBeNull()
   })
@@ -207,7 +207,7 @@ describe('AgentPanelIsland', () => {
     expect(screen.queryByText('Not this agent')).toBeNull()
     await userEvent.click(screen.getByRole('switch', { name: 'Morning digest is on' }))
     await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(
         expect.arrayContaining([
           'PATCH /api/v1/agents/pipeline-digest/schedules/s1',
@@ -248,7 +248,7 @@ describe('AgentPanelIsland', () => {
     open()
     await userEvent.click(await screen.findByRole('radio', { name: 'Instructions' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Share again' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
         'PUT /api/v1/agents/a1/standing-instructions/i1/sharing',
       ),

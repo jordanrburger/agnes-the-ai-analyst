@@ -69,21 +69,21 @@ _FENCE_RE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
 def _gate_artifacts() -> bool:
-    from app.web.router import _artifacts_nav_enabled
+    from app.web.nav_availability import artifacts_nav_enabled
 
-    return _artifacts_nav_enabled()
+    return artifacts_nav_enabled()
 
 
 def _gate_data_apps() -> bool:
-    from app.web.router import _data_apps_nav_enabled
+    from app.library_page import data_apps_nav_enabled
 
-    return _data_apps_nav_enabled()
+    return data_apps_nav_enabled()
 
 
 def _gate_issue_reports() -> bool:
-    from app.web.router import _issue_reporting_available
+    from app.web.nav_availability import issue_reporting_available
 
-    return _issue_reporting_available()
+    return issue_reporting_available()
 
 
 def _gate_agent_profiles() -> bool:
@@ -182,6 +182,12 @@ def _gate_knowledge_repository() -> bool:
     return bool(switch_value("knowledge_repository"))
 
 
+def _gate_scout_runtime() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge_repository")) and bool(switch_value("scout_runtime"))
+
+
 def _gate_chat_data_overview() -> bool:
     from app.switches import switch_value
 
@@ -230,6 +236,18 @@ def _gate_agent_workflows() -> bool:
     return get_agent_workflows_enabled() and _gate_artifacts()
 
 
+def _gate_workflow_data_reads() -> bool:
+    from app.switches import switch_value
+
+    return _gate_agent_workflows() and bool(switch_value("workflow_data_reads"))
+
+
+def _gate_workflow_web_reads() -> bool:
+    from app.switches import switch_value
+
+    return _gate_agent_workflows() and bool(switch_value("workflow_web_reads"))
+
+
 def _gate_metric_governance() -> bool:
     from app.instance_config import get_metric_governance_enabled
 
@@ -267,9 +285,9 @@ def _gate_agent_handoffs() -> bool:
 
 
 def _gate_company_decisions() -> bool:
-    from app.web.router import _company_decisions_available
+    from app.web.nav_availability import company_decisions_available
 
-    return _company_decisions_available()
+    return company_decisions_available()
 
 
 #: ``requires:`` values → the predicate that draws that feature's nav entry
@@ -285,6 +303,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agnes_features": _gate_agnes_features,
     "desktop_app_download": _gate_desktop_app_download,
     "agent_workflows": _gate_agent_workflows,
+    "workflow_data_reads": _gate_workflow_data_reads,
+    "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
@@ -306,6 +326,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
     "knowledge_repository": _gate_knowledge_repository,
+    "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
     "agent_exchanges": _gate_agent_exchanges,
     "agent_handoffs": _gate_agent_handoffs,

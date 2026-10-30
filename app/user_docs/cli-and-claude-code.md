@@ -17,7 +17,7 @@ only want to ask questions from an assistant you already use, the
 
 ## Setting it up
 
-The guided setup is on [How it works](/how-it-works#cli), under the
+The guided setup is in **Set up your tools** on [Home](/home#cli), under the
 **Terminal & data agent** tab. It takes about five minutes:
 
 1. **Log this computer in.** Click **Copy the command**, paste it into a
@@ -186,8 +186,9 @@ login` command to run instead. Add `--replace` to point the current profile at
 the new server. `agnes whoami`, `agnes auth status` and `agnes status` name the
 profile a command ran as.
 
-[How it works](/how-it-works#connect) also shows the install command for a
-separate profile, under **Or run manually on a restricted environment**.
+The **Terminal & data agent** tab on [Home](/home#cli) also shows the install
+command for a separate profile, under **Or install the CLI by hand on a
+restricted machine**.
 
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
@@ -375,7 +376,10 @@ automatically when a Claude Code session starts or ends in that folder:
   next session. It leaves the files in `.claude/` alone when their content
   has not changed, and records each run as one line in
   `.claude/agnes/update.log`, with the UTC times the run started (`started`)
-  and finished (`ts`), to the second.
+  and finished (`ts`), to the second. A step that fails carries the error it
+  hit in that line. During this run, a read that fails on a brief
+  connection drop is tried again a few times within a few seconds before
+  the step gives up.
 - **Outside Claude Code too,** any `agnes` command checks at most once an
   hour whether the server has a newer CLI. If it does, the CLI updates itself
   in the background and the new version takes effect from your next command.
@@ -410,7 +414,7 @@ kept.
   older than version 1.0.0 and needs one reinstall; see
   [The CLI is too old to upgrade itself](/documentation/troubleshooting#the-cli-is-too-old-to-upgrade-itself).
 - **Token expired?** Run `agnes auth login` to get a new one, or repeat
-  step 1 on [How it works](/how-it-works#cli).
+  step 1 of **Set up your tools** on [Home](/home#cli).
 - **Were you just given access to something that doesn't show up?** Run
   `agnes pull`. If your instance signs you in with Google, group changes
   made in Google reach {{ brand }} on their own within about 15 minutes of

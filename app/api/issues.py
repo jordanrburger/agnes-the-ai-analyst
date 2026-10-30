@@ -43,13 +43,14 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import can_read_transcripts, holds_right
 from app.file_response import DisconnectAwareFileResponse
 from app.resource_types import ResourceType
-from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.admin_queue_notify import refreshes_admin_queue, request_linked_report_refresh
 from app.services.issue_file_links import (
     LINK_PATH_PREFIX,
     SCREENSHOT_LINK_PATH_PREFIX,
@@ -59,6 +60,17 @@ from app.services.issue_file_links import (
 from app.utils import get_data_dir
 from src import url_safety
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
+from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
+from src.issue_triage import (
+    REFUSED_CHANGED,
+    REFUSED_DECLINED,
+    REFUSED_NOT_TRIAGED,
+    REFUSED_RESOLVED,
+    REFUSED_RESTRICTED,
+    REFUSED_SAME,
+    REFUSED_TRACKER_UNAVAILABLE,
+    REFUSED_WITHDRAW,
+)
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
@@ -221,6 +233,48 @@ class IssueUnlinkExternal(BaseModel):
     reason: str = Field(max_length=500)
 
 
+class IssueReassign(BaseModel):
+    to: str = Field(
+        max_length=64,
+        description="The rubric id of the responder to move the report to; `default` for the coordinators.",
+    )
+    reason: str = Field(max_length=MAX_REASSIGN_REASON_CHARS, description="Why it moves. Required; staff-only.")
+    version: int = Field(description="The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.")
+
+
+class IssueResponderRef(BaseModel):
+    id: str
+    name: str
+    kind: str
+
+
+class IssueReassignResult(BaseModel):
+    number: int
+    version: int
+    responder: IssueResponderRef
+
+
+class IssueResponderMoveView(BaseModel):
+    move: str
+    from_name: str | None = None
+    to_name: str
+    to_kind: str
+    confidence: float | None = None
+    reason: str | None = None
+    actor: str | None = None
+    created_at: datetime
+
+
+class IssueTriageView(BaseModel):
+    """Who has the report and how it got there. Only the report's responders and admins get it."""
+
+    state: str
+    version: int
+    responder: IssueResponderRef | None = None
+    moves: list[IssueResponderMoveView]
+    reassign_to: list[IssueResponderRef]
+
+
 class IssueQueueRow(BaseModel):
     """One report, as both ``GET /api/admin/issues`` (every reporter) and
     ``GET /api/issues/mine`` (the caller's own) return it."""
@@ -313,6 +367,7 @@ class IssueDetail(IssueQueueRow):
     comments: list[IssueComment]
     max_upload_bytes: int
     replies_open: bool = True
+    triage: IssueTriageView | None = None
 
 
 class IssueQueueTruncated(BaseModel):
@@ -338,6 +393,7 @@ class IssueQueueEnvelope(BaseModel):
     truncated: IssueQueueTruncated | None = None
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
+    responder_queue: bool | None = None
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -589,13 +645,49 @@ def _is_withheld(row: dict, user: Any) -> bool:
     return not _holds_issue_right(user, right)
 
 
+def _responds_to(row: dict, user: Any) -> bool:
+    rubric = active_rubric()
+    if rubric is None or not isinstance(user, dict):
+        return False
+    from src.repositories import issue_triage_repo
+
+    return responds_to(user, issue_triage_repo().get(row["id"]), rubric)
+
+
+def _not_found(issue_ref: str) -> HTTPException:
+    return _err(404, "issue_not_found", f"No issue {issue_ref!r} you can see.", hint="List yours: agnes issue list")
+
+
 def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     """404 (not 403) for someone else's issue: ids must not be probeable."""
     reporter_id, _ = _reporter(user)
     row = repo.get(issue_ref)
-    if row is None or (row["created_by"] != reporter_id and not _is_admin(user)) or _is_withheld(row, user):
-        raise _err(404, "issue_not_found", f"No issue {issue_ref!r} you can see.", hint="List yours: agnes issue list")
+    if (
+        row is None
+        or (row["created_by"] != reporter_id and not _is_admin(user) and not _responds_to(row, user))
+        or _is_withheld(row, user)
+    ):
+        raise _not_found(issue_ref)
     return row
+
+
+def _queues_off() -> HTTPException:
+    return _err(404, "not_found", "Responder queues are off on this instance.")
+
+
+def _staffed(repo: Any, issue_ref: str, user: Any) -> tuple[dict, dict | None]:
+    rubric = active_rubric()
+    if rubric is None:
+        raise _queues_off()
+    row = repo.get(issue_ref)
+    if row is None or _is_withheld(row, user):
+        raise _not_found(issue_ref)
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo().get(row["id"])
+    if not (_is_admin(user) or responds_to(user, triage, rubric)):
+        raise _not_found(issue_ref)
+    return row, triage
 
 
 def _is_comment_author(comment: dict | None, user: Any) -> bool:
@@ -1193,7 +1285,7 @@ async def get_screenshot(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """Stream the attached screenshot back — the reporter, or any admin."""
+    """Stream the attached screenshot back — the reporter, a responder of the report, or any admin."""
     row = _owned_or_admin(repo, issue_id, user)
     if not row.get("screenshot_path"):
         raise _err(404, "issue_not_found", "no screenshot on this issue")
@@ -1688,10 +1780,44 @@ async def list_my_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     rows = repo.list_for_user(reporter_id, status=st, limit=lim)
-    from app.web.router import _support_tracker_categorizes
+    from app.web.route_helpers import support_tracker_categorizes
 
     envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
-    return {**envelope, "categorizes": _support_tracker_categorizes()}
+    rubric = active_rubric()
+    queue = rubric is not None and scope_for(user, rubric) is not None
+    return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": queue}
+
+
+@router.get("/api/issues/assigned", response_model=IssueQueueEnvelope)
+async def list_assigned_issues(
+    status: str | None = None,
+    limit: int = 100,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """The reports assigned to a responder group the caller is in, newest activity first.
+
+    A group the rubric names as a responder, or the coordinators group behind the default responder (which also
+    takes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on
+    (`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports
+    are filtered by the caller's rights, as on the admin queue.
+    """
+    rubric = active_rubric()
+    if rubric is None:
+        raise _queues_off()
+    scope = scope_for(user, rubric)
+    if scope is None:
+        raise _err(403, "not_a_responder", "You are in no group that responds to issue reports.")
+    from app.web.route_helpers import support_tracker_categorizes
+
+    st, lim = _status_or_400(status), _clamp(limit)
+    withheld, pages = _withheld_surface(user), _withheld_pages(user)
+    envelope = _envelope(
+        repo.list_for_responders(scope, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages),
+        repo.count_for_responders(scope, status=st, exclude_surface=withheld, exclude_pages=pages),
+        lim,
+    )
+    return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": True}
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -1700,7 +1826,7 @@ async def get_issue(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """One report and its comment thread — the reporter's own, or any as admin.
+    """One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, or any as admin.
 
     Each upload carries ``deletable``: whether THIS caller may delete it
     (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
@@ -1715,7 +1841,16 @@ async def get_issue(
             # A removed upload that is still listed was sent (support removed
             # it), so `sent` alone decides.
             upload["deletable"] = own and not upload["sent"]
-    return {**row, "comments": comments, "max_upload_bytes": _upload_cap(), "replies_open": _replies_open(row)}
+    from app.services.issue_responders import staff_view
+
+    triage = staff_view(row, user, is_admin=_is_admin(user))
+    return {
+        **row,
+        "comments": comments,
+        "max_upload_bytes": _upload_cap(),
+        "replies_open": _replies_open(row),
+        "triage": triage,
+    }
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)
@@ -1806,7 +1941,7 @@ async def list_issue_queue(
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only)."""
-    from app.web.router import _support_mirror_gap, _support_tracker_categorizes
+    from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     withheld = _withheld_surface(_admin)
@@ -1818,8 +1953,8 @@ async def list_issue_queue(
     )
     return {
         **envelope,
-        "categorizes": _support_tracker_categorizes(),
-        "mirror_gap": [{"name": name, "why": why} for name, why in _support_mirror_gap()],
+        "categorizes": support_tracker_categorizes(),
+        "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }
 
 
@@ -1837,14 +1972,18 @@ async def resolve_issue(
     repository's guarded transition refuses to overwrite the first admin's
     note, so the queue never loses who actually fixed the thing.
     """
-    from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueExternallyManaged
-
     row = repo.get(issue_id)
     if row is None or _is_withheld(row, admin):
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
+    return _resolve_report(repo, row, admin, body)
+
+
+def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve) -> dict:
+    from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueExternallyManaged
+
     try:
         done = repo.resolve(
-            row["id"], resolved_by=admin.get("email") or admin.get("id"), resolution_note=_clean(body.resolution_note)
+            row["id"], resolved_by=actor.get("email") or actor.get("id"), resolution_note=_clean(body.resolution_note)
         )
     except IssueExternallyManaged as owned:
         # A report mirrored to a configured external tracker is that
@@ -1888,8 +2027,127 @@ async def resolve_issue(
 
     from src.audit_helpers import log_safe
 
-    log_safe(user_id=admin.get("id"), action="issue.resolved", resource=row["id"], params={})
+    log_safe(user_id=actor.get("id"), action="issue.resolved", resource=row["id"], params={})
+    from app.services.issue_responders import RESOLVED, close_items
+
+    close_items(row["id"], RESOLVED)
     return done
+
+
+@router.post("/api/issues/{issue_id}/resolve", response_model=IssueQueueRow)
+@refreshes_admin_queue
+async def resolve_assigned_issue(
+    issue_id: str,
+    body: IssueResolve,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Close a report assigned to a responder group the caller is in, or any report as admin.
+
+    The admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support
+    tracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a
+    report the caller does not respond to.
+    """
+    row, _ = await run_in_threadpool(_staffed, repo, issue_id, user)
+    return await run_in_threadpool(_resolve_report, repo, row, user, body)
+
+
+_TRACKER_REFUSALS: dict[str, str] = {
+    REFUSED_DECLINED: (
+        "Support declined #{n}, so it is not sent to them again. Sending it back needs a relink, which this instance "
+        "cannot do yet."
+    ),
+    REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
+    REFUSED_TRACKER_UNAVAILABLE: (
+        "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
+        "was filed before the cutover."
+    ),
+}
+
+_REASSIGN_REFUSALS: dict[str, tuple[str, str | None]] = {
+    REFUSED_CHANGED: ("#{n} changed meanwhile. Reload it and decide again.", None),
+    REFUSED_NOT_TRIAGED: ("#{n} has no responder yet; triage assigns one first.", None),
+    REFUSED_RESOLVED: ("#{n} is resolved. Only an open report moves to another responder.", None),
+    REFUSED_SAME: ("#{n} is already with that responder.", None),
+    REFUSED_WITHDRAW: (
+        (
+            "#{n} is linked to a support tracker ticket, so moving it elsewhere is a withdraw, which this instance "
+            "cannot send yet."
+        ),
+        "Ask support to decline it on the ticket: a declined report comes back to the coordinators.",
+    ),
+}
+
+
+@router.post("/api/issues/{issue_id}/reassign", response_model=IssueReassignResult)
+async def reassign_issue(
+    issue_id: str,
+    body: IssueReassign,
+    background: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Move a report to another responder of the rubric, with a reason, on the record.
+
+    A member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller
+    read: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at
+    once cannot both win. Moving it to the support tracker sends it there through the usual send path. A report
+    already linked to a support tracker ticket cannot move elsewhere (`409 withdraw_not_available`). Other refusals:
+    `400 missing_reason`, `400 unknown_responder`, `409 restricted_report` (a report this instance withholds from
+    outside services cannot go to the support tracker), `409 tracker_unavailable` (no tracker configured, or a report
+    filed before the cutover), `409 declined_by_support` (support declined it), `409 not_triaged`, `409 report_resolved`,
+    `409 same_responder`. Needs responder queues on (`404 not_found`).
+    """
+    from src.issue_triage import ReassignRefused
+    from src.repositories import issue_triage_repo
+
+    row, seen = await run_in_threadpool(_staffed, repo, issue_id, user)
+    if seen is not None and seen["version"] != body.version:
+        message, hint = _REASSIGN_REFUSALS[REFUSED_CHANGED]
+        raise _err(409, REFUSED_CHANGED, message.format(n=row["number"]), hint=hint)
+    reason = _clean(body.reason)
+    if not reason:
+        raise _err(400, "missing_reason", "reason is required: it is what the responder history records")
+    rubric = active_rubric()
+    target = next((r for r in live_targets(rubric) if r.id == body.to), None) if rubric else None
+    if target is None:
+        raise _err(400, "unknown_responder", f"No responder {body.to!r} in the rubric.")
+    if target.kind == "support_tracker":
+        from app.services.issue_responders import tracker_refusal
+
+        refusal = tracker_refusal(row)
+        if refusal is not None:
+            raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
+    try:
+        version = await run_in_threadpool(
+            lambda: issue_triage_repo().reassign(
+                row["id"], responder=target, reason=reason, actor_id=user["id"], version=body.version
+            )
+        )
+    except ReassignRefused as refused:
+        message, hint = _REASSIGN_REFUSALS[refused.code]
+        raise _err(409, refused.code, message.format(n=row["number"]), hint=hint) from refused
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=user["id"],
+        action="issue.reassigned",
+        resource=row["id"],
+        params={"to": target.id, "to_kind": target.kind, "version": version},
+    )
+    from app.services.issue_responders import announce_assignment, responder_ref
+
+    await run_in_threadpool(announce_assignment, row, target, version)
+    if target.kind == "support_tracker":
+        from app.services.support_sender import deliver_report
+
+        background.add_task(deliver_report, row["id"])
+    return {
+        "number": row["number"],
+        "version": version,
+        "responder": responder_ref(target),
+    }
 
 
 @router.post("/api/admin/issues/{issue_id}/unlink-external")
@@ -1973,4 +2231,5 @@ async def unlink_external(
         resource=row["id"],
         params={"external_key": done["cleared_external_key"], "reason": reason},
     )
+    await run_in_threadpool(request_linked_report_refresh)
     return done

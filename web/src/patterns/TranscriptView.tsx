@@ -14,6 +14,8 @@ import { useMemo, useState } from 'react'
 import { CodeBlock } from './CodeBlock'
 import { ProseBlock } from './ProseView'
 import { StateView } from './StateView'
+import { useLookNext } from './look'
+import { stepKind, StepKindIcon } from './stepKind'
 import {
   buildTurns,
   formatDuration,
@@ -46,12 +48,25 @@ function inputText(input: unknown): string {
   return JSON.stringify(input, null, 2)
 }
 
+function commandOf(input: unknown): string {
+  if (typeof input !== 'object' || input === null) return ''
+  const command = (input as { command?: unknown }).command
+  return typeof command === 'string' ? command : ''
+}
+
 function ToolStep({ card }: { card: ToolCard }) {
   const error = isErrorCard(card)
   const input = inputText(card.call?.input)
+  const next = useLookNext()
+  const icon = next ? (
+    <StepKindIcon kind={stepKind(toolLabel(card), commandOf(card.call?.input))} />
+  ) : undefined
   return (
     <>
-      <InlineStepLabel variant={error ? 'error' : card.result ? 'success' : 'dismissed'}>
+      <InlineStepLabel
+        variant={error ? 'error' : card.result ? 'success' : 'dismissed'}
+        icon={icon}
+      >
         {toolLabel(card)}
         {card.result?.duration_ms != null && (
           <span className="transcript__muted"> · {formatDuration(card.result.duration_ms)}</span>

@@ -36,6 +36,14 @@ class ImprovementProposal(Base):
     __table_args__ = (
         Index("idx_improvement_proposals_status_created", "status", "created_at"),
         Index("idx_improvement_proposals_target", "target_id"),
+        Index(
+            "uq_improvement_proposals_open_data_request",
+            text("(payload ->> 'request_key')"),
+            unique=True,
+            postgresql_where=text(
+                "target_kind = 'data_request' AND status IN ('drafted', 'evaluating', 'unverified', 'verified')"
+            ),
+        ),
     )
 
 

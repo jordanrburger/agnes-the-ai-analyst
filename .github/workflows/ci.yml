@@ -69,6 +69,9 @@ run-name: ${{ inputs.dispatch_id && format('CI {0}', inputs.dispatch_id) || '' }
 permissions:
   contents: read
 
+env:
+  QUEUE_RECHECK_CAP: "10"
+
 concurrency:
   group: ci-${{ github.event.pull_request.number || (inputs.suite_only && format('suite-{0}', github.run_id)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -88,6 +91,9 @@ jobs:
       main_groups: ${{ steps.scope.outputs.main_groups }}
       pg_groups: ${{ steps.scope.outputs.pg_groups }}
       web: ${{ steps.scope.outputs.web }}
+      cq_plus: ${{ steps.scope.outputs.cq_plus }}
+      cq_plus_main_groups: ${{ steps.scope.outputs.cq_plus_main_groups }}
+      cq_plus_pg_groups: ${{ steps.scope.outputs.cq_plus_pg_groups }}
       docker_build: ${{ steps.scope.outputs.docker_build }}
       light: ${{ steps.scope.outputs.light }}
     steps:
@@ -114,7 +120,7 @@ jobs:
 
       - name: Fetch the latest coverage map
         id: coverage_map
-        if: github.event_name == 'pull_request' && vars.PR_SELECTION == 'coverage'
+        if: (github.event_name == 'pull_request' && vars.PR_SELECTION == 'coverage') || (github.event_name == 'merge_group' && vars.MERGE_QUEUE_SCOPE == 'selected')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -141,6 +147,8 @@ jobs:
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
           FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || steps.retest.outputs.retest_full == 'true' }}
+          MQ_SCOPE: ${{ vars.MERGE_QUEUE_SCOPE }}
+          CQ_PLUS_PERCENT: ${{ vars.MERGE_QUEUE_CQ_PLUS_PERCENT || '10' }}
           MAIN_SHARDS: "10"
           PG_SHARDS: "10"
           GH_TOKEN: ${{ github.token }}
@@ -151,7 +159,7 @@ jobs:
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
              python3 -m scripts.ci.queue_job_passed --repo "$GITHUB_REPOSITORY" --workflow ci.yml --job test --sha "$GITHUB_SHA"; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
-            printf 'scope=tested\ntests=\nmain_groups=[]\npg_groups=[]\nweb=false\n' >> "$GITHUB_OUTPUT"
+            printf 'scope=tested\ntests=\nmain_groups=[]\npg_groups=[]\nweb=false\ncq_plus=false\ncq_plus_main_groups=[]\ncq_plus_pg_groups=[]\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           scope=(python3 -m scripts.ci.ci_scope --main-shards "$MAIN_SHARDS" --pg-shards "$PG_SHARDS")
@@ -167,7 +175,13 @@ jobs:
                 scope+=("$PR_BASE" "$PR_HEAD")
               fi
               ;;
-            merge_group) scope+=("$MQ_BASE" "$MQ_HEAD") ;;
+            merge_group)
+              scope+=(--queue-scope "$MQ_SCOPE" --cq-plus-percent "$CQ_PLUS_PERCENT")
+              if [ -n "$COVERAGE_MAP" ]; then
+                scope+=(--coverage-map "$COVERAGE_MAP")
+              fi
+              scope+=("$MQ_BASE" "$MQ_HEAD")
+              ;;
             *) echo "event '$EVENT' always runs the full suite" ;;
           esac
           "${scope[@]}" > "$RUNNER_TEMP/ci_scope.txt"
@@ -180,7 +194,7 @@ jobs:
           {
             echo "### Test selection"
             sed -n 's/^# selector: \(.*\)$/- Selector: \1/p; s/^# selection: \(.*\)$/- Selection: \1/p; s/^# reason: \(.*\)$/- Reason: \1/p' "$RUNNER_TEMP/ci_scope.txt"
-            if [ "$EVENT" = pull_request ] && [ "$PR_SELECTION" = coverage ] && [ -z "$COVERAGE_MAP" ]; then
+            if [ -z "$COVERAGE_MAP" ] && { { [ "$EVENT" = pull_request ] && [ "$PR_SELECTION" = coverage ]; } || { [ "$EVENT" = merge_group ] && [ "$MQ_SCOPE" = selected ]; }; }; then
               echo "- No coverage-map artifact was available: the coverage selector ran its rule layer only"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
@@ -193,12 +207,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -233,12 +247,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -298,12 +312,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -328,7 +342,7 @@ jobs:
       contents: read
       actions: write
     strategy:
-      fail-fast: ${{ github.event_name == 'merge_group' }}
+      fail-fast: ${{ github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full' }}
       matrix:
         group: ${{ fromJSON(needs.decide.outputs.main_groups) }}
     steps:
@@ -336,12 +350,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -393,7 +407,9 @@ jobs:
           # themselves: pytest re-collects the package once per file argument.
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1 --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
+            failure_limit=1
+            if [ "$SCOPE" != full ]; then failure_limit=$((QUEUE_RECHECK_CAP + 1)); fi
+            maxfail=(--maxfail="$failure_limit" --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
           trace=()
@@ -412,7 +428,7 @@ jobs:
       - name: Keep the JUnit report of the nightly
         if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-junit-${{ github.job }}-${{ matrix.group }}
           path: ${{ runner.temp }}/junit.xml
@@ -422,7 +438,7 @@ jobs:
       - name: Upload the feature trace
         if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-trace-main-${{ matrix.group }}
           path: ${{ runner.temp }}/feature-trace.json
@@ -432,7 +448,7 @@ jobs:
       - name: Keep this shard's test report
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-results-test-shard-${{ matrix.group }}
           path: |
@@ -447,10 +463,20 @@ jobs:
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
+      - name: Keep the failing tests' report for the base re-check
+        if: ${{ failure() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: queue-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Keep what this shard collected and finished, for a PR the queue ejects
         if: ${{ always() && github.event_name == 'merge_group' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: queue-tests-${{ github.job }}-${{ matrix.group }}
           path: ${{ runner.temp }}/queue-tests
@@ -464,7 +490,7 @@ jobs:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
       - name: Eject the merge-queue entry on the first failure
-        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        if: (failure() || cancelled()) && github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full'
         run: gh run cancel "$RUN_ID" --repo "$REPO" || true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -483,7 +509,7 @@ jobs:
       contents: read
       actions: write
     strategy:
-      fail-fast: ${{ github.event_name == 'merge_group' }}
+      fail-fast: ${{ github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full' }}
       matrix:
         group: ${{ fromJSON(needs.decide.outputs.pg_groups) }}
     steps:
@@ -491,12 +517,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -520,7 +546,9 @@ jobs:
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1 --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
+            failure_limit=1
+            if [ "$SCOPE" != full ]; then failure_limit=$((QUEUE_RECHECK_CAP + 1)); fi
+            maxfail=(--maxfail="$failure_limit" --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
           trace=()
@@ -539,7 +567,7 @@ jobs:
       - name: Keep the JUnit report of the nightly
         if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-junit-${{ github.job }}-${{ matrix.group }}
           path: ${{ runner.temp }}/junit.xml
@@ -549,7 +577,7 @@ jobs:
       - name: Upload the feature trace
         if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-trace-pg-${{ matrix.group }}
           path: ${{ runner.temp }}/feature-trace.json
@@ -559,7 +587,7 @@ jobs:
       - name: Keep this shard's test report
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-results-test-pg-${{ matrix.group }}
           path: |
@@ -574,10 +602,20 @@ jobs:
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
+      - name: Keep the failing tests' report for the base re-check
+        if: ${{ failure() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: queue-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Keep what this shard collected and finished, for a PR the queue ejects
         if: ${{ always() && github.event_name == 'merge_group' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: queue-tests-${{ github.job }}-${{ matrix.group }}
           path: ${{ runner.temp }}/queue-tests
@@ -591,12 +629,218 @@ jobs:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
       - name: Eject the merge-queue entry on the first failure
-        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        if: (failure() || cancelled()) && github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full'
         run: gh run cancel "$RUN_ID" --repo "$REPO" || true
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
+
+  base-recheck:
+    needs: [decide, test-shard, test-pg]
+    if: >
+      always() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' &&
+      (needs.test-shard.result == 'failure' || needs.test-pg.result == 'failure')
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      preexisting: ${{ steps.verdict.outputs.preexisting }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the failing shards' reports
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: queue-junit-*
+          path: ${{ runner.temp }}/queue-junit
+
+      - name: Collect the failing tests
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 -m scripts.ci.base_recheck plan --repo "$REPO" --run-id "$RUN_ID" --junit-dir "$RUNNER_TEMP/queue-junit" --base-root base --out "$RUNNER_TEMP/failing-tests.txt" --cap "$QUEUE_RECHECK_CAP" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        if: steps.plan.outputs.blamed == 'false'
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install the base commit's dependencies
+        if: steps.plan.outputs.blamed == 'false'
+        working-directory: base
+        run: |
+          "$GITHUB_WORKSPACE/scripts/ci/install-from-lock.sh" dev server extraction
+
+      - name: Re-run the failing tests on the base commit
+        if: steps.plan.outputs.blamed == 'false'
+        timeout-minutes: 12
+        continue-on-error: true
+        working-directory: base
+        env:
+          TESTING: "1"
+        run: |
+          mapfile -t ids < "$RUNNER_TEMP/failing-tests.txt"
+          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py' "$RUNNER_TEMP/failing-tests.txt"; then
+            python -m playwright install --with-deps chromium
+            export AGNES_REQUIRE_BROWSER=1
+          fi
+          pytest "${ids[@]}" -v --tb=short -p no:cacheprovider --reruns 1 --junitxml="$RUNNER_TEMP/base-junit.xml"
+
+      - name: Compare with the base commit
+        id: verdict
+        if: steps.plan.outputs.blamed == 'false'
+        run: |
+          python3 -m scripts.ci.base_recheck verdict --ids "$RUNNER_TEMP/failing-tests.txt" --base-junit "$RUNNER_TEMP/base-junit.xml" --base-root base | tee -a "$GITHUB_OUTPUT"
+
+      - name: Say who the failure belongs to
+        env:
+          PREEXISTING: ${{ steps.verdict.outputs.preexisting }}
+          PLAN_WHY: ${{ steps.plan.outputs.why }}
+          VERDICT_WHY: ${{ steps.verdict.outputs.why }}
+        run: |
+          if [ "$PREEXISTING" = true ]; then
+            echo "::warning title=Failing on the base commit too::$VERDICT_WHY, so this entry is not blamed"
+            printf '%s\n' "$VERDICT_WHY" >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/failing-tests.txt" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error title=This entry breaks tests::${PLAN_WHY}${VERDICT_WHY}"
+          exit 1
+
+  cq-plus-shard:
+    needs: decide
+    if: needs.decide.outputs.cq_plus_main_groups != '[]'
+    continue-on-error: true
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.decide.outputs.cq_plus_main_groups) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Run the full suite beside the queue (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        timeout-minutes: 40
+        env:
+          TESTING: "1"
+        run: |
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --ignore tests/db_pg tests connectors > "$shard_list"
+          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py$' "$shard_list"; then
+            python -m playwright install --with-deps chromium
+            export AGNES_REQUIRE_BROWSER=1
+          fi
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal --reruns 1 --junitxml="$RUNNER_TEMP/junit.xml"
+
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-results-cq-plus-shard-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Report the failing tests
+        if: failure()
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+  cq-plus-pg:
+    needs: decide
+    if: needs.decide.outputs.cq_plus_pg_groups != '[]'
+    continue-on-error: true
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.decide.outputs.cq_plus_pg_groups) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Run the Postgres suite beside the queue (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        timeout-minutes: 40
+        env:
+          TESTING: "1"
+        run: |
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} tests/db_pg > "$shard_list"
+          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal --reruns 1 --junitxml="$RUNNER_TEMP/junit.xml"
+
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-results-cq-plus-pg-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Report the failing tests
+        if: failure()
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
 
   feature-coverage:
     needs: [decide, test-shard, test-pg]
@@ -606,12 +850,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Download the shard traces
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: feature-trace-*
           path: ${{ runner.temp }}/feature-traces
@@ -625,7 +869,7 @@ jobs:
           python3 scripts/dev/feature_coverage.py --from-traces "$RUNNER_TEMP/feature-traces" --expected-traces "$expected" --write-json feature-coverage.json --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload feature coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-coverage
           path: feature-coverage.json
@@ -644,10 +888,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
+
+      - name: No two paths differ only in case
+        run: |
+          paths=$(git ls-files | awk -F/ '{p=$1; print p; for (i = 2; i <= NF; i++) { p = p "/" $i; print p }}' | sort -u | awk '{print tolower($0)}' | sort | uniq -d)
+          modules=$(git ls-files | grep -E '\.(m?[jt]sx?)$' | sed -E 's/\.(m?[jt]sx?)$//' | sort -u | awk '{k = tolower($0); if (k in seen && seen[k] != $0) print seen[k] " / " $0; else seen[k] = $0}')
+          clashes=$(printf '%s\n%s' "$paths" "$modules" | sed '/^$/d')
+          if [ -n "$clashes" ]; then
+            echo "::error::paths, or extensionless import paths, that differ only in case resolve to the wrong file on case-insensitive file systems (macOS, Windows); rename one of each:"
+            echo "$clashes"
+            exit 1
+          fi
 
       - name: Eject the merge-queue entry on the first failure
         if: (failure() || cancelled()) && github.event_name == 'merge_group'
@@ -671,7 +926,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: Enable pnpm
@@ -731,7 +986,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: Enable pnpm
@@ -746,7 +1001,7 @@ jobs:
       - name: Keep the JUnit report of the nightly
         if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-junit-${{ github.job }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/junit.xml
@@ -777,7 +1032,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -798,7 +1053,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -809,7 +1064,7 @@ jobs:
         run: python3 scripts/ci/suite_cpu_ratchet.py "$PR_BASE" "$PR_HEAD"
 
   test:
-    needs: [decide, docs-tests, queue-guards, guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
+    needs: [decide, docs-tests, queue-guards, guards, test-shard, test-pg, base-recheck, lock-check, web-static, web-unit, suite-cost]
     if: always()
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
@@ -824,7 +1079,7 @@ jobs:
             exit 1
           fi
           if [ "${{ needs.lock-check.result }}" != "success" ]; then
-            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml; run 'uv lock' and commit it"
+            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml (run 'uv lock' and commit it), or two tracked paths differ only in case (rename one)"
             exit 1
           fi
           if [ "${{ needs.decide.outputs.scope }}" = "docs" ]; then
@@ -836,7 +1091,7 @@ jobs:
             exit 0
           fi
           if [ "${{ needs.decide.outputs.scope }}" = "tested" ]; then
-            echo "The merge queue's run already passed on this commit; the uv.lock check passed."
+            echo "The merge queue's gate already passed on this commit; the uv.lock check passed."
             exit 0
           fi
           scope="${{ needs.decide.outputs.scope }}"
@@ -854,15 +1109,20 @@ jobs:
             echo "::error::guards result was '${{ needs.guards.result }}', expected '$lane_want' — a guard or registry sweep failed; reproduce with 'pytest tests/ connectors/ --lane guards -n 4 -q'"
             exit 1
           fi
+          cleared=false
+          if [ "${{ needs.base-recheck.result }}" = success ] && [ "${{ needs.base-recheck.outputs.preexisting }}" = true ]; then
+            cleared=true
+          fi
+          failed_but_cleared() { [ "$cleared" = true ] && [ "$1" = failure ]; }
           if [ "${{ needs.queue-guards.result }}" != "$guards_want" ]; then
             echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map, alembic heads, or a repo-wide guard test); see that job's log"
             exit 1
           fi
-          if [ "${{ needs.test-shard.result }}" != "$shard_want" ]; then
+          if [ "${{ needs.test-shard.result }}" != "$shard_want" ] && ! failed_but_cleared "${{ needs.test-shard.result }}"; then
             echo "::error::test-shard result was '${{ needs.test-shard.result }}', expected '$shard_want' — one or more shards failed"
             exit 1
           fi
-          if [ "${{ needs.test-pg.result }}" != "$pg_want" ]; then
+          if [ "${{ needs.test-pg.result }}" != "$pg_want" ] && ! failed_but_cleared "${{ needs.test-pg.result }}"; then
             echo "::error::test-pg result was '${{ needs.test-pg.result }}', expected '$pg_want' — Postgres contract tests failed"
             exit 1
           fi
@@ -876,7 +1136,7 @@ jobs:
               exit 1
             fi
           done
-          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want, guards $lane_want; the uv.lock check passed."
+          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want, guards $lane_want, failures that also fail on the base commit: $cleared; the uv.lock check passed."
 
   ejection-retest:
     needs: [decide, test-shard, test-pg]
@@ -916,7 +1176,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -962,12 +1222,12 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -1146,12 +1406,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -1187,7 +1447,7 @@ jobs:
       - name: Keep the JUnit report of the nightly
         if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-junit-${{ github.job }}
           path: ${{ runner.temp }}/junit.xml
@@ -1201,12 +1461,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -1229,7 +1489,7 @@ jobs:
       - name: Keep the JUnit report of the nightly
         if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-junit-${{ github.job }}
           path: ${{ runner.temp }}/junit.xml
@@ -1254,13 +1514,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Fetch the JUnit reports
         continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: nightly-junit-*
           path: ${{ runner.temp }}/nightly-junit

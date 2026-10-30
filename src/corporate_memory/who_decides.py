@@ -18,14 +18,22 @@ def _curated_domains_by_group() -> dict[str, set[str]]:
     return by_group
 
 
-def curators_domain_sets() -> list[frozenset[str]]:
+def curated_domains_by_person() -> dict[str, frozenset[str]]:
     members_repo = user_group_members_repo()
     by_person: dict[str, set[str]] = {}
     for group_id, domain_ids in _curated_domains_by_group().items():
         for member in members_repo.list_members_for_group(group_id):
             if member.get("active") is not False and is_person(member):
                 by_person.setdefault(str(member["id"]), set()).update(domain_ids)
-    return [frozenset(domains) for domains in by_person.values()]
+    return {user_id: frozenset(domains) for user_id, domains in by_person.items()}
+
+
+def curators_of(domain_id: str) -> list[str]:
+    return sorted(user_id for user_id, domains in curated_domains_by_person().items() if domain_id in domains)
+
+
+def curators_domain_sets() -> list[frozenset[str]]:
+    return list(curated_domains_by_person().values())
 
 
 def _named_domains(row: Mapping[str, Any]) -> list[str]:

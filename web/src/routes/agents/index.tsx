@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -45,7 +46,7 @@ import { AgentsList } from '../../features/agents-list/AgentsList'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import type { TopicItem } from '../../features/agent-conversation/model'
-import { startTopic } from '../../features/agent-conversation/ConversationHeader'
+import { startTopic } from '../../features/agent-conversation/startTopic'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import {
@@ -216,7 +217,7 @@ function AgentsRoute() {
   const landingHeld = useRef(false)
 
   const paintGate = usePaintGate()
-  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index, enabled: paintGate })
+  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
@@ -369,7 +370,7 @@ function AgentsRoute() {
     const target =
       agents.find((a) => a.id === search.open) ?? agents.find((a) => a.slug === search.open)
     if (target && target.id !== search.open) {
-      void navigate({ search: (s) => ({ ...s, open: target.id }), replace: true })
+      if (paintGate) void navigate({ search: (s) => ({ ...s, open: target.id }), replace: true })
     } else if (target && search.share && target.mine && target.ownership.kind === 'mine') {
       openShareRef.current(target)
       void navigate({ search: (s) => ({ ...s, share: undefined }), replace: true })
@@ -391,6 +392,7 @@ function AgentsRoute() {
     agents,
     defaultAgent,
     index.data?.is_admin,
+    paintGate,
     search.open,
     search.section,
     search.share,
@@ -643,7 +645,11 @@ function AgentsRoute() {
   const openAgent =
     (agents ?? []).find(
       (a) =>
-        a.id === openId && (shownIds.has(a.id) || search.open === a.id || scheduleAgent === a.id),
+        (a.id === openId || a.slug === openId) &&
+        (shownIds.has(a.id) ||
+          search.open === a.id ||
+          search.open === a.slug ||
+          scheduleAgent === a.id),
     ) ?? null
   const close = () => {
     const from = search.open
@@ -683,9 +689,16 @@ function AgentsRoute() {
     setSearch({ run: run.id })
     if (!agentPanel.docked) agentPanel.set(false)
   }
-  const openRunDetails = (runId: string) => {
+  const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    setDetail({ agentId: openAgent.id, runId })
+    if (inChat && runReadingOn() && !isRecipient(openAgent)) {
+      setDetail(null)
+      setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
+      setSearch({ run: runId })
+    } else {
+      if (search.run === runId) setSearch({ run: undefined })
+      setDetail({ agentId: openAgent.id, runId })
+    }
     agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)
@@ -1173,7 +1186,6 @@ function AgentsRoute() {
         agentName={agentDisplayName(openAgent, brand)}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
-        sessionIsTopic={openTopicId !== null}
         context={{
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? [],
@@ -1211,6 +1223,10 @@ function AgentsRoute() {
             ? () => openDelete(openAgent)
             : undefined
         }
+        onSchedulesChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
       />
     )
   ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (
@@ -1240,7 +1256,7 @@ function AgentsRoute() {
     !templatesView &&
     agentStatus(openAgent).key !== 'paused'
   const panel = (placement: 'docked' | 'overlay') =>
-    openAgent ? (
+    openAgent && paintGate ? (
       <AgentPanel
         key={openAgent.id}
         agent={openAgent}
@@ -1264,6 +1280,7 @@ function AgentsRoute() {
         onSelectRun={selectRun}
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
+        onClearRun={() => setSearch({ run: undefined })}
         onDuplicate={() => duplicate.mutate(openAgent)}
         duplicating={duplicate.isPending}
       />
@@ -1283,6 +1300,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
+          resizableAside={agentsNext}
           list={list}
           pane={
             templatesView

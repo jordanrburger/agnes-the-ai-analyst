@@ -56,6 +56,11 @@ The token never expires, so `agnes telemetry enable` sends it only to an
 `http://localhost:8000`). For any other plain `http://` address it refuses
 before contacting the server and changes nothing.
 
+The token stops working when you revoke it, or when you revoke the personal
+access token `agnes` used to create it or any token that one was created from
+(for `agnes init --as-admin`, the token `agnes init` signed in with). To send
+telemetry again, sign in again and run `agnes telemetry enable`.
+
 Codex has a single configuration file shared by every `agnes` profile, so
 Codex is set up only while the default profile is active; other profiles skip
 it.
@@ -148,6 +153,47 @@ on macOS and Linux. A session sent without one (from Windows, from Codex, or
 from a machine whose `agnes` has not updated its helper yet) has no folder,
 and the tile then says what share of your sessions it counts (for example
 "distinct folders, from 62% of sessions").
+
+## For administrators: is it arriving?
+
+With the `telemetry_health` switch on in [Instance settings](/admin/server-config),
+the menu of the [Telemetry](/admin/telemetry) page opens **Telemetry health**.
+It answers three questions for one period (the last hour, 24 hours, 7 or 30
+days), and every section covers the same minutes:
+
+- **Is anything being refused?** {{ brand }} counts every answer the telemetry
+  receiver gives, per minute, from the moment this version runs, whether or
+  not the page is switched on. The verdict at the top is **Refusing
+  requests** when the receiver refused requests or turned away a token it
+  knows in the period, **Events missing** when batches the receiver already
+  stored could not be processed and wait in the telemetry inbox now (a failed
+  batch is processed again after the next deploy and expires after seven
+  days, and then no longer counts), **Close to the limit** when its slots
+  stay busy or the usage reports fall behind, and **Nothing refused**
+  otherwise. A refused
+  request is retried by the client, so refusing is not the same as losing
+  data, and the page says that missing events are not measured yet. It never
+  says that nothing was lost.
+- **Is the server keeping up?** How busy the receiver's slots got, how long
+  requests waited for a slot and how long storing a batch took, against the
+  point where requests start being refused, with the week's peak beside them.
+  **Report freshness** says how far the usage reports are behind what was
+  received: the reports include everything received until the time shown.
+- **Who is covered?** People who sent in the period, new senders, people
+  required to send (`session_telemetry.required_for_groups`) who never sent,
+  sessions that count toward nobody because they came through a shared token
+  (assign them with `agnes admin telemetry identities --unassigned` and
+  `agnes admin telemetry assign`), and tokens the server refuses, with the
+  owner where the token is known, so you can tell who needs a new one.
+
+The last section, **What this page cannot see**, lists what no count can show:
+batches a client never sent, the last batch of a session, Codex events, and
+requests the reverse proxy answered itself during a restart. Counts are written
+every 10 seconds and kept for 30 days; a process that stops loses the last few
+seconds.
+
+The same answers are in `agnes admin telemetry health [--window 1h|24h|7d|30d]
+[--json]` and the `admin_telemetry_health` tool.
 
 ## Stop
 

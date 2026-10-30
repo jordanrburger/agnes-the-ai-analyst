@@ -10,9 +10,9 @@ from app.switches import switch_value
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.capture_gate import AGENT_LESSON, Gate
-from src.corporate_memory.personal_capture import NEAR_DUPLICATE_SCORE, PERSONAL_LOOKBACK_DAYS, content_hash
+from src.corporate_memory.personal_capture import PERSONAL_LOOKBACK_DAYS, content_hash, near_duplicate
+from src.corporate_memory.scope_moves import move
 from src.corporate_memory.signal_routing import Notebook, route_batch, route_counts
-from src.corporate_memory.retrieval import lexical_score
 from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo, users_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.session_analysis.record import ConversationRecord
@@ -65,9 +65,7 @@ def _known(statement: str, agent: dict) -> bool:
     if owner:
         texts += [str(item.get("statement") or "") for item in select_items(audience_for(owner))]
     wanted = normalise_statement(statement)
-    return any(
-        normalise_statement(text) == wanted or lexical_score(statement, text) >= NEAR_DUPLICATE_SCORE for text in texts
-    )
+    return any(normalise_statement(text) == wanted or near_duplicate(statement, text) for text in texts)
 
 
 def route_agent(agent_id: str, *, extractor: StructuredExtractor | None = None) -> dict[str, int]:
@@ -167,7 +165,7 @@ def _notebook(signals, agent: dict) -> Notebook:
     reader = MemoryReader.agent_router(agent_id)
 
     def written(row: dict, note: dict) -> None:
-        memory_notes_repo().set_shared(note["id"], True, reader=MemoryReader.notebook_of_agent(agent_id))
+        move(note["id"], "share", reader=MemoryReader.notebook_of_agent(agent_id))
         _audit(owner, agent_id, note["id"], {"signal_id": row["id"], "note_id": note["id"], "status": note.get("status")})
 
     def deferred(row: dict, code: str) -> None:

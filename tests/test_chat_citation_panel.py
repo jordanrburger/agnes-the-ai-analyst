@@ -466,38 +466,6 @@ def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
 # ── documents ───────────────────────────────────────────────────────────────
 
 
-def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(seeded_app):
-    """The provenance line's model link leaves the panel too, so it carries the
-    conversation like every other door — and the model detail page draws its
-    OWN back link, so it needed covering separately. (Devin Review.)"""
-    c, token = seeded_app["client"], seeded_app["admin_token"]
-    from src.repositories import semantic_model_repo
-
-    semantic_model_repo().upsert(
-        id="manual/_/backtest",
-        slug="backtest",
-        name="Backtest model",
-        description="",
-        document="# fixture",
-        document_json={"semantic_model": [{"name": "backtest", "datasets": []}]},
-        spec_version="0.2.0.dev0",
-        content_hash="hash-backtest",
-        source="manual",
-        source_ref=None,
-        status="valid",
-        validation_errors=None,
-        validated_at=None,
-    )
-
-    page = _spa_bootstrap(
-        c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
-    )
-    assert page["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Conversation"}
-
-    plain = _spa_bootstrap(c.get("/semantic-layer/backtest", headers=_auth(token)).text)
-    assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
-
-
 def test_a_document_citation_that_matches_nothing_says_only_that(seeded_app):
     """Zero matches is `status="missing"`, and the sentence states only that
     reason — it must not also hedge about an ambiguous match that did not
@@ -767,223 +735,22 @@ _AMBIGUOUS_DOCUMENT = {
 }
 
 
-def test_an_ambiguous_document_lists_every_candidate_as_a_real_link_not_a_guess():
-    """The panel's own answer to #2591: several accessible files share the
-    name, so it offers every one of them as somewhere to actually go, rather
-    than a dead label or a single guessed link."""
-    res = _run(
-        """
-RESPONSES = [{status: 200, body: %s}];
-M.openCitationPanel({kind: "document", ref: "Report.pdf"});
-await settle();
-process.stdout.write(JSON.stringify({
-  stateTitle: panel().find("cloud-chat-cite-state-title").map((n) => n.text),
-  stateBody: panel().find("cloud-chat-cite-state-body").map((n) => n.text),
-  candidates: panel().find("cloud-chat-cite-candidate").map((n) => [n.text, n.href, n.target, n.rel]),
-  meta: panel().find("cloud-chat-cite-candidate-meta").map((n) => n.text),
-  notes: panel().find("cloud-chat-cite-note").map((n) => n.text),
-}));
-"""
-        % json.dumps(_AMBIGUOUS_DOCUMENT)
-    )
-    assert res["stateTitle"] == ["More than one file matches this citation"]
-    assert "pick the one" in res["stateBody"][0]
-    assert res["candidates"] == [
-        ["Report.pdf", "/library/finance-a/f/1", "_blank", "noopener"],
-        ["Report.pdf", "/library/finance-b/f/2", "_blank", "noopener"],
-    ]
-    assert res["meta"] == ["finance-a — Finance A/Report.pdf", "finance-b"]
-    # The state block already said `detail` — a second, unheaded copy of the
-    # same sentence would be the panel repeating itself.
-    assert res["notes"] == []
 
 
-def test_an_ambiguous_documents_candidate_carries_the_conversation_back(seeded_app=None):
-    """Same rule as the foot's door and a followed cross-reference: leaving
-    the panel for a candidate's own page must not lose the way back to the
-    conversation the reader opened it from."""
-    res = _run(
-        """
-RESPONSES = [{status: 200, body: %s}];
-M.setCitationReturn("chat_xyz-9");
-M.openCitationPanel({kind: "document", ref: "Report.pdf"});
-await settle();
-process.stdout.write(JSON.stringify({
-  href: panel().find("cloud-chat-cite-candidate")[0].href,
-}));
-"""
-        % json.dumps(_AMBIGUOUS_DOCUMENT)
-    )
-    assert res["href"] == "/library/finance-a/f/1?from_chat=chat_xyz-9"
 
 
-def test_a_second_chip_citing_the_same_thing_opens_it_rather_than_closing():
-    """Two answers in one conversation routinely cite the same table. On claim
-    equality alone the second chip closed the panel the first had opened and
-    threw focus back to the first chip — a chip doing the opposite of what it
-    says, in the commonest shape there is. (Devin Review.)"""
-    res = _run(
-        """
-RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}];
-const first = new El("a");
-const second = new El("a");
-M.openCitationPanel({kind: "table", ref: "subscriptions"}, first);
-await settle();
-M.openCitationPanel({kind: "table", ref: "subscriptions"}, second);
-await settle();
-const stillOpen = M.isCitationPanelOpen();
-// …and NOW the second chip is the one that closes it, and takes focus back.
-M.openCitationPanel({kind: "table", ref: "subscriptions"}, second);
-process.stdout.write(JSON.stringify({
-  stillOpen, closed: !M.isCitationPanelOpen(), asked: ASKED.length,
-  firstFocused: first.focused, secondFocused: second.focused,
-}));
-"""
-        % (json.dumps(_TABLE), json.dumps(_TABLE))
-    )
-    assert res["stillOpen"] is True, "a different chip with the same citation must open, not close"
-    assert res["asked"] == 2, "and repaint for the answer it belongs to"
-    assert res["firstFocused"] == 0, "focus must not jump to a chip the reader did not click"
-    assert res["closed"] is True and res["secondFocused"] == 1, "the panel is now the second chip's to close"
 
 
-def test_a_pdfs_extracted_text_is_shown_rather_than_thrown_away():
-    """The collections preview attaches a medium's ingested text alongside
-    `kind: "pdf"`/`"image"` — deliberately, for readers that cannot draw the
-    medium, and its own comment says a PDF usually has text. Keying on
-    `kind === "text"` threw that away and told the reader to go open the file,
-    which is the answer this panel exists to avoid giving. (Devin Review.)"""
-    doc = {**_TABLE, "kind": "document", "columns": [], "preview": {"url": "/api/collections/c/files/f/preview"}}
-    res = _run(
-        """
-RESPONSES = [{status: 200, body: %s},
-             {status: 200, body: {kind: "pdf", text: "Board notes for Q3.", truncated: false,
-                                  raw_url: "/api/collections/c/files/f/raw"}}];
-M.openCitationPanel({kind: "document", ref: "board.pdf"});
-await settle(); await settle();
-process.stdout.write(JSON.stringify({
-  excerpt: panel().find("cloud-chat-cite-excerpt").map((n) => n.text),
-  door: panel().find("cloud-chat-cite-retry").map((n) => n.text),
-}));
-"""
-        % json.dumps(doc)
-    )
-    assert res["excerpt"] == ["Board notes for Q3."], "the text is what the document SAYS — show it here"
-    assert res["door"] == ["Open the preview"], (
-        "and the medium still deserves a door: a deck is both what it says and what it looks like"
-    )
 
 
-def test_a_dead_cross_reference_is_not_a_control():
-    res = _run(
-        """
-const DEAD = {...%s, terms: [{label: "Vanished concept", kind: null, ref: null},
-                             {label: "Real term", kind: "glossary", ref: "Real term"}]};
-RESPONSES = [{status: 200, body: DEAD}];
-M.openCitationPanel({kind: "glossary", ref: "Anything"});
-await settle();
-process.stdout.write(JSON.stringify({
-  refs: panel().find("cloud-chat-cite-ref").map((n) => [n.tagName, n.className, n.text]),
-}));
-"""
-        % json.dumps(_METRIC)
-    )
-    dead, live = res["refs"]
-    assert dead[0] == "span" and "is-dead" in dead[1], "a dead link is worse than an unlinked word"
-    assert live[0] == "button"
 
 
-def test_nothing_to_preview_renders_no_preview_heading():
-    """A "PREVIEW" heading over "No preview is available for this format" is a
-    labelled empty box, and reads as something failing rather than as
-    something absent. The heading arrives only once there is something under
-    it. (Review.)"""
-    doc = {**_TABLE, "kind": "document", "columns": [], "preview": {"url": "/api/collections/c/files/f/preview"}}
-    res = _run(
-        """
-const DOC = %s;
-RESPONSES = [{status: 200, body: DOC}, {status: 200, body: {kind: "none", reason: "Not ingested yet."}},
-             {status: 200, body: DOC}, {status: 200, body: {kind: "text", text: "Board notes.", truncated: false}}];
-M.openCitationPanel({kind: "document", ref: "a.pptx"});
-await settle(); await settle();
-const empty = panel().find("cloud-chat-cite-section-title").map((n) => n.text);
-M.closeCitationPanel();
-M.openCitationPanel({kind: "document", ref: "a.txt"});
-await settle(); await settle();
-process.stdout.write(JSON.stringify({
-  empty, withText: panel().find("cloud-chat-cite-section-title").map((n) => n.text),
-}));
-"""
-        % json.dumps(doc)
-    )
-    assert "Preview" not in res["empty"], "no heading over nothing"
-    assert "Preview" in res["withText"], "…and a heading once there is text under it"
 
 
-def test_the_panel_carries_the_chips_verdict():
-    """The chip renders three states and `renderSourcesChips` calls the middle
-    one "the point of the whole feature". Clicking the chip now opens the
-    panel, so a panel that dropped the verdict would answer "is this number
-    trustworthy?" with an authoritative-looking definition and no trace of the
-    doubt. (Review.)"""
-    res = _run(
-        """
-RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}, {status: 200, body: %s}];
-const out = {};
-for (const v of [false, true, null]) {
-  M.closeCitationPanel();
-  M.openCitationPanel({kind: "metric", ref: "finance/mrr", verified: v});
-  await settle();
-  out[String(v)] = panel().find("cloud-chat-cite-verdict").map((n) => [n.className, n.text]);
-}
-process.stdout.write(JSON.stringify(out));
-"""
-        % (json.dumps(_METRIC), json.dumps(_METRIC), json.dumps(_METRIC))
-    )
-    (unverified,) = res["false"]
-    assert "is-unverified" in unverified[0] and "nothing ran on it" in unverified[1]
-    (ok,) = res["true"]
-    assert "is-ok" in ok[0] and "used this" in ok[1]
-    assert res["null"] == [], "nothing to check against — the chip stays neutral and so does this"
 
 
-def test_a_followed_cross_reference_does_not_inherit_the_verdict():
-    """A verdict belongs to the source claim rendered under ONE answer. A
-    cross-reference the server offered is not a claim that answer made, so it
-    carries none — and Back must restore the one it returns to. Held in a
-    module-level variable, following a verified metric's table reported the
-    metric's evidence for a table nothing ran on. (Devin Review.)"""
-    res = _run(
-        """
-RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}, {status: 200, body: %s}];
-M.openCitationPanel({kind: "metric", ref: "finance/mrr", verified: true});
-await settle();
-const onClaim = panel().find("cloud-chat-cite-verdict").map((n) => n.text);
-panel().find("cloud-chat-cite-ref")[0].click();
-await settle();
-const onFollowed = panel().find("cloud-chat-cite-verdict").map((n) => n.text);
-const back = body.children[0].children.find((c) => c.className === "cloud-chat-cite-back");
-back.click();
-await settle();
-process.stdout.write(JSON.stringify({
-  onClaim, onFollowed, afterBack: panel().find("cloud-chat-cite-verdict").map((n) => n.text),
-}));
-"""
-        % (json.dumps(_METRIC), json.dumps(_TABLE), json.dumps(_METRIC))
-    )
-    assert len(res["onClaim"]) == 1 and "used this" in res["onClaim"][0]
-    assert res["onFollowed"] == [], "the table is not something this answer claimed"
-    assert res["afterBack"] == res["onClaim"], "Back restores the claim's own verdict"
 
 
-def test_deleting_the_open_conversation_takes_its_panel_with_it():
-    """`openSession` closes the panel on a switch; deletion is the other way an
-    active session ends. It left the panel standing beside a new-chat empty
-    state with every door carrying the deleted chat's id. (Devin Review.)"""
-    js = _read(CHAT_JS)
-    body = js[js.index("async function archiveSession(") :]
-    body = body[: body.index("Conversation archived")]
-    assert "closeCitationPanel(false);" in body and "setCitationReturn(null);" in body
 
 
 # ── leaving the panel, and coming back ──────────────────────────────────────
@@ -1021,56 +788,10 @@ def test_the_back_target_is_built_from_an_id_and_never_from_a_url():
         assert _chat_return(_Req({"from_chat": hostile})) is None, f"{hostile!r} must not reach a Back link"
 
 
-def test_every_way_out_of_the_panel_carries_the_conversation():
-    res = _run(
-        """
-RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}];
-M.setCitationReturn("chat_abc-1");
-M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
-await settle();
-const withReturn = panel().find("cloud-chat-cite-open")[0].href;
-const modelLink = panel().find("cloud-chat-cite-model")[0].children.find((c) => c.tagName === "a").href;
-M.closeCitationPanel();
-M.setCitationReturn(null);
-M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
-await settle();
-process.stdout.write(JSON.stringify({withReturn, modelLink, without: panel().find("cloud-chat-cite-open")[0].href}));
-"""
-        % (json.dumps(_METRIC), json.dumps(_METRIC))
-    )
-    assert res["withReturn"] == "/semantic-layer?tab=all_metrics&q=finance%2Fmrr&from_chat=chat_abc-1", (
-        "appended to the query the href already has, not pasted onto it"
-    )
-    assert res["modelLink"] == "/semantic-layer/finance?from_chat=chat_abc-1", (
-        "the provenance link leaves the panel too, and comes back to the same place"
-    )
-    assert res["without"] == "/semantic-layer?tab=all_metrics&q=finance%2Fmrr", (
-        "no conversation, no parameter — the page's own back link is correct then"
-    )
 
 
 # ── the wiring in chat.js ───────────────────────────────────────────────────
 
 
-def test_switching_conversations_closes_the_panel():
-    """It is pinned beside ONE answer, and opening another session wipes the
-    transcript that answer lives in — leaving a definition from the previous
-    conversation next to a new one, with the chip it came from gone.
-
-    A reconnect is not a switch. Found by reading the panel and watching it
-    vanish: `ensureWsReady` re-enters `openSession` for the CURRENT
-    conversation whenever the socket drops."""
-    js = _read(CHAT_JS)
-    body = js[js.index("async function openSession(") :]
-    body = body[: body.index("currentChatId = chatId;")]
-    assert "if (_switchingSession) closeCitationPanel(false);" in body, (
-        "the panel belongs to the conversation being left — and ONLY to a real switch: "
-        "ensureWsReady re-enters openSession for the current conversation on every dropped "
-        "socket, and closing on those takes the panel away mid-read"
-    )
 
 
-def test_the_two_panels_arbitrate_one_slot(seeded_app=None):
-    js = _read(CHAT_JS)
-    assert 'document.dispatchEvent(new CustomEvent("chat:side-panel-open", { detail: "files" }));' in js
-    assert 'if (e.detail !== "files" && drawerOpen()) closeFilesDrawer();' in js

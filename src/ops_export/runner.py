@@ -87,11 +87,10 @@ def _gate_closed() -> str | None:
 
 def _window_days(table_state: dict[str, Any], now: datetime, cfg: dict[str, Any], override: int | None) -> int:
     last = table_state.get("last_success_at")
-    if not last:
-        catch_up = MAX_WINDOW_DAYS
-    else:
+    catch_up = cfg["window_days"]
+    if last:
         since = (now - datetime.fromisoformat(last)).days + 1
-        catch_up = max(cfg["window_days"], min(MAX_WINDOW_DAYS, since))
+        catch_up = max(catch_up, min(MAX_WINDOW_DAYS, since))
     return catch_up if override is None else min(MAX_WINDOW_DAYS, max(catch_up, override))
 
 
@@ -114,15 +113,24 @@ def _export_table(
     kind = rows.table_kind(description.primary_key)
     today = now.date()
     since: date | None = None
+    read_since: date | None = None
+    read_column = "day"
+    window_start = today - timedelta(days=_window_days(previous, now, cfg, days_override) - 1)
     if kind == rows.DAILY:
-        since = today - timedelta(days=_window_days(previous, now, cfg, days_override) - 1)
+        since = window_start
+        read_since = window_start
     if table in rows.INSTANCE_TABLES:
         from src.ops_export.instance_tables import read_instance_table
 
         view_columns, view_rows = read_instance_table(table)
     else:
         view_columns = catalog[f"ops_{table}"]
-        view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=since)
+        if rows.is_windowed_recent_table(table):
+            recent_column = rows.time_column(view_columns)
+            if recent_column is not None:
+                read_since = window_start
+                read_column = recent_column
+        view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=read_since, since_column=read_column)
     replace = rows.is_replace_table(table)
     if since is not None or replace:
         filters = [("instance", "eq", cfg["instance_slug"])]

@@ -104,6 +104,11 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
         "/api/voice/twilio/incoming, verified in the handler body"
     ),
+    "/api/voice/twilio/outbound/opening": (
+        "Twilio Gather callback of a workflow phone call - same X-Twilio-Signature HMAC (over the action URL "
+        "including its query) and AccountSid check as /api/voice/twilio/incoming, plus the call correlation, "
+        "numbers and direction, verified in the handler body"
+    ),
     "/api/voice/twilio/extension": (
         "Twilio Gather callback on the switchboard — same X-Twilio-Signature HMAC (over the action URL "
         "including its query) and AccountSid check as /api/voice/twilio/incoming, verified in the handler body"
@@ -166,6 +171,11 @@ _EXEMPT: dict[str, str] = {
         "src/agent_triggers.py, plus the agents.inbound_triggers.enabled gate "
         "(404 when off, default off). Same webhook class as the Slack and "
         "SharePoint receivers. See app/api/agent_triggers.py::fire_trigger"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "inbound workflow-trigger receiver: an external system is the caller, so there is no session or PAT to "
+        "require. Admission is the delivery's signature under this workflow's own secret, compared with "
+        "hmac.compare_digest on bytes in src/agent_triggers.py, plus the agent_workflows switch (404 when off)"
     ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "

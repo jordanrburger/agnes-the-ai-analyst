@@ -30,7 +30,7 @@ def test_defaults_without_section(monkeypatch):
     assert cfg.enabled is False
     assert cfg.provider == "gemini"
     assert cfg.model == "gemini-3.1-flash-live-preview"
-    assert cfg.api_version == "v1alpha"
+    assert cfg.api_version == "v1beta"
     assert cfg.agent_max_concurrent_calls == 10
     assert cfg.max_call_minutes == 20
 

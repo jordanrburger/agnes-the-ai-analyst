@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from scripts.ci.ci_scope import test_area
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
+from scripts.ci.flakiness_score import source_file
 from scripts.ci.name_dependents import (
     Names,
     binds_a_literal,
@@ -21,7 +22,6 @@ from scripts.ci.name_dependents import (
     local_aliases,
     top_level_definitions,
 )
-from scripts.ci.quarantine import source_file
 from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
@@ -575,6 +575,7 @@ class Selector:
         frontend = tuple(rules["frontend_trees"])
         if suffix in docs["suffixes"] or path.startswith(tuple(docs["trees"])):
             self.add_named(path)
+            self.add_change_helper_users(change)
             self.sel.note(path, "docs")
             return
         if (
@@ -585,6 +586,7 @@ class Selector:
             self.sel.full.append(f"{path}: unknown file type")
             return
         self.add_named(path)
+        self.add_change_helper_users(change)
         roots = load_rules()["reference_roots"]
         if path.startswith((roots["templates"], roots["static"])):
             self.follow_references(path, 0)
@@ -599,15 +601,23 @@ class Selector:
             if directory in tree_data["harness_roots"]:
                 self.sel.note(change.path, "harness file in a test-tree root: the tests that name it")
                 continue
-            helpers = self.helpers_naming(path)
-            for helper in sorted(helpers):
-                self.select_test_support(Change("M", helper, helper))
-                self.sel.note(change.path, f"loaded by {helper}")
+            helpers = self.add_helper_users(path, change.path)
             if not named or helpers:
                 self.sel.files.update(self.repo.test_files_under(directory))
                 self.sel.note(change.path, "test data no test names alone: tests in its directory")
         if tree_data["quarantine_file"] in (change.path, change.old_path):
             self.select_quarantine_entries(change)
+
+    def add_change_helper_users(self, change: Change) -> None:
+        for path in dict.fromkeys(p for p in (change.path, change.old_path) if p):
+            self.add_helper_users(path, change.path)
+
+    def add_helper_users(self, path: str, noted: str = "") -> set[str]:
+        helpers = self.helpers_naming(path)
+        for helper in sorted(helpers):
+            self.select_test_support(Change("M", helper, helper))
+            self.sel.note(noted or path, f"loaded by {helper}")
+        return helpers
 
     def helpers_naming(self, path: str) -> set[str]:
         found: set[str] = set()

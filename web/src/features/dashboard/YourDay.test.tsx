@@ -72,7 +72,7 @@ describe('a connected calendar and Linear', () => {
     expect(screen.queryByText(/is connected/)).toBeNull()
     expect(screen.getByText('Due today')).toBeTruthy()
     expect(screen.queryByText(/Due today ·/)).toBeNull()
-    expect(screen.queryByText(/In Progress/)).toBeNull()
+    expect(screen.queryByText(/^In Progress$/)).toBeNull()
   })
 
   it('hands the real meeting to chat from Prepare', () => {

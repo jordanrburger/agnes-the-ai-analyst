@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup
 from src.corporate_memory.scope import MemoryReader
+from src.repositories.session_taxonomy_pg import not_private_sql
 
 QUESTION_ANSWERED = "answered"
 QUESTION_DISMISSED = "dismissed"
@@ -29,7 +30,8 @@ _SIGNALS = (
     "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
     "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
     "WHERE c.source = ms.source AND c.thread_id = ms.thread_id AND c.status = 'complete' "
-    "AND c.prompt_version <= :pv), ms.prompt_version)"
+    "AND c.prompt_version <= :pv), ms.prompt_version) "
+    f"AND {not_private_sql('ms')}"
 )
 _UNCONSIDERED = (
     "EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND s.created_at > q.decided_at AND NOT "

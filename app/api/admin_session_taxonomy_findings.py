@@ -15,14 +15,45 @@ from src.repositories.session_topic_findings_pg import FindingNotDismissable
 
 router = APIRouter(prefix="/api/admin/session-analysis/taxonomy", tags=["admin-session-analysis"])
 
-FindingKind = Literal["low_success", "recurring_missing_knowledge", "repeated_teaching"]
+FindingKind = Literal["low_success", "recurring_missing_knowledge", "repeated_teaching", "agent_low_success"]
 FindingStatus = Literal["open", "acted", "dismissed", "resolved"]
-FindingLevel = Literal["topic", "category"]
+FindingLevel = Literal["topic", "category", "agent"]
+
+
+class AgentFindingRules(BaseModel):
+    across_topics: bool = Field(description="The agent's behavioural failures span at least two Conversation Topics.")
+    not_explained: bool = Field(
+        description="No open knowledge or skill proposal, and none decided within the window, rests on the same "
+        "conversations or their Topics."
+    )
+    many_people: bool = Field(
+        description="The failures come from at least three people, and no one person holds more than a third of them."
+    )
+    editable: bool = Field(
+        description="The agent's instructions are inline, an Instruction Artifact or a git file, and not a "
+        "Personal agent's built-in rules."
+    )
+
+
+class AgentFindingQualification(BaseModel):
+    qualifies: bool = Field(description="Every rule holds, so the finding may go to the instruction drafter.")
+    rules: AgentFindingRules
+    waiting_on: list[str] = Field(description="The proposals the finding waits for before it can qualify.")
+    instructions: Literal["inline", "artifact", "git"] | None = Field(
+        description="Where the agent's instructions live; `git` is applied by the repository's maintainers."
+    )
+    not_editable_reason: str | None = Field(
+        description="Why the instructions cannot be edited: `default_agent`, `personal_agent_built_in`, "
+        "`agent_missing` or `unknown_source`."
+    )
+    checked_at: datetime = Field(description="When the daily job last checked the rules.")
 
 
 class TopicFinding(BaseModel):
     id: str
-    node_id: str
+    node_id: str | None = Field(description="The Conversation Topic or Category; null on an agent finding.")
+    agent_id: str | None = Field(description="The agent an agent finding is about; null on a Topic Finding.")
+    agent_name: str | None
     node_name: str | None
     level: str
     parent_id: str | None
@@ -43,6 +74,10 @@ class TopicFinding(BaseModel):
     detected_at: datetime
     updated_at: datetime
     dismissed_by: str | None
+    qualification: AgentFindingQualification | None = Field(
+        description="On an agent finding, whether it qualifies for an Instruction Proposal, rechecked by each daily "
+        "run while it is open. Null on a Topic Finding."
+    )
 
 
 class TopicFindingAvailability(BaseModel):
@@ -75,6 +110,10 @@ def availability() -> dict[str, Any]:
     return {"available": True, "reason": None}
 
 
+def agent_findings_on() -> bool:
+    return bool(switch_value("agent_instruction_proposals"))
+
+
 def _finding(row: dict[str, Any]) -> dict[str, Any]:
     return {**row, "evidence": list(row.get("evidence") or []), "metrics": dict(row.get("metrics") or {})}
 
@@ -85,39 +124,56 @@ def list_findings(
     kind: Annotated[list[FindingKind] | None, Query(description="Only findings of these kinds.")] = None,
     level: FindingLevel | None = Query(default=None, description="Only findings on Topics, or on Categories."),
     node_id: str | None = Query(default=None, max_length=64, description="Only findings on this node."),
+    agent_id: str | None = Query(default=None, max_length=64, description="Only findings about this agent."),
     limit: int = Query(default=200, ge=1, le=1000),
     _user: dict = Depends(require_admin),
 ) -> dict:
-    """Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching.
+    """Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.
 
     A daily job evaluates every active Topic and Category over a trailing
-    window and records at most one open finding per node and kind. A finding
-    resolves itself once its condition has stayed clear for a full window; it
-    never changes anything by itself. `evidence` names sample conversations
-    by key, so this read is audited. Answers `404` while the
-    `session_analysis_topic_findings` switch is off.
+    window and records at most one open finding per node and kind. While the
+    `agent_instruction_proposals` switch is on it also evaluates every named
+    agent against the rest of the instance on the same Topics, records at
+    most one open agent finding per agent, and keeps its `qualification` for
+    an Instruction Proposal current; while that switch is off agent findings
+    are left out. A finding resolves itself once its condition has stayed
+    clear for a full window; it never changes anything by itself. `evidence`
+    names sample conversations by key, so this read is audited. Answers
+    `404` while the `session_analysis_topic_findings` switch is off.
     """
     repo = session_topic_findings_repo()
     require_findings_on()
+    agents = agent_findings_on()
     rows = repo.findings(
         statuses=tuple(status) if status else None,
         kinds=tuple(kind) if kind else None,
         level=level,
         node_id=node_id,
+        agent_id=agent_id,
+        include_agents=agents,
         limit=limit,
     )
-    return {"availability": availability(), "counts": repo.counts(), "findings": [_finding(r) for r in rows]}
+    return {
+        "availability": availability(),
+        "counts": repo.counts(include_agents=agents),
+        "findings": [_finding(r) for r in rows],
+    }
 
 
 @router.post("/findings/{finding_id}/dismiss", response_model=TopicFinding)
 def dismiss_finding(finding_id: str, user: dict = Depends(require_admin)) -> dict:
     """Dismiss an open or acted-on finding.
 
-    It stops flagging its node. The same node and kind are flagged again only
-    after the condition has stayed clear for a full window and then returns.
+    It stops flagging its node or agent. The same node or agent and kind are
+    flagged again only after the condition has stayed clear for a full window
+    and then returns. An agent finding answers `404` while the
+    `agent_instruction_proposals` switch is off.
     """
     repo = session_topic_findings_repo()
     require_findings_on()
+    current = repo.get(finding_id)
+    if current is None or (current.get("agent_id") and not agent_findings_on()):
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"no finding {finding_id}"})
     try:
         row = repo.dismiss(finding_id, user_id=user["id"], now=datetime.now(UTC))
     except FindingNotDismissable as exc:
@@ -130,7 +186,7 @@ def dismiss_finding(finding_id: str, user: dict = Depends(require_admin)) -> dic
         user_id=user.get("id"),
         action="session_analysis.finding.dismiss",
         resource=f"session_topic_finding:{finding_id}",
-        params={"finding_id": finding_id, "node_id": row["node_id"], "kind": row["kind"]},
+        params={"finding_id": finding_id, "node_id": row["node_id"], "agent_id": row["agent_id"], "kind": row["kind"]},
         result="success",
     )
     return _finding(row)

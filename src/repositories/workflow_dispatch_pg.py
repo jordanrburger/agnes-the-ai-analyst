@@ -7,7 +7,11 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.workflow_approvals_pg import consume_in
-from src.repositories.workflow_engine_pg import settle_pending_in
+from src.repositories.workflow_engine_pg import (
+    iteration_retiring_in,
+    require_rework_switch,
+    settle_pending_in,
+)
 from src.workflows.errors import (
     ActivationInactive,
     AlreadyCompleted,
@@ -15,6 +19,7 @@ from src.workflows.errors import (
     ApprovalNotValid,
     AttemptsExhausted,
     DryRunWrite,
+    IterationRetired,
     OutcomeUnknown,
     PayloadConflict,
     RunCancelled,
@@ -35,6 +40,37 @@ from src.workflows.locks import (
 _RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown"}
 _RECONCILED_STATES = {"reconciled_accepted": "succeeded", "reconciled_not_sent": "failed"}
 _UNKEYED_ATTEMPTS = 1
+
+
+def rework_scoped_in(conn: Any, invocation_id: str, step_run_id: str) -> bool:
+    from src.workflows.approval_policy import uses_escalation
+    from src.workflows.rework import in_rework_branch
+    from src.workflows.validator import iter_steps
+
+    found = (
+        conn.execute(
+            sa.text(
+                "SELECT s.branch, s.step_path, v.definition FROM workflow_step_runs s "
+                "JOIN workflow_runs r ON r.id = s.run_id "
+                "JOIN workflow_activations a ON a.id = r.activation_id "
+                "JOIN workflow_versions v ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
+                "WHERE s.id = :id"
+            ),
+            {"id": step_run_id},
+        )
+        .mappings()
+        .first()
+    )
+    if found is None:
+        return False
+    if in_rework_branch(found["branch"]):
+        return True
+    for name, body in iter_steps((found["definition"] or {}).get("do") or []):
+        if name == found["step_path"] and isinstance(body, dict) and uses_escalation(body.get("approval")):
+            return True
+    return False
+
+
 _RETRYABLE_ATTEMPTS = 3
 
 
@@ -188,6 +224,10 @@ class WorkflowDispatchPgRepository:
                 raise ActivationInactive("the run's authority epoch is no longer current")
             if inv["effect"] == "write" and gate["mode"] == "test":
                 raise DryRunWrite("a test run sends nothing")
+            if inv["step_run_id"] is not None and iteration_retiring_in(conn, inv["step_run_id"]):
+                raise IterationRetired("the round of this invocation is being retired")
+            if inv["step_run_id"] is not None and rework_scoped_in(conn, inv["id"], inv["step_run_id"]):
+                require_rework_switch()
             if inv["state"] in ("claimed", "sent"):
                 raise AlreadyInFlight("an attempt of this invocation is already in flight")
             if inv["state"] == "succeeded":
@@ -379,8 +419,39 @@ class WorkflowDispatchPgRepository:
                 in_txn(conn, dict(receipt))
         return dict(receipt)
 
+    def unknown_receipt_id(self, invocation_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT id FROM workflow_receipts WHERE invocation_id = :id AND state = 'unknown' "
+                    "ORDER BY recorded_at DESC, id DESC LIMIT 1"
+                ),
+                {"id": invocation_id},
+            ).scalar()
+
+    def latest_receipt(self, invocation_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM workflow_receipts WHERE invocation_id = :id "
+                        "ORDER BY recorded_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"id": invocation_id},
+                )
+                .mappings()
+                .first()
+            )
+
     def reconcile(
-        self, receipt_id: str, to_state: str, *, actor_user_id: str | None, note: str | None
+        self,
+        receipt_id: str,
+        to_state: str,
+        *,
+        actor_user_id: str | None,
+        note: str | None,
+        in_txn: Callable[[Any, dict[str, Any]], None] | None = None,
+        terminal: bool = False,
     ) -> dict[str, Any] | None:
         if to_state not in _RECONCILED_STATES:
             raise WorkflowError(f"cannot reconcile to {to_state!r}")
@@ -427,6 +498,16 @@ class WorkflowDispatchPgRepository:
                 ),
                 {"id": receipt["invocation_id"], "state": _RECONCILED_STATES[to_state]},
             )
+            if terminal:
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_invocations SET max_attempts = GREATEST(1, "
+                        "(SELECT count(*) FROM workflow_attempts WHERE invocation_id = :id)) WHERE id = :id"
+                    ),
+                    {"id": receipt["invocation_id"]},
+                )
+            if in_txn is not None:
+                in_txn(conn, dict(updated))
         return dict(updated)
 
     def receipt_history(self, receipt_id: str) -> list[dict[str, Any]]:

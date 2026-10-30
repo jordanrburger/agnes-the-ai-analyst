@@ -8,7 +8,7 @@ SANDBOX_COMMIT="759ee77"
 AGNES_PORT=8765
 PG_PORT=5435
 NET=agnes-bench-kaisbx
-SIDE_MODEL="claude-haiku-4-5"
+SIDE_MODEL="claude-haiku-5-5"
 
 usage() {
   echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout> --engine-model <model id>"
@@ -26,6 +26,26 @@ wait_http() {
   done
   echo "timed out waiting for $url" >&2
   return 1
+}
+
+owned_here() {
+  local name="$1" target="$2" want="$3" cmd="$4" source owner
+  docker ps -a --format '{{.Names}}' | grep -qx "$name" || return 0
+  source=$(docker inspect "$name" \
+    --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Source}}{{end}}{{end}}")
+  source="${source#/host_mnt}"
+  [ "$source" = "$want" ] && return 0
+  owner="${source%/.bench-runs/instance/pg.secret}"
+  owner="${owner%/.bench-runs/ui-engine}"
+  echo "$name belongs to another checkout (${owner:-unknown: it has no $target mount}); run $cmd from there" >&2
+  return 1
+}
+
+require_own_stack() {
+  owned_here agnes-bench-pg /run/bench/pg.secret "$STATE/pg.secret" "$1" \
+    && owned_here agnes-bench-gateway /src "$REPO" "$1" \
+    && owned_here agnes-bench-engine /ui "$REPO/.bench-runs/ui-engine" "$1" \
+    || exit 1
 }
 
 secrets() {
@@ -139,6 +159,7 @@ engine() {
     echo "LLM_MODEL_NAME=$ENGINE_MODEL"
     echo "TITLE_MODEL_NAME=$SIDE_MODEL"
     echo "SUGGESTIONS_MODEL_NAME=$SIDE_MODEL"
+    echo "RATE_LIMIT_ENABLED=false"
     echo "SANDBOX_KEBOOLA_API_KEY=$(cat "$STATE/gateway.key")"
     echo "HOST_JWT_SECRET=$(cat "$STATE/kai_host_jwt.secret")"
     sed -n 's/^ANTHROPIC_API_KEY=/ANTHROPIC_UPSTREAM_API_KEY=/p' "$KEY_FROM"
@@ -251,6 +272,7 @@ case "$cmd" in
     [ -n "$KEY_FROM" ] && [ -f "$KEY_FROM" ] && grep -q '^ANTHROPIC_API_KEY=' "$KEY_FROM" || usage
     [ -n "$UI_REPO" ] && [ -d "$UI_REPO/.git" ] || [ -f "$UI_REPO/.git" ] || usage
     [ -n "$ENGINE_MODEL" ] || usage
+    require_own_stack up
     secrets
     postgres
     sandbox_image
@@ -260,8 +282,8 @@ case "$cmd" in
     bootstrap
     status
     ;;
-  reset) reset ;;
-  down) down ;;
+  reset) require_own_stack reset; reset ;;
+  down) require_own_stack down; down ;;
   status) status ;;
   *) usage ;;
 esac

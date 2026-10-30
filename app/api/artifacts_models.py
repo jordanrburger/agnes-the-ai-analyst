@@ -1068,3 +1068,262 @@ class ArtifactContextEdge(_Out):
 class ArtifactContextResponse(_Out):
     nodes: list[ArtifactContextNode]
     edges: list[ArtifactContextEdge]
+
+
+class ArtifactKnowledgeArtifact(_Out):
+    id: str
+    share_id: str | None = None
+    title: str | None = None
+    status: str | None = None
+    visibility: str | None = None
+    head_mode: str | None = None
+    head_version: int | None = None
+    latest_version: int | None = Field(
+        default=None, description="The newest live version, which differs from head_version while the head is pinned."
+    )
+    head_summary: str | None = None
+    head_keywords: list[str]
+    design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    writing_style_ref: str | None = None
+    data_mode: str
+    updated_at: Stamp | None = None
+    url: str | None = None
+
+
+class ArtifactKnowledgeHeading(_Out):
+    level: int
+    text: str
+    offset: int = Field(description="Character offset where the heading starts in the text artifact_read returns.")
+
+
+class ArtifactKnowledgeOutline(_Out):
+    version: int | None = None
+    representation: str | None = None
+    total_chars: int
+    error: str | None = None
+    headings: list[ArtifactKnowledgeHeading]
+
+
+class ArtifactKnowledgeDecision(_Out):
+    id: str
+    title: str | None = None
+    outcome: str | None = None
+    statement: str | None = None
+    statement_truncated: bool
+    decided_by_name: str | None = None
+    decided_at: Stamp | None = None
+    version_number: int | None = None
+
+
+class ArtifactKnowledgeDecisions(_Out):
+    current: list[ArtifactKnowledgeDecision]
+    superseded_count: int
+
+
+class ArtifactKnowledgeComment(_Out):
+    id: str
+    status: str | None = None
+    kind: str | None = None
+    origin: str | None = None
+    author_name: str | None = None
+    version_number: int | None = None
+    addressed_in_version: int | None = None
+    quote: str | None = None
+    title: str | None = None
+    body: str | None = None
+    body_truncated: bool
+    reply_count: int
+    created_at: Stamp | None = None
+    url: str | None = None
+
+
+class ArtifactKnowledgeComments(_Out):
+    scope: str | None = Field(default=None, description="all, or own when the caller sees only their own comments.")
+    counts: ArtifactCommentCounts | None = None
+    open: list[ArtifactKnowledgeComment]
+    recent: list[ArtifactKnowledgeComment]
+
+
+class ArtifactKnowledgeVersion(_Out):
+    number: int
+    title: str | None = None
+    note: str | None = None
+    author_user_id: str | None = None
+    author_agent_id: str | None = None
+    base_version: int | None = None
+    finalized_at: Stamp | None = None
+
+
+class ArtifactKnowledgeVersions(_Out):
+    total: int
+    data: list[ArtifactKnowledgeVersion]
+
+
+class ArtifactKnowledgeQuery(_Out):
+    name: str
+    description: str | None = None
+    refreshed_at: str | None = None
+    stale_seconds: int | None = None
+    row_count: int | None = None
+    last_error: str | None = None
+    sql: str | None = Field(default=None, description="Editors only.")
+
+
+class ArtifactKnowledgeLiveData(_Out):
+    mode: str
+    error: str | None = None
+    queries: list[ArtifactKnowledgeQuery]
+
+
+class ArtifactKnowledgeOmitted(_Out):
+    section: str
+    count: int
+    reason: str = Field(description="budget, cap, truncated or superseded.")
+    mcp: str = Field(description="The MCP call that reads what was left out.")
+    cli: str = Field(description="The CLI command that reads what was left out.")
+
+
+class ArtifactKnowledgeAsOf(_Out):
+    head_version: int | None = None
+    generated_at: str
+
+
+class ArtifactKnowledgeResponse(_Out):
+    artifact: ArtifactKnowledgeArtifact
+    outline: ArtifactKnowledgeOutline
+    decisions: ArtifactKnowledgeDecisions
+    comments: ArtifactKnowledgeComments
+    links: ArtifactLinksResponse
+    versions: ArtifactKnowledgeVersions
+    live_data: ArtifactKnowledgeLiveData | None = None
+    omitted: list[ArtifactKnowledgeOmitted]
+    as_of: ArtifactKnowledgeAsOf
+    max_chars: int
+
+
+class ArtifactReachCheck(_Out):
+    tone: Literal["ok", "warn", "danger"]
+    text: str
+
+
+class ArtifactReachWho(_Out):
+    text: str
+    detail: str | None = None
+
+
+class ArtifactReachData(_Out):
+    text: str
+    account_id: str | None = None
+    account_name: str | None = None
+
+
+class ArtifactReach(_Out):
+    who: ArtifactReachWho
+    data: ArtifactReachData
+    checks: list[ArtifactReachCheck]
+    ok: bool | None = None
+    password_badge: str | None = None
+    password_inert_note: str | None = None
+
+
+class ArtifactEditEntry(_Out):
+    state: str = Field(description="edit: the caller may open an editor; final: the artifact is final.")
+    route: str = Field(description="editor: the in-app editor; agnes: edited through a chat with the assistant.")
+    reason: str | None = None
+    agnes_url: str | None = None
+
+
+class ArtifactChatAgentOption(_Out):
+    value: str
+    label: str
+
+
+class ArtifactChatQuestionsLimits(_Out):
+    max: int
+    max_chars: int
+
+
+class ArtifactReaderMenuItem(_Out):
+    key: str
+    group: str
+    group_label: str
+    label: str
+    hint: str | None = None
+    checked: bool
+
+
+class ArtifactSharedGroup(_Out):
+    id: str
+    name: str
+    level: str
+    is_everyone: bool = False
+    members: int | None = None
+
+
+class ArtifactBackingAccount(_Out):
+    id: str
+    label: str
+    audience_names: list[str] = Field(default_factory=list)
+    unreadable_tables: list[str] | None = None
+
+
+class ArtifactViewerAuthors(_Out):
+    approved: bool
+    group: str
+    group_id: str | None = None
+
+
+class ArtifactCadenceChoice(_Out):
+    seconds: int
+    label: str
+
+
+class ArtifactDataPanel(_Out):
+    settings: ArtifactDataSettings | None = None
+    backing_accounts: list[ArtifactBackingAccount] = Field(default_factory=list)
+    other_service_accounts: int = 0
+    remote_tables_available: bool = False
+    viewer_authors: ArtifactViewerAuthors
+    cadence_choices: list[ArtifactCadenceChoice] = Field(default_factory=list)
+
+
+class ArtifactAskContext(_Out):
+    title: str
+    back_url: str = Field(
+        description="The artifact page, or its reader link for a caller admitted only by the public link."
+    )
+    discuss_url: str | None = Field(
+        default=None, description="The artifact's Discuss conversation; null when the caller may not start a chat."
+    )
+
+
+class ArtifactPageContext(_Out):
+    level: Literal["read", "contribute", "manage", "owner", "admin"]
+    is_owner: bool
+    is_page_admin: bool
+    owner_label: str
+    threads_open: int
+    my_tags: list[str] | None = Field(
+        default=None, description="The caller's private labels; null when labels are unavailable or it is in the trash."
+    )
+    can_edit_summary: bool
+    summary_ai_available: bool
+    tags_link_to_list: bool
+    public_links: bool
+    ask_url: str | None = None
+    fold_url: str | None = Field(
+        default=None, description="Chat that folds a comment into a new version; Editors on a live artifact only."
+    )
+    edit: ArtifactEditEntry | None = None
+    reach: ArtifactReach
+    chat_switch: bool = False
+    remind_agent_ref: str | None = Field(default=None, description="Editors only: the reminder agent's slug.")
+    author_slides: int | None = Field(
+        default=None, description="Editors only: slides the head version marks itself; 0 when it marks none."
+    )
+    chat_agent_options: list[ArtifactChatAgentOption] = Field(default_factory=list)
+    chat_questions_limits: ArtifactChatQuestionsLimits | None = None
+    reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
+    data_panel: ArtifactDataPanel | None = None
+    shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)

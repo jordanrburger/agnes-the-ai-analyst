@@ -49,7 +49,6 @@ BUILTIN_ANALYST_SKILL = Path("src/_builtin_marketplace/plugins/agnes-analyst/ski
 CLOUD_CHAT_DOC = Path("docs/cloud-chat.md")
 TOUR_JS = Path("app/web/static/js/tour.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
 MARKED_JS = Path("app/web/static/vendor/marked.min.js")
 # The sanitizer every rendered answer goes through (moved out of chat.js, ADR-PV-1).
@@ -180,56 +179,66 @@ def test_the_server_rendered_default_makes_the_promise_true():
 
 
 def _assert_names_chart_channel(md: str) -> None:
-    assert "inline SVG" in md
-    assert "svg.fonttype" in md, "without this matplotlib emits glyph outlines and the SVG is huge"
-    # Was "Never tell the user to open a file path. They cannot reach it."
-    # That stopped being true when the session-files panel shipped: a file
-    # under `outputs/` IS reachable. The rule the agent still needs is the
-    # narrower one — a *chart* belongs in the reply, never handed over as a
-    # file — so the refusal is pinned in its current, honest form rather than
-    # dropped. See "## Files you produce" for the half that is now allowed.
+    assert "```flint" in md
+    assert '"chartType"' in md and '"encodings"' in md, "the spec shape has to be shown, not just named"
     assert "Never send a chart as a file." in md
     assert "data:" in md, "the failing alternative has to be named to be refused"
     assert "broken image" in md, "say what the user sees, not just that it is forbidden"
+    assert "Never draw a chart as `<svg>`" in md, "the retired channel has to be named to be refused"
 
 
-def _assert_charting_is_not_promised_as_certain(md: str) -> None:
-    """The sandbox prompt must not state matplotlib as a fact.
+def _assert_flint_contract(md: str) -> None:
+    for chart_type in (
+        "Bar Chart",
+        "Grouped Bar Chart",
+        "Stacked Bar Chart",
+        "Line Chart",
+        "Area Chart",
+        "Scatter Plot",
+        "Pie Chart",
+        "Heatmap",
+    ):
+        assert f"`{chart_type}`" in md, f"{chart_type} is a chartType the chat can draw"
+    assert "semantic_types" in md
+    for refused in ("`url`", "`expr`", "`signal`", "`params`"):
+        assert refused in md, f"the chat refuses a spec carrying {refused}; the agent has to be told"
 
-    It is baked into the two sandbox images THIS repo builds (docker, e2b),
-    and that made "You have `matplotlib` … preinstalled" read as universally
-    true. It is not: the default provider is ``kai-agent`` (app/chat/config.py),
-    whose image is engine-side and outside this repo, and observed on a live
-    instance the import fails there. The prompt was instructing the agent into
-    a guaranteed failed step on every chart-worthy question — a red card the
-    user reads as a broken system, on a turn that was going fine.
 
-    The fix is not to name providers in the prompt (it cannot know which one it
-    is running on); it is to make the failure cost nothing: guard the import
-    and fall back inside the same script, so an absent library produces a table
-    instead of a traceback.
+def _assert_charting_needs_no_library(md: str) -> None:
+    """The sandbox prompt must not make a chart depend on a library being installed.
+
+    Observed on a live instance: ``matplotlib`` is absent on the default
+    ``kai-agent`` sandbox, so every chart-worthy question burned a visible
+    failed step. A ``flint`` block is JSON the agent writes itself, so the
+    prompt carries no import to guard and no ``pip install`` to attempt.
     """
-    assert "You have `matplotlib`, `pandas` and `numpy` preinstalled." not in md, (
-        "asserted as fact, but false on the default kai-agent sandbox — every chart "
-        "request then burns a visible failed step before degrading to a table"
-    )
-    assert "except ImportError" in md, "the fallback has to be IN the sample, or it won't be written"
-    assert "markdown table" in md, "say what to do instead, not just that it may be missing"
-    assert "pip install" in md, "the plausible-looking recovery has to be named to be refused"
+    assert "except ImportError" not in md, "a chart no longer needs a guarded import"
+    assert "savefig" not in md
+    assert "svg.fonttype" not in md
+    assert "nothing to import" in md
 
 
-def test_the_sandbox_prompt_does_not_promise_a_library_it_cannot_guarantee():
+def test_the_sandbox_prompt_needs_no_charting_library():
     """Pins the bundled fallback file — sibling below pins the render."""
-    _assert_charting_is_not_promised_as_certain(_prose(WORKSPACE_CLAUDE_MD))
+    _assert_charting_needs_no_library(_prose(WORKSPACE_CLAUDE_MD))
 
 
-def test_the_server_rendered_sandbox_default_does_not_promise_matplotlib():
+def test_the_server_rendered_sandbox_default_needs_no_charting_library():
     """And what the chat sandbox actually receives (``is_sandbox=True``)."""
-    _assert_charting_is_not_promised_as_certain(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
+    _assert_charting_needs_no_library(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
+
+
+def test_both_sandbox_prompts_carry_the_flint_contract():
+    _assert_flint_contract(_prose(WORKSPACE_CLAUDE_MD))
+    _assert_flint_contract(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
+
+
+def test_the_laptop_prompt_carries_the_flint_contract_for_chat_surfaces():
+    _assert_flint_contract(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=False)))
 
 
 def test_the_workspace_prompt_names_the_only_chart_channel():
-    """Inline SVG is the delivery mechanism; a file path and a data: URI are the
+    """A ``flint`` block is the delivery mechanism; a file path and a data: URI are the
     two plausible-looking things that silently fail. All three must be stated —
     the agent reached for exactly the failing ones. Pins the bundled fallback
     file — see the sibling test below for the server-rendered default."""
@@ -241,15 +250,16 @@ def test_the_server_rendered_default_names_the_only_chart_channel():
     surface specifically: the bundled file is not what the chat sandbox sees
     once ``render_workspace_prompt`` succeeds (app/main.py passes
     ``is_sandbox=True``) — this is what actually reaches it. The channel rules
-    pinned here (no file path, no data: URI, chat renders inline SVG) are only
+    pinned here (no file path, no data: URI, chat renders a flint block) are only
     true for the sandbox; see the sibling test below for what a laptop
     workspace is told instead."""
     _assert_names_chart_channel(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
 
 
 def _assert_laptop_chart_guidance(md: str) -> None:
-    assert "inline SVG" in md
-    assert "svg.fonttype" in md, "without this matplotlib emits glyph outlines and the SVG is huge"
+    assert "```flint" in md
+    assert "svg.fonttype" in md, "the terminal sample still saves a matplotlib file"
+    assert "except ImportError" in md, "the terminal sample must survive a missing matplotlib"
     assert "data:" in md, "the failing alternative has to be named to be refused"
     assert "broken image" in md, "say what a chat surface shows for a data: URI"
     assert "this filesystem really is the user's own computer" in md, (
@@ -274,7 +284,7 @@ def test_the_server_rendered_default_gives_true_chart_guidance_on_a_laptop():
     and 'never tell the user to open a file path' is wrong advice: on their
     own machine a file path is the natural way to deliver a chart. The rule
     that must survive on both surfaces — never use a ``data:`` URI, inline SVG
-    is what a *chat* surface renders — still has to be stated; only the
+    is what a *chat* surface renders (now a ``flint`` block) — still has to be stated; only the
     file-path / preinstalled claims differ."""
     _assert_laptop_chart_guidance(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=False)))
 
@@ -723,62 +733,6 @@ def test_smil_and_foreignobject_stay_blocked():
     )
 
 
-def test_a_chart_svg_is_contained_by_the_bubble():
-    """matplotlib stamps an absolute pt width on the root element; unconstrained
-    it takes the page's horizontal scroll with it."""
-    css = _read(CHAT_CSS)
-    assert ".msg-body > svg" in css
-    assert ".msg-body > p > svg" in css, "a one-line SVG comes through wrapped in <p>"
-
-
-def test_the_thread_title_reserves_room_for_the_header_action():
-    """Measured on the rendered page: without this cap a title long enough to
-    fill the row keeps its full width and the action is painted over its last
-    ~109px, hiding the ellipsis. The title is the header's only flexible item
-    and the action's `margin-left:auto` consumes the free space before flex
-    shrinking runs, so neither `min-width:0` nor dropping the auto margin fixes
-    it — see the rationale in chat.css."""
-    css = _read(CHAT_CSS)
-    assert "max-width: calc(100% - 130px)" in css, (
-        "the thread title's reserve for .cloud-chat-thread-action is gone — a long title "
-        "will render its ellipsis underneath the button"
-    )
-
-
-def test_copy_transcript_is_wired():
-    """The answer to 'can I report this session?' — sessions are owner-only, so
-    the clipboard is the only way a conversation leaves Agnes."""
-    assert 'id="chat-copy-transcript"' in _read(CHAT_HTML)
-    chat = _read(CHAT_JS)
-    assert "wireCopyTranscript()" in chat, "the button must be wired at boot, not just declared"
-    assert "/api/chat/sessions/${encodeURIComponent(chatId)}/messages" in chat
-    assert "tool: ${call.label}" in chat, "tool calls are the provenance — a transcript without them is undiagnosable"
-
-
-def test_the_clipboard_write_is_issued_synchronously_from_the_click():
-    """`navigator.clipboard.writeText`/`.write` need an unbroken chain of
-    synchronous calls back to the user gesture on WebKit; an `await` before
-    the call — such as `await fetchTranscriptMarkdown(...)`, a real network
-    round-trip — drops that transient activation, and the button reports
-    "Couldn't copy to clipboard" even though the fetch and the write would
-    both have succeeded. A promise-based `ClipboardItem` is the fix: the
-    *value* can resolve after the fetch, but `navigator.clipboard.write(...)`
-    itself must be *called* with nothing awaited first."""
-    chat = _read(CHAT_JS)
-    fn = re.search(r"function wireCopyTranscript\(\) \{.*?\n\}\n", chat, re.DOTALL)
-    assert fn, "wireCopyTranscript moved — re-point this guard"
-    body = fn.group(0)
-    assert "ClipboardItem" in body, "the standards-track fix (a promise-based ClipboardItem) is gone"
-    before_write, _, after = body.partition("await navigator.clipboard.write(")
-    assert after, "navigator.clipboard.write(...) call not found in wireCopyTranscript"
-    assert "const md = fetchTranscriptMarkdown(chatId, title);" in before_write, (
-        "the transcript fetch must be a promise handed to ClipboardItem, not awaited first"
-    )
-    assert "await fetchTranscriptMarkdown" not in before_write, (
-        "an `await` before the clipboard write drops the click's user-activation on WebKit"
-    )
-
-
 # ── 2. Executable ───────────────────────────────────────────────────────────
 
 
@@ -883,234 +837,6 @@ def _render_answer(md: str, *, answer: bool = True) -> str:
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False, timeout=20)
     assert out.returncode == 0, f"node failed:\n{out.stderr}"
     return out.stdout
-
-
-def test_a_fenced_svg_chart_renders_as_the_chart():
-    """The chart channel is raw inline ``<svg>``, but a model that wrote the SVG
-    by hand reads it as code and fences it. The fence must not cost the reader
-    the chart: the document comes out verbatim, top-level (which is what the
-    ``.msg-body > svg`` containment rule targets), and the rest of the answer
-    still renders as markdown."""
-    html = _render_answer(f"```svg\n{_FENCED_CHART}\n```\n\n## Závěr\n\nSíť roste.\n")
-    assert "<pre>" not in html and "language-svg" not in html, "the chart still renders as a code block"
-    assert html.startswith('<svg viewBox="0 0 960 300"'), "the chart must be a top-level block"
-    assert '<text x="60" y="285" fill="#777">* září jen do 26. 9.</text>' in html, (
-        "the chart's text must come through untouched — no markdown emphasis inside it"
-    )
-    assert "<h2>Závěr</h2>" in html, "the answer after the chart must still render"
-
-
-@pytest.mark.parametrize("close", ["</svg >", "</svg\n>", "</SVG>"])
-def test_any_valid_spelling_of_the_root_end_tag_renders(close):
-    """XML allows whitespace between an end tag's name and its ``>``, and the
-    HTML parser that finally reads the chart ignores case — a hand-written
-    chart ending in any of these is still one complete document."""
-    html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10"><circle r="5"/>{close}\n```\n')
-    assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
-
-
-@pytest.mark.parametrize(
-    "inner",
-    [
-        pytest.param("<!-- example: </svg > -->", id="in-a-comment"),
-        pytest.param("<text><![CDATA[a </svg> b]]></text>", id="in-cdata"),
-        pytest.param("<?label <!-- </svg> ?>", id="in-a-processing-instruction"),
-    ],
-)
-def test_an_end_tag_inside_a_comment_or_cdata_does_not_close_the_root(inner):
-    """A literal ``</svg>`` inside a comment, a CDATA section or a processing
-    instruction closes nothing — to the HTML parser that reads the chart, a
-    ``<?…`` runs to its first ``>``, which here is the one ending ``</svg>``
-    itself. The root's own end tag is the first one OUTSIDE them."""
-    html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10">{inner}<circle r="5"/></svg>\n```\n')
-    assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
-
-
-def test_a_label_whose_lowercase_is_longer_still_renders():
-    """``"İ".toLowerCase()`` is two code units, so offsets found in a
-    lowercased copy of the fence stop pointing into the fence itself — an
-    Istanbul label must not turn the chart back into code."""
-    html = _render_answer('```svg\n<!-- İ -->\n<svg viewBox="0 0 10 10"><text>İstanbul</text></svg>\n```\n')
-    assert html.startswith('<svg viewBox="0 0 10 10"><text>İstanbul</text></svg>'), html
-
-
-def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
-    """matplotlib's file opens with an XML prolog, a doctype and a comment —
-    which is what makes a model fence it as ``xml``. Only the ``<svg>`` goes
-    into the page."""
-    svg_file = (
-        '<?xml version="1.0" encoding="utf-8" standalone="no"?>\n'
-        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"\n'
-        '  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
-        "<!-- Created with matplotlib -->\n"
-        '<svg xmlns="http://www.w3.org/2000/svg" width="460pt" height="200pt" viewBox="0 0 460 200">\n'
-        ' <g id="figure_1"><text x="20" y="30">Q1</text></g>\n'
-        "</svg>\n"
-    )
-    html = _render_answer(f"```xml\n{svg_file}```\n")
-    assert "<pre>" not in html
-    assert html.startswith('<svg xmlns="http://www.w3.org/2000/svg"'), "the prolog must not reach the page"
-    assert '<text x="20" y="30">Q1</text>' in html
-
-
-@pytest.mark.parametrize(
-    "fence",
-    [
-        pytest.param("```python\nprint('<svg></svg>')\n```\n", id="another-language"),
-        pytest.param('```svg\n<svg viewBox="0 0 10 10">\n<text>half</text>\n', id="still-streaming"),
-        pytest.param('```svg\n<svg viewBox="0 0 10 10"></svg>\nand a note\n```\n', id="prose-after-the-document"),
-        pytest.param('```html\n<div><svg viewBox="0 0 10 10"></svg></div>\n```\n', id="markup-around-it"),
-        pytest.param(
-            '```svg\n<svg viewBox="0 0 10 10"></svg>\nExplanation\n<svg viewBox="0 0 10 10"></svg>\n```\n',
-            id="two-documents-with-prose-between",
-        ),
-        pytest.param(
-            '```svg\n<svg viewBox="0 0 10 10"></svg><svg viewBox="0 0 10 10"></svg>\n```\n',
-            id="two-documents-back-to-back",
-        ),
-        pytest.param('```svg\n<!-- a note\n<svg viewBox="0 0 10 10"></svg>\n```\n', id="unterminated-comment"),
-        # The HTML parser, not an XML one, reads the chart — each of these ends
-        # the root early there, so the fence is not one document to it.
-        pytest.param(
-            '```svg\n<svg viewBox="0 0 10 10"><?pi a > </svg> ?><circle r="5"/></svg>\n```\n',
-            id="pi-ended-by-its-first-bracket",
-        ),
-        pytest.param(
-            '```svg\n<svg viewBox="0 0 10 10"><!-- a --!> </svg> <circle r="5"/> --></svg>\n```\n',
-            id="comment-ended-by-bang-bracket",
-        ),
-        pytest.param(
-            '```svg\n<svg viewBox="0 0 10 10"><!--></svg><circle r="5"/><!-- --></svg>\n```\n',
-            id="abruptly-closed-comment",
-        ),
-        pytest.param(
-            '```svg\n<svg viewBox="0 0 10 10"></svg x><circle r="5"/></svg>\n```\n',
-            id="end-tag-with-junk-attribute",
-        ),
-        pytest.param('```svg\n<svg-chart viewBox="0 0 10 10"></svg>\n```\n', id="root-is-another-element"),
-        # Only the XML spelling of the root's end tag ends a chart. HTML would
-        # tokenize a quoted attribute here, but a chart never needs one, and
-        # declining it keeps every mistake on the "shows as code" side.
-        pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">">\n```\n', id="end-tag-quoted-bracket"),
-        pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">\n```\n', id="end-tag-open-quote"),
-    ],
-)
-def test_a_fence_that_is_not_one_svg_document_stays_code(fence):
-    """Only a body that IS one SVG document renders. A half-streamed one stays
-    code until its ``</svg>`` arrives; anything else is code the author meant
-    to show."""
-    html = _render_answer(fence)
-    assert html.startswith("<pre><code"), f"expected a code block, got:\n{html}"
-
-
-def test_a_run_of_comments_before_no_svg_is_rejected_in_linear_time():
-    """An answer streams through this check on every render tick, so it must
-    stay linear on hostile input. The first version was a regex whose repeated
-    lazy comment group backtracked across every way of splitting a comment
-    run: measured, 22 comments took 17 ms and each two more roughly tripled
-    it, so this 60-comment fence would have frozen the tab for hours."""
-    html = _render_answer("```svg\n" + "<!-- a -->" * 60 + "x\n```\n")
-    assert html.startswith("<pre><code"), "comments with no document after them are code"
-
-
-def test_many_unfinished_end_tags_are_rejected_in_linear_time():
-    """Each unfinished ``</svg `` used to cost a scan to the end of the fence
-    (``[^>]*`` looking for a ``>`` that never comes), and the stream re-runs
-    the check on every tick. The first unfinished end tag now ends the scan.
-    Sized so the quadratic version blows the subprocess timeout (measured:
-    5.5 s at a quarter of this) while the linear one takes milliseconds."""
-    node = _node()
-    # Built inside node: at 1.2 MB the markdown would not fit on an argv.
-    script = (
-        f"const marked = require({json.dumps(str(MARKED_JS.resolve()))});\n"
-        + _svg_fence_helpers()
-        + '\nconst md = "```svg\\n<svg>" + "</svg ".repeat(200000) + "\\n```\\n";'
-        + "\nprocess.stdout.write(marked.parse(md, answerParseOptions()).slice(0, 40));\n"
-    )
-    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False, timeout=20)
-    assert out.returncode == 0, f"node failed:\n{out.stderr}"
-    assert out.stdout.startswith("<pre><code"), "an end tag with no closing bracket is not a document yet"
-
-
-def test_only_answers_render_svg_fences():
-    """Plans, tool results and quotes go through ``renderMarkdownSafe`` with no
-    parse options, and keep showing a fence as code — the chart rule is about
-    what an answer means, not a global change to marked."""
-    html = _render_answer(f"```svg\n{_FENCED_CHART}\n```\n", answer=False)
-    assert 'class="language-svg"' in html
-    chat = _read(CHAT_JS)
-    assert "marked.use(" not in chat and "marked.setOptions(" not in chat, (
-        "the svg fence renderer must be per call — a global one reaches every renderMarkdownSafe caller"
-    )
-
-
-def test_a_fenced_chart_goes_through_the_same_sanitizer_as_an_unfenced_one():
-    """The document leaves marked as raw markup, so the answer's parse options
-    must reach the ONE shared renderer, which parses into its inert template
-    BEFORE the sanitizer walks it — a fenced chart gets no trust an unfenced
-    one does not have. The executable half (an `onload` the options emit is
-    stripped) lives in tests/test_markdown_safe_shared.py."""
-    chat = _read(CHAT_JS)
-    fn = re.search(r"function renderMarkdownSafe\(text, parseOptions\) \{.*?\n\}\n", chat, re.DOTALL)
-    assert fn, "renderMarkdownSafe no longer takes parse options — re-point this guard"
-    assert "return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);" in fn.group(0), (
-        "the answer's parse options must reach the shared sanitizing renderer"
-    )
-    shared = _read(MARKDOWN_SAFE_JS)
-    parse_at = shared.find('tpl.innerHTML = window.marked.parse(text || "", parseOptions);')
-    sanitize_at = shared.find("_sanitizeFragment(tpl.content);")
-    assert 0 <= parse_at < sanitize_at, "what the parse options emit must be sanitized after marked emits it"
-    answer = re.search(r"function renderAnswerMarkdown\(content\) \{.*?\n\}\n", chat, re.DOTALL)
-    assert answer and "answerParseOptions()" in answer.group(0), "answers must render svg fences"
-
-
-def test_a_tool_call_row_with_no_tool_name_is_skipped_not_rendered_as_undefined():
-    """The only `tool_calls` a persisted message ever actually carries on the
-    live agent path are manager.py's cancelled/interrupted markers
-    (`{"cancelled": true}`, `{"interrupted": true, "reason": …}`) — real tool
-    calls are never re-attached to the stored assistant message. Before
-    `formatToolCall()` existed, both the transcript export and the live
-    renderer built `tool: ${tc.tool}` unconditionally: `tc.tool` is
-    `undefined` for a marker, and `JSON.stringify(undefined, …)` is also
-    `undefined`, so the row rendered as the literal text "tool: undefined"
-    with an empty ```json``` fence. Runs the real function out of chat.js."""
-    node = _node()
-    chat = _read(CHAT_JS)
-    decl = re.search(r"function formatToolCall\(tc\) \{.*?\n\}\n", chat, re.DOTALL)
-    assert decl, "formatToolCall moved — re-point this guard"
-    # formatToolCall now routes the label through _toolLabel (human labels,
-    # tests/test_chat_tool_rendering_ui.py) — ship its registry block too so
-    # the shipped function runs unmodified.
-    labels = chat[chat.index("const _TOOL_LABELS") : chat.index("function renderApprovalRequest")]
-    masking = chat[
-        chat.index("const _HEADER_CONTAINER_RE") : chat.index("/** A labeled, syntax-highlighted JSON block")
-    ]
-    cases = [
-        {"tool": "agnes_query", "args": {"sql": "SELECT 1"}},
-        {"cancelled": True},
-        {"interrupted": True, "reason": "kicked"},
-        {},
-    ]
-    script = (
-        labels
-        + "\n"
-        + masking
-        + "\n"
-        + decl.group(0)
-        + "\n"
-        + f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map(formatToolCall)));\n"
-    )
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
-    assert out.returncode == 0, f"node failed:\n{out.stderr}"
-    real_call, cancelled, interrupted, empty = json.loads(out.stdout)
-    assert real_call == {
-        "label": "Agnes query",
-        "tool": "agnes_query",
-        "argsJson": json.dumps({"sql": "SELECT 1"}, indent=2),
-    }, "a real tool call carries its humanized label AND the raw id (the export has no tooltip)"
-    assert cancelled is None, "a cancelled marker has no `tool` name and must be skipped, not stringified"
-    assert interrupted is None, "an interrupted marker has no `tool` name and must be skipped, not stringified"
-    assert empty is None
 
 
 def _wire_copy_transcript_source() -> str:
@@ -1227,187 +953,11 @@ async function runScenario(opts) {{
     return json.loads(out.stdout)
 
 
-def test_a_rejected_clipboard_write_falls_back_and_the_toast_names_which_step_failed():
-    """Before this fix, any rejection inside the `ClipboardItem` branch — a
-    `NotAllowedError` from the permission gate, or an implementation that
-    refuses a promise-valued entry — escaped straight to the outer `catch`,
-    which unconditionally showed "Couldn't read this conversation" even
-    though the transcript fetch had succeeded and the `copyTextToClipboard`
-    fallback (which itself degrades to `execCommand`) was never tried."""
-    results = _run_clipboard_scenarios(
-        {
-            # Write is denied (fetch succeeds, fallback works) — must retry
-            # via copyTextToClipboard with the already-resolved markdown and
-            # report success, not "couldn't read".
-            "write_denied_fallback_succeeds": {
-                "hasClipboardItem": True,
-                "writeDeniedEarly": True,
-                "fetchFails": False,
-                "fallbackSucceeds": True,
-            },
-            # Write is denied AND the fallback itself fails — still a write
-            # failure, not a fetch failure, so the toast must say so.
-            "write_denied_fallback_fails": {
-                "hasClipboardItem": True,
-                "writeDeniedEarly": True,
-                "fetchFails": False,
-                "fallbackSucceeds": False,
-            },
-            # The transcript fetch itself fails — nothing to fall back to.
-            "fetch_fails": {
-                "hasClipboardItem": True,
-                "writeDeniedEarly": False,
-                "fetchFails": True,
-            },
-        }
-    )
-
-    write_ok = results["write_denied_fallback_succeeds"]
-    assert write_ok["copyTextToClipboard"] == ["# transcript"], (
-        "a rejected ClipboardItem write must retry via copyTextToClipboard with the "
-        "already-resolved markdown, not give up"
-    )
-    assert write_ok["showToast"][-1] == {"text": "Transcript copied", "kind": "ok"}
-
-    write_fail = results["write_denied_fallback_fails"]
-    assert write_fail["copyTextToClipboard"] == ["# transcript"], "the fallback must still be attempted"
-    assert write_fail["showToast"][-1]["text"] == "Couldn't copy to clipboard", (
-        "a write failure must not be reported as a fetch failure"
-    )
-
-    fetch_fail = results["fetch_fails"]
-    assert fetch_fail["copyTextToClipboard"] == [], "nothing to copy when the fetch itself failed"
-    assert fetch_fail["showToast"][-1]["text"] == "Couldn't read this conversation"
-
-    # The toast text must actually distinguish the two failure modes — this
-    # is the bug: both used to say the same (wrong, for a write failure) thing.
-    assert write_fail["showToast"][-1]["text"] != fetch_fail["showToast"][-1]["text"]
-
-
-def test_a_synchronous_clipboard_item_failure_never_leaves_an_unhandled_rejection():
-    """`new ClipboardItem({...: md.then(...)})` hands the constructor a
-    *derived* promise. If the constructor (or `.write()`) throws
-    synchronously before ever consuming that promise, nothing has attached a
-    rejection handler to it — if the underlying fetch later fails, that
-    orphaned promise becomes an unhandled rejection, independent of whatever
-    the click handler's own try/catch reports. The fix must attach a
-    no-op handler to it unconditionally."""
-    results = _run_clipboard_scenarios(
-        {
-            # Constructor throws synchronously; the fetch later fails too —
-            # the orphaned blob-promise must not surface as an unhandled
-            # rejection, and the toast must still name the real cause.
-            "ctor_throws_fetch_fails": {
-                "hasClipboardItem": True,
-                "ctorThrows": True,
-                "fetchFails": True,
-            },
-            # Constructor throws synchronously but the fetch succeeds — must
-            # still fall back and report success.
-            "ctor_throws_fetch_succeeds": {
-                "hasClipboardItem": True,
-                "ctorThrows": True,
-                "fetchFails": False,
-                "fallbackSucceeds": True,
-            },
-        }
-    )
-
-    fails = results["ctor_throws_fetch_fails"]
-    assert fails["unhandledRejections"] == 0, (
-        "the promise handed to ClipboardItem must never become an unhandled rejection, even "
-        "when the constructor throws synchronously and the fetch it wraps later fails"
-    )
-    assert fails["showToast"][-1]["text"] == "Couldn't read this conversation"
-
-    succeeds = results["ctor_throws_fetch_succeeds"]
-    assert succeeds["unhandledRejections"] == 0
-    assert succeeds["copyTextToClipboard"] == ["# transcript"], (
-        "a synchronous ClipboardItem failure must still fall back once the fetch resolves"
-    )
-    assert succeeds["showToast"][-1] == {"text": "Transcript copied", "kind": "ok"}
-
-
 def _fetch_transcript_markdown_source() -> str:
     chat = _read(CHAT_JS)
     fn = re.search(r"async function fetchTranscriptMarkdown\(.*?\n\}\n", chat, re.DOTALL)
     assert fn, "fetchTranscriptMarkdown moved — re-point this guard"
     return fn.group(0)
-
-
-def test_the_exported_title_survives_a_conversation_switch_mid_export():
-    """``wireCopyTranscript`` already snapshots ``chatId`` synchronously at
-    click time (see test_the_clipboard_write_is_issued_synchronously_from_
-    the_click). The title beside it must be captured at that same instant —
-    reading it any later leaves a window, opened by the two real `await`s in
-    ``fetchTranscriptMarkdown`` (`fetch(...)` then `res.json()`), during
-    which opening another conversation calls `setThreadTitle()` and repaints
-    `#chat-thread-title`. Runs the real `wireCopyTranscript` +
-    `fetchTranscriptMarkdown` out of chat.js and simulates exactly that race:
-    the stubbed `fetch` repaints the title node before resolving, standing in
-    for a user switching conversations while the export is in flight."""
-    node = _node()
-    harness = f"""
-"use strict";
-const titleNode = {{ textContent: "Old Chat" }};
-const _btn = {{
-  disabled: false,
-  addEventListener(evt, fn) {{ if (evt === "click") this._handler = fn; }},
-}};
-function $(id) {{
-  if (id === "chat-copy-transcript") return _btn;
-  if (id === "chat-thread-title") return titleNode;
-  return null;
-}}
-let currentChatId = "chat-old";
-const calls = {{ copyTextToClipboard: [] }};
-async function copyTextToClipboard(text) {{
-  calls.copyTextToClipboard.push(text);
-  return true;
-}}
-function showToast() {{}}
-
-// No ClipboardItem / non-secure context: forces the plain fetch-then-copy
-// fallback path, so the title flows straight through fetchTranscriptMarkdown
-// with nothing else in between.
-Object.defineProperty(global, "window", {{ configurable: true, value: {{ isSecureContext: false }} }});
-Object.defineProperty(global, "navigator", {{ configurable: true, value: {{}} }});
-Object.defineProperty(global, "fetch", {{
-  configurable: true,
-  value: async (url) => {{
-    // The race: between the click firing (chatId/title captured) and this
-    // response arriving, the user opens a different conversation — the real
-    // setThreadTitle() repaints #chat-thread-title exactly like this.
-    titleNode.textContent = "New Chat";
-    return {{ ok: true, json: async () => [] }};
-  }},
-}});
-
-{_fetch_transcript_markdown_source()}
-
-{_wire_copy_transcript_source()}
-
-(async () => {{
-  wireCopyTranscript();
-  await _btn._handler();
-  process.stdout.write(JSON.stringify({{ md: calls.copyTextToClipboard[0] || null }}));
-}})().catch((err) => {{
-  console.error("harness error:", err);
-  process.exitCode = 1;
-}});
-"""
-    out = subprocess.run([node, "-e", harness], capture_output=True, text=True)
-    assert out.returncode == 0, f"node failed:\n{out.stderr}"
-    md = json.loads(out.stdout)["md"]
-    assert md is not None, "wireCopyTranscript never reached copyTextToClipboard"
-    assert md.startswith("# Old Chat\n"), (
-        f"exported transcript must keep the title captured at click time, got: {md.splitlines()[0]!r}"
-    )
-    assert "New Chat" not in md, (
-        "the title read mid-flight (after fetch/json awaits) leaked into the export — "
-        "capture it synchronously alongside chatId, not off the live DOM inside "
-        "fetchTranscriptMarkdown"
-    )
 
 
 # --- The sandbox image's pip block vs. pyproject -----------------------------
@@ -1466,3 +1016,12 @@ def test_the_sandbox_image_keeps_every_upper_bound_pyproject_sets():
         assert spec == upstream, (
             f"{DOCKER_SANDBOX} pins {name}{spec} but pyproject caps it as {name}{upstream} — copy the specifier verbatim"
         )
+
+
+def test_the_file_and_tell_line_renders_only_while_the_switch_is_on(monkeypatch):
+    from app import switches
+
+    assert "report_cant_answer" not in _rendered_server_default_claude_md(is_sandbox=True)
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+    assert "report_cant_answer" in _rendered_server_default_claude_md(is_sandbox=True)

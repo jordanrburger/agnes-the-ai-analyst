@@ -14,6 +14,7 @@ from src.corporate_memory.check_scoring import (
     clears_margin,
     got_worse,
 )
+from src.repositories.memory_checks_pg import SANDBOX_FULL
 
 COUNTED = frozenset({"passed", "failed"})
 
@@ -30,14 +31,18 @@ PROBLEM_WORDS = {
     "lease_lost": "the check was interrupted",
 }
 UNKNOWN_PROBLEM = "something went wrong"
-SCORED_REASONS = frozenset({"no_lift", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"})
+SCORED_REASONS = frozenset(
+    {"no_lift", "checks_redrafted", "unproven", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"}
+)
 UNFINISHED_WORDS = {
     "no_checks": "no checks could be drafted",
     "error": "a run errored",
     "budget_exhausted": "the daily check budget was spent",
     "incomplete": "the run never finished",
     "stale": "the run never finished",
-    "audience_not_checkable": "checks cannot run as a group",
+    "audience_not_checkable": "it is shared with a group, and checks run only as everyone",
+    "domains_deleted": "every memory domain it names was deleted",
+    "no_domain": "it is in no memory domain",
     "directive_flagged": "it reads as an instruction",
 }
 UNKNOWN_UNFINISHED = "it did not finish"
@@ -78,7 +83,13 @@ def _example(counted: Sequence[Mapping], passes: int) -> tuple[str | None, bool 
 
 def summarise_run(run: Mapping, attempts: Sequence[Mapping]) -> ArmSummary:
     counted = sorted((a for a in attempts if a.get("status") in COUNTED), key=lambda a: a.get("ordinal") or 0)
-    errors = [a for a in attempts if a.get("status") not in COUNTED and a.get("status") != "running"]
+    errors = [
+        a
+        for a in attempts
+        if a.get("status") not in COUNTED
+        and a.get("status") != "running"
+        and (a.get("detail") or {}).get("reason") != SANDBOX_FULL
+    ]
     closed = run.get("verdict") is not None
     graded_passes = sum(1 for a in counted if a["status"] == "passed")
     answer, answer_right = _example(counted, graded_passes)

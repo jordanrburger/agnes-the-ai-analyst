@@ -59,7 +59,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
-from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -179,7 +179,7 @@ PENDING_EXTRACTION_GRACE = timedelta(minutes=30)
 #: the page it sits on is re-read forever and nothing past it is ever
 #: fetched. Advancing past a permanent failure loses that ONE conversation
 #: until it next changes; holding loses every conversation after it.
-_TRANSIENT_LLM_ERRORS = (LLMRateLimitError, LLMTimeoutError)
+_TRANSIENT_LLM_ERRORS = TRANSIENT_LLM_ERRORS
 
 
 def _is_transient(exc: BaseException) -> bool:
@@ -460,36 +460,18 @@ def _skipped(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "processed": 0}
 
 
-def resolve_ai_config(model: str | None) -> dict | None:
-    """The ``ai:`` config to hand ``create_extractor_from_env_or_config``.
+def session_analysis_extractor(model: str | None, purpose: str) -> Any:
+    from connectors.llm import create_routed_extractor
+    from connectors.llm.factory import provider_settings
+    from src.corporate_memory.llm_client import ai_block
 
-    Mirrors ``services/session_processors/facets.py::build_facets_processor``
-    (Task 8) — the established, already-working pattern for this exact
-    problem. Passing a bare ``{"model": model}`` (no ``provider``/``api_key``)
-    takes ``create_extractor``'s config branch and raises ``ValueError``
-    unconditionally, which broke this driver whenever an operator pinned
-    ``session_analysis.model`` — the documented, intended cost control for
-    this feature, so the recommended configuration was exactly what broke
-    it. Loading the instance's real ``ai:`` block and overlaying the pinned
-    model onto it (only when both exist) keeps the operator's own
-    provider/api-key intact; returning ``None`` when there is no ``ai:``
-    block (or config loading itself fails for any reason) lets the caller's
-    own env-var fallback chain run instead of forcing the config branch with
-    an incomplete dict.
-    """
-    try:
-        from app.instance_config import load_instance_config
-
-        try:
-            instance_config = load_instance_config()
-        except (ValueError, FileNotFoundError):
-            instance_config = {}
-        ai_config = instance_config.get("ai") if instance_config else None
-        if model and ai_config:
-            ai_config = {**ai_config, "model": model}
-        return ai_config
-    except Exception:
-        return None
+    ai = ai_block()
+    return create_routed_extractor(
+        "session_analysis",
+        purpose=purpose,
+        legacy_model=model if provider_settings(ai) else None,
+        ai_config=ai or {},
+    )
 
 
 def run_session_facets(payload: dict) -> dict:
@@ -515,9 +497,6 @@ def run_session_facets(payload: dict) -> dict:
         # DuckDB app-state instance: this feature does not exist there.
         return _skipped("requires the Postgres app-state backend")
 
-    from connectors.llm import create_extractor_from_env_or_config
-
-    ai_config = resolve_ai_config(cfg["model"])
     # Tolerated, not fatal. Reconciling late feedback reads and writes
     # Postgres and makes no model call at all, so an instance that has facet
     # rows and has since lost its provider credentials must still apply a new
@@ -527,7 +506,7 @@ def run_session_facets(payload: dict) -> dict:
     # reported on the result rather than swallowed.
     extractor_error: BaseException | None = None
     try:
-        extractor = create_extractor_from_env_or_config(ai_config)
+        extractor = session_analysis_extractor(cfg["model"], "session_facets")
         memory_extractor = build_memory_extractor() if knowledge_signals else extractor
     except Exception as exc:
         extractor = None
@@ -1204,13 +1183,15 @@ def _iter_chat_conversations(
     up by a later tick once the watermark advances past this one.
     """
     from app.worker.kinds_conversation_export import _repo_bundle
+    from app.instance_config import session_analysis_quiet_minutes
     from src.conversation_export import SETTLE_WINDOW, ConversationExportRepoBundle, iter_conversations
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
+    quiet = max(SETTLE_WINDOW, timedelta(minutes=session_analysis_quiet_minutes()))
     records, _next_cursor, keys = iter_conversations(
         bundle,
         since=since or _EPOCH,
-        until=datetime.now(UTC) - SETTLE_WINDOW,
+        until=datetime.now(UTC) - quiet,
         limit=limit,
         cursor=cursor,
     )

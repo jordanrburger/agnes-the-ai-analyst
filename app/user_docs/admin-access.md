@@ -91,6 +91,15 @@ the resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
+A grant on a Library collection also has a level. **Reader** (the default)
+lets the group open, search and download the collection's files; **Editor**
+also lets it upload, replace, move, delete and re-ingest them. The owner and
+admins always have both, and a grant to everyone is always Reader. Set the
+level with `agnes admin grant create <group> collection <collection id>
+--level edit` (run it again with `--level read` to lower it); `agnes admin
+grant list` shows it in the LEVEL column. Grants made before levels existed
+are Readers.
+
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
 package. Two kinds of table also reach people without a package: a table made
@@ -162,7 +171,14 @@ ID or an email), attach an access policy to the table.
   including someone who should see nothing. For a live BigQuery table,
   turning on `access_policies.native_preview_enabled` in [Instance
   settings](/admin/server-config) runs the preview in BigQuery itself,
-  within a size cap checked before it runs, and reports what it cost.
+  within a size cap checked before it runs, and reports what it cost. The
+  row counts per person or group always come back. Sample rows come from a
+  small sample of the table, or from a few random days when the table is a
+  view over date-partitioned data; when no sample fits the cap, the preview
+  says why and shows the counts alone. A policy that decides only by group,
+  email or user ID shows a verdict instead: each person sees every row or
+  none. On a table that requires a partition filter, rows with no partition
+  value are left out of the counts, and the preview says so.
 - **People are told.** Anyone who queries a policied table is told they are
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI

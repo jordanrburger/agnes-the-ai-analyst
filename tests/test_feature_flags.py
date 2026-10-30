@@ -366,25 +366,16 @@ def test_chat_approvals_reports_the_value_the_gate_actually_uses(tmp_path, monke
 
 
 def test_no_read_site_restates_the_library_trust_default_as_a_literal():
-    """The registry entry must BE the default, not a fourth opinion about it.
-
-    Three call sites resolve `library.show_unverified_trust` — the Jinja global
-    `_show_unverified_trust`, the /library route, and the store-item detail route
-    — and each once carried its own `default=False`. The docstring asked them not
-    to drift, which is documentation, not a mechanism: flipping the registry entry
-    changed nothing at all, because all three overrode it. They now read
-    `_LIBRARY_TRUST_DEFAULT`, which is derived from the registry.
-    """
     import re
     from pathlib import Path
 
-    text = Path("app/web/router.py").read_text(encoding="utf-8")
+    text = Path("app/web/route_helpers.py").read_text(encoding="utf-8")
     # Every resolution of this flag, with whatever it passes for `default=`.
     blocks = re.findall(
         r'env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",\s*\n\s*default=([^,\n]+),',
         text,
     )
-    assert len(blocks) == 3, f"expected 3 read sites, found {len(blocks)}: {blocks}"
+    assert len(blocks) == 1, f"expected 1 read site, found {len(blocks)}: {blocks}"
     offenders = [b for b in blocks if b.strip() != "_LIBRARY_TRUST_DEFAULT"]
     assert not offenders, (
         f"these read sites restate the default as a literal instead of using _LIBRARY_TRUST_DEFAULT: {offenders}"

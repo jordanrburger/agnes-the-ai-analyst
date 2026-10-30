@@ -9,7 +9,7 @@ const text = (v: SettingValue): string => (typeof v === 'string' ? v.trim() : ''
 const empty = (v: SettingValue): boolean =>
   v === null || v === '' || (Array.isArray(v) && v.length === 0)
 
-const BUILT_IN_MODEL = 'claude-haiku-4-5'
+const BUILT_IN_MODEL = 'claude-haiku-5-5'
 
 export const OPTION_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
@@ -230,6 +230,10 @@ export function inUse(key: string, view: SettingsView): string | undefined {
       return text(view('ai.provider')) === 'openai_compat'
         ? `The analysis model (${text(view('session_analysis.model')) || text(view('ai.model')) || BUILT_IN_MODEL})`
         : 'claude-haiku-5-5, or the analysis model if the provider lacks it'
+    case 'issue_triage.model':
+      return text(view('ai.provider')) === 'openai_compat'
+        ? `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
+        : 'claude-sonnet-5-5, or the default AI model if the provider lacks it'
     case 'auth.allowed_domain':
       return 'Any domain'
     case 'instance.name':
@@ -349,6 +353,6 @@ export function groupNote(group: string, view: SettingsView): string | undefined
 }
 
 export const EXAMPLES: Record<string, string> = {
-  'ai.vertex.model_regions': '{\n  "claude-haiku-4-5": "us-east5"\n}',
+  'ai.vertex.model_regions': '{\n  "claude-haiku-5-5": "us-east5"\n}',
   'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',
 }

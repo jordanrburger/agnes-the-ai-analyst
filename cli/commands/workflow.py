@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -9,6 +8,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post
+from cli.lib.user_input import read_user_text_or_stdin
 
 workflow_app = typer.Typer(help="Write, check and read workflows.", no_args_is_help=True)
 
@@ -16,9 +16,7 @@ _FILE = typer.Argument(..., metavar="FILE", help="A workflow as YAML or JSON; - 
 
 
 def _read(file: str) -> str:
-    if file == "-":
-        return sys.stdin.read()
-    return Path(file).read_text(encoding="utf-8")
+    return read_user_text_or_stdin(file)
 
 
 def _body(file: str) -> dict[str, Any]:
@@ -264,6 +262,58 @@ def workflow_update(
         return
     typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} ({body['digest']})")
     _issues("warning", body["warnings"])
+
+
+@workflow_app.command("restore", rich_help_panel="Write")
+def workflow_restore(
+    artifact_id: str = typer.Argument(
+        ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
+    ),
+    version: int = typer.Argument(..., min=1, help="The version whose definition to save again."),
+    base_version: int = typer.Option(..., "--base-version", min=1, help="The head version you looked at."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Save an older version again as a new one (Editors); activation is unchanged."""
+    resp = api_post(f"/api/workflows/{artifact_id}/versions/{version}/restore", json={"base_version": base_version})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} from v{body['restored_from']}")
+    _issues("warning", body["warnings"])
+
+
+@workflow_app.command("tasks", rich_help_panel="Run and own")
+def workflow_tasks(
+    as_json: bool = typer.Option(False, "--json"),
+    limit: int = typer.Option(100, "--limit"),
+    workflow: str | None = typer.Option(
+        None, "--workflow", callback=_resolve, help="Only this workflow's tasks: its id, share id, or link."
+    ),
+):
+    """List the workflow steps waiting for your answer.
+
+    Answering is done in the web app, never here.
+    """
+    query = f"limit={limit}" + (f"&artifact_id={quote(workflow, safe='')}" if workflow else "")
+    resp = api_get(f"/api/workflow-tasks?{query}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    items = body["data"]
+    if not items:
+        typer.echo("No workflow steps are waiting for your answer.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item['id']}  step {item['step']}  workflow {item.get('artifact_id') or '-'}  expires {item['expires_at']}"
+        )
+    typer.echo("Answering needs you in the web app; the command line only lists.")
 
 
 @workflow_app.command("approvals", rich_help_panel="Run and own")

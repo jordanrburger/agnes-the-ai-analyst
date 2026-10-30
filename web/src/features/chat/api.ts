@@ -188,6 +188,25 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createWorkflowDesigner: (artifact: string): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'workflow-designer',
+            profile_context: { artifact_id: artifact },
+          },
+        }),
+      ),
+    workflowSessions: async (artifact: string): Promise<SessionRow[]> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'workflow-designer', subject: artifact } },
+        }),
+      )
+      return Array.isArray(body) ? body : body.sessions
+    },
     createForAction: (
       action_preview: components['schemas']['ActionPreviewRef'],
     ): Promise<CreatedSession> =>
@@ -427,6 +446,13 @@ export const chatApi = (api: ApiClient) => {
         api.PATCH('/api/v1/agents/{agent_id}/memories/{memory_id}', {
           params: { path: { agent_id: agentId, memory_id: memoryId } },
           body: { action, ...(content !== undefined ? { content } : {}) },
+        }),
+      ),
+    promotionDraft: (agentId: string, memoryId: string, content?: string) =>
+      call(
+        api.POST('/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft', {
+          params: { path: { agent_id: agentId, memory_id: memoryId } },
+          body: content === undefined ? undefined : { content },
         }),
       ),
     deleteMemory: async (agentId: string, memoryId: string, keepalive = false): Promise<void> => {

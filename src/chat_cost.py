@@ -20,7 +20,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from src.llm_pricing import cost_usd, resolve_price
+from src.llm_pricing import aggregate_cost_usd, resolve_price
 
 # window label -> days back; 0 means "no lower bound" (all time).
 CHAT_COST_WINDOWS: dict[str, int] = {"1d": 1, "7d": 7, "30d": 30, "all": 0}
@@ -56,7 +56,7 @@ def price_session_row(r: dict) -> dict[str, Any]:
     extraction has to keep that or it changes an existing endpoint's total
     (Devin review on PR #2562).
     """
-    row_cost = cost_usd(
+    row_cost = aggregate_cost_usd(
         model=r.get("model"),
         input_tokens=int(r.get("tokens_in") or 0),
         output_tokens=int(r.get("tokens_out") or 0),

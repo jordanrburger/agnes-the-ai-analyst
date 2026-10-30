@@ -24,7 +24,6 @@ import re
 import pytest
 
 from app.auth.view_as import VIEW_AS_COOKIE
-from tests.helpers.access_page import access_js, access_page_source
 
 ANALYST = "analyst1"
 ANALYST_EMAIL = "analyst@test.com"
@@ -32,6 +31,15 @@ ADMIN = "admin1"
 ADMIN_EMAIL = "admin@test.com"
 ADMIN2 = "admin2"
 ADMIN2_EMAIL = "admin2@test.com"
+
+
+def _error(response) -> dict:
+    import json
+    import re
+
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', response.text, re.DOTALL)
+    assert match, "the error response is not the SPA shell"
+    return json.loads(match.group(1))["error"]
 
 
 # ---------------------------------------------------------------------------
@@ -87,7 +95,7 @@ def va(monkeypatch, seeded_app):
 def _mint_csrf(client) -> str:
     """Load the Access page (which mints + sets the ``web_csrf`` cookie) and
     return the token, exactly as a browser would have it."""
-    r = client.get("/_legacy/admin/access")
+    r = client.get("/admin/access")
     assert r.status_code == 200, r.status_code
     token = client.cookies.get("web_csrf")
     assert token, "GET /admin/access must set the web_csrf double-submit cookie"
@@ -325,10 +333,10 @@ def test_a_not_found_page_in_view_as_does_not_blame_admin_pages(va):
     client = va["client"]
     assert _enter(client).status_code == 303
     admin_refusal = client.get("/admin/access", headers={"Accept": "text/html"}, follow_redirects=False)
-    assert "Admin pages are unavailable" in admin_refusal.text
+    assert _error(admin_refusal)["reason"]["kind"] == "view_as"
     missing = client.get("/no-such-page-anywhere", headers={"Accept": "text/html"}, follow_redirects=False)
     assert missing.status_code == 404
-    assert "Admin pages are unavailable" not in missing.text
+    assert _error(missing)["reason"] is None
 
 
 def test_view_as_does_not_widen_a_target_beyond_their_own_grants(va):
@@ -814,25 +822,6 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
     follows: never offer what cannot succeed.
     """
 
-    def test_the_page_tells_the_lens_who_is_asking(self, va) -> None:
-        """Withholding the offer needs the caller's id client-side; without
-        it the guard cannot be written at all."""
-        r = va["client"].get("/_legacy/admin/access", headers={"Accept": "text/html"})
-        assert r.status_code == 200
-        # The id travels in the page's boot blob and is read by the module.
-        # Both halves are asserted: the page must SEND it, and the script
-        # must still be the thing that reads it.
-        assert ADMIN in r.text
-        assert '"viewer_user_id"' in r.text
-        assert "const VIEWER_USER_ID = BOOT.viewer_user_id" in access_js()
-
-    def test_the_lens_withholds_the_button_on_the_callers_own_row(self) -> None:
-        src = access_page_source()
-        # The guard, and the reason that takes the button's place.
-        assert "uid === VIEWER_USER_ID" in src
-        assert 'el("ax-sim-self")' in src
-        assert "pick someone else to open a page as them" in src
-
     def test_a_stale_post_of_self_still_gets_a_sentence(self, va) -> None:
         """Defence for the case the guard cannot cover — a cached page, or a
         hand-made POST. The refusal stands; only its legibility changes."""
@@ -847,8 +836,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
         )
 
         assert r.status_code == 400
-        assert "There is no view of yourself to open" in r.text
-        assert "/admin/users" in r.text
+        assert _error(r)["reason"] == {"kind": "view_as_self"}
         assert not client.cookies.get(VIEW_AS_COOKIE)
 
 
@@ -868,32 +856,21 @@ class TestARefusalDuringViewAsSaysWhy:
         client = va["client"]
         assert _enter(client).status_code == 303
 
-        # `Accept: text/html` on purpose: the copy under test lives in
-        # error.html, and an API-shaped request gets the JSON detail instead.
-        # Which of `require_admin`'s two guards fires first is not the point —
-        # the page branches on a live ticket, not on the detail string, so it
-        # explains the mode whichever refusal brought the reader here.
         r = client.get(
             "/admin/access",
             headers={"Accept": "text/html"},
             follow_redirects=False,
         )
         assert r.status_code == 403
-        body = r.text
-        assert "viewing as" in body.lower()
-        assert ANALYST_EMAIL in body
-        # The wrong explanation and its dead-end action are both gone.
-        assert "You paused admin mode" not in body
-        assert "/settings/access#admin-mode" not in body
-        # The way out is the banner's own control, which this page carries.
-        assert 'action="/admin/view-as/exit"' in body
+        assert _error(r)["reason"] == {"kind": "view_as", "target_email": ANALYST_EMAIL}
+        assert 'action="/admin/view-as/exit"' in r.text
 
     def test_the_paused_toggle_copy_survives_when_that_is_the_real_reason(self, va) -> None:
         """A positive control: without it, the branch above could be gutting
         the elevation case rather than sitting in front of it."""
         from pathlib import Path
 
-        src = Path("app/web/templates/error.html").read_text(encoding="utf-8")
+        src = Path("web/src/features/error-page/ErrorPage.tsx").read_text(encoding="utf-8")
         assert "You paused admin mode for this browser" in src
         assert "/settings/access#admin-mode" in src
 

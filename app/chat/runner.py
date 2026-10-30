@@ -301,6 +301,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_runs",
         "agent_task_list",
         "agent_schedules",
+        "agent_schedule_list",
         "agent_session_file_download",
         "agent_session_files",
         "agent_tools",
@@ -318,11 +319,13 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_events",
         "artifact_facets",
         "artifact_follow_list",
+        "assigned_issues_list",
         "personal_agent_digests",
         "personal_agent_rules",
         "personal_agent_settings",
         "personal_agent_status",
         "artifact_get",
+        "artifact_knowledge",
         "artifact_links",
         "artifact_list",
         "artifact_query",
@@ -335,6 +338,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
+        "cant_answer_reports_list",
         "catalog",
         "certified_queries_list",
         "certified_query_get",
@@ -431,12 +435,16 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_funding",
         "wallet_status",
         "workflow_approvals",
+        "workflow_tasks",
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
+        "workflow_form",
+        "workflow_form_runs",
         "workflow_list",
         "workflow_run_show",
         "workflow_runs",
+        "workflow_runs_summary",
         "workflow_consents",
         "workflow_deputies",
         "workflow_import_bpmn",
@@ -581,6 +589,7 @@ _POSTING_TOOLS = frozenset(
         "channel_reply_propose",
         "channel_reply_send",
         "channel_thread_wait",
+        "agent_schedule_list",
     )
 )
 
@@ -1669,8 +1678,9 @@ class ApprovalGate:
             # then-delete shape; the manager removes the key before any
             # sink sees the frame.
             "arguments": req.arguments,
+            "shadowed": bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments"):
+        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
@@ -4835,6 +4845,9 @@ async def _start_relay() -> int:
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
     if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
         _configure_git_broker_env(port)
+    if os.environ.get("AGNES_KNOWLEDGE_REPOSITORY", "").strip() == "1":
+        os.environ["AGNES_KNOWLEDGE_REPOSITORY_URL"] = f"http://127.0.0.1:{port}/knowledge-repository"
+        os.environ["GIT_TERMINAL_PROMPT"] = "0"
     return port
 
 

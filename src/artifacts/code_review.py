@@ -661,24 +661,21 @@ def _parser_differential(html: str, scan: ScanResult, chunks: list[str]) -> bool
     )
 
 
-def _extractor(cfg: dict | None = None) -> Any:
-    """The instance's server-side structured-output client (same resolution
-    as summaries; ``artifacts.code_review.model`` overrides the ``ai:``
-    block's model). Raises ``ValueError`` when none is configured. A seam
-    for tests."""
+def _extractor(cfg: dict | None = None, purpose: str = "artifact_code_review", pinned: str | None = None) -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    model = (cfg or {}).get("model")
-    if model and isinstance(ai_config, dict) and ai_config:
-        ai_config = {**ai_config, "model": model}
-    # With no `ai:` block the factory falls back to env credentials; the
-    # override still applies there instead of the factory's default model.
-    return create_extractor_from_env_or_config(ai_config, model=model or None)
+    return create_routed_extractor(
+        "artifacts",
+        purpose=purpose,
+        legacy_model=(cfg or {}).get("model"),
+        agent_model=pinned,
+        ai_config=ai_config if isinstance(ai_config, dict) else {},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -707,8 +704,9 @@ _PROVIDER_NAMES = {
 
 
 def _provider_of(extractor: Any) -> str:
-    kind = type(extractor).__name__
-    return _PROVIDER_NAMES.get(kind, kind)
+    inner = getattr(extractor, "_inner", extractor)
+    kind = type(getattr(inner, "_primary", inner)).__name__
+    return getattr(extractor, "provider_name", None) or _PROVIDER_NAMES.get(kind, kind)
 
 
 def _not_configured_detail(exc: ValueError) -> str:
@@ -734,7 +732,9 @@ def probe_model(model: str | None) -> dict:
     wanted = (model or "").strip()
     out: dict = {"ok": False, "provider": None, "model": wanted or None, "latency_ms": None}
     try:
-        extractor = _extractor({"model": wanted} if wanted else None)
+        extractor = _extractor(
+            {"model": wanted} if wanted else None, purpose="artifact_code_review_probe", pinned=wanted or None
+        )
     except ValueError as exc:
         return {**out, "reason": "not_configured", "detail": _not_configured_detail(exc)}
     except Exception as exc:  # noqa: BLE001 - a broken setup is an answer, not a 500
@@ -851,7 +851,7 @@ def available_models() -> dict:
     live = _live_models(extractor, provider)
     # Claude ids mean nothing to an OpenAI-compatible server: offer none
     # there (Default and Other… remain) rather than misleading suggestions.
-    fallback = [] if provider == "openai_compat" else _curated_models()
+    fallback = _curated_models() if provider in ("anthropic", "vertex") else []
     return {
         "provider": provider,
         "default_model": getattr(extractor, "_model", None),

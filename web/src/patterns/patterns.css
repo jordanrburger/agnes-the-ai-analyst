@@ -8,6 +8,10 @@
    tokens yet, so gaps/padding below are literal pixels, matching the rest
    of the codebase. */
 
+.timestamp-tooltip[data-state='closed'] {
+  display: none;
+}
+
 .page-action-menu {
   max-width: 360px;
 }
@@ -542,6 +546,37 @@ tr.is-checked:hover,
 }
 
 .page-header--plain .page-header__back:hover {
+  color: var(--ds-primary);
+  text-decoration: underline;
+}
+
+.page-header--plain .page-header__trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-muted);
+}
+
+.page-header--plain .page-header__trail .page-header__back {
+  margin-bottom: 0;
+}
+
+.page-header--plain .page-header__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-header--plain .page-header__crumb a {
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+
+.page-header--plain .page-header__crumb a:hover {
   color: var(--ds-primary);
   text-decoration: underline;
 }
@@ -1122,8 +1157,17 @@ tr.is-expired,
   min-width: 0;
 }
 
+.page-header--plain.page-header--with-actions {
+  min-width: 0;
+}
+
+.page-header--plain .page-header__title {
+  overflow-wrap: anywhere;
+}
+
 .page-header--plain .page-header__actions {
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .page-header--plain .page-header__actions a[data-variant] {
@@ -1602,6 +1646,11 @@ tr.is-expired,
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+
+.builder-section--group > :not(.builder-section__head) > .builder-section__body {
+  padding: 12px 0 0;
+  border-top: 0;
 }
 .fbar-cat {
   position: relative;
@@ -5641,6 +5690,16 @@ button.resource-chip:active {
   flex-direction: column;
   gap: 16px;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+.builder-shell__panes,
+.builder-shell__stack,
+.builder-shell__body {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .builder-shell__blocked {
@@ -5686,6 +5745,39 @@ button.resource-chip:active {
   padding: 16px;
 }
 
+.builder-shell__chat--framed {
+  gap: 0;
+  min-height: 0;
+  padding: 0;
+}
+
+.builder-shell--chat {
+  --builder-chat-stack-height: 70dvh;
+}
+
+.builder-shell--chat .builder-shell__chat--framed > iframe {
+  flex: 1;
+  min-height: 0;
+}
+
+.builder-shell--chat .builder-shell__stack > .builder-shell__chat--framed {
+  height: var(--builder-chat-stack-height);
+}
+
+.builder-shell--pinned {
+  --builder-shell-inset: 16px;
+  height: calc(100dvh - var(--app-header-height, 0px) - var(--builder-shell-inset));
+}
+
+.builder-shell--pinned > .builder-shell__body {
+  flex: 1;
+  min-height: 0;
+}
+
+.builder-shell--pinned .builder-shell__panes {
+  min-height: 400px;
+}
+
 .builder-shell__config {
   display: flex;
   flex-direction: column;
@@ -5718,6 +5810,11 @@ button.resource-chip:active {
   font-size: var(--fs-12-5, 12.5px);
 }
 
+.builder-shell__config,
+.builder-shell__config-body {
+  min-width: 0;
+}
+
 .builder-shell__config-body {
   display: flex;
   flex: 1;
@@ -5735,6 +5832,14 @@ button.resource-chip:active {
   border: 1px solid var(--ds-border-light);
   border-radius: var(--ds-radius-card);
   box-shadow: var(--ds-shadow-sm);
+}
+
+.builder-section--group {
+  overflow: visible;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .builder-section__head {
@@ -5771,6 +5876,12 @@ button.resource-chip:active {
 .builder-section__toggle h3 {
   margin: 0;
   font-size: var(--fs-15, 15px);
+}
+
+.builder-section__note {
+  font-size: var(--fs-12-5, 12.5px);
+  font-weight: var(--fw-400, 400);
+  color: var(--ds-text-muted);
 }
 
 .builder-section__number {
@@ -7038,6 +7149,25 @@ button.resource-chip:active {
 
 .activity-feed__period:first-child .activity-feed__period-head {
   padding-top: 8px;
+}
+
+.activity-feed__open {
+  margin: 0 -8px 2px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-state-selected-bg);
+}
+
+.activity-feed__open > .list-row {
+  margin: 0;
+}
+
+.activity-feed__open > .list-row[data-selected] {
+  background: transparent;
+}
+
+.activity-feed__panel {
+  padding: 0 12px 10px 32px;
+  margin-top: -4px;
 }
 
 .activity-feed__glyph {
@@ -10476,6 +10606,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .tag-chip__toggle {
   height: auto;
-  min-width: 0;
   padding: 0;
+}
+
+.tag-chip {
+  min-width: min(1.75rem, 30%);
+  flex-shrink: 100;
+}
+
+.tag-chip--active {
+  flex-shrink: 1;
 }

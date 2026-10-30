@@ -28,6 +28,7 @@ from app.chat.profiles import (
     ARTIFACT_COMPANION_SLUG,
     ARTIFACT_DISCUSS_SLUG,
     DATA_APP_DISCUSS_SLUG,
+    WORKFLOW_DESIGNER_SLUG,
     ChatProfile,
     get_profile,
 )
@@ -48,7 +49,13 @@ SUBJECT_TITLE_MAX = 120
 
 
 def profile_takes_context(profile: str) -> bool:
-    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
+    return profile in (
+        AGENT_BUILDER_SLUG,
+        ARTIFACT_DISCUSS_SLUG,
+        ARTIFACT_COMPANION_SLUG,
+        DATA_APP_DISCUSS_SLUG,
+        WORKFLOW_DESIGNER_SLUG,
+    )
 
 
 def profile_context_revalidates_access(profile: str) -> bool:
@@ -69,7 +76,7 @@ def profile_context_revalidates_access(profile: str) -> bool:
     step further: it is never rendered from a cached string at all — its
     persisted binding (``chat_sessions.profile_context``) is re-validated
     on every resolve (``app/chat/artifact_companion.py``)."""
-    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG)
 
 
 def profile_requires_context(profile: str) -> bool:
@@ -92,7 +99,7 @@ def profile_requires_context(profile: str) -> bool:
     the plain-chat fallback: a companion whose binding cannot be honoured
     is refused outright (``CompanionRefused``), on every provider — see
     :func:`resolve_session_profile`."""
-    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG)
 
 
 def profile_subject_is_exclusive(profile: str) -> bool:
@@ -119,6 +126,8 @@ def profile_context_from_subject(profile: str, subject: str) -> dict[str, Any]:
         return {"artifact_id": subject}
     if profile == DATA_APP_DISCUSS_SLUG:
         return {"data_app_slug": subject}
+    if profile == WORKFLOW_DESIGNER_SLUG:
+        return {"artifact_id": subject}
     # The companion is deliberately absent: its context is the PERSISTED
     # binding (version + pin), never something rebuilt from the bare
     # subject — rebuilding would re-resolve "latest" and re-read the pin,
@@ -140,7 +149,7 @@ def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | No
     if profile == AGENT_BUILDER_SLUG:
         agent_id = context.get("agent_id")
         return str(agent_id) if agent_id else None
-    if profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG):
+    if profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, WORKFLOW_DESIGNER_SLUG):
         artifact_id = context.get("artifact_id")
         return str(artifact_id) if artifact_id else None
     if profile == DATA_APP_DISCUSS_SLUG:
@@ -163,6 +172,10 @@ def render_profile_context(profile: str, context: dict[str, Any], user: dict[str
         return _artifact_companion_context(context, user)
     if profile == DATA_APP_DISCUSS_SLUG:
         return _data_app_discuss_context(context, user)
+    if profile == WORKFLOW_DESIGNER_SLUG:
+        from app.chat.workflow_designer import render_context
+
+        return render_context(context, user)
     raise ValueError(f"profile {profile!r} takes no context")
 
 
@@ -404,6 +417,13 @@ def resolve_session_profile(
 
     if is_artifact_bound(session):
         return resolve_bound_session(session, owner)[0]
+    if row_profile == WORKFLOW_DESIGNER_SLUG or slug == WORKFLOW_DESIGNER_SLUG:
+        from app.chat.artifact_companion import CompanionRefused
+        from app.chat.workflow_designer import resolve_session
+
+        if row_profile != WORKFLOW_DESIGNER_SLUG:
+            raise CompanionRefused("artifact_not_found", 404)
+        return resolve_session(session)
     if not slug and chat_id:
         slug, shared_ctx = recall_shared_profile(str(chat_id))
         context = context or shared_ctx

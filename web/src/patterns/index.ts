@@ -32,6 +32,7 @@ export {
   dayAndClock,
   daysFrom,
   groupByPeriod,
+  localTimeZone,
   momentText,
   periodLabel,
   recencyLabel,
@@ -135,6 +136,8 @@ export {
   KnowledgeMap,
   KnowledgeMapExcerpt,
   KnowledgeMapExplorer,
+  rankKnowledgeMatches,
+  type KnowledgeMapCommand,
   knowledgeMapColor,
   type KnowledgeMapExplorerProps,
   type KnowledgeMapPanel,
@@ -287,6 +290,7 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { stepKind, StepKindIcon, type StepKind } from './stepKind'
 export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
 export {

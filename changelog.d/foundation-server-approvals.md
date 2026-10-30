@@ -1,0 +1,2 @@
+### Fixed
+- Unattended approvals now apply to Agnes tools an agent calls through the foundation tool server, so a scheduled or triggered agent no longer stops on an approval card for a tool its owner approved in advance. Agents on the Docker engine can now be offered those foundation-only tools in **Unattended approvals**; tools that never ask (most read-only tools and tools that post into the conversation) are not offered.

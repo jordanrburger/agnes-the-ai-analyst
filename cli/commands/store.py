@@ -15,6 +15,7 @@ from pathlib import Path
 
 import typer
 
+from cli.lib.user_input import read_user_text
 from cli.v2_client import (
     V2ClientError,
     api_delete,
@@ -94,7 +95,7 @@ def publish_markdown(
     payload: dict = {
         "type": type,
         "name": name,
-        "skill_md": skill_md.read_text(encoding="utf-8"),
+        "skill_md": read_user_text(skill_md),
     }
     if description:
         payload["description"] = description
@@ -173,7 +174,7 @@ def edit_markdown(
         raise typer.Exit(1)
     payload: dict = {
         "name": name or current.get("name") or "",
-        "skill_md": skill_md.read_text(encoding="utf-8"),
+        "skill_md": read_user_text(skill_md),
     }
     if description:
         payload["description"] = description
@@ -415,8 +416,11 @@ def entity_status(
     """Show the review-pipeline status of your uploaded entity.
 
     After `agnes store upload` the guardrail review runs asynchronously
-    server-side; the entity stays hidden (`visibility: pending`) until it
-    passes. Use `--wait` to block until the verdict lands. Exit codes:
+    server-side; an item shared with everyone stays hidden
+    (`visibility: pending`) until it passes. A Private item
+    (`visibility: hidden`) stays Private after it passes: only you and groups
+    it is shared with can install it; `agnes store update <id> --access
+    everyone` publishes it. Use `--wait` to block until the verdict lands. Exit codes:
     0 = live (approved/overridden), 1 = blocked or review error,
     2 = still pending (timeout with --wait, or non-terminal without).
 

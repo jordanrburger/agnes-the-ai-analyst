@@ -1,0 +1,186 @@
+{% set _search_pages = [] %}
+{% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
+{% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
+{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
+{% if data_apps_enabled() and artifacts_apps_merged_enabled() %}{{ _sp('Apps', '/apps', 'Page', 'data apps tools dashboards hosted linked') }}{% endif %}
+{% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
+{% if can_workflows %}{{ _sp('Workflows', '/workflows', 'Page', 'processes automation steps approvals readiness deputies') }}{% endif %}
+{% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
+{% if plugins_destination_enabled() %}{{ _sp('Library', '/library', 'Page', 'data knowledge files documents memory definitions metrics') }}{% else %}{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}{% endif %}
+{% if named_browse_destinations %}
+{{ _sp('Marketplace', '/marketplace', 'Page', 'plugins skills install') }}{{ _sp('Data packages', '/data-packages', 'Page', 'tables datasets') }}{{ _sp('Memory', '/memory', 'Page', 'knowledge facts') }}
+{% elif plugins_destination_enabled() %}
+{{ _sp('Plugins', '/plugins', 'Page', 'skills plugins connections tools integrations sign in') }}{{ _sp('Plugins › Connections', '/plugins?view=connections', 'Page', 'connections tools sign in oauth integrations linear slack') }}
+{% else %}
+{{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
+{% endif %}
+{% if can_review_memory %}{{ _sp('Improvement', '/admin/improvement', 'Page', 'memory proposals review corporate memory curator') }}{% endif %}
+{% for _holder_entry in admin_nav_holder_entries() %}{{ _sp(_holder_entry['label'], _holder_entry['href'], 'Admin') }}{% endfor %}
+{% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
+{{ _sp('Your activity', '/me/activity', 'Page', 'usage history my activity activity center') }}
+{{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}
+{{ _sp('Settings › Notifications', '/settings/notifications', 'Settings', 'notifications telegram browser phone alerts channels') }}
+{{ _sp('Settings › Connections', '/settings/connections', 'Settings', 'my connections oauth integrations accounts bigquery') }}
+{% if can_user_memory %}{{ _sp('Settings › Memory', '/settings/memory', 'Settings', 'what agnes remembers memory facts about me remembered') }}{% endif %}
+{{ _sp('Settings › Access', '/settings/access', 'Settings', 'groups permissions resources access admin mode') }}
+{{ _sp('Settings › API & CLI', '/settings/api', 'Settings', 'api tokens personal access token pat key cli troubleshooting') }}
+{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Settings', 'mcp token editor') }}{% endif %}
+{% if can_artifacts %}{{ _sp('Settings › My watches', '/me/artifact-watches', 'Settings', 'notifications following subscriptions') }}{% endif %}
+{% if can_personal_agent %}{{ _sp('Settings › Your artifact agent', '/me/personal-agent', 'Settings', 'personal agent digest follows rules digest time time zone') }}{% endif %}
+{% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Page', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
+{{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/home#connect', 'Help', 'mcp cli claude code connect integrate') }}
+{{ _sp('How ' ~ instance_brand_short ~ ' works', '/documentation/getting-started', 'Help', 'tour guide onboarding') }}
+{% if can_agnes_features %}{{ _sp('Agnes features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}
+{{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}
+{{ _sp('API docs', '/documentation/api', 'Help', 'swagger redoc reference') }}
+{% if can_agnes_features %}{{ _sp('What’s new', '/features/whats-new', 'Help', 'timeline news changes updates') }}{{ _sp('Formal changelog', '/whats-new', 'Help', 'changelog release notes versions') }}{% else %}{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}{% endif %}
+{% if can_news %}{{ _sp('News', '/news', 'Help', 'announcements') }}{% endif %}
+{% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help', 'issues bugs problems') }}{% endif %}
+{% if session.user.is_admin and 'member' not in dev_preview_on %}
+{% set _admin_keywords = {
+     '/admin': 'dashboard setup needs you',
+     '/admin/users': 'users accounts members invite',
+     '/admin/tokens': 'tokens pat service accounts',
+     '/admin/data-sources': 'connections sources connectors',
+     '/admin/tables': 'tables register',
+     '/admin/access': 'groups permissions grants simulate view as',
+     '/admin/server-config': 'settings configuration instance server config',
+     '/admin/datasource-credentials': 'secrets credentials vault',
+     '/admin/telemetry': 'usage cost',
+     '/admin/activity': 'audit log history',
+     '/admin/corporate-memory': 'memory domains',
+     '/admin/improvement': 'memory proposals review corporate memory',
+   } %}
+{{ _sp(admin_nav_home['label'], admin_nav_home['href'], 'Admin', _admin_keywords.get(admin_nav_home['href'], '')) }}
+{% for section in admin_nav_visible_sections() %}
+{% if section.get('href') %}{{ _sp(section['label'], section['href'], 'Admin', _admin_keywords.get(section['href'], '')) }}{% endif %}
+{% for entry in (section.get('tabs') or section.get('items') or []) %}
+{% if entry['label'] != section['label'] or not section.get('href') %}{{ _sp(section['label'] ~ ' › ' ~ entry['label'], entry['href'], 'Admin', _admin_keywords.get(entry['href'], ''), entry.get('gloss', '')) }}{% endif %}
+{% endfor %}
+{% endfor %}
+{{ _sp('Sync', '/admin/sync', 'Admin', 'sync runs jobs schedule', offnav=True) }}
+{{ _sp('Extraction fleet', '/admin/extraction', 'Admin', 'extraction workers', offnav=True) }}
+{{ _sp('Semantic layer health', '/admin/semantic-layer', 'Admin', 'semantic model definitions metrics', offnav=True) }}
+{{ _sp('Ontology builder', '/admin/ontology', 'Admin', 'ontology entities graph', offnav=True) }}
+{{ _sp('Database backend', '/admin/database', 'Admin', 'database duckdb postgres migrate', offnav=True) }}
+{{ _sp('Store lint', '/admin/store/lint', 'Admin', 'lint checks findings skills', offnav=True) }}
+{% endif %}
+{% set _search_asks = [] %}
+{% set _b = instance_brand_short or 'Agnes' %}
+{% macro _sq(label, area='') %}{% set _ = _search_asks.append({'label': label, 'text': label, 'area': area}) %}{% endmacro %}
+{% if can_chat %}
+{{ _sq('What can ' ~ _b ~ ' do for me?') }}
+{{ _sq('What data can I ask about?') }}
+{{ _sq('How do I ask a good question?') }}
+{{ _sq('How do I share a chat?', 'chats') }}
+{% if can_agent_profiles %}
+{{ _sq('How do agents work?', 'agents') }}
+{{ _sq('How do I run an agent on a schedule?', 'agents') }}
+{% endif %}
+{% if can_artifacts %}
+{{ _sq('How do artifacts work?', 'artifacts') }}
+{{ _sq('How do I share an artifact?', 'artifacts') }}
+{% endif %}
+{{ _sq('What’s in my Library?', 'library') }}
+{{ _sq('How do skills work?', 'library') }}
+{% if session.user.is_admin and 'member' not in dev_preview_on %}
+{{ _sq('Who can see which data?', 'admin') }}
+{{ _sq('Which data is shared with no one?', 'admin') }}
+{{ _sq('How do I give a group access to data?', 'admin') }}
+{% endif %}
+{% endif %}
+{% set _search_path = request.url.path %}
+{% set _search_builder = (_search_path.endswith('/new') and (_search_path.startswith('/admin/mcp-sources') or _search_path.startswith('/admin/data-packages'))) or _search_path.startswith('/admin/linked-apps') %}
+{% set _search_from_admin = request.query_params.get('from') == 'admin' %}
+{% set _search_admin_page = ((_search_path == '/admin' or _search_path.startswith('/admin/')) and (_search_from_admin or not _search_builder)) or (_search_path == '/inbox' and _search_from_admin and session.user.is_admin) %}
+{% set _search_unified = can_chat and home_dashboard_enabled() and not _admin_mode and not _search_admin_page %}
+<dialog class="agnes-search" id="agnes-search" aria-label="{{ 'Ask or search' if _search_unified else 'Search' }}"
+        data-can-chat="{{ '1' if can_chat else '0' }}"
+        data-unified="{{ '1' if _search_unified else '0' }}"
+        data-can-artifacts="{{ '1' if can_artifacts else '0' }}"
+        data-can-agents="{{ '1' if can_agent_profiles else '0' }}"
+        data-library-sections="{{ '0' if named_browse_destinations else '1' }}"
+        data-ask-label="Ask {{ instance_brand_short or 'Agnes' }}">
+    {% if _search_unified %}
+    {% set _ico = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' %}
+    <div class="agnes-search-head agnes-search-head--composer">
+        <div class="ai-beam agnes-search-beam" id="agnesSearchBeam" data-ai-beam="off">
+        <div class="agnes-search-composer">
+            <div class="agnes-search-add">
+                <button type="button" class="agnes-search-composer-icon" id="agnesSearchAdd"
+                        aria-label="Add to a new chat" aria-haspopup="menu" aria-expanded="false" aria-controls="agnesSearchAddMenu">
+                    <svg {{ _ico|safe }}><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <div class="agnes-search-add-menu" id="agnesSearchAddMenu" role="menu" aria-label="Add to a new chat" hidden>
+                    <button type="button" role="menuitem" data-chat-tool="data"><svg {{ _ico|safe }}><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5M8.5 12.5h7M8.5 16h7M12 12.5V19"/></svg><span><b>Data file</b><small>CSV, Parquet, Excel</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="media"><svg {{ _ico|safe }}><rect x="4" y="4.5" width="16" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m20 15-4.5-4.5L6 20"/></svg><span><b>Image or document</b><small>Or paste or drop one in the chat</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="artifact"><svg {{ _ico|safe }}><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5M9 13h6M9 16.5h4"/></svg><span><b>Artifact</b><small>A page you can read</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="store"><svg {{ _ico|safe }}><path d="M7 7.5h3V6a2 2 0 1 1 4 0v1.5h3A1.5 1.5 0 0 1 18.5 9v3h-1.5a2 2 0 1 0 0 4h1.5v2.5A1.5 1.5 0 0 1 17 20H7a1.5 1.5 0 0 1-1.5-1.5V9A1.5 1.5 0 0 1 7 7.5Z"/></svg><span><b>Skill, agent or plugin</b><small>Lands in your Plugins</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="existing"><svg {{ _ico|safe }}><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.7h3.7M12 8v4.2l2.8 1.8"/></svg><span><b>Previous upload</b><small>From another conversation</small></span></button>
+                </div>
+            </div>
+            <textarea id="global-search" class="agnes-search-input" rows="1"
+                   role="combobox" aria-expanded="true" aria-haspopup="listbox"
+                   aria-controls="globalSearchResults" aria-autocomplete="list"
+                   autocomplete="off" spellcheck="false"
+                   aria-label="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}{% else %}Search{% endif %}"
+                   placeholder="{% if _search_unified %}Ask or search…{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}"></textarea>
+            <span class="agnes-search-context" id="agnesSearchContext" hidden>
+                <span class="agnes-search-context-kind"></span>
+                <span class="agnes-search-context-name"></span>
+                <button type="button" class="agnes-search-context-clear" aria-label="Don't ask about this">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+            </span>
+            <button type="button" class="agnes-search-send" id="agnesSearchSend" aria-label="Ask {{ instance_brand_short or 'Agnes' }}" disabled>
+                <svg {{ _ico|safe }}><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+        </div>
+        <span class="ai-beam-trace" aria-hidden="true"><span class="ai-beam-comet"></span><span class="ai-beam-comet ai-beam-comet--second"></span></span>
+        </div>
+        <button type="button" class="agnes-search-cancel" id="agnesSearchCancel">Cancel</button>
+    </div>
+    {% else %}
+    <div class="agnes-search-head">
+        <svg class="agnes-search-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <input type="text" id="global-search" class="agnes-search-input"
+               role="combobox" aria-expanded="true" aria-haspopup="listbox"
+               aria-controls="globalSearchResults" aria-autocomplete="list"
+               autocomplete="off" spellcheck="false"
+               aria-label="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}{% else %}Search{% endif %}"
+               placeholder="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}">
+        <kbd class="agnes-search-esc">Esc</kbd>
+    </div>
+    {% endif %}
+    {% if _search_unified %}<div class="agnes-search-panel">{% endif %}
+    <div class="agnes-search-results" id="globalSearchResults" role="listbox" aria-label="Search results"></div>
+    <div class="agnes-search-status" id="globalSearchStatus" role="status" aria-live="polite" hidden></div>
+    <div class="agnes-search-foot" aria-hidden="true">
+        <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+        <span><kbd>↵</kbd> open</span>
+        {% if _search_unified %}<span><kbd>⇧</kbd><kbd>↵</kbd> new line</span><span><kbd>Esc</kbd> close</span>{% elif can_chat %}<span>Type a question to ask {{ instance_brand_short or 'Agnes' }}</span>{% endif %}
+    </div>
+    {% if _search_unified %}</div>{% endif %}
+    <script type="application/json" id="agnes-search-pages">{{ _search_pages | tojson }}</script>
+    <script type="application/json" id="agnes-search-asks">{{ _search_asks | tojson }}</script>
+</dialog>
+<dialog class="rail-shortcuts" id="rail-shortcuts" aria-labelledby="rail-shortcuts-title">
+    <div class="rail-shortcuts-body">
+        <div class="rail-shortcuts-head">
+            <h2 class="rail-shortcuts-title" id="rail-shortcuts-title">Keyboard shortcuts</h2>
+            <button type="button" class="rail-shortcuts-close" data-rail-shortcuts-close aria-label="Close">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+        </div>
+        <dl class="rail-shortcuts-list">
+            <div class="rail-shortcuts-row"><dt>{{ 'Ask or search' if _search_unified else 'Search' }}</dt><dd><kbd data-shortcut-key="search">⌘K</kbd></dd></div>
+            {% if can_chat %}
+            <div class="rail-shortcuts-row"><dt>New chat</dt><dd><kbd data-shortcut-key="new-chat">⇧⌘O</kbd></dd></div>
+            {% endif %}
+            {% if not _admin_mode and nav_style != 'topbar' %}
+            <div class="rail-shortcuts-row rail-shortcuts-row--wide"><dt>Collapse or expand the sidebar</dt><dd><kbd data-shortcut-key="toggle">⌘\</kbd></dd></div>
+            {% endif %}
+            <div class="rail-shortcuts-row"><dt>Open Help</dt><dd><kbd>?</kbd></dd></div>
+        </dl>
+    </div>
+</dialog>

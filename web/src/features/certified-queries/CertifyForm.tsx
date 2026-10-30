@@ -314,8 +314,15 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
         onCancel={() => setRevokeOpen(false)}
         onConfirm={() => void revoke()}
       >
-        <Label htmlFor="cq-revoke-reason">Reason</Label>
-        <TextInput id="cq-revoke-reason" value={reason} maxLength={500} onValueChange={setReason} />
+        <FormGroup>
+          <Label htmlFor="cq-revoke-reason">Reason</Label>
+          <TextInput
+            id="cq-revoke-reason"
+            value={reason}
+            maxLength={500}
+            onValueChange={setReason}
+          />
+        </FormGroup>
       </ConfirmAction>
     </section>
   )

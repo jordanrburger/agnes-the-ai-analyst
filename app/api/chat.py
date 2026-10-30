@@ -41,6 +41,7 @@ from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, inbound
 from app.chat.agent_conversations import (
     is_agent_thread,
+    is_main_conversation,
     is_topic,
     main_conversation_runnable,
     refuse_agent_thread,
@@ -94,7 +95,7 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
@@ -554,6 +555,11 @@ async def create_session(
                 "hint": "use profile artifact-discuss with profile_context {artifact_id, ask: true}",
             },
         )
+    if body.profile == WORKFLOW_DESIGNER_SLUG and not body.profile_context:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": "the workflow designer needs {artifact_id}"},
+        )
     context_text: str | None = None
     bound = None
     from app.chat.artifact_chat import is_bound_discuss_request
@@ -695,16 +701,7 @@ def _conversation_agent(agent_ref: str, user: dict) -> dict:
     return row
 
 
-def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
-    """The caller's conversations with ``agent_id``, newest first. With agent
-    conversations on, that is only the main conversation; otherwise the
-    ordinary web chats with the agent: no builder/profile sessions, no
-    co-sessions, no topics, no automated runs."""
-    from app.chat.agent_conversations import conversations_enabled, is_main_conversation
-
-    listed = repo.list_agent_sessions(user["email"], agent_id)
-    if conversations_enabled():
-        return [s for s in listed if is_main_conversation(s) and not s.archived]
+def _plain_web_conversations(listed: list[Any]) -> list[Any]:
     rows = [
         s
         for s in listed
@@ -716,6 +713,24 @@ def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
     ]
     unattended = unattended_session_ids(s.id for s in rows)
     return [s for s in rows if s.id not in unattended]
+
+
+def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    listed = repo.list_agent_sessions(user["email"], agent_id)
+    if conversations_enabled():
+        return [s for s in listed if is_main_conversation(s) and not s.archived]
+    return _plain_web_conversations(listed)
+
+
+def _earlier_web_conversations(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    if not conversations_enabled():
+        return []
+    listed = [s for s in repo.list_agent_sessions(user["email"], agent_id) if not is_agent_thread(s)]
+    return [s for s in _plain_web_conversations(listed) if s.message_count and not s.archived]
 
 
 def _live_conversation(rows: list[Any]) -> Any | None:
@@ -873,10 +888,11 @@ async def list_agent_conversations(
     user: dict = Depends(require_chat_access),
 ):
     _reject_restricted_principal(user, "list agent conversations")
-    _agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    agent, repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
-    return {"live_session_id": live_id, "items": _conversation_items(rows, live_id)}
+    earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
+    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier], live_id)}
 
 
 def _owned_agent_runs(agent: dict, user: dict) -> bool:
@@ -1544,6 +1560,13 @@ def list_sessions(
         # a page showing v3 never found v3's conversation once a v4 one
         # existed. Ignored for any other profile (nothing is bound there).
         bound = version if profile == ARTIFACT_COMPANION_SLUG else None
+        if profile == WORKFLOW_DESIGNER_SLUG:
+            from app.chat.workflow_designer import require_designer_access
+
+            try:
+                require_designer_access(subject, user)
+            except CompanionRefused as refused:
+                raise refused.http() from refused
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the

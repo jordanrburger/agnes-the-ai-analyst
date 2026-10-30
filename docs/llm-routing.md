@@ -176,7 +176,7 @@ ai:
   vertex:
     project_id: "my-gcp-project"   # or env ANTHROPIC_VERTEX_PROJECT_ID
     region: "global"               # or a specific region; env CLOUD_ML_REGION
-  model: "claude-haiku-4-5-20251001"   # first-party ids accepted; dated ids
+  model: "claude-haiku-5-5"   # first-party ids accepted; dated ids
                                        # translate to the @-form automatically
 ```
 `structured_output` is ignored for vertex — like the anthropic provider it
@@ -192,7 +192,7 @@ ai:
   provider: "openai_compat"
   base_url: "https://litellm.example.com"
   api_key: "${LLM_API_KEY}"
-  model: "claude-haiku-4-5-20251001"
+  model: "claude-haiku-5-5"
 ```
 
 **Single-vendor deployment (direct Anthropic):**
@@ -200,7 +200,7 @@ ai:
 ai:
   provider: "anthropic"
   api_key: "${ANTHROPIC_API_KEY}"
-  model: "claude-haiku-4-5-20251001"
+  model: "claude-haiku-5-5"
 ```
 
 **Legacy (existing deployments, no changes needed):**
@@ -327,9 +327,8 @@ improvement agent and memory-check drafting build one client through
 
 Session facet extraction keeps `session_analysis.model`. On Vertex, Haiku 5.5
 is `claude-haiku-5-5` with no `@` date suffix, and it must be enabled in the
-project's Model Garden. An `ai.vertex.model_regions` entry keyed on
-`claude-haiku-4-5` does not apply to it; add one for `claude-haiku-5-5` if the
-configured region does not serve it.
+project's Model Garden. Add an `ai.vertex.model_regions` entry for
+`claude-haiku-5-5` if the configured region does not serve it.
 
 **Ops note before flipping a production instance to Vertex:** verify Claude
 model availability in the target region's Vertex AI Model Garden (not every
@@ -396,3 +395,282 @@ working unchanged.
 | Config migration breaks existing instances | Low | Backward compat shim for legacy config shape |
 | New `openai` dependency conflicts | Low | Standard package, declared in `pyproject.toml` |
 | Corporate Memory regression | Medium | Expanded behavior tests covering all current logic |
+
+## In-process LLM runtime
+
+Behind the `inprocess_llm_runtime` rollout switch (off by default, see
+[`feature-flags.md`](feature-flags.md)), every extractor the factory builds
+(`create_extractor`, `create_extractor_from_env_or_config`,
+`create_vertex_extractor`) and the personal
+artifact agent's wakes run on Pydantic AI inside the Agnes process instead of
+the provider SDK clients above. The `StructuredExtractor` contract, its retry,
+truncation and deadline semantics and its error types do not change:
+`connectors/llm/runtime.py` builds the model and maps provider errors,
+`connectors/llm/pydantic_ai_provider.py` is the extractor.
+
+| `ai.provider` | Model | Credentials |
+|---|---|---|
+| `anthropic` | a Claude id | the AI key (`ai/api_key`), else `ai.api_key` |
+| `vertex` | a Claude id, or a Gemini id (`gemini-…`) | Google ADC with `ai.vertex.project_id` and `region`; `model_regions` applies to both |
+| `google` | a Gemini id; `ai.model` is required | the AI key |
+| `openai` | an OpenAI id; `ai.model` is required | the AI key |
+| `openai_compat` | whatever the endpoint serves | the AI key, `ai.base_url` (allowlisted), `ai.structured_output` |
+
+`google` and `openai` exist only while the switch is on: with it off the
+factory refuses them with a message naming the switch, and `/admin/server-config`
+does not offer them. Both need an explicit model:
+
+```yaml
+ai:
+  provider: google
+  model: gemini-2.5-flash
+```
+
+```yaml
+ai:
+  provider: openai
+  model: gpt-5-mini
+```
+
+Gemini on Vertex keeps the `vertex` block and names a Gemini model:
+
+```yaml
+ai:
+  provider: vertex
+  model: gemini-2.5-flash
+  vertex:
+    project_id: my-gcp-project
+    region: global
+```
+
+For `openai_compat`, `ai.structured_output` keeps its three layers: `strict` is
+JSON Schema only, `json` falls back to `response_format: json_object`, and
+`auto` falls back further to JSON requested in the prompt.
+
+**Personal artifact agent.** A Claude `personal_agent.model` keeps the
+credentials it uses today, from `chat.llm` (API key, workload identity or
+Vertex). A model id that is not Claude is served by the `ai:` provider, so
+`personal_agent.model: gemini-2.5-flash` with `ai.provider: vertex` runs the
+wakes on Gemini in the instance's own Google Cloud project. The wake keeps its
+limits (model calls, tool calls, input and output tokens, deadline), its
+per-call budget reservation and its stop rules; every model request of the
+Pydantic AI run passes through one guard that applies them.
+
+**Usage and cost.** Calls land in the `llm_calls` ledger with the same four
+token kinds as before (`input_tokens` is the uncached remainder). A model that
+is not in the Claude price table (`src/llm_pricing.py`) is priced from the
+`genai-prices` snapshot bundled with the release, at write time, in the
+records the runtime writes (the ledger row and the personal agent's budget);
+a model neither knows is priced at the default tier, as before. Pricing never
+reads the switch, so turning it off changes no stored figure, and every
+surface that reprices stored usage (a Codex session among them) prices as it
+did before.
+
+**Agent profiles on the tools runtime.** An agent whose runtime is `tools` runs
+its agent API, schedule, trigger and delegated runs on this runtime instead of
+a sandbox: a Pydantic AI agent in the Agnes process whose only tools are the
+Agnes MCP tools the agent reaches, under the same authority, action policy,
+unattended approvals, chat limits and budgets as a sandboxed run. Its model is
+the agent's pinned model, else `chat.llm.model`, and must be a Claude model,
+served with the `chat.llm` credentials as in a sandbox; the `ai:` provider is
+never used for agent runs. Most tools load on demand through the provider's
+native tool search.
+Every call lands in `llm_calls` (workload `agent_api`), priced at write time like
+the rest of this runtime, and in `llm_usage`. Details:
+[`agents.md`](agents.md#agent-runtime-sandbox-or-tools).
+
+**Not covered.** Chat, Slack, the session API and every agent run on the
+sandbox runtime keep their engine ([`cloud-chat.md`](cloud-chat.md)). Server calls that still
+use the Anthropic SDK whatever the switch says: auto-titles and the chat
+readiness probe (they follow `chat.llm`), fact extraction (Batches API), scan
+OCR and image transcription, anonymization, agent avatars, and the store
+guardrails reviews and the telemetry question when they run on an Anthropic key
+(on Vertex they go through `create_vertex_extractor` and so the runtime).
+
+## Model routing (`llm_model_routing`)
+
+Behind the `llm_model_routing` rollout switch (off by default, see
+[`feature-flags.md`](feature-flags.md)), an admin chooses the model for each
+kind of server-side AI call instead of every call using the model its feature
+setting or `ai.model` names. Nothing changes until `ai.routes` or `ai.tiers`
+is set. Chat, Slack and every sandboxed agent run keep their own engine and
+are not routed.
+
+### Keys
+
+All three live under `ai:` in `instance.yaml` (editable in `/admin/server-config`)
+and are read on every call, so a change applies to the next call without a
+restart.
+
+```yaml
+ai:
+  tiers:
+    light: claude-haiku-5-5
+    standard: claude-sonnet-5
+    heavy: claude-opus-5
+  routes:
+    session_analysis/session_facets: light
+    corporate_memory: standard
+    knowledge: gemini-2.5-flash
+  cascades:
+    session_analysis/session_facets: standard
+```
+
+- **`ai.tiers`** maps `light`, `standard` and `heavy` to model ids. The names
+  `haiku`, `sonnet` and `opus` are accepted anywhere a tier is named, as
+  aliases of `light`, `standard` and `heavy`. A tier left unset falls back to
+  today's `MODEL_TIERS` in `connectors/llm/factory.py` (`haiku`, `sonnet`,
+  `opus`), so setting only `heavy` changes only `heavy`.
+- **`ai.routes`** maps a key to a tier name or a concrete model id. A key is a
+  `workload` (every purpose of that workload) or `workload/purpose` (that
+  purpose only). The more specific key wins.
+- **`ai.cascades`** maps the same keys to the tier or model a failed answer
+  is rerun on. A cascade needs a route under the same key.
+
+A workload is a name from `WORKLOADS` in `src/observability/llm_context.py`,
+the same label the call carries into `llm_calls`; a purpose is the free-text
+label under it. `agnes admin telemetry llm-routes` lists the ones the ledger
+has seen.
+
+### Resolution order
+
+The first match wins.
+
+| Step | Switch on | Switch off |
+|---|---|---|
+| 1 | The agent's pinned model, when the call runs for an agent that has one | the same |
+| 2 | `ai.routes[workload/purpose]`, then `ai.routes[workload]` | skipped |
+| 3 | The feature's own model setting (`session_analysis.model` and the like) | the same |
+| 4 | The call site's default tier, resolved through `ai.tiers` then `MODEL_TIERS` | the call site's default tier, resolved through `MODEL_TIERS` only (`ai.tiers` is ignored) |
+| 5 | `ai.model` | `ai.model` |
+| 6 | The built-in default model | the same |
+
+So with the switch on, an explicit route beats the feature's own model
+setting; with it off, `ai.routes`, `ai.tiers` and `ai.cascades` are inert and
+every call resolves as before. Only a call site that hard-codes a model
+declares a default tier (auto-titles declare `light`), which is why step 4
+gives the same answer as before while the switch is off. A route target that
+is a tier name resolves through `ai.tiers`; anything else is used as a model
+id.
+
+The route is resolved once per extractor, when the extractor is built, not on
+every call. A long-lived caller builds a new extractor per unit of work (a
+turn, a run, a batch), so a config change reaches the next unit. The span
+attribute `agnes.route_source` records why a model was chosen: `agent_pin`,
+`route:<key>`, `legacy`, `default_tier:<tier>`, `ai.model` or `default`.
+
+### Cascade
+
+A cascade reruns a structured call once on a stronger model. It triggers when
+the first model's answer fails with `LLMFormatError` (which includes
+`LLMTruncatedError`) or `LLMRefusalError`, after that model's own retries are
+spent. It makes one hop only, so a cascade target has no cascade of its own.
+Timeouts, quota errors and provider errors do not trigger it, and are raised
+as they are. Both attempts share the caller's one deadline: if the first
+attempt used it up, the call fails with a timeout instead of starting the
+second. The ledger records both calls, and the usage the caller sees is the
+sum of the two.
+
+### Call sites with special rules
+
+- **Claude-only workloads.** `auto_title`, `readiness`, `extraction`, `ocr`,
+  `vision`, `anonymization` and `store_guardrails` call the Anthropic SDK
+  directly, on every provider including `openai_compat`, and accept only a
+  Claude model. Except `readiness`, they take their model id from the route
+  (or, for `auto_title`, from its default tier `light`) but get no cascade.
+  The readiness probe is not migrated: it follows `chat.llm` whatever the
+  routes say. With the switch on, a Claude-only call whose resolved model or
+  cascade does not start with `claude-` (a route to another model, or a tier
+  whose `ai.tiers` model is not Claude) drops that decision, resolves as with
+  the switch off and logs one warning naming the workload, the key and the
+  rejected model.
+- **Corporate memory.** One memory run makes several kinds of call. With the
+  switch on and at least one `corporate_memory/<purpose>` route or cascade
+  set, the memory client resolves each purpose on its own (for example
+  `corporate_memory/memory_check_draft`), once per run. A route or agent pin
+  that matches takes over with no fallback. Without a match, memory builds as
+  before, including its fallback to the session analysis model.
+- **Workflow approvals.** The approver agent's own model is a pin, and no
+  route overrides it. An approver with no model of its own follows the default
+  chain.
+- **Guardrails second opinion.** The store guardrails first review is routed
+  as `store_guardrails` (purpose `llm_review`). The second opinion overrides
+  the first verdict, so it may never be weaker. With the switch on it runs on
+  the tier one above the model the first review actually used (on the ladder
+  `light`, `standard`, `heavy` resolved through `ai.tiers` over `MODEL_TIERS`)
+  when that model costs at least as much per input token as the first one, by
+  `src/llm_pricing.py`. Otherwise it runs on the most expensive of: that next
+  tier, the configured second-opinion model (one `MODEL_TIERS` step above the
+  configured review model), and the first review's model itself. A tie goes to
+  the earlier in that order; a model with no price is left out, and if none
+  has a price the configured second-opinion model runs. With the switch off,
+  the configured second-opinion model runs, as before. The second opinion is
+  never routed: a `store_guardrails/llm_review_second_opinion` key is refused
+  on save. A verdict records the model the first review ran on as its
+  `review_model`, and an earlier verdict is reused only when that matches the
+  model the first review would run on now. The audit records the model that
+  ran.
+- **Gateways.** With `ai.provider: openai_compat`, the resolver still falls
+  back to `MODEL_TIERS` for a tier that `ai.tiers` leaves unset, and those are
+  Claude ids a gateway cannot serve. Two checks catch it: a save that names
+  such a tier is refused with `ai_route_tier_unset_on_gateway`, and the routes
+  view warns `tier_unset_on_gateway` for a stored route or cascade that does.
+  Set the tier in `ai.tiers`, or name the gateway's model in the route.
+
+### What is refused on save
+
+A save to `POST /api/admin/server-config` that touches `ai.tiers`,
+`ai.routes` or `ai.cascades` is refused with 422 and one of these error
+codes, whichever switch state:
+
+| Code | Refused when |
+|---|---|
+| `ai_tier_unknown` | `ai.tiers` names something other than `light`, `standard`, `heavy` (or an alias), or is not a map |
+| `ai_route_bad_key` | a route or cascade key is not `workload` or `workload/purpose` with non-blank parts, has spaces around a part, is `store_guardrails/llm_review_second_opinion` (derived from the first review, never routed), or the section is not a map |
+| `ai_route_unknown_workload` | the key's workload is not in `WORKLOADS` |
+| `ai_route_empty_target` | a route, cascade or tier value is blank |
+| `ai_route_claude_only_workload` | a Claude-only route or cascade resolves to a model that is not a Claude id (a tier counts by its model in `ai.tiers`, else `MODEL_TIERS`), or an `ai.tiers` value that is not Claude would land on a Claude-only route or cascade that names that tier; checked on every provider |
+| `ai_route_not_claude_runtime_off` | a non-Claude model is given while `inprocess_llm_runtime` is off (not checked on `openai_compat`) |
+| `ai_route_tier_unset_on_gateway` | on `openai_compat`, a route or cascade names a tier that has no model in `ai.tiers` |
+| `ai_cascade_without_route` | a cascade key has no route under the same key |
+
+Only the keys in the save are checked, against the config as it would be
+after the save. A later change to `ai.provider` or `ai.tiers` can therefore
+leave a stored route inconsistent; the routes view below flags that.
+
+### Reading the routes
+
+`GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` and
+`agnes admin telemetry llm-routes [--window 7d] [--json]` (admin only,
+Postgres-backed instances, and only while the `llm_model_routing` switch is
+on; with it off the endpoint answers `404 llm_model_routing_disabled`) show one row per workload and purpose that the
+ledger saw in the window or that `ai.routes` or `ai.cascades` names:
+
+- `model`, `cascade_model` and `source`, as the resolver gives them now;
+- `observed_models`, the models the ledger recorded for that workload and
+  purpose in the window, so a row where the configured model and the observed
+  models differ shows a route that was just changed, a pin, or a call site
+  that does not follow the route;
+- `calls`, `cost_usd`, `format_failures` (failed calls whose error was a
+  format, truncation or refusal error, which is what a cascade reacts to) and
+  `max_input_tokens`;
+- `warnings`.
+
+The view warns instead of refusing, because these depend on the ledger or on
+other settings:
+
+| Warning | Meaning |
+|---|---|
+| `unseen_purpose` | a route or cascade names a workload and purpose the ledger has no call for in the window, often a typo |
+| `cascade_without_route` | a cascade has no route under its key, so it never runs |
+| `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
+| `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
+| `unknown_model` | the model, an observed model or the cascade model has no price in the price table and is not a current Claude model |
+| `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
+
+Before turning the switch on, an admin checks a route in two places. The save
+itself refuses every route the resolver would reject (the codes above), with
+the switch on or off. `agnes admin telemetry llm-cost` with `--by workload`,
+`--by purpose` and `--by model` shows the calls made today one dimension at a
+time, enough to confirm a workload or purpose is in use before routing it. The
+routes view, which joins the three, confirms the result once routing is live.

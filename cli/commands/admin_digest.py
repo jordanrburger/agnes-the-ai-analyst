@@ -34,6 +34,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_get, api_post, api_delete, api_put
+from cli.lib.user_input import read_user_text
 
 admin_digest_app = typer.Typer(help="Maintained digest CRUD (K4)")
 
@@ -174,7 +175,7 @@ def _resolve_instructions(instructions: Optional[str], instructions_file: Option
         if not path.exists():
             typer.echo(f"Error: instructions file not found: {path}", err=True)
             raise typer.Exit(2)
-        return path.read_text(encoding="utf-8").strip()
+        return read_user_text(path).strip()
     if instructions:
         return instructions
     typer.echo("Error: one of --instructions / --instructions-file is required.", err=True)

@@ -137,6 +137,8 @@ class TestAGrantIsAccess:
         client.post(f"/api/store/entities/{eid}/install", cookies=member)
         from src.repositories import user_store_installs_repo
 
+        detail = client.get(f"/api/marketplace/flea/{eid}/detail", cookies=member)
+        assert detail.json()["installable"] is True, detail.text
         served = user_store_installs_repo().list_for_user(mid, [eid])
         assert eid in [row["id"] for row in served], "installed, and served to nobody"
         # ...and the same call without the grant set serves nothing, which is
@@ -185,32 +187,6 @@ class TestAGrantIsNotAnOverride:
 # ── The builder's side of it ────────────────────────────────────────────────
 
 
-def test_the_builder_offers_three_tiers():
-    """Two tiers were the whole choice — only me, or the entire instance — and
-    the middle one is the common case."""
-    from pathlib import Path
-
-    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "skills.html").read_text()
-    for tier in ("private", "groups", "everyone"):
-        assert f"accessOpt('{tier}'" in page, f"the {tier} tier is missing"
-    # "These groups" is a private row plus grants — not a third `access` value
-    # the API has never accepted.
-    assert "draft.access = tier === 'everyone' ? 'everyone' : 'private';" in page, (
-        "the builder is inventing an access value the store API does not take"
-    )
-
-
-def test_the_builder_writes_the_grants_after_the_row_exists():
-    from pathlib import Path
-
-    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "skills.html").read_text()
-    assert "'/api/sharing/store_entity/'" in page, "the chosen groups are never granted anything"
-    assert "function shareAfterSave" in page
-    # A grant that did not land is the difference between "shared with Finance"
-    # and "shared with nobody", and it is invisible on the next page.
-    assert "Saved, but not shared" in page, "a sharing failure is swallowed"
-
-
 def test_sharing_a_store_entity_is_owner_scoped_not_admin_only():
     """The author shares their own item with groups they are in; an admin can
     reach any group. That is `app/services/library_sharing.py`'s existing
@@ -223,7 +199,7 @@ def test_sharing_a_store_entity_is_owner_scoped_not_admin_only():
 
 
 class TestPrivateIsNeverOrganizationPublished:
-    """"Organization" is a trust mark, and a private item has no organization.
+    """ "Organization" is a trust mark, and a private item has no organization.
 
     The builder stamped `publisher_kind: 'organization'` on anything an ADMIN
     created, independent of the private/everyone choice they had just made.
@@ -339,9 +315,7 @@ class TestPrivateIsNotSubmittedForReview:
         from src.repositories import store_submissions_repo
 
         statuses = [s["status"] for s in store_submissions_repo().list_for_entity(eid)]
-        assert "review_error" not in statuses, (
-            "the reaper turned a never-submitted Private row into a review error"
-        )
+        assert "review_error" not in statuses, "the reaper turned a never-submitted Private row into a review error"
 
     def test_admin_can_review_an_unpublished_row_before_publishing(self, client, monkeypatch):
         """The admin's publish-time path: Retry accepts the parked status."""
@@ -354,9 +328,7 @@ class TestPrivateIsNotSubmittedForReview:
 
         sub_id = store_submissions_repo().list_for_entity(eid)[0]["id"]
         r = client.post(f"/api/admin/store/submissions/{sub_id}/retry", cookies=admin)
-        assert r.status_code not in (409,), (
-            f"admin cannot review a Private row before publishing it: {r.text}"
-        )
+        assert r.status_code not in (409,), f"admin cannot review a Private row before publishing it: {r.text}"
 
 
 class TestPrivateItemKeepsItsPublisher:
@@ -593,4 +565,3 @@ class TestSharingReleasesTheDeferredReview:
 
         assert [first, second] == [True, False], "the second caller must find the transition taken"
         assert scheduled == ["sub-1"], f"the review must be queued exactly once, got {scheduled}"
-

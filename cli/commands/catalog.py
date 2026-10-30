@@ -100,8 +100,17 @@ def catalog(
         refresh_mode = t.get("refresh_mode") or "-"
         typer.echo(
             f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
-            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}"
+            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}{_retirement_label(t)}"
         )
+
+
+def _retirement_label(table: dict) -> str:
+    retired = table.get("retired")
+    if retired:
+        successor = retired.get("replaced_by")
+        return f"  [retired; use {successor}]" if successor else "  [retired]"
+    replaces = table.get("replaces") or []
+    return f"  [replaces {', '.join(replaces)}]" if replaces else ""
 
 
 def _list_metrics(as_json: bool, category: Optional[str] = None, filters: Optional[dict] = None) -> None:

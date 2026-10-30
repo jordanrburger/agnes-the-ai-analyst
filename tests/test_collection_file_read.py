@@ -452,10 +452,6 @@ class TestAPdfWhoseBytesAreGoneStillReads:
         body = r.json()
         assert body["text"] == "Quarterly revenue was 4.2M."
         assert body["raw_url"] is None, "a URL that would 404 must not be handed to the modal"
-        # `kind` is what file_preview.js switches on — NOT `raw_url`. Leaving
-        # it "pdf" builds an <iframe> and assigns the URL unconditionally, so
-        # a null URL renders a blank frame with no error handler: the broken
-        # embed the 404 existed to prevent, reached another way.
         assert body["kind"] == "text", "the modal would draw an embed it has no source for"
         assert body["source"] == "extracted", "the modal's provenance note keys on this"
 
@@ -520,7 +516,7 @@ class TestCliCatPagesThroughTheFile:
     def test_default_prints_the_whole_file_with_no_warning(self):
         fake, calls = self._server()
         with patch("cli.commands.collections.api_get_json", side_effect=fake):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1"])
+            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--raw"])
         assert r.exit_code == 0, r.output
         assert r.output.startswith(self.FULL), "pages must be concatenated verbatim"
         assert "truncated" not in r.output.lower(), "the whole file was printed; nothing to warn about"
@@ -529,7 +525,7 @@ class TestCliCatPagesThroughTheFile:
     def test_limit_larger_than_a_page_keeps_paging_up_to_the_limit(self):
         fake, calls = self._server()
         with patch("cli.commands.collections.api_get_json", side_effect=fake):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--limit", "4000"])
+            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--limit", "4000", "--raw"])
         assert r.exit_code == 0, r.output
         assert r.output.startswith(self.FULL[:4_000])
         assert self.FULL[:4_001] not in r.output

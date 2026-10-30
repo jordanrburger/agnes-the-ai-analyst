@@ -388,6 +388,139 @@ def llm_cost(
         typer.echo(f"  note: {note}")
 
 
+@app.command("llm-routes", rich_help_panel=_SECTION_USAGE)
+def llm_routes(
+    window: str = typer.Option("7d", "--window", help="1d|7d|30d|all"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Show which model each LLM workload and purpose routes to.
+
+    One row per workload/purpose seen in the window or configured in
+    `ai.routes`: the model, why it was chosen, calls, cost, format failures
+    and any warnings about the route.
+    """
+    if window not in ("1d", "7d", "30d", "all"):
+        typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/llm-routes", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404:
+        typer.echo("[err] llm-routes needs the llm_model_routing switch on", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "llm-routes")
+    data = resp.json()
+
+    if json_out:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    state = "on" if data.get("enabled") else "off"
+    typer.echo(f"LLM routes — window {data.get('window', window)}, model routing {state}")
+    tiers = data.get("tiers") or {}
+    if tiers:
+        typer.echo("  tiers: " + ", ".join(f"{name}={model}" for name, model in tiers.items()))
+    routes = data.get("routes") or []
+    if not routes:
+        typer.echo("  (no LLM calls recorded and no routes configured)")
+        return
+    typer.echo("")
+    typer.echo(f"  {'route':<38} {'model':<61} {'source':<30} {'calls':>6} {'cost':>10} {'fmt fail':>8}  warnings")
+    for r in routes:
+        key = r["workload"] + (f"/{r['purpose']}" if r.get("purpose") else "")
+        model = r["model"] + (f" -> {r['cascade_model']}" if r.get("cascade_model") else "")
+        observed = r.get("observed_models") or []
+        if observed and observed != [r["model"]]:
+            model += f" (used: {', '.join(observed)})"
+        typer.echo(
+            f"  {key[:37]:<38} {model[:60]:<61} {str(r.get('source', ''))[:29]:<30} "
+            f"{r.get('calls', 0):>6} ${r.get('cost_usd', 0):>9.4f} {r.get('format_failures', 0):>8}  "
+            f"{', '.join(r.get('warnings') or []) or '-'}"
+        )
+
+
+def _share_text(value: object) -> str:
+    return f"{value:.0%}" if isinstance(value, (int, float)) else "n/a"
+
+
+def _usd_text(value: object) -> str:
+    return f"${value:.4f}" if isinstance(value, (int, float)) else "n/a"
+
+
+def _seconds_text(value: object) -> str:
+    return f"{value:.1f}s" if isinstance(value, (int, float)) else "n/a"
+
+
+@app.command("shadow-runs", rich_help_panel=_SECTION_USAGE)
+def shadow_runs(
+    window: str = typer.Option("30d", "--window", help="1d|7d|30d|all"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Show how shadow runs on other models compared with the real agent runs.
+
+    Per model setup (the shadow model and the reviewer model it used) and
+    real-run length in model calls: runs, judged runs, the
+    share the judge found as good as the real answer, how often the real or
+    the shadow answer was better, the average cost and wall time of the real
+    run against the shadow run (judge excluded), and the share of answers a
+    review sent back for a revision.
+
+    Shadow runs are recorded on the server and never pulled locally, so there
+    is no --scope. Needs the llm_model_routing switch and a Postgres-backed
+    instance.
+    """
+    if window not in ("1d", "7d", "30d", "all"):
+        typer.echo(f"[err] window must be 1d|7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/shadow-runs", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404:
+        typer.echo("[err] shadow runs are off on this server (the llm_model_routing switch)", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "shadow-runs")
+    data = resp.json()
+
+    if json_out:
+        typer.echo(json.dumps({**data, "source": "server"}, indent=2, default=str))
+        return
+
+    t = data.get("totals") or {}
+    typer.echo(
+        f"Shadow runs — window {data.get('window', window)}: {t.get('runs', 0)} runs, {t.get('judged', 0)} judged, "
+        f"{_share_text(t.get('agree_share'))} as good, {_usd_text(t.get('spent_usd'))} spent"
+    )
+    groups = data.get("groups") or []
+    if groups:
+        typer.echo("")
+        typer.echo(
+            f"  {'setup':<30} {'reviewer':<16} {'calls':>5} {'runs':>5} {'judged':>6} {'as good':>7} "
+            f"{'real+':>5} {'shadow+':>7} {'real $':>9} {'shadow $':>9} {'real':>7} {'shadow':>7} {'revised':>7}"
+        )
+        for g in groups:
+            typer.echo(
+                f"  {str(g.get('arm') or '-')[:29]:<30} {str(g.get('reviewer_model') or '-')[:15]:<16} "
+                f"{g.get('real_model_calls', ''):>5} {g.get('runs', 0):>5} "
+                f"{g.get('judged', 0):>6} {_share_text(g.get('agree_share')):>7} {g.get('real_better', 0):>5} "
+                f"{g.get('shadow_better', 0):>7} {_usd_text(g.get('real_usd')):>9} "
+                f"{_usd_text(g.get('shadow_usd')):>9} {_seconds_text(g.get('real_s')):>7} "
+                f"{_seconds_text(g.get('shadow_s')):>7} {_share_text(g.get('revised_share')):>7}"
+            )
+    for note in data.get("notes") or []:
+        typer.echo("")
+        typer.echo(f"  note: {note}")
+    typer.echo("")
+    typer.echo("source: server")
+
+
 @app.command("web-journeys", rich_help_panel=_SECTION_USAGE)
 def web_journeys(
     window: str = typer.Option("7d", "--window", help="1d|7d|30d"),
@@ -784,7 +917,7 @@ def ingest_status(
 ):
     """Show the state of session telemetry ingest.
 
-    Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities.
+    Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities, the inbox of batches stored but not yet processed.
     """
     resp = api_get("/api/admin/telemetry/ingest")
     _identity_error(resp, "telemetry ingest-status")
@@ -798,6 +931,17 @@ def ingest_status(
         f"unassigned {data['unassigned_sessions']}, claimed {data['claimed_sessions']}"
     )
     typer.echo(f"identities: {data['identities']['total']} ({data['identities']['unassigned']} unassigned)")
+    inbox = data.get("inbox")
+    if inbox is not None:
+        typer.echo(f"store-first ingest: {'on' if data.get('store_first') else 'off'}")
+        oldest = inbox.get("oldest_pending_age_seconds")
+        waiting = f", oldest waiting {oldest:.0f} s" if oldest is not None else ""
+        typer.echo(f"telemetry inbox: {inbox['pending_rows']} pending ({inbox['pending_bytes']} bytes){waiting}")
+        failed = inbox.get("failed") or {}
+        if failed:
+            typer.echo(
+                "telemetry inbox failed: " + ", ".join(f"{reason} {count}" for reason, count in sorted(failed.items()))
+            )
 
 
 @app.command("required", rich_help_panel=_SECTION_SESSIONS)
@@ -858,6 +1002,127 @@ def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON inst
         typer.echo(
             f"! {member['email']:<40} last received {member['last_received_at'] or 'none retained'}  last session uploaded {active}"
         )
+
+
+_HEALTH_WINDOWS = ("1h", "24h", "7d", "30d")
+
+
+def _ms(value) -> str:
+    if value is None:
+        return "-"
+    return f"{value / 1000:g} s" if value >= 1000 else f"{value} ms"
+
+
+def _p95(timing: dict) -> str:
+    if timing["p95_ms"] is None:
+        return "-"
+    return f"over {_ms(timing['p95_ms'])}" if timing["p95_over"] else f"within {_ms(timing['p95_ms'])}"
+
+
+def _health_lines(data: dict) -> list[str]:
+    verdict, requests, headroom = data["verdict"], data["requests"], data["headroom"]
+    freshness, coverage = data["freshness"], data["coverage"]
+    period = data["period"]
+    lines = [
+        f"telemetry health, last {data['window']} ({period['since']} to {period['until']}, UTC)",
+        f"verdict: {verdict['state']} (loss measured: {'yes' if verdict['loss_measured'] else 'no'})",
+        f"  {verdict['headline']} {verdict['detail']}",
+    ]
+    lines += [
+        f"  - {item['text']}: {item['count']:,}" if item["count"] else f"  - {item['text']}"
+        for item in verdict["evidence"]
+    ]
+    outcomes = ", ".join(f"{row['outcome']} {row['requests']:,}" for row in requests["by_outcome"]) or "none"
+    lines.append(f"requests: {requests['total']:,} ({outcomes})")
+    ledger = data["ledger"]
+    if not ledger["covers_period"]:
+        lines.append(
+            f"  counting since {ledger['counting_since'] or 'no request yet'}; earlier minutes are not covered"
+        )
+    rate, utilisation, week = headroom["requests_per_minute"], headroom["utilisation"], headroom["week"]
+    lines += [
+        f"headroom: {headroom['slots_per_process']} slots per process, wait limit {_ms(headroom['wait_limit_ms'])}",
+        (
+            f"  slot utilisation peak {utilisation['peak']:.0%}, busy answers {headroom['busy_share']:.1%}, "
+            f"minutes close to the limit {headroom['hot_minutes']}"
+        ),
+        (
+            f"  slot wait {_p95(headroom['wait'])} (p95), max {_ms(headroom['wait']['max_ms'])}; "
+            f"ingest {_p95(headroom['ingest'])} (p95), max {_ms(headroom['ingest']['max_ms'])}"
+        ),
+        (
+            f"  database lock waits: peak {headroom['lock_waits']['peak_waiters']} backend(s) waiting, "
+            f"longest {_ms(headroom['lock_waits']['longest_ms'])}, in {headroom['lock_waits']['minutes']} minute(s)"
+        ),
+        (
+            f"  requests per minute: mean {rate['mean']}, peak {rate['peak']}; "
+            f"7-day peak {week['requests_per_minute_peak']}, slot utilisation {week['utilisation_peak']:.0%}"
+        ),
+        (
+            f"reports: {freshness['sessions_behind']:,} session(s) received but not yet in the reports; "
+            f"they include everything received until {freshness['reports_current_until']}"
+        ),
+        (
+            f"  projection jobs queued {freshness['queued_jobs']}, running {freshness['running_jobs']}, "
+            f"overdue {freshness['overdue_seconds']} s, failed in the period {freshness['failed_jobs_in_period']}"
+        ),
+    ]
+    required = coverage["required"]
+    if not required["configured"]:
+        lines.append(f"coverage: nobody is required to send ({required['setting']} is empty)")
+    elif not required["people"]:
+        lines.append(f"coverage: the required groups have no members ({required['setting']})")
+    else:
+        lines.append(
+            f"coverage: {required['people']} required people, {required['sent']} sent in the period, "
+            f"{required['never_sent']} never sent, {required['quiet']} sent earlier but not in the period"
+        )
+    senders, nobody = coverage["senders"], coverage["sessions_without_account"]
+    lines += [
+        f"  {senders['sent']} people sent telemetry in the period, {senders['new_senders']} for the first time",
+        (
+            f"  {nobody['sessions_in_period']:,} session(s) in the period belong to no account "
+            f"({nobody['sessions_total']:,} in all); assign them with `agnes admin telemetry identities --unassigned`"
+        ),
+    ]
+    rejected = coverage["rejected"]
+    lines.append(
+        f"  requests with a token the server refuses: {rejected['identified_requests']:,} from known tokens, "
+        f"{rejected['anonymous_requests']:,} from unknown or missing ones"
+    )
+    for token in rejected["tokens"]:
+        who = token["user_email"] or token["user_id"] or "unknown owner"
+        name = token["token_name"] or token["token_id"] or "-"
+        lines.append(f"  ! {who}  token {name}: {token['reason_text']} ({token['requests']:,} requests)")
+    lines.append("what this page cannot see:")
+    lines += [f"  - {spot['title']}" for spot in data["blind_spots"]]
+    return lines
+
+
+@app.command("health", rich_help_panel=_SECTION_SESSIONS)
+def health(
+    window: str = typer.Option("24h", "--window", help="Period to cover: 1h, 24h, 7d or 30d."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a summary."),
+):
+    """Show whether session telemetry is being refused, kept up with and complete.
+
+    The verdict, the receiver's refused requests, how close it is to its limit, how far the reports are behind and who is covered.
+    Missing events are not measured yet, so a good verdict never means nothing was lost.
+    """
+    if window not in _HEALTH_WINDOWS:
+        typer.echo(f"[err] --window must be one of {', '.join(_HEALTH_WINDOWS)}", err=True)
+        raise typer.Exit(2)
+    resp = api_get("/api/admin/telemetry/health", params={"window": window})
+    if resp.status_code == 404:
+        typer.echo("[err] telemetry health is not switched on on this server (features.telemetry_health)", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "telemetry health")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    for line in _health_lines(data):
+        typer.echo(line)
 
 
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)

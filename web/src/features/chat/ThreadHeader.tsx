@@ -23,7 +23,9 @@ export const ThreadHeader = ({
   menu,
   secondaryAction,
   onOpenAgent,
+  titleOpensAgent = false,
   showChip = true,
+  status,
 }: {
   title: string
   agent: ThreadAgent
@@ -34,10 +36,14 @@ export const ThreadHeader = ({
   menu: OverflowMenuItem[]
   secondaryAction?: ReactNode
   onOpenAgent?: (() => void) | null
+  titleOpensAgent?: boolean
   showChip?: boolean
+  status?: ReactNode
 }) => (
   <ChatThreadHeader
     title={title}
+    onTitleClick={titleOpensAgent ? (onOpenAgent ?? undefined) : undefined}
+    openTitleLabel={`Open the ${agent.label} agent panel`}
     chip={
       !showChip ? undefined : artifactBound ? (
         <Tooltip tooltip={ARTIFACT_BOUND_HINT}>
@@ -68,7 +74,9 @@ export const ThreadHeader = ({
           {`${shared.text} · `}
           <AppLink href={shared.href}>About</AppLink>
         </>
-      ) : undefined
+      ) : (
+        (status ?? undefined)
+      )
     }
     actions={secondaryAction}
     menu={menu}

@@ -21,6 +21,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_get, api_post
+from cli.lib.user_input import read_user_text
 
 admin_jobs_app = typer.Typer(help="Job queue admin (wave-2B worker runtime)")
 
@@ -85,7 +86,7 @@ def enqueue(
             if not p.exists():
                 typer.echo(f"Error: payload file not found: {p}", err=True)
                 raise typer.Exit(2)
-            text = p.read_text(encoding="utf-8")
+            text = read_user_text(p)
         try:
             payload_dict = json.loads(text)
         except json.JSONDecodeError as e:

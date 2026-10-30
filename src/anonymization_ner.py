@@ -90,7 +90,7 @@ KIND_COMPANY = "company"
 _KINDS = frozenset({KIND_PERSON, KIND_COMPANY})
 
 # Model default when neither instance.yaml nor the caller says otherwise.
-FALLBACK_MODEL = "claude-haiku-4-5"
+FALLBACK_MODEL = "claude-haiku-5-5"
 
 # Per-call input budget. ~30k characters is roughly 8-10k tokens of Czech or
 # English markdown — comfortably inside every model's window while keeping a
@@ -470,6 +470,22 @@ def parse_entities(reply: str, chunk: str) -> tuple[list[Any], int]:
 
 
 def default_model() -> str:
+    if self_hosted_endpoint() is not None:
+        return legacy_default_model()
+    from connectors.llm.routing import route_model
+
+    return route_model("anonymization", "ner_detect", legacy_model=legacy_default_model())
+
+
+def routed_extraction_model(raw: str) -> str:
+    from connectors.llm.factory import resolve_model_tier
+    from connectors.llm.routing import route_model
+
+    legacy = resolve_model_tier(raw) if raw else legacy_default_model()
+    return route_model("extraction", legacy_model=legacy)
+
+
+def legacy_default_model() -> str:
     """Resolve the detector's model from instance config.
 
     A configured self-hosted endpoint wins outright and its model id is used
@@ -967,10 +983,6 @@ class LLMDetector:
         self._client = client
         self._call_model = self.model if client is not None else None
         self._sleep = sleep
-        # Sampling params were removed on the 4.6+ families (400 on send) but
-        # are the determinism knob on Haiku 4.5, the default here. Rather than
-        # hard-code a model table that ages, send temperature=0 and drop it
-        # for the life of this detector the first time a model rejects it.
         self._send_temperature = True
 
     # -- client ------------------------------------------------------------
@@ -1005,7 +1017,9 @@ class LLMDetector:
             ],
             "messages": [{"role": "user", "content": _USER_TEMPLATE.format(chunk=chunk)}],
         }
-        if self._send_temperature:
+        if model.startswith("claude-"):
+            kwargs["thinking"] = {"type": "disabled"}
+        elif self._send_temperature:
             kwargs["temperature"] = 0
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
@@ -1040,6 +1054,7 @@ class LLMDetector:
                         purpose="ner_detect",
                         usage=None,
                         error_type="temperature_rejected",
+                        error_reason="unsupported_parameter",
                     )
                     self._send_temperature = False
                     kwargs.pop("temperature", None)

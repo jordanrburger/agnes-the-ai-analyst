@@ -355,6 +355,9 @@ class FakeArtifactsRepo:
     def list_versions(self, artifact_id: str, *, states=("live",)) -> list[dict]:
         return [dict(v) for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] in states]
 
+    def count_versions(self, artifact_id: str, *, states=("live",)) -> int:
+        return len(self.list_versions(artifact_id, states=states))
+
     def delete_version(self, conn, artifact_id: str, number: int) -> dict:
         row = self._versions.pop((artifact_id, number), None)
         if row is None:
@@ -550,10 +553,12 @@ def _fake_require_level(fake_repo: FakeArtifactsRepo, required: str):
     dependency's contract, but computed from in-memory state instead of
     `artifact_grants`/`resource_grants` (both out of reach on DuckDB)."""
 
-    from fastapi import Depends
+    from fastapi import Depends, Path
 
-    def _dep_impl(request: Request, user: dict = Depends(get_current_user)) -> tuple[dict, dict, str]:
-        pub = fake_repo.get(request.path_params["artifact_id"])
+    def _dep_impl(
+        request: Request, artifact_id: str = Path(), user: dict = Depends(get_current_user)
+    ) -> tuple[dict, dict, str]:
+        pub = fake_repo.get(artifact_id)
         level = None
         if pub is not None:
             if pub["owner_user_id"] == human_id(user):
@@ -656,6 +661,17 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert "password_hash" not in body and body["has_password"] is False
     r2 = client.get(f"/api/artifacts/{body['id']}", headers=auth_headers)
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
+
+
+def test_page_context_describes_the_detail_page(client: TestClient, auth_headers, created_pub):
+    r = client.get(f"/api/artifacts/{created_pub['id']}/page-context", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["level"] == "owner" and body["is_owner"] is True and body["threads_open"] == 0
+    assert body["owner_label"] and body["reach"]["who"]["text"]
+    assert body["can_edit_summary"] is True
+    assert body["data_panel"]["settings"]["data_mode"] == "none"
+    assert {c["seconds"] for c in body["data_panel"]["cadence_choices"]} >= {3600, 86400}
 
 
 def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
@@ -931,7 +947,9 @@ def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_
 
     edit = client.patch(f"{base}/versions/2/summary", json={"keywords": ["gamma"]}, headers=auth_headers)
     assert edit.status_code == 200, edit.text
-    v3 = client.post(f"{base}/versions", json={"markdown": "# v3", "base_version": 1}, headers=auth_headers)
+    v3 = client.post(
+        f"{base}/versions", json={"markdown": "# v3", "base_version": 1, "require_head": False}, headers=auth_headers
+    )
     assert v3.status_code == 201, v3.text
     assert tags_of(3) == ["gamma"]
 
@@ -942,25 +960,27 @@ def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_
     assert tags_of(4) == []
 
 
-def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):
+def test_a_stale_base_answers_409_base_not_head_unless_require_head_is_false(
+    client: TestClient, auth_headers, created_pub
+):
     first = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# v2", "base_version": 1, "require_head": True},
+        json={"markdown": "# v2", "base_version": 1},
         headers=auth_headers,
     )
     assert first.status_code == 201, first.text
-    stale = client.post(
-        f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# from v1 again", "base_version": 1, "require_head": True},
-        headers=auth_headers,
-    )
-    assert stale.status_code == 409, stale.text
-    body = stale.json()["detail"]
-    assert body["error"] == "base_not_head" and body["head_version"] == 2
-    # Without the opt-in a non-head base is still accepted (unchanged semantics).
+    for explicit in ({}, {"require_head": True}):
+        stale = client.post(
+            f"/api/artifacts/{created_pub['id']}/versions",
+            json={"markdown": "# from v1 again", "base_version": 1, **explicit},
+            headers=auth_headers,
+        )
+        assert stale.status_code == 409, stale.text
+        body = stale.json()["detail"]
+        assert body["error"] == "base_not_head" and body["head_version"] == 2
     ok = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# from v1", "base_version": 1},
+        json={"markdown": "# from v1", "base_version": 1, "require_head": False},
         headers=auth_headers,
     )
     assert ok.status_code == 201, ok.text

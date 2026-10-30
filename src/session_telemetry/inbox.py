@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import time
+import zlib
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy.exc import NoResultFound, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+from src.db_transient import is_transient_db_error
+from src.repositories import otlp_inbox_repo, users_repo
+from src.repositories.otlp_inbox_pg import InboxRow
+from src.session_telemetry.ingest import IngestResult, ingest
+from src.session_telemetry.otlp import UndecodableBatch
+
+MAX_BODY_BYTES = 8 * 1024 * 1024
+MAX_PENDING_BYTES = 512 * 1024 * 1024
+FAILED_RETENTION = timedelta(days=7)
+GZIP = "gzip"
+TRANSIENT_ERRORS = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
+
+_FULL_CHECK_SECONDS = 2.0
+_NEAR_CAP_BYTES = 64 * 1024 * 1024
+_pending_checked_at = float("-inf")
+_pending = 0
+
+
+class InboxFull(Exception):
+    pass
+
+
+class BatchTooLarge(UndecodableBatch):
+    pass
+
+
+class ClaimLost(Exception):
+    pass
+
+
+class UnknownOwner(Exception):
+    pass
+
+
+def store_first_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("otlp_store_first"))
+
+
+def is_transient(exc: BaseException) -> bool:
+    return isinstance(exc, TRANSIENT_ERRORS) or is_transient_db_error(exc)
+
+
+def inflate_gzip(data: bytes, limit: int = MAX_BODY_BYTES) -> bytes:
+    out = bytearray()
+    while True:
+        try:
+            inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            out += inflater.decompress(data, limit + 1 - len(out))
+        except zlib.error as exc:
+            raise UndecodableBatch(f"gzip: {exc}") from exc
+        if len(out) > limit or inflater.unconsumed_tail:
+            raise BatchTooLarge("inflated batch is larger than the receiver accepts")
+        if not inflater.eof:
+            raise UndecodableBatch("gzip: truncated stream")
+        data = inflater.unused_data
+        if not data:
+            return bytes(out)
+
+
+def inbox_is_full(incoming: int = 0) -> bool:
+    global _pending, _pending_checked_at
+    now = time.monotonic()
+    stale = now - _pending_checked_at >= _FULL_CHECK_SECONDS
+    if stale or _pending + incoming > MAX_PENDING_BYTES - _NEAR_CAP_BYTES:
+        _pending = otlp_inbox_repo().pending_bytes()
+        _pending_checked_at = now
+    return _pending + incoming > MAX_PENDING_BYTES
+
+
+def accept(signal: str, body: bytes, *, user_id: str, token_id: str | None, folder: str | None, gzipped: bool) -> int:
+    global _pending
+    if inbox_is_full(len(body)):
+        raise InboxFull
+    row_id = otlp_inbox_repo().add(
+        signal=signal,
+        token_id=token_id,
+        user_id=user_id,
+        folder=folder,
+        encoding=GZIP if gzipped else None,
+        body=body,
+    )
+    _pending += len(body)
+    return row_id
+
+
+def process(row: InboxRow) -> IngestResult:
+    body = inflate_gzip(row.body) if row.encoding == GZIP else row.body
+    user: dict[str, Any] | None = users_repo().get_by_id(row.user_id)
+    if user is None:
+        raise UnknownOwner(row.user_id)
+    inbox = otlp_inbox_repo()
+    settled = False
+
+    def settle(conn) -> None:
+        nonlocal settled
+        if not inbox.delete_claimed_in(conn, row):
+            raise ClaimLost(row.id)
+        settled = True
+
+    result = ingest(
+        row.signal,
+        body,
+        token_user=user,
+        token_id=row.token_id,
+        received_at=row.received_at,
+        folder=row.folder,
+        settle=settle,
+    )
+    if not settled:
+        with inbox.engine.begin() as conn:
+            settle(conn)
+    return result

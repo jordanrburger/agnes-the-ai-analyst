@@ -43,6 +43,7 @@
 {% if admin_nav_placement == 'rail' %}
 {% set _attention = admin_nav_attention() %}
 {% set _attention_hints = admin_nav_attention_hints() %}
+{% set _attention_labelled = admin_nav_labelled() %}
 <div class="rail-nav rail-admin-nav" data-admin-nav data-active-section="{{ _active_section_key or '' }}">
     <div class="rail-admin-nav__sections" data-admin-nav-scroll>
         {% set _home_on = admin_nav_home_active(_admin_path) %}
@@ -56,8 +57,10 @@
         {% endif %}
         {% set _sec_open = section['key'] == _active_section_key %}
         {% set _sec_waiting = _attention.get('section:' ~ section['key'], 0) %}
+        {% set _sec_hint = _attention_hints.get('section:' ~ section['key']) %}
+        {% set _sec_said = _sec_hint if _attention_labelled and _sec_hint else (_sec_waiting ~ ' waiting for you') %}
         {% if section.get('href') %}
-        <a class="rail-i{% if _sec_open %} on{% endif %}" href="{{ section['href'] }}"{% if _sec_open %} aria-current="page"{% endif %}{% if _sec_waiting %} aria-label="{{ section['label'] }} — {{ _sec_waiting }} waiting for you"{% endif %}>
+        <a class="rail-i{% if _sec_open %} on{% endif %}" href="{{ section['href'] }}" data-admin-section="{{ section['key'] }}"{% if _sec_open %} aria-current="page"{% endif %}{% if _sec_waiting %} aria-label="{{ section['label'] }} — {{ _sec_said }}"{% endif %}>
             {{ ico.icon(section['icon'], 16) }}
             <span class="rail-i-label">{{ section['label'] }}</span>
             {% if _sec_waiting %}<span class="rail-i-count rail-admin-waiting" aria-hidden="true"{% if _attention_hints.get('section:' ~ section['key']) %} title="{{ _attention_hints.get('section:' ~ section['key']) }}"{% endif %}>{{ _sec_waiting if _sec_waiting < 100 else '99+' }}</span>{% endif %}
@@ -66,8 +69,8 @@
         <div class="rail-admin-group{% if _sec_open %} is-open{% endif %}" data-admin-nav-group="{{ section['key'] }}">
             <button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle
                     aria-expanded="{{ 'true' if _sec_open else 'false' }}"
-                    aria-controls="admin-nav-body-{{ section['key'] }}"{% if _sec_waiting %}
-                    aria-label="{{ section['label'] }} — {{ _sec_waiting }} waiting for you"{% endif %}>
+                    aria-controls="admin-nav-body-{{ section['key'] }}" data-admin-section="{{ section['key'] }}"{% if _sec_waiting %}
+                    aria-label="{{ section['label'] }} — {{ _sec_said }}"{% endif %}>
                 {{ ico.icon(section['icon'], 16) }}
                 <span class="rail-i-label">{{ section['label'] }}</span>
                 {% if _sec_waiting %}<span class="rail-i-count rail-admin-waiting rail-admin-group__waiting" aria-hidden="true"{% if _attention_hints.get('section:' ~ section['key']) %} title="{{ _attention_hints.get('section:' ~ section['key']) }}"{% endif %}>{{ _sec_waiting if _sec_waiting < 100 else '99+' }}</span>{% endif %}

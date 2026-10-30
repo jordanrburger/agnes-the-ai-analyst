@@ -263,7 +263,7 @@ export function apiSections({
         <>
           Tokens let the <code>agnes</code> CLI, scripts and editors act as you. Treat each one like
           a password. To set up the CLI or an editor, see{' '}
-          <AppLink href="/how-it-works#connect">Take {brand} to your tools</AppLink>.
+          <AppLink href="/home#connect">Take {brand} to your tools</AppLink>.
         </>
       ),
       body: (

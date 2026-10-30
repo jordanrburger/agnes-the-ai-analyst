@@ -95,6 +95,10 @@ who receives it:
     disagreement between items.
   - Source gaps (`/admin/improvement/source-gaps`, admins only): open
     semantic-layer proposals and the annotations already written.
+  - Data requests (`/admin/improvement/data-requests`, admins only, when Can't-Answer
+    Reports are on): data that is not in Agnes, one request per missing thing,
+    gathered from what agents reported when they could not answer. Resolve one
+    as added, a duplicate or declined.
   - Open questions (`/admin/improvement/questions`, admins only): what people
     needed the organisation to have decided, grouped from conversations. An
     answer goes to Review as a proposal after the next improvement run; a
@@ -118,8 +122,10 @@ who receives it:
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
-    for a full window. `agnes admin session-analysis findings list|dismiss`
-    does the same from the CLI.
+    for a full window. With `agent_instruction_proposals` also on, it lists
+    named agents with low success on the same Topics too, each with whether it
+    qualifies for an Instruction Proposal. `agnes admin session-analysis
+    findings list|dismiss` does the same from the CLI.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 
@@ -216,7 +222,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 
 - `/admin/activity` — the audit log; also the cross-source "what failed
   today?" view.
-- `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time).
+- `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time). With the telemetry health switch on, its menu opens the Telemetry health page: whether session telemetry was refused, how close the receiver is to its limit, how far the reports are behind and who is covered.
 - `/admin/sessions` — session transcripts, with tokens, cost and the
   session-analysis Outcome per session, and filters for surface (Claude Code
   vs exported web chat) and outcome. The Outcome chip opens the full analysis;

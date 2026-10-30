@@ -79,9 +79,6 @@
     "src/features/artifacts-filters/NewArtifactDialog.tsx": {
       "a": 1
     },
-    "src/features/artifacts-filters/WatchChannelDialog.tsx": {
-      "a": 3
-    },
     "src/features/catalog-package-detail/HeaderActions.tsx": {
       "a": 1
     },

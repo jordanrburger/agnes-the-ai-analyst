@@ -141,10 +141,10 @@ def test_cache_tokens_and_cost_are_read_off_an_anthropic_response(caplog):
     (record,) = _records(caplog)
     assert record.cache_read_tokens == 5000 and record.cache_creation_tokens == 200
     assert record.purpose == "unit"
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     assert record.cost_usd == round(
-        cost_usd(
+        call_cost_usd(
             model="claude-sonnet-5-20260101",
             input_tokens=1000,
             output_tokens=100,

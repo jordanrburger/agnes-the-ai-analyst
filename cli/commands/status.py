@@ -112,16 +112,18 @@ def status(
     if db_path.exists():
         last_synced = datetime.fromtimestamp(db_path.stat().st_mtime, tz=UTC).isoformat()
 
-    # Sessions live in <projects_root>/<encoded-workspace_root>/ where Claude
-    # Code writes them. Count what `agnes push` would scan — anchored on the
-    # `workspace_root` config key (the same anchor push uses), so a status run
-    # from any cwd reports the real workspace. 0 when unset.
     from cli.config import get_workspace_root
-    from cli.lib.session_paths import list_session_files
+    from cli.lib.upload_plan import SessionPlan, describe_skipped, pending_sessions
     from cli.lib.workspace_resolve import workspace_anchor
 
     ws_root = get_workspace_root()
-    session_count = len(list_session_files(Path(ws_root))) if ws_root else 0
+    pending: SessionPlan | None = SessionPlan()
+    pending_error = None
+    if ws_root:
+        try:
+            pending = pending_sessions(Path(ws_root))
+        except (OSError, ValueError) as e:
+            pending, pending_error = None, f"count failed: {e}"
 
     # #1312 (remaining scope, item 2): every OTHER field above is anchored on
     # `workspace` (`resolve_data_workspace()`, cwd-first), but the upload
@@ -141,10 +143,14 @@ def status(
         "tables_downloaded_no_local_view": unregistered_count,
         "duckdb_exists": db_path.exists(),
         "last_synced": last_synced,
-        "sessions_pending_upload": session_count,
+        "sessions_pending_upload": len(pending.to_upload) if pending is not None else None,
+        "sessions_skipped": pending.skipped() if pending is not None else None,
         "session_anchor": str(anchor) if anchor is not None else None,
         "session_anchor_differs_from_workspace": anchor_differs,
     }
+
+    if pending_error:
+        info["sessions_pending_detail"] = pending_error
 
     identity = _identity_for_status()
     signed_in = identity.get("signed_in", True)
@@ -178,10 +184,13 @@ def status(
         typer.echo(f"Tables    : {table_count}")
     typer.echo(f"DuckDB    : {'yes' if info['duckdb_exists'] else 'no'}")
     typer.echo(f"Last sync : {last_synced or 'never'}")
-    if anchor_differs:
-        typer.echo(f"Pending uploads: {session_count} sessions (anchor: {anchor} — differs from Workspace above)")
+    if pending is None:
+        pending_line = f"Pending uploads: unknown ({pending_error})"
     else:
-        typer.echo(f"Pending uploads: {session_count} sessions")
+        pending_line = f"Pending uploads: {len(pending.to_upload)} sessions{describe_skipped(pending.skipped())}"
+    if anchor_differs:
+        pending_line += f" (anchor: {anchor}, differs from Workspace above)"
+    typer.echo(pending_line)
 
     if not initialized:
         typer.echo("")
