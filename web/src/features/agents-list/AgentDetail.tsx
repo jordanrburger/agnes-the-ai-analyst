@@ -1058,7 +1058,7 @@ export function AgentDetail({
     ? ['Built in', 'Yours']
     : recipient
       ? [ownerName ? possessive(ownerName) : 'Shared with you', draft ? STATUS_WORDS.draft : null]
-      : ['Yours']
+      : [agent.personal_agent ? 'Your personal agent' : 'Yours']
   const meta = [...ownerWords, shareSummary, pendingCount, scheduleCount].filter(
     (part): part is string => Boolean(part),
   )

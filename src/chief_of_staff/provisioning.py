@@ -271,8 +271,8 @@ def owner_section(agent: dict[str, Any]) -> str:
     email = str(owner.get("email") or "").strip()
     who = f"{name} ({email})" if email and email != name else name
     about = str(binding.get("about") or "").strip() or (
-        f"Nothing yet. {first} fills this in with `agnes cos about` or the `/chief-of-staff-import` "
-        "command in Claude Code. Until then, learn it from your memory notes and the conversation."
+        f"Nothing yet. {first} fills this in with `agnes cos about` or the Claude Code import "
+        "(`agnes cos import-guide`). Until then, learn it from your memory notes and the conversation."
     )
     return (
         f"You are the Chief of Staff of {who}. You work for {first} and act as {first}, with {first}'s own "

@@ -78,3 +78,22 @@ def test_new_person_gets_one_and_the_audience_decides(tmp_path, monkeypatch, pg_
     excluded = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
     assert excluded.status_code == 409
     assert excluded.json()["detail"]["code"] == "chief_of_staff_not_available"
+
+
+def test_landing_is_onboarding_then_the_chief_of_staff_unless_the_operator_set_a_home(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    monkeypatch.delenv("AGNES_HOME_ROUTE", raising=False)
+    from app.auth._common import resolve_post_login_redirect
+    from src.repositories import personal_agents_repo, users_repo
+
+    assert resolve_post_login_redirect("owner1") == "/home#connect"
+    assert personal_agents_repo().get("owner1") is None
+
+    users_repo().update("owner1", onboarded=True)
+    landing = resolve_post_login_redirect("owner1")
+    assert landing == f"/agents?open={personal_agents_repo().get('owner1')['agent_id']}"
+
+    monkeypatch.setenv("AGNES_HOME_ROUTE", "/catalog")
+    assert resolve_post_login_redirect("owner1") == "/catalog"

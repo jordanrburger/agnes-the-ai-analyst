@@ -61,7 +61,7 @@ def get_my_chief_of_staff(user: dict = Depends(require_own_person_credential)) -
 
 @router.put("/me/chief-of-staff/about", response_model=ChiefOfStaffOut)
 def set_my_chief_of_staff_about(body: AboutBody, user: dict = Depends(require_own_person_credential)) -> dict:
-    """Replace the About section of your Chief of Staff with what you approved: who you are, how you work, your projects and the people around you, as short Markdown. It opens its instructions in every conversation; the rest of its instructions stays as it is. `agnes cos about` and the `/chief-of-staff-import` command in Claude Code use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`)."""
+    """Replace the About section of your Chief of Staff with what you approved: who you are, how you work, your projects and the people around you, as short Markdown. It opens its instructions in every conversation; the rest of its instructions stays as it is. `agnes cos about` and the Claude Code import (`agnes cos import-guide`) use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`)."""
     from src.audit_helpers import log_safe
 
     agent = _mine(user)
@@ -101,7 +101,7 @@ def list_my_chief_of_staff_rules(user: dict = Depends(require_own_person_credent
 
 @router.post("/me/chief-of-staff/rules", status_code=201, response_model=RuleAddedOut)
 def add_my_chief_of_staff_rule(body: RuleBody, user: dict = Depends(require_own_person_credential)) -> dict:
-    """Add a standing instruction for your Chief of Staff in your own words ("never nudge my manager"), as `POST /api/v1/agents/{id}/standing-instructions` does, with the token `agnes auth login` stores. `agnes cos rule` and the `/chief-of-staff-import` command use it. `409 too_many_instructions`, `409 instructions_too_long`, `409 standing_instructions_disabled`."""
+    """Add a standing instruction for your Chief of Staff in your own words ("never nudge my manager"), as `POST /api/v1/agents/{id}/standing-instructions` does, with the token `agnes auth login` stores. `agnes cos rule` and the Claude Code import (`agnes cos import-guide`) use it. `409 too_many_instructions`, `409 instructions_too_long`, `409 standing_instructions_disabled`."""
     from app.api.standing_instructions import _guarded, require_standing_instructions_enabled
     from src.standing_instructions import service
 
@@ -122,5 +122,5 @@ def list_my_chief_of_staff_memories(
 def add_my_chief_of_staff_memory(
     payload: MemoryCreateRequest, user: dict = Depends(require_own_person_credential)
 ) -> dict:
-    """Add a note you approved to the memory notebook of your Chief of Staff, with your own token; it is active at once. `agnes cos remember` and the `/chief-of-staff-import` command in Claude Code use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`); `400 empty_content`, `413 memory_too_large`."""
+    """Add a note you approved to the memory notebook of your Chief of Staff, with your own token; it is active at once. `agnes cos remember` and the Claude Code import (`agnes cos import-guide`) use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`); `400 empty_content`, `413 memory_too_large`."""
     return add_owner_note(_mine(user), user, payload.content)

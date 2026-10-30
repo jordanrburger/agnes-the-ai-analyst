@@ -30563,7 +30563,7 @@ export interface paths {
         get?: never;
         /**
          * Set My Chief Of Staff About
-         * @description Replace the About section of your Chief of Staff with what you approved: who you are, how you work, your projects and the people around you, as short Markdown. It opens its instructions in every conversation; the rest of its instructions stays as it is. `agnes cos about` and the `/chief-of-staff-import` command in Claude Code use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`).
+         * @description Replace the About section of your Chief of Staff with what you approved: who you are, how you work, your projects and the people around you, as short Markdown. It opens its instructions in every conversation; the rest of its instructions stays as it is. `agnes cos about` and the Claude Code import (`agnes cos import-guide`) use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`).
          */
         put: operations["set_my_chief_of_staff_about_api_v1_me_chief_of_staff_about_put"];
         post?: never;
@@ -30588,7 +30588,7 @@ export interface paths {
         put?: never;
         /**
          * Add My Chief Of Staff Memory
-         * @description Add a note you approved to the memory notebook of your Chief of Staff, with your own token; it is active at once. `agnes cos remember` and the `/chief-of-staff-import` command in Claude Code use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`); `400 empty_content`, `413 memory_too_large`.
+         * @description Add a note you approved to the memory notebook of your Chief of Staff, with your own token; it is active at once. `agnes cos remember` and the Claude Code import (`agnes cos import-guide`) use it. Refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`); `400 empty_content`, `413 memory_too_large`.
          */
         post: operations["add_my_chief_of_staff_memory_api_v1_me_chief_of_staff_memories_post"];
         delete?: never;
@@ -30612,7 +30612,7 @@ export interface paths {
         put?: never;
         /**
          * Add My Chief Of Staff Rule
-         * @description Add a standing instruction for your Chief of Staff in your own words ("never nudge my manager"), as `POST /api/v1/agents/{id}/standing-instructions` does, with the token `agnes auth login` stores. `agnes cos rule` and the `/chief-of-staff-import` command use it. `409 too_many_instructions`, `409 instructions_too_long`, `409 standing_instructions_disabled`.
+         * @description Add a standing instruction for your Chief of Staff in your own words ("never nudge my manager"), as `POST /api/v1/agents/{id}/standing-instructions` does, with the token `agnes auth login` stores. `agnes cos rule` and the Claude Code import (`agnes cos import-guide`) use it. `409 too_many_instructions`, `409 instructions_too_long`, `409 standing_instructions_disabled`.
          */
         post: operations["add_my_chief_of_staff_rule_api_v1_me_chief_of_staff_rules_post"];
         delete?: never;

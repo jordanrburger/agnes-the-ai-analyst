@@ -697,3 +697,30 @@ class TestMemorySuggest:
             result = runner.invoke(app, ["agent", "memory", "suggest", "research", "mem_1"])
         assert result.exit_code == 1
         assert "organization_scope_unavailable" in result.output
+
+
+class TestAskWithoutSlug:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
+    def test_a_prompt_alone_asks_the_chief_of_staff(self):
+        mine = _resp(200, {"id": "ag_cos", "slug": "chief-of-staff", "name": "Chief of Staff"})
+        with (
+            patch("cli.lib.chief_of_staff.api_get", return_value=mine) as got,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as posted,
+        ):
+            result = runner.invoke(app, ["ask", "what is on today?"])
+        assert result.exit_code == 0, result.output
+        assert got.call_args.args[0] == "/api/v1/me/chief-of-staff"
+        assert posted.call_args.args[0] == "/api/v1/agents/chief-of-staff/responses"
+        assert posted.call_args.kwargs["json"]["input"] == "what is on today?"
+
+    def test_switch_off_names_an_agent_instead(self):
+        off = _resp(404, {"detail": {"code": "chief_of_staff_disabled"}})
+        with patch("cli.lib.chief_of_staff.api_get", return_value=off), patch("cli.commands.agent.api_post") as posted:
+            result = runner.invoke(app, ["agent", "ask", "what is on today?"])
+        assert result.exit_code == 1
+        assert "agnes agent ask <slug>" in result.output
+        posted.assert_not_called()
