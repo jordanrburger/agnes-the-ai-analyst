@@ -19,6 +19,17 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from src.observability.llm_context import LlmCallContext
+from src.observability.llm_record import build_record
+from tests.db_pg.conftest import (  # noqa: F401
+    _pg_engine_session,
+    _pg_url,
+    pg_backend,
+    pg_engine,
+    seeded_app_both,
+    state_backend,
+)
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -198,3 +209,81 @@ class TestWebJourneysProjection:
         expected = {k: v for k, v in rows[0].items() if k != "low_sample"}
         assert body["journeys"] == [expected]
         assert body["notes"] == []
+
+
+COST_PATH = "/api/admin/telemetry/llm-cost"
+
+
+def _h(app):
+    return {"Authorization": f"Bearer {app['admin_token']}"}
+
+
+def _seed(*calls):
+    from src.repositories import llm_calls_repo
+
+    rows = []
+    for workload, purpose, model, tokens, status, error_type in calls:
+        usage = {"input_tokens": tokens, "output_tokens": 10, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+        record = build_record(
+            kind="generation",
+            context=LlmCallContext(workload=workload, purpose=purpose),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested=model,
+            model_response=model,
+            usage=usage,
+            latency_ms=5,
+            status=status,
+            error_type=error_type,
+        )
+        rows.append(record.to_row())
+    llm_calls_repo().insert_batch(rows)
+
+
+def _pg_only(app):
+    if app["backend"] != "pg":
+        pytest.skip("llm_calls is Postgres-only")
+
+
+def _cost(app, by="workload"):
+    resp = app["client"].get(COST_PATH, params={"window": "all", "by": by}, headers=_h(app))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _group(body, key):
+    return next(g for g in body["groups"] if g["key"] == key)
+
+
+def test_llm_cost_counts_failures_apart(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(
+        ("session_analysis", "session_facets", "claude-haiku-5-5", 100, "ok", None),
+        ("session_analysis", "session_facets", "claude-haiku-5-5", 0, "error", "LLMModelNotFoundError"),
+        ("session_analysis", "session_facets", "claude-haiku-5-5", 50, "incomplete", None),
+    )
+    group = _group(_cost(seeded_app_both, by="model"), "claude-haiku-5-5")
+    assert group["calls"] == 1
+    assert group["failed_calls"] == 1
+    assert group["incomplete_calls"] == 1
+    assert group["error_types"] == ["LLMModelNotFoundError"]
+    assert group["input_tokens"] == 150
+
+
+def test_llm_cost_error_types_come_from_failed_calls_only(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("session_analysis", "session_facets", "claude-haiku-5-5", 50, "incomplete", "Interrupted"))
+    group = _group(_cost(seeded_app_both, by="model"), "claude-haiku-5-5")
+    assert group["failed_calls"] == 0
+    assert group["incomplete_calls"] == 1
+    assert group["error_types"] == []
+
+
+def test_llm_cost_model_with_only_failures(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("session_analysis", "session_facets", "claude-haiku-5.5", 0, "error", "LLMModelNotFoundError"))
+    body = _cost(seeded_app_both, by="model")
+    group = _group(body, "claude-haiku-5.5")
+    assert (group["calls"], group["failed_calls"]) == (0, 1)
+    assert body["totals"]["failed_calls"] == 1
+    assert body["totals"]["incomplete_calls"] == 0

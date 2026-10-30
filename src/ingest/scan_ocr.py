@@ -288,10 +288,10 @@ def _config_value(*path: str, default: Any = None) -> Any:
 def default_model() -> str:
     from connectors.llm.routing import route_model
 
-    return route_model("ocr", "scan_ocr", legacy_model=_legacy_default_model())
+    return route_model("ocr", "scan_ocr", legacy_model=legacy_default_model())
 
 
-def _legacy_default_model() -> str:
+def legacy_default_model() -> str:
     """Resolve the transcription model.
 
     ``extraction.scan_ocr.model`` (this feature's own knob) wins, then the

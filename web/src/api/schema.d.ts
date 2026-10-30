@@ -55241,8 +55241,16 @@ export interface components {
             calls: number;
             /** Cascade Model */
             cascade_model: string | null;
+            /** Cascade Only Cost Per Call Usd */
+            cascade_only_cost_per_call_usd: number | null;
+            /** Cost Per Call Usd */
+            cost_per_call_usd: number | null;
             /** Cost Usd */
             cost_usd: number;
+            /** Escalation Rate */
+            escalation_rate: number | null;
+            /** Escalations */
+            escalations: number;
             /** Format Failures */
             format_failures: number;
             /** Max Input Tokens */
@@ -55251,6 +55259,8 @@ export interface components {
             model: string;
             /** Observed Models */
             observed_models: string[];
+            /** Ok Calls */
+            ok_calls: number;
             /** Purpose */
             purpose: string | null;
             /** Source */

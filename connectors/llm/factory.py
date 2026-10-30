@@ -366,6 +366,16 @@ def create_extractor_from_env_or_config(
     )
 
 
+class _Unset:
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET = _Unset()
+
+
 def create_routed_extractor(
     workload: str,
     *,
@@ -373,12 +383,12 @@ def create_routed_extractor(
     legacy_model: str | None = None,
     default_tier: str | None = None,
     agent_model: str | None = None,
-    ai_config: dict | None = None,
+    ai_config: dict | None | _Unset = UNSET,
 ) -> StructuredExtractor:
     from .cascade import CascadeExtractor
     from .routing import LabelledExtractor, resolve_route, routing_enabled
 
-    ai = ai_config if ai_config is not None else _load_ai_config_or_none()
+    ai = _load_ai_config_or_none() if isinstance(ai_config, _Unset) else ai_config
     decision = resolve_route(
         workload,
         purpose,

@@ -277,7 +277,10 @@ class LlmCallsPgRepository:
 
         sql = (
             f"SELECT {expr} AS key, "
-            "COUNT(*) AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok') AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'error') AS failed_calls, "
+            "COUNT(*) FILTER (WHERE status = 'incomplete') AS incomplete_calls, "
+            "array_remove(array_agg(DISTINCT error_type) FILTER (WHERE status = 'error'), NULL) AS error_types, "
             "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
             "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
             "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
@@ -296,6 +299,9 @@ class LlmCallsPgRepository:
             for c in _TOKEN_COLUMNS:
                 row[c] = int(row[c])
             row["calls"] = int(row["calls"])
+            row["failed_calls"] = int(row["failed_calls"])
+            row["incomplete_calls"] = int(row["incomplete_calls"])
+            row["error_types"] = sorted(row.get("error_types") or [])
             row["priced_models"] = sorted(row.get("priced_models") or [])
             out.append(row)
         return out
@@ -308,28 +314,81 @@ class LlmCallsPgRepository:
             params["since"] = since
         where = " AND ".join(clauses)
         sql = (
-            "SELECT workload, purpose, COUNT(*) AS calls, "
+            "SELECT workload, purpose, model_requested AS requested, "
+            "COALESCE(model_response, model_requested) AS model, "
+            "COUNT(*) AS calls, "
+            "COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
+            "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
+            "COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens, "
+            "COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens, "
+            "COALESCE(SUM(input_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_input_tokens, "
+            "COALESCE(SUM(output_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_output_tokens, "
+            "COALESCE(SUM(cache_read_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_cache_read_tokens, "
+            "COALESCE(SUM(cache_creation_tokens) FILTER (WHERE status = 'ok'), 0) AS ok_cache_creation_tokens, "
             "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
             "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
-            "AS format_failures, "
-            "array_remove(array_agg(DISTINCT COALESCE(model_response, model_requested)), NULL) AS models "
-            f"FROM llm_calls WHERE {where} GROUP BY workload, purpose ORDER BY workload, purpose"
+            "AS format_failures "
+            f"FROM llm_calls WHERE {where} "
+            "GROUP BY workload, purpose, model_requested, COALESCE(model_response, model_requested) "
+            "ORDER BY workload, purpose, model"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
-        return [
-            {
-                "workload": r["workload"],
-                "purpose": r["purpose"],
-                "calls": int(r["calls"]),
-                "cost_usd": float(r["cost_usd"]),
-                "max_input_tokens": int(r["max_input_tokens"]),
-                "format_failures": int(r["format_failures"]),
-                "models": sorted(r["models"] or []),
-            }
-            for r in rows
-        ]
+        folded: dict[tuple[str, str | None], dict[str, Any]] = {}
+        for r in rows:
+            entry = folded.setdefault(
+                (r["workload"], r["purpose"]),
+                {
+                    "workload": r["workload"],
+                    "purpose": r["purpose"],
+                    "calls": 0,
+                    "ok_calls": 0,
+                    "cost_usd": 0.0,
+                    "max_input_tokens": 0,
+                    "format_failures": 0,
+                    "models": [],
+                    "_by_model": {},
+                },
+            )
+            entry["calls"] += int(r["calls"])
+            entry["ok_calls"] += int(r["ok_calls"])
+            entry["cost_usd"] += float(r["cost_usd"])
+            entry["max_input_tokens"] = max(entry["max_input_tokens"], int(r["max_input_tokens"]))
+            entry["format_failures"] += int(r["format_failures"])
+            if r["model"] is not None and r["model"] not in entry["models"]:
+                entry["models"].append(r["model"])
+            requested = r["requested"]
+            if requested is not None:
+                bucket = entry["_by_model"].setdefault(
+                    requested,
+                    {
+                        "model": requested,
+                        "ok_calls": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_creation_tokens": 0,
+                        "ok_input_tokens": 0,
+                        "ok_output_tokens": 0,
+                        "ok_cache_read_tokens": 0,
+                        "ok_cache_creation_tokens": 0,
+                        "cost_usd": 0.0,
+                    },
+                )
+                bucket["ok_calls"] += int(r["ok_calls"])
+                bucket["input_tokens"] += int(r["input_tokens"])
+                bucket["output_tokens"] += int(r["output_tokens"])
+                bucket["cache_read_tokens"] += int(r["cache_read_tokens"])
+                bucket["cache_creation_tokens"] += int(r["cache_creation_tokens"])
+                for kind in ("input", "output", "cache_read", "cache_creation"):
+                    bucket[f"ok_{kind}_tokens"] += int(r[f"ok_{kind}_tokens"])
+                bucket["cost_usd"] += float(r["cost_usd"])
+        for entry in folded.values():
+            entry["models"].sort()
+            entry["by_model"] = list(entry.pop("_by_model").values())
+        return list(folded.values())
 
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears
@@ -478,7 +537,7 @@ class LlmCallsPgRepository:
         ids = list(session_ids)
         totals_sql = """
             SELECT session_id,
-                   COUNT(*) AS llm_run_count,
+                   COUNT(*) FILTER (WHERE status = 'ok') AS llm_run_count,
                    COALESCE(SUM(input_tokens), 0) AS total_prompt_tokens,
                    COALESCE(SUM(output_tokens), 0) AS total_completion_tokens,
                    COALESCE(SUM(cache_read_tokens), 0) AS llm_cache_read_tokens,
@@ -516,7 +575,7 @@ class LlmCallsPgRepository:
                            PARTITION BY session_id ORDER BY COUNT(*) DESC
                        ) AS rn
                 FROM llm_calls
-                WHERE session_id = ANY(:session_ids)
+                WHERE session_id = ANY(:session_ids) AND status = 'ok'
                 GROUP BY session_id, COALESCE(model_response, model_requested), provider
             ) ranked WHERE rn = 1
         """

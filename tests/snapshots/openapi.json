@@ -59430,9 +59430,46 @@
             ],
             "title": "Cascade Model"
           },
+          "cascade_only_cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cascade Only Cost Per Call Usd"
+          },
+          "cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Call Usd"
+          },
           "cost_usd": {
             "title": "Cost Usd",
             "type": "number"
+          },
+          "escalation_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalation Rate"
+          },
+          "escalations": {
+            "title": "Escalations",
+            "type": "integer"
           },
           "format_failures": {
             "title": "Format Failures",
@@ -59452,6 +59489,10 @@
             },
             "title": "Observed Models",
             "type": "array"
+          },
+          "ok_calls": {
+            "title": "Ok Calls",
+            "type": "integer"
           },
           "purpose": {
             "anyOf": [
@@ -59488,8 +59529,13 @@
           "source",
           "observed_models",
           "calls",
+          "ok_calls",
           "cost_usd",
           "format_failures",
+          "escalations",
+          "escalation_rate",
+          "cost_per_call_usd",
+          "cascade_only_cost_per_call_usd",
           "max_input_tokens",
           "warnings"
         ],

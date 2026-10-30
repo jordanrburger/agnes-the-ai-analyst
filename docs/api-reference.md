@@ -1648,14 +1648,23 @@ window, use `GET /export`.
   three are admin-only, Postgres-backed only (typed `501
   requires_postgres_backend` on the frozen DuckDB app-state backend), and
   mirrored by `agnes admin telemetry llm-cost|llm-calls|feedback`.
+  In `llm-cost`, `calls` counts completed calls only; each group and the
+  `totals` also carry `failed_calls` and `incomplete_calls`, and each group an
+  `error_types` list, while tokens and `cost_usd` cover every call.
 
   `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` (default `7d`)
   shows, per workload and purpose, the model each LLM call routes to, why
-  (`source`), the optional `cascade_model`, and the calls, cost, format
-  failures and largest prompt measured in the window. A row carries
+  (`source`), the optional `cascade_model`, and the calls, completed calls
+  (`ok_calls`), cost, format failures and largest prompt measured in the
+  window, plus `escalations` (successful calls on the cascade model),
+  `escalation_rate`, `cost_per_call_usd` and
+  `cascade_only_cost_per_call_usd` (null without a cascade, without a
+  completed call, when the route's own model had no calls in the window, or
+  when the cascade model has no known price). A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route`,
-  `tier_unset_on_gateway` and `claude_only_non_claude`. `model` and `source` are what the routing
+  `tier_unset_on_gateway`, `claude_only_non_claude` and
+  `cascade_costs_more`. `model` and `source` are what the routing
   config resolves to, while `observed_models` is what the ledger recorded,
   which can differ where a feature still uses its own model setting.
   Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while

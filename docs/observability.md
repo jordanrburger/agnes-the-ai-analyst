@@ -778,7 +778,14 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   (`agnes admin telemetry llm-cost`) — grouped totals: calls, the four token
   kinds, `cost_usd`, `cached_input_share`, and `priced_models` (which
   model(s) the group's rows were actually priced at, so a figure is never
-  taken on trust).
+  taken on trust). `calls` counts only the calls that completed;
+  `failed_calls` counts the ones that errored, `incomplete_calls` the ones
+  that were interrupted before finishing, and `error_types` lists the distinct
+  error types the group's failures carried. Tokens and `cost_usd` cover every
+  call, completed or not, and `totals` carries the same `failed_calls` and
+  `incomplete_calls`. A group whose calls all failed therefore shows
+  `calls: 0` with its failures beside it, instead of passing for a free
+  success.
 - `GET /api/admin/telemetry/llm-calls?session_id=|turn_id=|job_id=|user_id=&limit=&before=&before_id=`
   (`agnes admin telemetry llm-calls`) — the detail rows for one turn, session,
   job or user, newest first, cursor by `created_at`. At least one of the
@@ -1659,7 +1666,9 @@ One record per session:
 | `deployment_environment` | the instance label the logs and spans carry |
 | `conversation_start`, `conversation_end`, `duration_seconds` | first and last message timestamps |
 | `turn_count`, `message_count`, `tool_call_count`, `tool_calls_sequence` | derived from messages and parts |
-| `llm_run_count`, `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost`, `primary_model`, `provider` | summed from the session's `llm_calls` rows; fallback to `chat_messages` token columns when no `llm_calls` row exists |
+| `llm_run_count` | the session's completed (`ok`) `llm_calls` rows; failed and interrupted calls are not counted |
+| `primary_model`, `provider` | taken from the session's completed calls, and null when every call failed |
+| `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost` | summed over every `llm_calls` row of the session, failed and interrupted ones included; fallback to `chat_messages` token columns when no `llm_calls` row exists |
 | `cost_status` | `ledger` (measured from `llm_calls`), `transcript` (priced from `chat_messages` token columns), or `unavailable` (zeros, never a silent zero) |
 | `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message (a guest's turn copied out of a co-session); it carries no email |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |

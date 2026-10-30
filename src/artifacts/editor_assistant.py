@@ -300,10 +300,14 @@ def encoded_size(system: str, schema: dict, prompt: str) -> int:
     return len(json.dumps(system)) + len(json.dumps(schema)) + len(json.dumps(prompt))
 
 
-def _model_client() -> tuple[Any, str]:
+def legacy_model() -> str | None:
     from app.instance_config import artifacts_config
 
-    override = artifacts_config().get("editor_assistant_model")
+    return artifacts_config().get("editor_assistant_model")
+
+
+def _model_client() -> tuple[Any, str]:
+    override = legacy_model()
     try:
         extractor = _extractor(override)
     except ValueError as exc:
