@@ -84,9 +84,12 @@ from app.web.chrome_state import (
     admin_setup_rail,
     compute_can_chat,
     journey_rail,
+    admin_nav_rights,
+    admin_nav_user,
     rail_capabilities,
 )
 from app.web.csrf import WEB_CSRF_COOKIE, get_or_mint_web_csrf, refresh_web_csrf_cookie, web_csrf_ok
+from app.web.dev_preview import dev_preview_enabled, dev_preview_tokens, resolve_dev_preview
 from app.web.library_index import humanbytes
 from app.web.look import look_mode, look_next
 from app.web.nav_availability import (
@@ -111,7 +114,6 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
-from src.request_memo import memoized
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.sharepoint_access.scope import ReadScope
 
@@ -428,7 +430,6 @@ templates.env.globals["view_as_state"] = _view_as_state
 from app.web.admin_nav import (
     ADMIN_NAV_DOCS,
     ADMIN_NAV_HOME,
-    ADMIN_NAV_RIGHT_FLAGS,
     ADMIN_NAV_SECTIONS,
     resolve_active_href,
     resolve_active_section_key,
@@ -446,36 +447,9 @@ templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_k
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
 
 
-def _admin_nav_user(ctx) -> dict | None:
-    session = ctx.get("session")
-    user = dict.get(session, "user") if isinstance(session, dict) else None
-    return user if isinstance(user, dict) else None
-
-
-def _admin_nav_rights(user: dict | None) -> dict[str, bool]:
-    from app.auth.super_admin import can_read_audit_log, can_read_transcripts, super_admin_mode
-
-    if not super_admin_mode():
-        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, True)
-    user_id = str((user or {}).get("id") or "")
-    if not user_id:
-        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)
-    try:
-        return memoized(
-            ("admin_nav_rights", user_id),
-            lambda: {
-                "can_read_transcripts": can_read_transcripts(user_id),
-                "can_read_audit_log": can_read_audit_log(user_id),
-            },
-        )
-    except Exception:
-        logger.warning("admin nav rights could not be resolved", exc_info=True)
-        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)
-
-
 @jinja2.pass_context
 def _admin_nav_visible_sections(ctx) -> list[dict]:
-    rights = _admin_nav_rights(_admin_nav_user(ctx))
+    rights = admin_nav_rights(admin_nav_user(ctx))
     return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
 
 
@@ -1187,73 +1161,6 @@ async def corporate_memory(user: dict = Depends(get_current_user)):
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
 
 
-#: The three audiences the local-dev switch can render as. `None` is the
-#: caller's real one — an admin looking at their own instance.
-#: Every dimension of the landing that the local-dev switch can force, plus
-#: ``admin`` — which is the REAL view and therefore inert, kept because it is a
-#: legible thing to type and the switch used to emit it.
-#:
-#: These COMPOSE: ``?preview=`` takes a comma-separated list, because the
-#: states worth reviewing are combinations. A single-value switch could show
-#: "member" or "first visit" but never a member's first visit, and never a
-#: member on an instance with nothing registered — eight distinct states behind
-#: four names, with the useful half unreachable.
-DEV_PREVIEW_MODES = ("member", "admin", "empty", "newcomer", "tools")
-
-#: Rendered in this order whatever order they arrive in, so one state has one
-#: URL and the switch can highlight itself.
-_DEV_PREVIEW_ORDER = ("empty", "member", "newcomer", "tools")
-
-
-def _dev_preview_tokens(value: str | None) -> tuple[str, ...]:
-    """The forced dimensions in ``value``, canonically ordered.
-
-    Templates get this as ``dev_preview_on`` and test it with ``in``, which is
-    an exact match — a substring test against the joined string would be one
-    rename away from ``"member" in "remembered"``.
-    """
-    if not value:
-        return ()
-    parts = {p.strip() for p in value.split(",")}
-    return tuple(t for t in _DEV_PREVIEW_ORDER if t in parts)
-
-
-def _dev_preview_enabled() -> bool:
-    """Whether the audience switch may render at all.
-
-    Gated on LOCAL_DEV_MODE, under which the whole auth layer is already
-    bypassed — so this adds no reachable surface to a real deployment, and on
-    any instance without it the parameter is inert rather than half-honoured.
-    """
-    from app.auth.dependencies import is_local_dev_mode
-
-    return is_local_dev_mode()
-
-
-def _resolve_dev_preview(request: Request) -> str | None:
-    """Which state this render is pretending to be in, or None.
-
-    A canonical comma-joined string of the recognized tokens — unrecognized
-    ones are dropped rather than half-honoured, so a typo renders the real
-    view instead of a state nobody designed. Read it with
-    ``_dev_preview_tokens`` (or the templates' ``dev_preview_on``); the string
-    itself is for the switch's own labels and URLs.
-
-    Changes only what is RENDERED. No authority, no grant and no repo read is
-    faked, which is why it must never be read as a role-switcher: an admin
-    previewing `member` still has every permission they had.
-    """
-    if not _dev_preview_enabled():
-        return None
-    raw = request.query_params.get("preview")
-    if not raw:
-        return None
-    known = {p.strip() for p in raw.split(",")} & set(DEV_PREVIEW_MODES)
-    # `admin` is the real view; it forces nothing, so it normalizes away.
-    forced = _dev_preview_tokens(",".join(known))
-    return ",".join(forced) or None
-
-
 #: A chat session id as the citation panel's door writes it — the shape
 #: `chat_sessions.id` actually takes, and nothing else. This is the whole
 #: sanitisation of `?from_chat=`, and it is a whitelist for a reason: the
@@ -1339,7 +1246,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
     # chrome. It used to live in the /chat route, which is why the switch only
     # worked there — the parameter was inert everywhere else, so following a
     # link out of /chat silently dropped you back to the admin view.
-    _preview = _resolve_dev_preview(request)
+    _preview = resolve_dev_preview(request)
     return {
         "request": request,
         "user": _flex(user) if user else _FlexDict(),
@@ -1351,7 +1258,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # to compare `dev_preview != 'member'`, which silently stopped
         # suppressing the admin surfaces the moment the switch learned to
         # compose ("member,newcomer" is != "member").
-        "dev_preview_on": list(_dev_preview_tokens(_preview)),
+        "dev_preview_on": list(dev_preview_tokens(_preview)),
         # The switch is chrome, so whether to render it is chrome's business.
         # LOCAL-DEV-ONLY here; the admin half of the rule is enforced in
         # `_dev_preview.html`, against the `session.user.is_admin` this dict
@@ -1359,12 +1266,12 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # `is_admin` (see the docstring above: an uncached lookup on every
         # page nobody asked for), and the partial gets the answer for free.
         #
-        # This used to read `_preview is not None or _dev_preview_enabled()`,
+        # This used to read `_preview is not None or dev_preview_enabled()`,
         # whose first clause cannot be true without the second —
-        # `_resolve_dev_preview` returns None unless dev mode is on — so it
+        # `resolve_dev_preview` returns None unless dev mode is on — so it
         # was dead, and it made the expression look like it had a second way
         # to become available.
-        "dev_preview_available": _dev_preview_enabled(),
+        "dev_preview_available": dev_preview_enabled(),
         "now": datetime.now,
         "get_flashed_messages": lambda **kw: [],
         "url_for": lambda endpoint, **kw: _url_for_shim(endpoint, **kw),
@@ -2142,8 +2049,6 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
-
-
 @router.get("/ask", include_in_schema=False)
 async def ask_landing(user: dict = Depends(get_current_user)):
     """Retired surface (#896). ``/ask`` was a visual-only landing hero whose
@@ -2339,11 +2244,6 @@ async def artifacts_design_systems_alias(request: Request):
 @router.get("/artifacts/content-systems", response_class=HTMLResponse)
 async def artifacts_content_systems_alias(request: Request):
     return RedirectResponse(url=_systems_tab_url("content-systems", request), status_code=308)
-
-
-def _bound_artifact_chat_url(ref: str, version: int | None) -> str:
-    url = f"/chat?artifact={quote(str(ref), safe='')}&ask=1"
-    return url if version is None else f"{url}&v={int(version)}"
 
 
 @router.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
