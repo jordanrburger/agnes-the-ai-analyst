@@ -235,13 +235,23 @@ def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] 
     model = approver_model(agent, ai_config)
     if not routing_enabled():
         return model
-    return resolve_route(
+    decision = resolve_route(
         APPROVER_WORKLOAD,
         APPROVER_PURPOSE,
         ai_config=dict(ai_config or {}),
         agent_model=model if agent.get("model") else None,
         enabled=True,
-    ).model
+    )
+    if not decision.cascade_model:
+        return decision.model
+    return max((decision.model, decision.cascade_model), key=_price_rank)
+
+
+def _price_rank(model: str) -> tuple[float, float]:
+    from src.llm_pricing import resolve_price
+
+    price = resolve_price(model)
+    return price.output_per_mtok, price.input_per_mtok
 
 
 def approver_extractor(agent: Mapping[str, Any]) -> Any:
