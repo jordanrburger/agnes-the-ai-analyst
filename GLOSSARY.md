@@ -1532,6 +1532,10 @@ _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on.
 _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
 
+**Export Status**:
+The last table of every Ops Export run: one row per table that run exported, with whether it went through, how many rows it sent and when it last succeeded. It lets the reader of the bucket tell a table with nothing new to send from one that failed, and never counts as a table of operating data.
+_Avoid_: health check, heartbeat (that is the instance's own health report)
+
 **MCP Client Name**:
 The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.
 _Avoid_: client identity (that is a coding-agent client's account id in session telemetry), user agent (one source of it, not the term)

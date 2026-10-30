@@ -19,6 +19,8 @@ SNAPSHOT = "snapshot"
 DAILY = "daily"
 LIST = "list"
 
+STATUS_TABLE = "export_status"
+
 INSTANCE_TABLES = (
     "instance_version",
     "instance_health",
@@ -26,7 +28,7 @@ INSTANCE_TABLES = (
     "memory_impact_nodes",
     "change_events_daily",
     "change_events_recent",
-    "export_status",
+    STATUS_TABLE,
 )
 
 

@@ -348,7 +348,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 6
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 5
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -360,7 +360,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     from src.ops_export.instance_tables import read_instance_table
 
-    _, exported = read_instance_table("export_status")
+    _, exported = read_instance_table("export_status", frozenset({"actions_daily", "users_summary", "export_status"}))
     by_table = {row["table_name"]: row for row in exported}
     assert by_table["actions_daily"]["status"] == "failed"
     assert by_table["users_summary"]["status"] == "ok" and by_table["users_summary"]["rows"] >= 0
