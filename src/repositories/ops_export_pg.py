@@ -19,7 +19,9 @@ _VIEW_RE = re.compile(r"^ops_[a-z0-9_]{1,56}$")
 _RECENT_LIMIT = 500
 
 _ACTOR_CLASS = (
-    f"CASE WHEN u.id IS NULL OR u.kind <> '{HUMAN_KIND}' THEN 'service' "
+    "CASE WHEN a.user_id IS NULL THEN 'service' "
+    "WHEN u.id IS NULL THEN 'unknown' "
+    f"WHEN u.kind <> '{HUMAN_KIND}' THEN 'service' "
     "WHEN cardinality(CAST(:domains AS text[])) = 0 THEN 'human_unclassified' "
     "WHEN lower(split_part(u.email, '@', 2)) = ANY(CAST(:domains AS text[])) THEN 'own' ELSE 'outside' END"
 )
@@ -33,7 +35,7 @@ _CHANGES = (
 
 _CHANGES_DAILY = (
     "SELECT CAST((a.timestamp AT TIME ZONE 'UTC') AS date) AS day, m.change_kind, "
-    f"{_ACTOR_CLASS} AS actor_class, count(*) AS n, count(DISTINCT a.user_id) AS distinct_actors "
+    f"{_ACTOR_CLASS} AS actor_class, count(*) AS n, count(DISTINCT a.user_id) FILTER (WHERE u.kind = '{HUMAN_KIND}') AS distinct_actors "
     f"{_CHANGES} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
 )
 
@@ -43,7 +45,7 @@ _CHANGES_RECENT = (
     "CASE WHEN a.action = 'memory.proposal_decide' "
     "AND a.resource ~ '^improvement_proposal:[A-Za-z0-9_-]{1,64}$' "
     "THEN split_part(a.resource, ':', 2) END AS target_id "
-    f"{_CHANGES} ORDER BY a.timestamp DESC, a.id LIMIT {_RECENT_LIMIT}"
+    f"{_CHANGES} AND a.id ~ '^[A-Za-z0-9_-]{{1,64}}$' ORDER BY a.timestamp DESC, a.id LIMIT {_RECENT_LIMIT}"
 )
 
 _CHANGE_SQL = {"change_events_daily": _CHANGES_DAILY, "change_events_recent": _CHANGES_RECENT}

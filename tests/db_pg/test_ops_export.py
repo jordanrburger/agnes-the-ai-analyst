@@ -371,6 +371,7 @@ def test_change_events_split_actors_and_link_proposal_decisions(env, monkeypatch
     from src.repositories import users_repo
 
     users_repo().create(id="ext1", email="ext@elsewhere.example", name="Ext")
+    users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Svc")
     monkeypatch.setattr("app.instance_config.get_allowed_domains", lambda: ["test.com"])
     events = [
         ("a1", "analyst1", "instance_config.update", None, "success"),
@@ -378,6 +379,9 @@ def test_change_events_split_actors_and_link_proposal_decisions(env, monkeypatch
         ("a3", None, "corporate_memory.reject", None, "success"),
         ("a4", "analyst1", "instance_config.update", None, "error"),
         ("a5", "analyst1", "chat.tool_call", None, "success"),
+        ("a6", "ghost", "instance_config.update", None, "success"),
+        ("a7", "svc1", "agent.update", None, "success"),
+        ("bad id", "analyst1", "agent.create", None, "success"),
     ]
     with get_engine().begin() as conn:
         conn.execute(sa.text("DELETE FROM audit_log"))
@@ -393,15 +397,20 @@ def test_change_events_split_actors_and_link_proposal_decisions(env, monkeypatch
     daily = change_events.read_rows("change_events_daily")
     recent = change_events.read_rows("change_events_recent")
 
-    assert {(r["change_kind"], r["actor_class"], r["n"]) for r in daily} == {
-        ("configuration", "own", 1),
-        ("memory_review", "outside", 1),
-        ("memory_review", "service", 1),
+    assert {(r["change_kind"], r["actor_class"], r["n"], r["distinct_actors"]) for r in daily} == {
+        ("configuration", "own", 1, 1),
+        ("configuration", "unknown", 1, 0),
+        ("memory_review", "outside", 1, 1),
+        ("memory_review", "service", 1, 0),
+        ("agent", "service", 1, 0),
+        ("agent", "own", 1, 1),
     }
     assert {r["id"]: (r["actor_class"], r["target_id"]) for r in recent} == {
         "a1": ("own", None),
         "a2": ("outside", "prop-1"),
         "a3": ("service", None),
+        "a6": ("unknown", None),
+        "a7": ("service", None),
     }
 
 
