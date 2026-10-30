@@ -14,6 +14,8 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Changed
 
+- Home's Tasks card groups your Linear issues into "Your move" and "Waiting on review", with Linear-style status icons, the Linear status name, Urgent/High priority, and a "No update in N days" nudge for started work that went quiet. Backlog issues are counted behind a link instead of listed. A "Help me" action on each row (and in the issue panel) opens chat with the issue's context.
+
 ### Fixed
 
 ### Removed

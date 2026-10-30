@@ -361,7 +361,7 @@ function DayPanel({
             onClick={() => void askInChat(question, [], chatAbout(item, brief.data))}
           >
             <Sparkles size={14} aria-hidden />
-            Ask in chat
+            {item.kind === 'task' ? 'Help me' : 'Ask in chat'}
           </Button>
           {join && (
             <Button asChild>

@@ -61,6 +61,11 @@ class DayFeedItem(BaseModel):
     description: str | None = Field(default=None, description="The agenda or issue text, plain, clipped.")
     status: Literal["todo", "in_progress", "blocked"] | None = None
     status_name: str | None = None
+    stage: Literal["backlog", "triage", "todo", "in_progress", "in_review", "blocked"] | None = Field(
+        default=None, description="Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching."
+    )
+    priority: int | None = Field(default=None, description="Linear priority: 1 urgent, 2 high, 3 medium, 4 low.")
+    updated_at: str | None = None
     labels: list[str] = []
     due: str | None = None
     project: str | None = None
@@ -77,6 +82,7 @@ class DayFeed(BaseModel):
     items: list[DayFeedItem] = []
     message: str | None = None
     more_url: str | None = Field(default=None, description="Where the full calendar or issue list lives.")
+    backlog_count: int | None = Field(default=None, description="Assigned issues in Backlog: counted, not listed.")
 
 
 SignIn = Literal["connected", "not_connected", "expired"]
@@ -147,6 +153,7 @@ def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
                 "project",
                 "team",
                 "labels",
+                "updatedAt",
             ],
         }
     zone = zone or ZoneInfo("UTC")
@@ -289,13 +296,51 @@ def _task_status(issue: dict, labels: list[str]) -> Literal["todo", "in_progress
     return "in_progress" if _status_type(issue) == "started" else "todo"
 
 
+Stage = Literal["backlog", "triage", "todo", "in_progress", "in_review", "blocked"]
+
+REVIEW_WORDS = ("review", "qa", "verif")
+
+STAGE_ORDER: dict[str, int] = {"blocked": 0, "in_progress": 1, "triage": 2, "todo": 2, "in_review": 3, "backlog": 4}
+
+
+def _stage(issue: dict, labels: list[str]) -> Stage:
+    if _task_status(issue, labels) == "blocked":
+        return "blocked"
+    kind = _status_type(issue)
+    if kind == "started":
+        name = (_status_name(issue) or "").lower()
+        return "in_review" if any(word in name for word in REVIEW_WORDS) else "in_progress"
+    if kind == "backlog":
+        return "backlog"
+    return "triage" if kind == "triage" else "todo"
+
+
+def _open(issue: dict) -> bool:
+    return _status_type(issue) in OPEN_ISSUE_TYPES or not _status_type(issue)
+
+
+def backlog_count(data: Any) -> int:
+    return sum(1 for i in _rows(data, "issues") if _status_type(i) == "backlog")
+
+
 def parse_issues(data: Any) -> list[DayFeedItem]:
-    issues = [i for i in _rows(data, "issues") if _status_type(i) in OPEN_ISSUE_TYPES or not _status_type(i)]
-    issues.sort(key=lambda i: (i.get("dueDate") is None, i.get("dueDate") or "", _priority(i)))
+    issues = [(i, _labels(i)) for i in _rows(data, "issues") if _open(i)]
+    issues.sort(
+        key=lambda pair: (
+            _stage(*pair) != "blocked",
+            pair[0].get("dueDate") is None,
+            pair[0].get("dueDate") or "",
+            STAGE_ORDER[_stage(*pair)],
+            _priority(pair[0]),
+        )
+    )
+    groups: dict[str, list[tuple[dict, list[str]]]] = {"move": [], "in_review": [], "backlog": []}
+    for pair in issues:
+        stage = _stage(*pair)
+        groups[stage if stage in groups else "move"].append(pair)
     items = []
-    for issue in issues[:MAX_ITEMS]:
+    for issue, labels in [pair for group in groups.values() for pair in group[:MAX_ITEMS]]:
         ref = str(issue.get("id") or "")
-        labels = _labels(issue)
         items.append(
             DayFeedItem(
                 id=ref,
@@ -303,6 +348,9 @@ def parse_issues(data: Any) -> list[DayFeedItem]:
                 url=_web(issue.get("url")),
                 status=_task_status(issue, labels),
                 status_name=_status_name(issue),
+                stage=_stage(issue, labels),
+                priority=_priority(issue) if _priority(issue) < 5 else None,
+                updated_at=_text(issue.get("updatedAt")),
                 labels=labels,
                 description=_plain(issue.get("description")),
                 due=issue.get("dueDate"),
@@ -385,7 +433,9 @@ async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None, 
     if kind == "meetings":
         return DayFeed(state="ready", items=parse_meetings(rows, zone), more_url=CALENDAR_URL)
     items = parse_issues(rows)
-    return DayFeed(state="ready", items=items, more_url=linear_my_issues(items))
+    return DayFeed(
+        state="ready", items=items, more_url=linear_my_issues(items), backlog_count=backlog_count(rows)
+    )
 
 
 @router.get("/day/{kind}", response_model=DayFeed)

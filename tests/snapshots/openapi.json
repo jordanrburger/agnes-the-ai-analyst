@@ -38359,6 +38359,18 @@
       },
       "DayFeed": {
         "properties": {
+          "backlog_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Assigned issues in Backlog: counted, not listed.",
+            "title": "Backlog Count"
+          },
           "items": {
             "default": [],
             "items": {
@@ -38515,6 +38527,18 @@
             ],
             "title": "Organizer"
           },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Linear priority: 1 urgent, 2 high, 3 medium, 4 low.",
+            "title": "Priority"
+          },
           "project": {
             "anyOf": [
               {
@@ -38525,6 +38549,26 @@
               }
             ],
             "title": "Project"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "backlog",
+                  "triage",
+                  "todo",
+                  "in_progress",
+                  "in_review",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching.",
+            "title": "Stage"
           },
           "start": {
             "anyOf": [
@@ -38568,6 +38612,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "url": {
             "anyOf": [

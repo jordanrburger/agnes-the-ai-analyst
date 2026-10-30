@@ -47867,6 +47867,11 @@ export interface components {
         /** DayFeed */
         DayFeed: {
             /**
+             * Backlog Count
+             * @description Assigned issues in Backlog: counted, not listed.
+             */
+            backlog_count?: number | null;
+            /**
              * Items
              * @default []
              */
@@ -47922,8 +47927,18 @@ export interface components {
             location?: string | null;
             /** Organizer */
             organizer?: string | null;
+            /**
+             * Priority
+             * @description Linear priority: 1 urgent, 2 high, 3 medium, 4 low.
+             */
+            priority?: number | null;
             /** Project */
             project?: string | null;
+            /**
+             * Stage
+             * @description Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching.
+             */
+            stage?: ("backlog" | "triage" | "todo" | "in_progress" | "in_review" | "blocked") | null;
             /**
              * Start
              * @description Meeting start, ISO 8601 with offset.
@@ -47935,6 +47950,8 @@ export interface components {
             status_name?: string | null;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Url */
             url?: string | null;
         };

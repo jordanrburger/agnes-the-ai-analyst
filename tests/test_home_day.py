@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api import home_day
-from app.api.home_day import parse_issues, parse_meetings
+from app.api.home_day import backlog_count, parse_issues, parse_meetings
 from connectors.mcp.client import ToolCallResult
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
@@ -100,20 +100,24 @@ def test_meetings_keep_only_web_links_and_any_event_type_casing():
     assert [(i.id, i.url, i.join_url) for i in items] == [("x", None, "https://meet.example.com/v")]
 
 
-def test_issues_keep_open_ones_due_first():
+def test_issues_list_what_is_yours_to_move_and_count_the_backlog():
     data = {
         "issues": [
             {"id": "T-1", "title": "Later", "statusType": "unstarted", "status": "Todo", "priority": 3},
             {"id": "T-2", "title": "Done", "statusType": "completed"},
             {"id": "T-3", "title": "Due", "statusType": "started", "status": "In Progress", "dueDate": "2026-10-24"},
-            {"id": "T-4", "title": "Urgent", "statusType": "backlog", "priority": 1, "project": {"name": "Home"}},
+            {"id": "T-4", "title": "Parked", "statusType": "backlog", "priority": 1, "project": {"name": "Home"}},
+            {"id": "T-5", "title": "Review", "statusType": "started", "status": "In Review", "updatedAt": "2026-10-20"},
+            {"id": "T-6", "title": "Stuck", "statusType": "unstarted", "labels": ["Blocked"], "priority": {"value": 0}},
         ]
     }
     items = parse_issues(data)
-    assert [i.id for i in items] == ["T-3", "T-4", "T-1"]
-    assert items[0].status == "in_progress" and items[0].due == "2026-10-24"
-    assert items[1].project == "Home" and items[1].status == "todo"
-    assert items[2].context == "T-1"
+    assert [i.id for i in items] == ["T-6", "T-3", "T-1", "T-5", "T-4"]
+    assert [i.stage for i in items] == ["blocked", "in_progress", "todo", "in_review", "backlog"]
+    assert items[1].status == "in_progress" and items[1].due == "2026-10-24"
+    assert items[2].priority == 3 and items[0].priority is None
+    assert items[3].updated_at == "2026-10-20" and items[2].context == "T-1"
+    assert backlog_count(data) == 1
 
 
 def test_garbage_shapes_give_empty_lists():
@@ -129,6 +133,7 @@ def test_not_connected_when_no_source(client):
         "items": [],
         "message": None,
         "more_url": None,
+        "backlog_count": None,
     }
 
 

@@ -918,8 +918,43 @@
   color: var(--ds-text-muted);
 }
 
-.landing-day__status[data-status='in_progress'] {
-  color: var(--brand-blue);
+.landing-day__status[data-stage='triage'] {
+  color: var(--ds-accent-warn-icon);
+}
+
+.landing-day__status[data-stage='in_progress'] {
+  color: var(--ds-accent-info-ink);
+}
+
+.landing-day__status[data-stage='in_review'] {
+  color: var(--ds-accent-success-ink);
+}
+
+.landing-day__status[data-stage='blocked'] {
+  color: var(--ds-accent-danger-ink);
+}
+
+.landing-day__later {
+  margin-top: 4px;
+}
+
+.landing-tasks {
+  container: landing-tasks / inline-size;
+}
+
+@container landing-tasks (max-width: 439px) {
+  .landing-tasks .list-row__main {
+    flex-wrap: wrap;
+  }
+
+  .landing-tasks .list-row__text {
+    flex: 1 1 0;
+  }
+
+  .landing-tasks .list-row__end:has(.list-row__meta) {
+    flex-basis: 100%;
+    padding-inline-start: 36px;
+  }
 }
 
 .landing-day__fact {

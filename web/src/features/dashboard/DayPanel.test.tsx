@@ -97,7 +97,7 @@ describe('the day panel', () => {
 
   it('opens an issue with its own actions', async () => {
     setup(READY)
-    fireEvent.click(screen.getByRole('button', { name: /Ship it/ }))
-    expect(await screen.findByRole('button', { name: 'Ask in chat' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /^(?!Help me).*Ship it/ }))
+    expect(await screen.findByRole('button', { name: 'Help me' })).toBeTruthy()
   })
 })
