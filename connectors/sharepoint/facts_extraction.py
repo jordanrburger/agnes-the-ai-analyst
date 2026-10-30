@@ -690,7 +690,8 @@ def streamed_pass_suppressed_by_provider_limit() -> Optional[Dict[str, Any]]:
 #: known-bad-combination guardrail, not a closed allowlist, so an unlisted
 #: tier is never refused on a stale table.
 VERTEX_REGION_MODEL_MATRIX: Dict[str, Tuple[str, ...]] = {
-    "haiku": ("global", "us-east5", "europe-west1", "eu", "us"),
+    "haiku-5": ("global", "us-east5", "europe-west1", "eu", "us"),
+    "haiku": ("global", "us-east5", "europe-west1"),
     "sonnet": ("global",),
 }
 
@@ -4250,6 +4251,7 @@ def _estimate_request_bytes(*, system_prompt: str, user_message: str, max_output
         "params": {
             "model": "x" * 40,
             "max_tokens": max_output_tokens,
+            "thinking": {"type": "disabled"},
             "system": [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": user_message}],
         },

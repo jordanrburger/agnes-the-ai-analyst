@@ -353,6 +353,6 @@ export function groupNote(group: string, view: SettingsView): string | undefined
 }
 
 export const EXAMPLES: Record<string, string> = {
-  'ai.vertex.model_regions': '{\n  "claude-sonnet-4-6": "us-east5"\n}',
+  'ai.vertex.model_regions': '{\n  "claude-haiku-5-5": "us-east5"\n}',
   'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',
 }
