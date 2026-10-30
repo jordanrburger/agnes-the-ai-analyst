@@ -317,3 +317,62 @@ def test_a_run_that_tried_a_write_is_never_repeated(env, monkeypatch):
     assert len(requests) == 2
     turn = chat_message_repo().list_messages(answered.json()["session_id"])[-1].turn_id
     assert agent_run_shadows_repo().list_for_turn(turn) == []
+
+
+def _review_always(env, agent: dict) -> None:
+    routed = env.client.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"llm_model_routing_enabled": True}}},
+        headers=_auth(env.admin),
+    )
+    assert routed.status_code == 200, routed.text
+    saved = env.client.put(f"/api/v1/agents/{agent['id']}", json={"run_review": "always"}, headers=_auth(env.token))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["effective_run_review"] == "always"
+
+
+def test_a_reviewed_run_is_revised_once_and_delivers_only_the_revised_answer(env, monkeypatch):
+    from src.repositories import chat_message_repo, llm_calls_repo
+
+    requests = install_runtime_client(
+        monkeypatch,
+        [
+            reply(tool("catalog", "t1")),
+            reply(text("There are two tables.")),
+            reply(tool("submit_review", "r1", verdict="revise", reasons="The catalog lists three tables.")),
+            reply(text("There are three tables.")),
+            reply(tool("submit_review", "r2", verdict="approve", reasons="Matches the catalog.")),
+        ],
+    )
+    agent = _agent(env)
+    refused = env.client.put(f"/api/v1/agents/{agent['id']}", json={"run_review": "always"}, headers=_auth(env.token))
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "run_review_unavailable"
+    _review_always(env, agent)
+
+    answered = _ask(env, agent)
+
+    assert answered.status_code == 200, answered.text
+    body = answered.json()
+    assert body["answer"] == "There are three tables."
+    review = body["review"]
+    assert (review["status"], review["revised"], review["reviewer"]) == ("reviewed", True, "claude-opus-5-5")
+    assert [v["verdict"] for v in review["verdicts"]] == ["revise", "approve"]
+    assert len(requests) == 5
+    (message,) = [m for m in chat_message_repo().list_messages(body["session_id"]) if m.role == "assistant"]
+    assert "two tables" not in (message.content or "")
+    calls = llm_calls_repo().list_calls(session_id=body["session_id"])
+    assert sorted(c["purpose"] for c in calls if c["workload"] == "agent_review") == ["run_review", "run_review"]
+
+
+def test_a_reviewer_that_cannot_answer_leaves_the_answer_delivered_unreviewed(env, monkeypatch):
+    install_runtime_client(monkeypatch, [reply(text("There are three tables."))])
+    agent = _agent(env)
+    _review_always(env, agent)
+
+    answered = _ask(env, agent)
+
+    assert answered.status_code == 200, answered.text
+    body = answered.json()
+    assert body["answer"] == "There are three tables."
+    assert (body["review"]["status"], body["review"]["verdicts"]) == ("failed", [])

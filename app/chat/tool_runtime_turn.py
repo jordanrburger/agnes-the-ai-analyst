@@ -5,9 +5,10 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import httpx2
 from mcp import types as mcp_types
@@ -15,7 +16,7 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic_ai import Agent, ModelRequestContext, ModelResponse, RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapModelRequestHandler
 from pydantic_ai.exceptions import ToolFailed
-from pydantic_ai.messages import TextPart, ToolCallPart
+from pydantic_ai.messages import ModelMessage, TextPart, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, WrapperToolset
 from pydantic_ai.toolsets.abstract import ToolsetTool
@@ -23,6 +24,9 @@ from pydantic_core import SchemaValidator, core_schema
 
 from connectors.llm.runtime import ModelSpec, as_llm_error, ledger_usage, opened_model, run_coroutine
 from connectors.mcp.bounded_session import BoundedClientSession
+
+if TYPE_CHECKING:
+    from app.chat.run_review import Meter, ReviewResult
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +60,7 @@ class ToolTurn:
     caller_email: str
     run_id: str | None = None
     job_id: str | None = None
+    background: bool = False
 
 
 @dataclass
@@ -78,6 +83,7 @@ class TurnOutcome:
     instructions: str = ""
     limits: TurnLimits | None = None
     duration_ms: int = 0
+    review: dict[str, Any] | None = None
 
 
 class TurnStopped(Exception):
@@ -292,6 +298,18 @@ class Transcript:
                 {"type": "tool_result", "tool_use_id": tool_call_id, "result": result, "is_error": is_error}
             )
 
+    def set_aside_text(self) -> list[dict[str, Any]]:
+        start = len(self.frames)
+        while start > 0 and self.frames[start - 1].get("type") == "token":
+            start -= 1
+        aside = self.frames[start:]
+        del self.frames[start:]
+        return aside
+
+    def restore(self, mark: int, aside: list[dict[str, Any]]) -> None:
+        del self.frames[mark:]
+        self.frames.extend(aside)
+
     def parts(self) -> list[dict] | None:
         from app.chat.message_parts import build_message_parts
 
@@ -322,6 +340,7 @@ class TurnState:
     messages: list[Any] = field(default_factory=list)
     instructions: str = ""
     started: float = field(default_factory=time.monotonic)
+    review: TurnReview | None = None
 
     @property
     def agent_id(self) -> str:
@@ -536,6 +555,113 @@ class RunGuard(AbstractCapability[None]):
         return response
 
 
+class ReviewSkipped(Exception):
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+class TurnReview:
+    def __init__(self, state: TurnState, instructions: str) -> None:
+        from app.chat.run_review import ReviewLoop
+
+        self.state = state
+        self.instructions = instructions
+        self.guard: RunGuard | None = None
+        self.model: str | None = None
+        self.meter: Meter | None = None
+        self.loop = ReviewLoop(self._review, fail_open=True)
+        self.mark: int | None = None
+        self.draft: list[dict[str, Any]] = []
+        self.draft_text = ""
+        self.restored: str | None = None
+
+    async def _review(self, messages: Sequence[ModelMessage], proposed: str) -> ReviewResult:
+        from app.chat.run_review import (
+            REVIEW_MIN_SECONDS,
+            REVIEW_PURPOSE,
+            REVIEW_TIMEOUT_S,
+            Meter,
+            review_answer,
+            reviewer_model,
+        )
+        from src.personal_agent.model_client import runtime_spec
+
+        state, turn = self.state, self.state.turn
+        stop = await asyncio.to_thread(self.guard._refusal) if self.guard is not None else None
+        if stop is not None:
+            raise ReviewSkipped(stop.kind)
+        remaining = state.deadline - time.monotonic()
+        if remaining < REVIEW_MIN_SECONDS:
+            raise ReviewSkipped("turn_timeout")
+        if self.meter is None:
+            self.model = reviewer_model()
+            self.meter = Meter(
+                runtime_spec(self.model),
+                purpose=REVIEW_PURPOSE,
+                labels={
+                    "session_id": turn.session_id,
+                    "turn_id": turn.turn_id,
+                    "user_id": turn.caller_id,
+                    "agent_id": state.agent_id,
+                    "job_id": turn.job_id,
+                },
+                after=self.guard._record_usage if self.guard is not None else None,
+            )
+        timeout = min(REVIEW_TIMEOUT_S, remaining - REVIEW_MIN_SECONDS / 2)
+        return await asyncio.wait_for(
+            review_answer(
+                messages, instructions=self.instructions, proposed=proposed, meter=self.meter, timeout=timeout
+            ),
+            timeout=timeout,
+        )
+
+    async def validate(self, ctx: RunContext[None], output: str) -> str:
+        from pydantic_ai import ModelRetry
+
+        try:
+            output = await self.loop.validate(ctx, output)
+        except ModelRetry:
+            self.draft = self.state.transcript.set_aside_text()
+            self.draft_text = output
+            self.mark = len(self.state.transcript.frames)
+            raise
+        self.mark = None
+        return output
+
+    def restore(self, kind: str) -> bool:
+        if self.mark is None or self.restored is not None:
+            return False
+        self.state.transcript.restore(self.mark, self.draft)
+        self.state.final_text = self.draft_text
+        self.restored = kind
+        return True
+
+    def record(self) -> dict[str, Any] | None:
+        from app.chat.run_review import REASONS_MAX_CHARS
+
+        loop, failure = self.loop, self.loop.failure
+        if not loop.results and failure is None:
+            return None
+        reason = None
+        if self.restored is not None:
+            reason = f"revision_stopped:{self.restored}"
+        elif failure is not None:
+            reason = failure.kind if isinstance(failure, ReviewSkipped) else type(failure).__name__
+        status = "reviewed" if loop.results else ("skipped" if isinstance(failure, ReviewSkipped) else "failed")
+        return {
+            "status": status,
+            "reviewer": self.model,
+            "verdicts": [
+                {"verdict": result.verdict, "reasons": result.reasons[:REASONS_MAX_CHARS]} for result in loop.results
+            ],
+            "revised": loop.revised and self.restored is None,
+            "reason": reason,
+            "cost_usd": round(self.meter.cost_usd, 6) if self.meter is not None else 0.0,
+            "duration_ms": sum(result.duration_ms for result in loop.results),
+        }
+
+
 def _facts(state: TurnState, *, subtype: str, stop: str | None, terminal: str | None, cause: str | None) -> dict:
     facts: dict[str, Any] = {
         "terminal_observed": True,
@@ -549,6 +675,9 @@ def _facts(state: TurnState, *, subtype: str, stop: str | None, terminal: str | 
         facts["terminal_reason"] = terminal
     if cause:
         facts["local_cause"] = cause
+    review = state.review.record() if state.review is not None else None
+    if review is not None:
+        facts["review"] = review
     return facts
 
 
@@ -573,6 +702,7 @@ def _outcome(state: TurnState, model: str, **extra: Any) -> TurnOutcome:
         instructions=state.instructions,
         limits=state.limits,
         duration_ms=int((time.monotonic() - state.started) * 1000),
+        review=state.review.record() if state.review is not None else None,
         **extra,
     )
 
@@ -585,13 +715,21 @@ async def _run(turn: ToolTurn, state: TurnState, spec: ModelSpec, model: str, in
 
     remaining = max(1.0, state.deadline - time.monotonic())
     toolset = UnattendedGate(AgnesToolset(_mcp_internal_base() + MCP_PATH, turn.session_id), state=state)
+    from app.chat.run_review import MAX_REVIEWS
+
+    guard = RunGuard(state, spec=spec, model=model)
+    review = state.review
     async with opened_model(spec, timeout=remaining) as llm:
         agent: Agent[None, str] = Agent(
             llm,
             instructions=instructions,
             toolsets=[toolset],
-            capabilities=[RunGuard(state, spec=spec, model=model)],
+            capabilities=[guard],
+            retries={"output": MAX_REVIEWS} if review is not None else None,
         )
+        if review is not None:
+            review.guard = guard
+            agent.output_validator(review.validate)
         result = await agent.run(
             turn.prompt,
             model_settings={"max_tokens": MAX_OUTPUT_TOKENS, "cache": True},
@@ -599,6 +737,14 @@ async def _run(turn: ToolTurn, state: TurnState, spec: ModelSpec, model: str, in
         )
     state.messages = result.all_messages()
     state.final_text = result.output or ""
+
+
+def _draft_outcome(state: TurnState, model: str) -> TurnOutcome:
+    return _outcome(
+        state,
+        model,
+        end_facts=_facts(state, subtype="success", stop="end_turn", terminal="completed", cause=None),
+    )
 
 
 def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOutcome:
@@ -627,9 +773,15 @@ def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOu
             error_message=f"The model {model} cannot be reached from this instance: {exc}",
             end_facts=_facts(state, subtype="error_during_execution", stop=None, terminal=None, cause=None),
         )
+    from app.chat.tool_runtime import reviews_run
+
+    if reviews_run(turn.agent, background=turn.background):
+        state.review = TurnReview(state, instructions)
     try:
         run_coroutine(lambda: _run(turn, state, spec, model, instructions))
     except TurnStopped as stopped:
+        if state.review is not None and state.review.restore(stopped.kind):
+            return _draft_outcome(state, model)
         outcome = _outcome(
             state,
             model,
@@ -649,6 +801,8 @@ def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOu
         if error is None:
             logger.warning("tool runtime: the run of agent %s failed", turn.agent.get("id"), exc_info=True)
         kind = "model_error" if error is not None else "turn_crashed"
+        if state.review is not None and state.review.restore(kind):
+            return _draft_outcome(state, model)
         return _outcome(
             state,
             model,

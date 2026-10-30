@@ -768,6 +768,19 @@ conversation, or one that read your Personal Knowledge Repository, is never
 repeated, and when a conversation becomes private later, the answers kept
 from its shadow runs are removed.
 
+Where your admin has turned on model routing, an agent on tools only can
+also have its answers **reviewed before delivery**. Under **Review answers
+before delivery** in the Execution section, choose Off (the default), Runs
+nobody waits for (schedules, triggers and background API calls) or Every
+run. A reviewer model then checks each answer against what the agent did,
+and the agent fixes it once when the reviewer finds a problem; only the
+final answer is delivered. A run someone waits for takes longer by one or
+two model calls, and the review is paid from the same budgets as the run.
+If the reviewer fails or runs out of time, the answer is delivered
+unreviewed. The same setting is `agnes agent update <slug> --run-review
+background` (`off`, `background` or `always`), and `run_review` in the
+agent API.
+
 ## For technical users: CLI and API
 
 These commands use the {{ brand }} CLI (see

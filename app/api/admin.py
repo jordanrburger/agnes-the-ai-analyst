@@ -5036,7 +5036,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reviews an agent run's answer before it is delivered (a run review). It is set "
                 "here for the whole instance and never taken from the agent's own model setting. A Claude model "
-                "id. Used by the shadow runs' reviews while the llm_model_routing switch is on. Read on every review."
+                "id. A model route for agent_review/run_review wins over it. Used by run reviews and the shadow runs' "
+                "reviews while the llm_model_routing switch is on. Read on every review."
             ),
         },
         "shadow": {

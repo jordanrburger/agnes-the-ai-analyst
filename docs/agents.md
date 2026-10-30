@@ -187,8 +187,8 @@ Behind the `llm_model_routing` switch; the design is slice 3 of
 An agent keeps its pinned model. A **run review** lets a stronger model check
 a run's answer before it is delivered, and **shadow runs** measure, on real
 runs, whether a cheaper pinned model with a review answers as well as the
-model in use today. This release ships the shadow runs; a review on real
-runs, turned on per agent, comes once their numbers are in.
+model in use today. Both ship off: an agent's runs are reviewed only when
+its owner turns the review on, which waits for the shadow runs' numbers.
 
 **Run review** (`app/chat/run_review.py`). The reviewer gets the task, the
 instructions the agent was given, every tool call with its full result, and
@@ -201,11 +201,38 @@ of the transcript is cut and marked. Its verdict is `approve` or `revise` with r
 the executor may use its tools again; the revised answer gets the second and
 last review, whose verdict is recorded but not acted on. The reviewer is a
 call of its own with its own prompt, so the executor's prompt cache is kept.
-It is a call about the run, not by the agent: it runs on
+It is a call about the run, not by the agent, so it never takes the agent's
+pin: a model route for workload `agent_review`, purpose `run_review` decides
+it while `llm_model_routing` is on, and otherwise
 `agent_review.reviewer_model` (default `claude-opus-5-5`), set for the whole
-instance and never taken from the agent's pin, under the `agent_review`
-workload. That key maps onto a model
-route for workload `agent_review`, purpose `run_review`, once routes exist.
+instance.
+
+**Reviewing an agent's real runs.** `agents.run_review` is `off` (the
+default), `background` or `always`, set by the agent's owner through
+`PUT /api/v1/agents/{id}` (`run_review`), `agnes agent create|update
+--run-review`, or the builder's Execution section. It applies only to an agent
+on the tools runtime while `llm_model_routing` is on; otherwise it stays
+stored and `effective_run_review` reports `off`, and setting anything but
+`off` while the switch is off answers 409 `run_review_unavailable`.
+`background` reviews the runs nobody waits for: schedules, triggers and agent
+API calls with `background: true`. `always` reviews every run, including a
+synchronous agent API call and a delegation, whose caller waits for one more
+reviewer call (two when the answer is revised). The review runs inside the
+run, when the executor proposes its final answer; a rejected draft is never
+delivered. It is paid like the run itself: its `llm_calls` rows (workload
+`agent_review`, purpose `run_review`) carry the run's session, turn and job,
+so they count toward the run budget, the agent's monthly budget and the
+person's daily spend. The answer is always delivered:
+
+- a reviewer that fails, cannot be reached or would start with less than a
+  minute left before the run's deadline, or a budget that is used up, leaves
+  the proposed answer delivered unreviewed (`failed` or `skipped`);
+- a revision that cannot finish (a limit, the deadline, an error) delivers
+  the original answer and says so (`revision_stopped:<cause>`).
+
+The outcome is `review` in the run's end facts and in the synchronous agent
+API answer: `status` (`reviewed`, `failed`, `skipped`), `reviewer`, each
+verdict with its reasons, `revised`, `reason`, `cost_usd` and `duration_ms`.
 
 **Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
 eligible when it ended with an answer and no error and tried no tool whose

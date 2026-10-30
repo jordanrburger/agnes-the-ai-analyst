@@ -9,8 +9,10 @@ import {
   executionSummary,
   loadFailure,
   loadFailureSummary,
+  runReviewHint,
   runtimeHint,
   type ExecForm,
+  type RunReview,
   type Runtime,
 } from './autonomyModel'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
@@ -19,6 +21,12 @@ import type { Autonomy } from './useAutonomy'
 const RUNTIMES: { value: Runtime; label: string }[] = [
   { value: 'sandbox', label: 'Sandbox (shell and files)' },
   { value: 'tools', label: 'Tools only (no sandbox)' },
+]
+
+const RUN_REVIEWS: { value: RunReview; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'background', label: 'Runs nobody waits for' },
+  { value: 'always', label: 'Every run' },
 ]
 
 const DEFAULT_TEMPLATE = '__default__'
@@ -76,13 +84,15 @@ export function ExecutionSection({
   chrome,
   autonomy,
   toolsRuntime,
+  modelRouting,
 }: {
   chrome: SectionChrome
   autonomy: Autonomy
   toolsRuntime: boolean
+  modelRouting: boolean
 }) {
   const execution = autonomy.execution
-  const ids = { runtime: useId(), template: useId() }
+  const ids = { runtime: useId(), review: useId(), template: useId() }
   const failure = execution.error ? loadFailure(execution.error) : null
   const data = execution.data
   const form = execution.form
@@ -142,6 +152,30 @@ export function ExecutionSection({
                 label="Runtime"
                 value="Sandbox"
                 hint="It is set to tools only, which is off on this instance, so its unattended runs use a sandbox."
+              />
+            )
+          )}
+          {toolsRuntime && modelRouting && form.runtime === 'tools' ? (
+            <FormGroup>
+              <Label id={ids.review}>Review answers before delivery</Label>
+              <Select
+                aria-labelledby={ids.review}
+                items={RUN_REVIEWS}
+                value={form.runReview}
+                disabled={execution.busy}
+                onValueChange={(value) => {
+                  const runReview = RUN_REVIEWS.find((option) => option.value === value)?.value
+                  if (runReview) set('runReview', runReview)
+                }}
+              />
+              <FormGroup.Help>{runReviewHint(form.runReview)}</FormGroup.Help>
+            </FormGroup>
+          ) : (
+            execution.runReview !== 'off' && (
+              <ReadOnlyField
+                label="Review answers before delivery"
+                value="Off"
+                hint="It is set to review answers, which needs tools only and model routing on this instance, so its answers are delivered unreviewed."
               />
             )
           )}

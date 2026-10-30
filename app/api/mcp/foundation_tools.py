@@ -8960,6 +8960,8 @@ def register_foundation_tools(
         ``memory_mode``, each ``"all"`` or ``"selected"``),
         ``memory_write_mode``, ``runtime`` (``sandbox`` or ``tools``) with
         ``effective_runtime`` (what its unattended runs use right now),
+        ``run_review`` (``off``, ``background`` or ``always``) with
+        ``effective_run_review`` (whether its answers are reviewed right now),
         ``is_default``, ``created_at``. Mirrors ``GET /api/v1/agents`` and
         ``agnes agent list``.
         """
