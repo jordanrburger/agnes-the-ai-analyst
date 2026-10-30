@@ -255,17 +255,6 @@ def _humanbytes(value, precision: int = 2) -> str:
 
 templates.env.filters["humanbytes"] = _humanbytes
 
-# Knowledge-graph names and type labels, said the same way on the collection
-# page's Facts section and a file's graph card (TEAG-237): `client:northwind`
-# reads "Northwind", a `person` type counted twice reads "2 people".
-from app.web.file_graph_view import humanize_key as _graph_key_label
-from app.web.file_graph_view import humanize_slug as _graph_name
-from app.web.file_graph_view import plural_label as _graph_type_label
-
-templates.env.filters["graph_name"] = _graph_name
-templates.env.filters["graph_type_label"] = _graph_type_label
-templates.env.filters["graph_key_label"] = _graph_key_label
-
 
 def _expiry_date_input(value: object) -> str:
     """An artifact's stored ``expires_at`` (the exclusive UTC boundary
@@ -2660,20 +2649,6 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
     )
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}/f/{{file_id}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
-async def library_file_detail(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    state = file_page_state(slug, file_id, user, conn)
-    ctx = _build_context(request, user=user, conn=conn, **state)
-    return templates.TemplateResponse(request, "library_file_detail.html", ctx)
-
-
 def file_graph_state(
     col: dict, file_id: str, scope: ReadScope, *, is_admin: bool, can_parent: bool
 ) -> dict[str, Any] | None:
@@ -2692,52 +2667,6 @@ def file_graph_state(
     if status is None:
         return None
     return build_view(summary, status=status)
-
-
-@router.get("/library/{slug}/f/{file_id}/facts", response_class=HTMLResponse)
-def library_file_graph_section(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The file page's "Knowledge graph" card (what the graph learned from
-    this file), fetched after paint (TEAG-237). The file-scoped twin of
-    `library_graph_section`, with the same contract: an EMPTY body when the
-    graph is off, the backend is DuckDB, the read fails, or there is nothing
-    to say about this file (an uploaded file the graph never looks at), so
-    the client removes the placeholder and no empty shell is left behind.
-
-    Same gate as the page (`_resolve_library_file`). A caller who reached the
-    file through its own share rather than its collection is told so to the
-    repository, which then reads this file's evidence (and only this file's)
-    for them — the decision recorded on TEAG-237.
-
-    Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
-    (`tests/test_event_loop_offload_guard.py`).
-    """
-    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
-    graph = file_graph_state(col, file_id, scope, is_admin=is_admin, can_parent=can_parent)
-    if graph is None:
-        return HTMLResponse("")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_admin,
-        collection=col,
-        file=row,
-        graph=graph,
-    )
-    template = (
-        "library_file_graph_section.html"
-        if request.headers.get("X-Requested-With") == "fetch"
-        else "library_file_graph_standalone.html"
-    )
-    return templates.TemplateResponse(request, template, ctx)
 
 
 # Facts section page size (spec §13.2 "Collection detail" — a paged per-fact
@@ -3231,26 +3160,6 @@ def collection_page_state(
     )
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/library/{slug}", response_class=HTMLResponse)
-def library_detail(
-    slug: str,
-    request: Request,
-    facts_page: int = 1,
-    files_page: int = 1,
-    q: str | None = None,
-    status: str | None = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    state = collection_page_state(
-        slug, user, conn, scope, facts_page=facts_page, files_page=files_page, q=q, status=status
-    )
-    ctx = _build_context(request, user=user, conn=conn, **state)
-    return templates.TemplateResponse(request, "library_detail.html", ctx)
-
-
 def collection_facts_state(col: dict, user: dict, scope: ReadScope, facts_page: int) -> tuple[dict, int] | None:
     facts_repo_ = _facts_repo_if_available()
     if facts_repo_ is None:
@@ -3282,77 +3191,6 @@ def collection_facts_state(col: dict, user: dict, scope: ReadScope, facts_page: 
         logger.warning("/library/%s/facts: facts summary failed: %s", col.get("slug"), e)
         return None
     return summary, facts_page_clamped
-
-
-@router.get("/library/{slug}/facts", response_class=HTMLResponse)
-def library_graph_section(
-    slug: str,
-    request: Request,
-    facts_page: int = 1,
-    files_page: int = 1,
-    q: str | None = None,
-    status: str | None = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The Facts section of one collection's detail page, on its own.
-
-    Split out of `library_detail` because deriving it was 4.9s of that
-    route's 6.2s render on a 292k-file / 805k-fact collection (production
-    measurement, 2026-09-08, caught mid-render in `pg_stat_activity`) — the
-    page now paints without it and this fills it in, the same lazy shape
-    `/library/{slug}/peek` uses for a folder's file rows.
-
-    Returns an EMPTY body — never a heading with nothing under it — when the
-    facts flag is off, the backend is DuckDB, the caller can read no facts
-    here, or the read fails. The client removes the placeholder in that
-    case, so the resulting DOM matches what the inline version rendered:
-    no section at all.
-
-    `files_page`/`q`/`status` are carried only so the Facts pager this
-    renders links back to the page as the reader left it; they select
-    nothing here.
-
-    Same 404-for-missing-and-for-forbidden contract as `library_detail`, so
-    this route cannot be used to probe which collections exist.
-
-    Plain `def` for the same reason as `library_detail` and
-    `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
-    in the thread pool rather than on the single event loop.
-    """
-    col, is_admin = readable_collection_by_slug(slug, user, conn, scope)
-    facts = collection_facts_state(col, user, scope, facts_page)
-    if facts is None:
-        return HTMLResponse("")
-    summary, facts_page_clamped = facts
-    q_norm = (q or "").strip() or None
-    status_norm = (status or "").strip() or None
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_admin,
-        collection=col,
-        facts_summary={**summary, "page": facts_page_clamped, "page_size": _FACTS_SECTION_PAGE_SIZE},
-        pager_qs={
-            "q": q_norm,
-            "status": status_norm,
-            "files_page": max(1, files_page),
-            "facts_page": facts_page_clamped,
-        },
-    )
-    # `library_graph_section.js` asks with `X-Requested-With: fetch`; anything
-    # else is a top-level navigation — the detail page's `<noscript>` link.
-    # That reader gets the same fragment inside the page shell rather than a
-    # styleless partial with no way back (Devin Review on #2433).
-    template = (
-        "library_graph_section.html"
-        if request.headers.get("X-Requested-With") == "fetch"
-        else "library_graph_standalone.html"
-    )
-    return templates.TemplateResponse(request, template, ctx)
 
 
 @router.get("/corporate-memory", response_class=HTMLResponse)

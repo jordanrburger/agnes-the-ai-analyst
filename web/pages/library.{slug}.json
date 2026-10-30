@@ -9,48 +9,11 @@
     "chrome": "app",
     "admin": false,
     "entity": "collection_by_slug",
-    "detail_back": "collection"
+    "detail_back": "collection",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".detail-type",
-      ".page-header__eyebrow",
-      ".detail-side__title",
-      ".detail-page__aside .detail-page__open-head",
-      "[aria-label=\"Filter by processing status\"]",
-      "#lib-drop",
-      "#lib-upload-btn"
-    ],
-    "seed": "library-collection",
-    "reason": "The twin's type badge and rail section titles are uppercased by CSS and its rail manage cluster carries an 'Admin' scope key; React draws the type as the header eyebrow and the rail titles as plain section titles. The status filter is a native select on the twin and the design-system Select in React, and the drop zone is a label around a hidden file input on the twin and the design-system FileUpload in React (design-system components, not native controls)."
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/library/{slug}",
-    "flipped": "2026-10-29",
-    "heads": {
-      "jinja": [
-        "app/web/templates/library_detail.html",
-        "app/web/templates/library_graph_section.html",
-        "app/web/static/js/file_preview.js",
-        "app/web/static/css/file_preview.css",
-        "app/web/static/js/library_content_search.js",
-        "app/web/static/js/library_graph_section.js"
-      ],
-      "react": [
-        "web/src/routes/library/$slug/index.tsx",
-        "web/src/features/library-collection/"
-      ]
-    },
-    "shared": [
-      {
-        "path": "app/web/router.py",
-        "note": "collection_page_state and collection_facts_state compute what both heads render; a field one head reads must stay in their result"
-      },
-      {
-        "path": "app/api/library_collection.py",
-        "note": "the React head's page and facts API, serialised from the same state the Jinja route renders"
-      }
-    ]
+    "seed": "library-collection"
   }
 }
