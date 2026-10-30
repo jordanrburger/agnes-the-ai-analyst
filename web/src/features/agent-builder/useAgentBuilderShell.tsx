@@ -376,7 +376,10 @@ export function useAgentBuilderShell(
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
   const canShare =
-    owner && !isNew && (agent.status === 'ready' || isSharedOrWaiting(row ?? undefined))
+    owner &&
+    !isNew &&
+    !row?.personal_agent &&
+    (agent.status === 'ready' || isSharedOrWaiting(row ?? undefined))
   const blocker = builder.readyBlocker
 
   const markReady = (
