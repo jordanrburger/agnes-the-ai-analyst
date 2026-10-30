@@ -163,6 +163,20 @@ def test_the_not_ready_answer_is_titled_for_a_reader(monkeypatch):
     assert "Weekly report" not in report.disclosure["acknowledgements_required"][0]["text"]
 
 
+def test_an_acknowledged_check_keeps_its_recorded_provenance_message(monkeypatch):
+    _repo(monkeypatch, {"art-1": _art("art-1")})
+    monkeypatch.setattr(api, "effective_level", _level({"art-1"}))
+    source = _report([_p("agnes_table", "orders", "art-1")])
+    pair_id = source["disclosure"]["acknowledgements_required"][0]["pair_id"]
+    message = "acknowledged by Alice when version 3 was activated on 2026-10-29"
+    source["checks"] = [
+        {"code": "disclosure_acknowledged", "message": message, "subject": pair_id},
+    ]
+    out = api._with_artifact_titles(source, object())
+    assert out["checks"][0]["message"] == message
+    assert "Weekly report" in out["disclosure"]["acknowledgements_required"][0]["text"]
+
+
 def test_the_reduced_deputy_view_stays_blank():
     out = api._reduced_readiness(
         {

@@ -313,7 +313,7 @@ def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     return {**public, "disclosure": disclosure, "checks": checks}
 
 
-_DISCLOSURE_CODES = frozenset({"disclosure_blocked", "disclosure_acknowledged", "disclosure_unacknowledged"})
+_DISCLOSURE_CODES = frozenset({"disclosure_blocked", "disclosure_unacknowledged"})
 
 
 def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None, user: Any = None) -> HTTPException:
