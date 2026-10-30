@@ -8,8 +8,9 @@ that one Linear parent issue (a QA epic) on team TEAG, as self-contained child
 issues a coding agent can take without the run directory. The suite's failures
 reach the filing script only as findings: write each confirmed one to
 `$RUN/baseline/findings.jsonl` as a `BL-<nnn>` finding (precondition 7 of
-`SKILL.md`, format in `findings.md`), with its plain-language text and
-evidence in `$RUN/baseline/`, before filing. The format follows
+`SKILL.md`, format in `findings.md`), with its evidence under
+`$RUN/baseline/` and its plain-language text in
+`$RUN/triage/plain/findings_plain.json` like every other finding, before filing. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
 list them with `linear issue list --team TEAG --all-states --label QA` and
 read the newest one before filing, and match it where it has moved on.
