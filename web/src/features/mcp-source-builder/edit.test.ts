@@ -92,6 +92,23 @@ describe('saveEdit', () => {
     ).not.toBeNull()
   })
 
+  it('a retry against the refreshed baseline does not register or grant twice', async () => {
+    const client = fakeClient()
+    const refreshed: EditBaseline = {
+      ...baseline,
+      toolIds: new Map([...baseline.toolIds, ['fresh', { toolId: 'crm__fresh', enabled: true }]]),
+      groupIds: ['g1', 'g2', 'g3'],
+    }
+    await saveEdit(client as unknown as McpSourceBuilderApi, refreshed, {
+      draft: baseline.draft,
+      secret: '',
+      tools: [...baseline.tools, tool('fresh', true)],
+      groupIds: ['g1', 'g2', 'g3'],
+    })
+    expect(client.registerTool).not.toHaveBeenCalled()
+    expect(client.grantGroup).not.toHaveBeenCalled()
+  })
+
   it('an OAuth source whose member access cannot be read does not open', async () => {
     const client = {
       source: vi.fn(async () => ({ id: 'crm', name: 'crm', auth_method: 'oauth', tools: [] })),

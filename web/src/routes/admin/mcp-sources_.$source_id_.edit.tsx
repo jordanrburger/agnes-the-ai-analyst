@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BuilderShell, Note, StateView } from '../../patterns'
 import { mcpSourceBuilderApi } from '../../features/mcp-source-builder/api'
 import {
@@ -34,8 +34,10 @@ function EditMcpSourceRoute() {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
 
+  const seeded = useRef(false)
   useEffect(() => {
-    if (baseline.data) {
+    if (baseline.data && !seeded.current) {
+      seeded.current = true
       seed({
         ...baseline.data,
         stored: new Map(
@@ -56,7 +58,7 @@ function EditMcpSourceRoute() {
       })
       .catch((error: unknown) => {
         setMessage(errorMessage(error, 'Could not save the changes.'))
-        setSaving(false)
+        void baseline.refetch().finally(() => setSaving(false))
       })
   }
 
