@@ -164,14 +164,20 @@ def _turn_on_apply(monkeypatch) -> None:
     reset_cache()
 
 
-def _settle_checks(proposal_id: str, *, verdict: str) -> None:
-    from src.repositories import improvement_proposals_repo
+def _settle_checks(proposal_id: str, *, verdict: str, reason: str) -> None:
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
     from src.session_analysis.skill_checks import checked_target_kinds
 
-    proposals = improvement_proposals_repo()
+    proposals, checks = improvement_proposals_repo(), memory_checks_repo()
     assert [p["id"] for p in proposals.claim_for_evaluation(limit=5, target_kinds=checked_target_kinds())] == [
         proposal_id
     ]
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal_id, trigger="proposal", runs_per_arm=1, margin=0.0, leased_by="test", lease_seconds=60
+    )
+    assert checks.close_evaluation(
+        evaluation["id"], status=verdict, reason=reason, baseline_rate=None, candidate_rate=None, cost_usd=0.0
+    )
     assert proposals.finish_evaluation(proposal_id, status=verdict)
 
 
@@ -203,7 +209,13 @@ def test_with_apply_on_a_skill_is_checked_then_published_to_the_store_for_the_ch
     running = client.patch(url, json={"decision": "approve", "groups": ["everyone"]}, headers=admin)
     assert running.status_code == 409 and running.json()["detail"]["error"] == "skill_checks_running"
 
-    _settle_checks(proposal["id"], verdict="verified")
+    _settle_checks(proposal["id"], verdict="unverified", reason="budget_exhausted")
+    incomplete = client.patch(url, json={"decision": "approve", "groups": ["everyone"]}, headers=admin)
+    assert incomplete.status_code == 409 and incomplete.json()["detail"]["error"] == "skill_check_incomplete"
+    assert proposals.requeue_for_evaluation(
+        proposal["id"], statuses=("unverified",), target_kinds=checked_target_kinds()
+    )
+    _settle_checks(proposal["id"], verdict="verified", reason="verified")
     no_groups = client.patch(url, json={"decision": "approve"}, headers=admin)
     assert no_groups.status_code == 422 and no_groups.json()["detail"]["error"] == "skill_groups_required"
 

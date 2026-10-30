@@ -24464,7 +24464,8 @@ export interface paths {
          *     a pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;
          *     the proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks
          *     and apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before
-         *     any check run, `409 skill_check_failed` when a check got
+         *     any check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a
+         *     run failed), `409 skill_check_failed` when a check got
          *     worse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409
          *     skill_target_pending` while the Store skill it updates has a version under review, and `422
          *     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404

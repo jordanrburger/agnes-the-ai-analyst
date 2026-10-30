@@ -1740,11 +1740,13 @@ spec §3.6 and §9 (SA2-14).
   - while the checks run (`409 skill_checks_running`);
   - before any check run, for a proposal drafted while the switch was off
     (`409 skill_not_checked`: re-run its checks first);
+  - when its last check run did not finish, because the daily budget ran out
+    or a run failed (`409 skill_check_incomplete`: re-run its checks first);
   - after a check got worse (`409 skill_check_failed`);
   - while the switch is off.
 
-  Verified, no clear gain and couldn't check may be approved, with the verdict
-  shown. Where the skill goes:
+  Verified and no clear gain may be approved, with the verdict shown; a skill
+  whose checks could not finish is never published. Where the skill goes:
   - **A new skill** is published to the Store as an organisation skill, owned
     by the approving admin.
     - The Store's safety review runs first, as a dry run with the LLM review.

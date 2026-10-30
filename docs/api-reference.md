@@ -9677,6 +9677,7 @@ an admin's approval applies it:
 
 Approval is also refused with `409 skill_checks_running`, `409
 skill_not_checked` (it was never checked; re-run its checks), `409
+skill_check_incomplete` (its last check run did not finish; re-run it), `409
 skill_check_failed`, or `409 skill_store_blocked` (the Store's safety review
 refused it; nothing is created). `groups` on any other approval is `422
 groups_not_applicable`. `skill.applied` then carries `{destination:

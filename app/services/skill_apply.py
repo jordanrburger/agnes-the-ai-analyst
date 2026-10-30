@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException, Request
 
+from src.corporate_memory.check_summary import SCORED_REASONS
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.improvement_proposals_pg import (
     STATUS_DRAFTED,
@@ -55,6 +56,8 @@ def ensure_approvable(proposal: Mapping) -> None:
             raise SkillApplyError("skill_not_checked", 409)
         if latest.get("reason") == REASON_REGRESSION:
             raise SkillApplyError("skill_check_failed", 409)
+        if latest.get("reason") not in SCORED_REASONS:
+            raise SkillApplyError("skill_check_incomplete", 409)
 
 
 def _store_error(exc: HTTPException) -> SkillApplyError:

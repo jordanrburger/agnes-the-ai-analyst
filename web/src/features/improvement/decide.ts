@@ -25,6 +25,7 @@ const SKILL_APPLY_MESSAGES: Record<string, string> = {
   skill_groups_required: 'Choose at least one group to install the skill for.',
   skill_target_missing: 'The Store skill it updates no longer exists. Reject this proposal.',
   skill_not_checked: 'It has not been checked yet. Re-run its checks, then approve it.',
+  skill_check_incomplete: 'Its checks did not finish. Re-run them, then approve it.',
 }
 
 export function skillApplyMessage(code: string): string | null {
