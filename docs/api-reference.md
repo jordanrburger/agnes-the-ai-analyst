@@ -8724,6 +8724,7 @@ credential, never the agent's.
 - /api/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
+- /api/marketplace/flea/{entity_id}/edit
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
 - /api/marketplace/flea/{entity_id}/viewer
 - /api/marketplace/format-guide

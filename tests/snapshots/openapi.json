@@ -49562,6 +49562,149 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FleaEditLintFinding": {
+        "properties": {
+          "doc_url": {
+            "default": "",
+            "title": "Doc Url",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "message"
+        ],
+        "title": "FleaEditLintFinding",
+        "type": "object"
+      },
+      "FleaEditPending": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "FleaEditPending",
+        "type": "object"
+      },
+      "FleaEditResponse": {
+        "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "category": {
+            "default": "",
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "has_photo": {
+            "title": "Has Photo",
+            "type": "boolean"
+          },
+          "lint_findings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FleaEditLintFinding"
+            },
+            "title": "Lint Findings",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_username": {
+            "title": "Owner Username",
+            "type": "string"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleaEditPending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tagline": {
+            "default": "",
+            "title": "Tagline",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          },
+          "title_acronyms": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Title Acronyms",
+            "type": "object"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          },
+          "version_no": {
+            "title": "Version No",
+            "type": "integer"
+          },
+          "video_url": {
+            "default": "",
+            "title": "Video Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "type",
+          "name",
+          "has_photo",
+          "version_no",
+          "owner_username",
+          "categories",
+          "title_acronyms"
+        ],
+        "title": "FleaEditResponse",
+        "type": "object"
+      },
       "FleaViewerBack": {
         "properties": {
           "href": {
@@ -117075,7 +117218,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -182070,6 +182213,71 @@
         ]
       }
     },
+    "/api/marketplace/flea/{entity_id}/edit": {
+      "get": {
+        "description": "What the edit page of a flea entity pre-fills: its metadata, the\ncurrent version, the review that locks Save while it runs, and the\nlinter's advisory findings. Owner or admin only; anyone else gets the\nsame 404 a missing entity gives, so the entity's existence does not leak.",
+        "operationId": "flea_edit_api_marketplace_flea__entity_id__edit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleaEditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Flea Edit",
+        "tags": [
+          "marketplace"
+        ]
+      }
+    },
     "/api/marketplace/flea/{entity_id}/skill/{skill_name}": {
       "get": {
         "description": "Inner skill detail for a skill nested inside a flea plugin entity.\n\nMirror of ``curated_skill_detail`` for the flea bundle root layout\n(``${DATA_DIR}/store/<entity_id>/plugin/``). Visibility gate matches\nthe standalone flea_detail handler \u2014 owner / admin see quarantined\nentities, everyone else gets 404.",
@@ -225749,65 +225957,6 @@
         "summary": "Cowork Plugin Zip",
         "tags": [
           "marketplace"
-        ]
-      }
-    },
-    "/marketplace/flea/{entity_id}/edit": {
-      "get": {
-        "description": "Edit page for a flea-market entity (v37 edit feature).\n\nOwner or admin only. Pre-fills metadata + lets the submitter\noptionally upload a new bundle (creates v<N+1>). Skipping the\nbundle field updates only metadata. Edit is blocked while a\nprior version is under review \u2014 the form surfaces a banner and\ndisables Save in that case (the API gate also enforces 409\nserver-side).",
-        "operationId": "store_edit_marketplace_flea__entity_id__edit_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "entity_id",
-            "required": true,
-            "schema": {
-              "title": "Entity Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store Edit",
-        "tags": [
-          "web"
         ]
       }
     },

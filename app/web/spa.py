@@ -911,6 +911,22 @@ def _store_entity_inner_visible(params: Mapping[str, str], user: dict[str, Any])
     return _store_entity_visible(params["entity_id"], user)
 
 
+def _store_entity_editable(entity_id: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.store import admin_reads_entity
+    from app.auth.dependencies import _get_db
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(entity_id)
+    if entity is None:
+        return False
+    if entity["owner_user_id"] == user["id"]:
+        return True
+    with contextmanager(_get_db)() as conn:
+        return admin_reads_entity(entity, user, conn)
+
+
 def _curated_plugin_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
     from src.marketplace_filter import plugin_hidden_on_this_instance
     from src.repositories import marketplace_plugins_repo
@@ -1275,6 +1291,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "store_entity": EntityLookup(exists=_store_entity_visible, not_found="entity_not_found"),
+    "store_entity_edit": EntityLookup(exists=_store_entity_editable, not_found="entity_not_found"),
     "store_entity_inner": EntityLookup(
         exists=lambda value, user: False,
         not_found="entity_not_found",

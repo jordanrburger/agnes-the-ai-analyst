@@ -21547,6 +21547,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/marketplace/flea/{entity_id}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Flea Edit
+         * @description What the edit page of a flea entity pre-fills: its metadata, the
+         *     current version, the review that locks Save while it runs, and the
+         *     linter's advisory findings. Owner or admin only; anyone else gets the
+         *     same 404 a missing entity gives, so the entity's existence does not leak.
+         */
+        get: operations["flea_edit_api_marketplace_flea__entity_id__edit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/marketplace/flea/{entity_id}/skill/{skill_name}": {
         parameters: {
             query?: never;
@@ -34630,33 +34653,6 @@ export interface paths {
          *     so an unknown / ungranted ``prefixed_name`` is simply absent → 404.
          */
         get: operations["cowork_plugin_zip_marketplace_cowork__prefixed_name__zip_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}/edit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Store Edit
-         * @description Edit page for a flea-market entity (v37 edit feature).
-         *
-         *     Owner or admin only. Pre-fills metadata + lets the submitter
-         *     optionally upload a new bundle (creates v<N+1>). Skipping the
-         *     bundle field updates only metadata. Edit is blocked while a
-         *     prior version is under review — the form surfaces a banner and
-         *     disables Save in that case (the API gate also enforces 409
-         *     server-side).
-         */
-        get: operations["store_edit_marketplace_flea__entity_id__edit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -51214,6 +51210,82 @@ export interface components {
             reason?: string | null;
             /** Sharing */
             sharing: string[];
+        };
+        /** FleaEditLintFinding */
+        FleaEditLintFinding: {
+            /**
+             * Doc Url
+             * @default
+             */
+            doc_url: string;
+            /** Message */
+            message: string;
+            /** Severity */
+            severity: string;
+        };
+        /** FleaEditPending */
+        FleaEditPending: {
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+        };
+        /** FleaEditResponse */
+        FleaEditResponse: {
+            /** Categories */
+            categories: string[];
+            /**
+             * Category
+             * @default
+             */
+            category: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Has Photo */
+            has_photo: boolean;
+            /**
+             * Lint Findings
+             * @default []
+             */
+            lint_findings: components["schemas"]["FleaEditLintFinding"][];
+            /** Name */
+            name: string;
+            /** Owner Username */
+            owner_username: string;
+            pending?: components["schemas"]["FleaEditPending"] | null;
+            /**
+             * Tagline
+             * @default
+             */
+            tagline: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Title Acronyms */
+            title_acronyms: {
+                [key: string]: string;
+            };
+            /** Type */
+            type: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * Video Url
+             * @default
+             */
+            video_url: string;
         };
         /** FleaViewerBack */
         FleaViewerBack: {
@@ -118468,6 +118540,53 @@ export interface operations {
             };
         };
     };
+    flea_edit_api_marketplace_flea__entity_id__edit_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleaEditResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     flea_skill_detail_api_marketplace_flea__entity_id__skill__skill_name__get: {
         parameters: {
             query?: never;
@@ -148000,39 +148119,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_edit_marketplace_flea__entity_id__edit_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */

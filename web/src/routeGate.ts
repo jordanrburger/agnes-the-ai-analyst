@@ -108,6 +108,10 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     get: (api, p) =>
       api.GET('/api/marketplace/flea/{entity_id}/viewer', path({ entity_id: p.entity_id ?? '' })),
   },
+  store_entity_edit: {
+    get: (api, p) =>
+      api.GET('/api/marketplace/flea/{entity_id}/edit', path({ entity_id: p.entity_id ?? '' })),
+  },
   store_entity_inner: {
     get: (api, p) =>
       api.GET('/api/marketplace/flea/{entity_id}/viewer', path({ entity_id: p.entity_id ?? '' })),
