@@ -19,7 +19,6 @@
       ".page-header__back"
     ],
     "seed": "artifact-ask",
-    "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Unblocked together with /artifacts.",
     "reason": "Header chrome: the twin draws its back link with a literal ← in the text, while React's PageHeader back link draws the arrow as an icon; both point at the same artifact page, and the refusal's own Back to the artifact button is still compared."
   },
   "mirror": {
