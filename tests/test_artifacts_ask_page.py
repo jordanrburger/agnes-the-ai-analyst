@@ -189,6 +189,6 @@ def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_he
 
 
 def test_the_version_bound_is_the_version_columns():
-    from app.web.router import ARTIFACT_VERSION_MAX
+    from app.web.artifact_page_state import ARTIFACT_VERSION_MAX
 
     assert ARTIFACT_VERSION_MAX == 2**31 - 1
