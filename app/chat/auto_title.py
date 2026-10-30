@@ -359,10 +359,11 @@ def _generate_title_sync(
         return None
     model = _TITLE_MODEL
     try:
+        from connectors.llm.routing import route_model
         from src.llm_client_select import LlmCredentials, build_messages_client
 
         client, model = build_messages_client(
-            _TITLE_MODEL,
+            route_model("auto_title", default_tier="light"),
             LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex),
             timeout=8.0,
         )

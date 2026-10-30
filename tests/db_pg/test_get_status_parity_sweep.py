@@ -324,6 +324,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/telemetry/llm-cost": (
         "cost_summary() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
     ),
+    "GET /api/admin/telemetry/llm-routes": (
+        "route_stats() reads `llm_calls`, a PG-only table (per-task LLM model routing)"
+    ),
     "GET /api/admin/telemetry/llm-calls": (
         "list_calls() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
     ),

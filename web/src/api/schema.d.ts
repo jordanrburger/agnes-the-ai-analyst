@@ -12408,6 +12408,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/llm-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Routes
+         * @description Which model each LLM workload and purpose routes to, why, and what it
+         *     cost in the window — the configured route beside the measured calls, with
+         *     a warning for each route that looks wrong. Postgres-backed instances only
+         *     (typed 501 otherwise).
+         */
+        get: operations["llm_routes_api_admin_telemetry_llm_routes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/next-actions": {
         parameters: {
             query?: never;
@@ -55228,6 +55251,44 @@ export interface components {
             /** Totals */
             totals: {
                 [key: string]: unknown;
+            };
+            /** Window */
+            window: string;
+        };
+        /** LlmRouteRow */
+        LlmRouteRow: {
+            /** Calls */
+            calls: number;
+            /** Cascade Model */
+            cascade_model: string | null;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Format Failures */
+            format_failures: number;
+            /** Max Input Tokens */
+            max_input_tokens: number;
+            /** Model */
+            model: string;
+            /** Observed Models */
+            observed_models: string[];
+            /** Purpose */
+            purpose: string | null;
+            /** Source */
+            source: string;
+            /** Warnings */
+            warnings: string[];
+            /** Workload */
+            workload: string;
+        };
+        /** LlmRoutesResponse */
+        LlmRoutesResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Routes */
+            routes: components["schemas"]["LlmRouteRow"][];
+            /** Tiers */
+            tiers: {
+                [key: string]: string;
             };
             /** Window */
             window: string;
@@ -99356,6 +99417,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmCostResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_routes_api_admin_telemetry_llm_routes_get: {
+        parameters: {
+            query?: {
+                /** @description 1d|7d|30d|all */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmRoutesResponse"];
                 };
             };
             /** @description Not authenticated */

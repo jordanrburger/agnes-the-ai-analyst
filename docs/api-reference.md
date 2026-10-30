@@ -1632,6 +1632,7 @@ window, use `GET /export`.
 - /api/admin/telemetry/kpis
 - /api/admin/telemetry/llm-calls
 - /api/admin/telemetry/llm-cost
+- /api/admin/telemetry/llm-routes
 - /api/admin/telemetry/next-actions
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
@@ -1646,6 +1647,19 @@ window, use `GET /export`.
   three are admin-only, Postgres-backed only (typed `501
   requires_postgres_backend` on the frozen DuckDB app-state backend), and
   mirrored by `agnes admin telemetry llm-cost|llm-calls|feedback`.
+
+  `GET /api/admin/telemetry/llm-routes?window=1d|7d|30d|all` (default `7d`)
+  shows, per workload and purpose, the model each LLM call routes to, why
+  (`source`), the optional `cascade_model`, and the calls, cost, format
+  failures and largest prompt measured in the window. A row carries
+  `warnings` for a configured route that looks wrong: `unseen_purpose`,
+  `unknown_model`, `context_window`, `cascade_without_route`,
+  `tier_unset_on_gateway` and `claude_only_non_claude`. `model` and `source` are what the routing
+  config resolves to, while `observed_models` is what the ledger recorded,
+  which can differ where a feature still uses its own model setting.
+  Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while
+  the `llm_model_routing` switch is off, mirrored by
+  `agnes admin telemetry llm-routes`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
   the read side of client-measured web-chat journey timings (#2951 phase 1,

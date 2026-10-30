@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from app.coordination import CoordinationUnavailable
+from connectors.llm.routing import route_model
 from src.repositories.store_submissions import TERMINAL_STATUSES
 from src.store_versions import review_quarantined, version_no_for_submission
 
@@ -336,7 +337,10 @@ def run_llm_review(
                 return LlmResult(error=f"config:{e}")
 
             reusable = earlier if reuse_earlier else []
-            verdict = llm_review.reused_verdict(sub.get("bundle_sha256"), model, reusable) or llm_review.review_bundle(
+            routed_model = route_model("store_guardrails", "llm_review", legacy_model=model)
+            verdict = llm_review.reused_verdict(
+                sub.get("bundle_sha256"), routed_model, reusable
+            ) or llm_review.review_bundle(
                 plugin_dir,
                 type_=type_,
                 name=name,
