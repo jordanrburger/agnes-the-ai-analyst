@@ -1,4 +1,5 @@
-import { Card, CopyField, Markdown, TooltipProvider } from '@keboola/design'
+import { Card, CopyField, TooltipProvider } from '@keboola/design'
+import { Markdown } from './markdown'
 import { DIAGRAM_LANGUAGES } from './diagramLanguages'
 import {
   Children,

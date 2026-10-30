@@ -1,6 +1,6 @@
 import { Component, memo, useMemo } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { Markdown } from '@keboola/design'
+import { Markdown, OffOriginImage, isOffOrigin } from '../../patterns/markdown'
 import remarkBreaks from 'remark-breaks'
 import { ExpandableImage } from '../../patterns'
 import { focusableTablesRemarkPlugin, visit, type MdNode } from '../../patterns/prose'
@@ -60,6 +60,9 @@ export function IssueImage({
   [LINKED]: linked,
   ...rest
 }: ImageProps & { node?: unknown }) {
+  if (typeof src === 'string' && src !== '' && isOffOrigin(src)) {
+    return linked === undefined ? <OffOriginImage src={src} alt={alt} /> : <>{alt || src}</>
+  }
   if (typeof src !== 'string' || src === '' || linked !== undefined) {
     return <img src={src} alt={alt} title={title} {...rest} />
   }

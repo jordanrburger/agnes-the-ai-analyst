@@ -40,3 +40,19 @@ describe('AnswerMarkdown flint charts', () => {
     expect(container.textContent).not.toContain('"data"')
   })
 })
+
+describe('AnswerMarkdown images', () => {
+  it.each(['https://evil.example.com/px.png?leak=1', '//evil.example.com/px.png'])(
+    'links an image on another host instead of loading it: %s',
+    (url) => {
+      const container = mount(`Hello\n\n![p](${url})\n\nthere`, false)
+      expect(container.querySelector('img')).toBeNull()
+      expect(screen.getByRole('link', { name: 'p' })).toHaveAttribute('href', url)
+    },
+  )
+
+  it('loads an image served by this origin', () => {
+    const container = mount('![chart](/api/chat/files/chart.png)', false)
+    expect(container.querySelector('img')).toHaveAttribute('src', '/api/chat/files/chart.png')
+  })
+})

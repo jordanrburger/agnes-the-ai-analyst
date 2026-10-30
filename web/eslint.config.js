@@ -233,7 +233,7 @@ export default defineConfig([
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/patterns/toast.tsx', 'src/test-setup.ts'],
+    ignores: ['src/patterns/toast.tsx', 'src/patterns/markdown.tsx', 'src/test-setup.ts'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
@@ -244,6 +244,12 @@ export default defineConfig([
               importNames: ['toast', 'Toaster', 'useNotification'],
               message:
                 'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
+            },
+            {
+              name: '@keboola/design',
+              importNames: ['Markdown'],
+              message:
+                'Markdown goes through `Markdown` from web/src/patterns/markdown, which keeps images to this origin (TEAG-896).',
             },
             {
               name: 'sonner',

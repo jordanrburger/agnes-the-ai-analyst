@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { render, within } from '@testing-library/react'
-import { Markdown, TooltipProvider, getChatInlineIconName } from '@keboola/design'
+import { TooltipProvider, getChatInlineIconName } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IssueMarkdown, type Components } from './IssueMarkdown'
 import { MAX_NESTING, limitMarkdown } from './markdownLimits'
@@ -212,10 +213,13 @@ describe('IssueMarkdown links and images', () => {
     expect(renderIssue('\\*not emphasis\\*').querySelector('p')?.innerHTML).toBe('*not emphasis*')
   })
 
-  it('draws a remote image', () => {
-    expect(
-      renderIssue('![x](https://example.com/x.png)').querySelector('img')?.getAttribute('src'),
-    ).toBe('https://example.com/x.png')
+  it('links a remote image instead of loading it', () => {
+    const container = renderIssue('![x](https://example.com/x.png)')
+    expect(container.querySelector('img')).toBeNull()
+    expect(within(container).getByRole('link', { name: 'x' })).toHaveAttribute(
+      'href',
+      'https://example.com/x.png',
+    )
   })
 
   it('draws a minted attachment image that opens at full size', () => {

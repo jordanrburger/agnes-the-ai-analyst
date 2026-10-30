@@ -124,6 +124,7 @@ function parse(html, root) {
   }
 }
 global.window = global;
+global.location = { href: 'https://agnes.test/review', origin: 'https://agnes.test' };
 global.document = {
   createElement(tag) {
     if (tag !== 'template') throw new Error('shim creates <template> only');
@@ -228,6 +229,24 @@ console.log(JSON.stringify({ html }));
     assert "<svg" in out["html"] and "<path" in out["html"], "the options' output must still render"
     assert "onload" not in out["html"], "an event handler the options emit must be stripped"
     assert "<set" not in out["html"], "SMIL the options emit must be stripped"
+
+
+def test_an_image_from_another_host_is_not_loaded():
+    out = _node(
+        r"""
+console.log(JSON.stringify({
+  md: AgnesMarkdown.render('![p](https://evil.example.com/px.png?leak=1)'),
+  relative: AgnesMarkdown.render('![q](//evil.example.com/px.png)'),
+  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/></svg>'),
+  own: AgnesMarkdown.render('![c](/api/files/c.png) ![d](https://agnes.test/d.png) [l](https://example.com/x)'),
+}));
+"""
+    )
+    assert "evil.example.com" not in out["md"] and 'alt="p"' in out["md"], out["md"]
+    assert "evil.example.com" not in out["relative"], out["relative"]
+    assert "evil.example.com" not in out["raw"], out["raw"]
+    assert 'src="/api/files/c.png"' in out["own"] and 'src="https://agnes.test/d.png"' in out["own"]
+    assert 'href="https://example.com/x"' in out["own"], "a link to another host stays a link"
 
 
 def test_is_safe_url_is_the_same_allowlist():

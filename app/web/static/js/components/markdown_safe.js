@@ -69,6 +69,22 @@
     "animate", "animatetransform", "animatemotion", "set", "foreignobject",
   ]);
 
+  const _NAVIGATION_TAGS = new Set(["a", "area"]);
+
+  function _isOffOrigin(value) {
+    try {
+      return new URL(value, window.location.href).origin !== window.location.origin;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function _loadsFrom(el, name) {
+    if (name === "poster" || name === "background") return true;
+    if (name === "src") return true;
+    return !_NAVIGATION_TAGS.has(el.tagName.toLowerCase());
+  }
+
   function _sanitizeFragment(root) {
     root.querySelectorAll("*").forEach((el) => {
       if (_DANGEROUS_TAGS.has(el.tagName.toLowerCase())) {
@@ -86,6 +102,9 @@
         // Constrain URL-bearing attributes to safe schemes; kill srcset entirely.
         if (name === "href" || name === "src" || name === "xlink:href") {
           if (!_SAFE_URL_SCHEME_RE.test(value.trim())) el.removeAttribute(attr.name);
+          else if (_loadsFrom(el, name) && _isOffOrigin(value.trim())) el.removeAttribute(attr.name);
+        } else if ((name === "poster" || name === "background") && _isOffOrigin(value.trim())) {
+          el.removeAttribute(attr.name);
         } else if (name === "srcset") {
           el.removeAttribute(attr.name);
         } else if (name === "style" && /url\s*\(|expression|javascript:/i.test(value)) {
