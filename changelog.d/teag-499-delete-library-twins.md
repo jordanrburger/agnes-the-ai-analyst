@@ -6,3 +6,7 @@
   section templates, `js/file_preview.js`, `css/file_preview.css`,
   `js/library_content_search.js` and `js/library_graph_section.js`. Both
   route records say `"legacy": false`.
+- The old Library index's `/library/{slug}/peek` and
+  `/library/{slug}/matching-files` HTML fragments are gone too, with
+  `library_matching_file_rows.html` and `macros/_library_row.html`; the React
+  Library reads `GET /api/library/folders/{collection_id}/files`.

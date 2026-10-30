@@ -78,10 +78,7 @@ from app.marketplace_server.router import (
 from app.resource_types import ResourceType
 from app.api.library_collection import get_collection_facts, get_collection_page
 from app.api.library_collection_file import get_collection_file_graph
-from app.web.router import (
-    library_facet_search,
-    library_folder_peek_rows,
-)
+from app.web.router import library_facet_search
 
 
 def test_get_current_user_is_not_a_coroutine_function():
@@ -161,10 +158,6 @@ _OFFLOADED_API_HANDLERS = [
     # counts endpoint the card fetches after painting — same reasoning,
     # zero awaits, purely blocking PG I/O.
     facts_graph_counts,
-    # /library index round 2: the folder-peek fragment a row's twisty fetches
-    # on first expand — zero awaits, purely blocking corpus_files/collection
-    # reads (Devin Review on #2173).
-    library_folder_peek_rows,
     # /library index round 3: the "search facets" typeahead — zero awaits,
     # purely blocking graph_pg/accessible_collection_ids DB work.
     library_facet_search,

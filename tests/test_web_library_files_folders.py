@@ -13,9 +13,10 @@ Drag-and-drop is `POST /api/collections/{src}/files/{fid}/move`.
 """
 
 from __future__ import annotations
-import pytest
 
 import io
+
+import pytest
 
 
 @pytest.fixture(autouse=True)
@@ -67,27 +68,6 @@ def _folder(seeded_app, name: str, token: str, names=("a.md", "b.md")) -> dict:
 # ---------------------------------------------------------------------------
 # Structure
 # ---------------------------------------------------------------------------
-
-
-def test_nested_files_use_the_plain_row_with_a_connector(seeded_app):
-    """Nesting is carried by indentation + a connector rail, not a tinted band:
-    a child row is the same white row as any other, and the last child is marked
-    so its rail can stop at the elbow.
-
-    Child rows are never pre-rendered on the index (round 2 of the incident
-    fix) — they are fetched lazily from `/library/{slug}/peek` the first time
-    the reader expands the folder, so that is what this asserts against."""
-    import re
-
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Connector Folder", tok, names=("c1.md", "c2.md"))
-
-    text = seeded_app["client"].get(f"/library/{col['slug']}/peek", headers=_auth(tok)).text
-    kids = re.findall(r'<tr class="lib-row lib-row--file lib-row--child[^"]*"', text)
-    assert len(kids) >= 2
-    assert any("lib-row--lastchild" in k for k in kids), "last child not marked"
-    # Exactly one last-child per folder.
-    assert sum(1 for k in kids if "lib-row--lastchild" in k) == 1
 
 
 def test_sharing_vocabulary_has_one_source():
@@ -144,13 +124,7 @@ def test_a_single_file_can_be_shared_without_its_folder(seeded_app):
     r = c.put(f"/api/sharing/corpus_file/{fid}", json={"group_ids": [everyone["id"]]}, headers=_auth(tok))
     assert r.status_code == 200, r.text
     assert r.json()["visibility"] == "workspace"
-    # The folder itself is untouched.
     assert c.get(f"/api/sharing/collection/{col['id']}", headers=_auth(tok)).json()["visibility"] == "private"
-    # And the Library shows the file's own state — on its peek row, fetched
-    # lazily on expand rather than pre-rendered on the index (round 2 of the
-    # incident fix: a folder's files are never listed at index-render time).
-    text = c.get(f"/library/{col['slug']}/peek", headers=_auth(tok)).text
-    assert 'data-share-type="corpus_file"' in text
 
 
 def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app):

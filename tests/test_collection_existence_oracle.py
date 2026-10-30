@@ -46,8 +46,6 @@ def _grant_to_analyst(corpus_id: str) -> None:
 _LIBRARY_ROUTES = [
     pytest.param("GET", "/library/{slug}", None, id="library-collection-page"),
     pytest.param("GET", "/api/library/collections/{slug}/facts", None, id="library-collection-facts"),
-    pytest.param("GET", "/library/{slug}/peek", None, id="library-folder-peek"),
-    pytest.param("GET", "/library/{slug}/matching-files?q=notes", None, id="library-matching-files"),
     pytest.param("GET", "/library/{slug}/f/{file}", None, id="library-file-page"),
     pytest.param("GET", "/api/library/collections/{slug}/files/{file}/graph", None, id="library-file-graph"),
 ]
