@@ -118,6 +118,7 @@ export function AnalyticsSection({
                   interactive={false}
                   title={r.anonymous ? 'Public link, no sign-in' : r.name || r.email || 'Someone'}
                   sub={[
+                    !r.anonymous && r.name && r.email ? r.email : null,
                     r.version_number ? `v${r.version_number}` : null,
                     `${r.opens} open${r.opens === 1 ? '' : 's'}`,
                     r.last_read_at ? relativeAgo(r.last_read_at) : null,
