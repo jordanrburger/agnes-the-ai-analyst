@@ -195,8 +195,8 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
             filed_cs += f" Nepotvrzené zápisy do Linearu: {unresolved}."
             filed_en += f" Unconfirmed Linear writes: {unresolved}."
     else:
-        filed_cs = "Do Linearu zatím nebyl zapsán žádný nález; nálezy patří pod parent `Regression tests findings <datum>`, který zaznamená i běh bez nálezů."
-        filed_en = "No findings have been filed in Linear yet; they go under the `Regression tests findings <date>` parent, which also records a run with none."
+        filed_cs = "Do Linearu zatím nebyl zapsán žádný nález; nálezy patří pod parent „Regression tests findings RRRR-MM-DD“, který zaznamená i běh bez nálezů."
+        filed_en = "No findings have been filed in Linear yet; they go under the “Regression tests findings YYYY-MM-DD” parent, which also records a run with none."
     counts = {s: sum(1 for f in live if severity_of(f) == s) for s in SEV_ORDER}
     n_reg = sum(1 for f in live if classify_regression(f, plain_all.get(f["id"], {})) == "yes")
     n_rep2 = sum(1 for f in live if isinstance(f.get("repro_count"), (int, float)) and f["repro_count"] >= 2)
