@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,7 @@ from scripts.bench_memory.cbb_corpus import (
     timeline,
 )
 from scripts.bench_memory.cbb_review import ReviewState, oracle_decision
-from scripts.bench_memory.cbb_run import RunState, engine_model
+from scripts.bench_memory.cbb_run import Context, RunState, Settings, engine_model, provision
 from scripts.bench_memory.cbb_score import first_failed, ingest_funnel, leak, score_answers, verdict
 
 DOMAINS = {"company": "d-company", "finance": "d-finance", "ops": "d-ops", "support": "d-support", "sales": "d-sales"}
@@ -273,3 +274,63 @@ def test_a_turns_model_ignores_side_calls_and_the_run_refuses_an_unrecorded_engi
     (tmp_path / "answers.jsonl").write_text("{}\n")
     with pytest.raises(SystemExit, match="before the answering model was"):
         engine_model(tmp_path, None, RunState(), report_only=False, run_dir=tmp_path)
+
+
+class _MemoryGatedInstance:
+    def __init__(self, items=()):
+        self.memory_on = False
+        self.held = list(items)
+        self.provisioned = False
+
+    def instance_fingerprint(self):
+        return "fresh"
+
+    def configure(self, sections):
+        self.memory_on = self.memory_on or bool(sections.get("corporate_memory_v2", {}).get("enabled"))
+
+    def _gate(self):
+        if not self.memory_on:
+            raise RuntimeError("409 feature_disabled")
+
+    def items(self):
+        self._gate()
+        return self.held
+
+    def proposals(self):
+        self._gate()
+        return []
+
+    def instance_cost(self):
+        return 0.0
+
+    def provision_company(self, tier):
+        self.provisioned = True
+        return {"users": 1}
+
+    def people(self):
+        return {}
+
+
+def _provision_on(driver, tier, tmp_path):
+    settings = Settings(
+        tier=tier,
+        policy="scripted-oracle",
+        run_dir=tmp_path,
+        instance_dir=tmp_path,
+        base_url="",
+        judge_model="",
+        check_timeout_s=0,
+        max_usd=0,
+    )
+    ctx = Context(settings, driver, RunState(), None, SimpleNamespace(spent=lambda: 0.0), None, None, {}, "")
+    provision(ctx)
+    return ctx
+
+
+def test_the_freshness_check_runs_with_memory_off_and_still_refuses_an_instance_holding_items(tier, tmp_path):
+    fresh = _MemoryGatedInstance()
+    assert _provision_on(fresh, tier, tmp_path / "fresh").state.provisioned
+    held = _MemoryGatedInstance(items=[{"id": "item-1"}])
+    with pytest.raises(SystemExit, match="already holds memory items"):
+        _provision_on(held, tier, tmp_path / "held")
+    assert not held.provisioned

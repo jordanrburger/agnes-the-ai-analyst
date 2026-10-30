@@ -406,7 +406,8 @@ run directory whose answers predate this is refused. `--baselines-from` reuses o
 answers recorded on the same model. The runs measured below predate this and answered on the engine's default,
 `claude-opus-4-6`.
 
-Every run needs a fresh instance: the runner refuses one that already holds memory items or proposals.
+Every run needs a fresh instance: the runner sets the policy first, so `/api/memory/*` answers, and then refuses an
+instance that already holds memory items or proposals.
 `stack.sh reset` drops the app-state database and the instance directory's state, restarts Agnes and bootstraps a new
 admin, keeping the engine, the gateway and the sandbox image. Every step resumes: rerunning the same command picks up
 at the epoch it stopped in. `--report-only` rewrites the report from the run directory.
