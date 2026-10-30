@@ -70,11 +70,19 @@ const BY_PREFIX: readonly (readonly [string, StepKind])[] = [
 
 const AGNES_DATA_COMMAND = /^\s*agnes\s+(catalog|schema|describe|query|snapshot|stack|pull)\b/
 
-const bareTool = (tool: string) => /^mcp__.+?__(.+)$/.exec(tool)?.[1] ?? tool
+const CHAINED = /&&|\|\||[;|]/
+
+const AGNES_SERVERS = new Set(['agnes', 'agnes-wallet', 'agnes-foundation'])
+
+const isDataCommand = (command: string) =>
+  AGNES_DATA_COMMAND.test(command) &&
+  !CHAINED.test(command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ''))
 
 export function stepKind(tool: string, command = ''): StepKind {
-  const bare = bareTool(tool)
-  if (bare === 'Bash') return AGNES_DATA_COMMAND.test(command) ? 'data' : 'code'
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool)
+  if (mcp && !AGNES_SERVERS.has(mcp[1] ?? '')) return 'connection'
+  const bare = mcp?.[2] ?? tool
+  if (bare === 'Bash') return isDataCommand(command) ? 'data' : 'code'
   const known = BY_TOOL[bare]
   if (known) return known
   return BY_PREFIX.find(([prefix]) => bare.startsWith(prefix))?.[1] ?? 'connection'
