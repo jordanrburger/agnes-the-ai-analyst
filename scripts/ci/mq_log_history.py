@@ -150,7 +150,8 @@ def collect(repo: str, run: dict, attempt: int) -> tuple[list[dict[str, str]], l
         conclusion = job.get("conclusion")
         name, shard = job_shard(job["name"])
         failing: list[str] = []
-        if conclusion == "failure" or (conclusion == "cancelled" and run_failed):
+        step_failed = any(step.get("conclusion") == "failure" for step in job.get("steps") or [])
+        if conclusion == "failure" or (conclusion == "cancelled" and (run_failed or step_failed)):
             try:
                 failing = stream_failures(f"repos/{repo}/actions/jobs/{job['id']}/logs")
             except RuntimeError as error:

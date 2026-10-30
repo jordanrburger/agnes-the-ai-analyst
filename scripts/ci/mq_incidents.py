@@ -15,6 +15,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
+from scripts.ci import coverage_map as coverage_map_module
 from scripts.ci.test_data import DirectorySource, Source, open_source, window_start
 
 QUEUE_EVENT = "merge_group"
@@ -147,7 +148,9 @@ def trace_origins(runs: list[QueueRun]) -> dict[tuple[str, str], str]:
 
 
 def passed_job(attempt: Attempt, job: tuple[str, str], test: str) -> bool:
-    return (job in attempt.jobs or WHOLE_RUN_JOB in attempt.jobs) and test not in attempt.failing
+    if test in attempt.failing:
+        return False
+    return WHOLE_RUN_JOB in attempt.jobs or (job in attempt.jobs and job not in attempt.failing.values())
 
 
 def rerun_green(run: QueueRun, test: str) -> bool:
@@ -170,8 +173,10 @@ def culprit_counts(
     for run_id, tests in roots.items():
         if len({source_file(test) for test in tests}) >= mass_files:
             continue
+        if run_id not in changed:
+            continue
         for test in tests:
-            if source_file(test) not in changed.get(run_id, set()):
+            if source_file(test) not in changed[run_id]:
                 culprits[test].add(by_id[run_id].pr_number or run_id)
     return culprits
 
@@ -205,7 +210,11 @@ def build_incidents(
                 found.append(REASON_RERUN_GREEN)
             if passed_elsewhere(run, test, attempts):
                 found.append(REASON_PASSED_ELSEWHERE)
-            if len(culprits[test]) >= multi_culprits and source_file(test) not in changed.get(run.run_id, set()):
+            if (
+                len(culprits[test]) >= multi_culprits
+                and run.run_id in changed
+                and source_file(test) not in changed[run.run_id]
+            ):
                 found.append(REASON_MULTI_CULPRIT)
             if found:
                 reasons[test] = found
@@ -238,14 +247,15 @@ def build_incidents(
 
 
 def mark_requeues(incidents: list[dict[str, Any]]) -> None:
-    first: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    first: dict[str, dict[str, str]] = defaultdict(dict)
     for incident in incidents:
         pr = incident["pr_number"]
-        earlier = [item for item in first[pr] if set(item["failing_tests"]) & set(incident["failing_tests"])]
+        seen = first[pr]
+        earlier = [seen[test] for test in incident["failing_tests"] if test in seen]
         if pr and earlier:
-            incident["requeue_of"] = earlier[0]["incident_id"]
-        else:
-            first[pr].append(incident)
+            incident["requeue_of"] = earlier[0]
+        for test in incident["failing_tests"]:
+            seen.setdefault(test, incident["incident_id"])
 
 
 def counts(incident: dict[str, Any]) -> bool:
@@ -257,6 +267,17 @@ def load_changed(source: Source, since: datetime) -> dict[str, set[str]]:
     for row in source.rows("changed_files", since):
         changed[row["run_id"]].add(row["file_path"])
     return changed
+
+
+def fill_changed(runs: list[QueueRun], changed: dict[str, set[str]]) -> None:
+    from scripts.ci import shadow_recall
+
+    missing = [run for run in runs if run.failing and run.run_id not in changed and run.base_sha and run.head_sha]
+    shadow_recall.fetch_missing_commits({sha for run in missing for sha in (run.base_sha, run.head_sha)})
+    for run in missing:
+        paths = shadow_recall.git_changed(run.base_sha, run.head_sha)
+        if paths is not None:
+            changed[run.run_id] = set(paths)
 
 
 def annotate_pr_lane(incidents: list[dict[str, Any]], map_path: Path | None, workers: int) -> None:
@@ -289,15 +310,21 @@ def annotate_pr_lane(incidents: list[dict[str, Any]], map_path: Path | None, wor
             if found is None or "error" in found:
                 continue
             files = set(found["selected"])
-            verdicts[name] = {"scope": found["scope"], "caught": bool(real & files) or found["scope"] == "full"}
+            nodes = set(found.get("nodes", ()))
+            hit = bool(real & files) or any(coverage_map_module.test_id(test) in nodes for test in real_tests(incident))
+            verdicts[name] = {"scope": found["scope"], "caught": hit or found["scope"] == "full"}
         incident["pr_lane"] = verdicts
         if verdicts and real:
             incident["full_suite_only"] = not any(item["caught"] for item in verdicts.values())
 
 
-def real_files(incident: dict[str, Any]) -> set[str]:
+def real_tests(incident: dict[str, Any]) -> list[str]:
     reasons = incident["flaky_reasons"]
-    return {source_file(test) for test in incident["failing_tests"] if test not in reasons}
+    return [test for test in incident["failing_tests"] if test not in reasons]
+
+
+def real_files(incident: dict[str, Any]) -> set[str]:
+    return {source_file(test) for test in real_tests(incident)}
 
 
 def summarize(incidents: list[dict[str, Any]], runs: list[QueueRun]) -> dict[str, Any]:
@@ -307,7 +334,7 @@ def summarize(incidents: list[dict[str, Any]], runs: list[QueueRun]) -> dict[str
     return {
         "queue_runs": len(runs),
         "queue_runs_failing_first_attempt": len(failing_runs),
-        "cascade_runs": sum(len(item["cascade_run_ids"]) for item in incidents),
+        "cascade_runs": len({run_id for item in incidents for run_id in item["cascade_run_ids"]}),
         "incidents": len(incidents),
         "incidents_flaky": sum(1 for item in incidents if item["flaky"]),
         "incidents_mass": sum(1 for item in incidents if item["mass"] and not item["flaky"]),
@@ -391,7 +418,9 @@ def main(argv: list[str] | None = None) -> int:
     source = MergedSource(primary, [DirectorySource(path) for path in args.history_dir])
     since = window_start(args.days)
     attempts = load_attempts(source, since)
-    incidents = build_incidents(attempts, load_changed(source, since), args.multi_culprits, args.mass_files)
+    changed = load_changed(source, since)
+    fill_changed(queue_runs(attempts), changed)
+    incidents = build_incidents(attempts, changed, args.multi_culprits, args.mass_files)
     if args.replay:
         annotate_pr_lane(incidents, args.coverage_map, args.workers)
     summary = summarize(incidents, queue_runs(attempts))

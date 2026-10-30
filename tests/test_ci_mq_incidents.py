@@ -84,11 +84,14 @@ def test_a_failure_that_goes_green_elsewhere_is_flaky_and_one_that_does_not_is_r
 def test_the_same_test_failing_for_three_unrelated_culprits_is_flaky_unless_a_change_touched_it() -> None:
     test = "tests/test_guard.py::test_every_route"
     runs = [attempt(str(n), f"h{n}", "main", (test,), pr=f"10{n}") for n in range(1, 4)]
-    unrelated = build_incidents(index(*runs), {})
-    related = build_incidents(index(*runs), {"1": {"tests/test_guard.py"}})
+    elsewhere = {str(n): {"app/main.py"} for n in range(1, 4)}
+    unrelated = build_incidents(index(*runs), elsewhere)
+    related = build_incidents(index(*runs), {**elsewhere, "1": {"tests/test_guard.py"}})
+    unknown = build_incidents(index(*runs), {})
 
     assert all(item["flaky_reasons"] == {test: ["multi_culprit"]} for item in unrelated)
     assert all(item["flaky_reasons"] == {} for item in related)
+    assert all(item["flaky_reasons"] == {} for item in unknown)
 
 
 def test_a_requeued_pr_failing_the_same_test_again_and_a_suite_wide_break_are_not_new_defects() -> None:
