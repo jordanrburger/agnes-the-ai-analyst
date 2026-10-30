@@ -671,6 +671,7 @@ other settings:
 
 Before turning the switch on, an admin checks a route in two places. The save
 itself refuses every route the resolver would reject (the codes above), with
-the switch on or off. `agnes admin telemetry llm-cost --by purpose` and
-`llm-calls` show which workloads and purposes are making calls today, and on
-which models. The routes view then confirms the result once routing is live.
+the switch on or off. `agnes admin telemetry llm-cost` with `--by workload`,
+`--by purpose` and `--by model` shows the calls made today one dimension at a
+time, enough to confirm a workload or purpose is in use before routing it. The
+routes view, which joins the three, confirms the result once routing is live.
