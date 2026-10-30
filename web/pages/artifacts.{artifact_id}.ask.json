@@ -1,6 +1,21 @@
 {
   "path": "/artifacts/{artifact_id}/ask",
   "status": {
-    "state": "server"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Ask",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "entity": "artifact_ask",
+    "redirect": "artifact_ask",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "artifact-ask"
   }
 }

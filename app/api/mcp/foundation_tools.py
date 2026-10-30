@@ -130,7 +130,17 @@ def _rounded(value: Any) -> Any:
     return float(f"{value:.3g}") if isinstance(value, float) else value
 
 
-_TAXONOMY_FINDING_FIELDS = ("id", "node_id", "level", "kind", "status", "window_start", "window_end", "detected_at")
+_TAXONOMY_FINDING_FIELDS = (
+    "id",
+    "node_id",
+    "agent_id",
+    "level",
+    "kind",
+    "status",
+    "window_start",
+    "window_end",
+    "detected_at",
+)
 
 
 _TAXONOMY_FINDINGS_LIMIT = 200
@@ -1135,6 +1145,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_reply",
     "issue_resolve",
     "issue_unlink_external",
+    "assigned_issues_list",
+    "resolve_assigned_issue",
+    "issue_reassign",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -6534,8 +6547,13 @@ def register_foundation_tools(
         ``level``, ``kind``, ``status`` and their window, narrowed by ``node_id`` or ``level``
         like the tree (empty for ``level="theme"``: findings sit on Topics and
         Categories; ``counts`` always cover every finding) (``truncated`` past 200), never the conversations behind them (join ``node_id`` against the tree for names
-        and health). While Topic Findings are off, ``findings`` is
-        ``{"available": false}`` with nothing in it.
+        and health). While the ``agent_instruction_proposals`` switch is on,
+        and no ``node_id`` or ``level`` narrows them, they also carry agent
+        findings (``agent_low_success``, ``level`` ``agent``): a named agent
+        whose conversations succeed well below the rest of the instance on the
+        same Topics, with ``agent_id`` set and ``node_id`` null. While Topic
+        Findings are off, ``findings`` is ``{"available": false}`` with
+        nothing in it.
 
         Reads ``GET /api/admin/session-analysis/taxonomy[/nodes/{id}|/events|/findings]``
         (aggregates only). Requires an admin PAT, the Postgres app-state
@@ -8138,8 +8156,9 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def get_issue(issue_id: str) -> dict:
-        """One issue report and its comments — a caller's own report, or any
-        report at all when the caller is an admin.
+        """One issue report and its comments — a caller's own report, one
+        assigned to a responder group the caller is in, or any report at all
+        when the caller is an admin.
 
         Args:
             issue_id: The issue id (``iss_…``), its number (``42``/``#42``), or the
@@ -8299,6 +8318,76 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/unlink-external",
                 json={"reason": reason},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def assigned_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
+        """List the issue reports assigned to a responder group the caller is in.
+
+        Args:
+            status: active (not resolved) | open | awaiting_customer | resolved | all.
+            limit: Max rows to return.
+
+        Mirrors ``GET /api/issues/assigned`` and ``agnes issue assigned``. Needs
+        responder queues on (``404 not_found`` otherwise); ``403 not_a_responder``
+        when the caller is in no responder group.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/issues/assigned",
+                params={"status": status, "limit": limit},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return ensure_output_size(r.json(), "assigned_issues_list", hint="lower `limit` or filter by status")
+
+    @tool(read_only=False)
+    async def resolve_assigned_issue(issue_id: str, resolution_note: str | None = None) -> dict:
+        """Resolve an issue report assigned to a responder group the caller is in.
+
+        Args:
+            issue_id: The issue id, or its number.
+            resolution_note: What was done about it, shown to the reporter.
+
+        Mirrors ``POST /api/issues/{issue_id}/resolve`` and ``agnes issue resolve``,
+        with the admin resolve's refusals (``409 already_resolved``,
+        ``409 externally_managed``). Do not retry either one.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/resolve",
+                json={"resolution_note": resolution_note},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_reassign(issue_id: str, to: str, reason: str, version: int) -> dict:
+        """Move an issue report to another responder of the triage rubric.
+
+        Args:
+            issue_id: The issue id, or its number.
+            to: The responder id, from the report's ``triage.reassign_to``
+                (``get_issue``); ``default`` is the coordinators.
+            reason: Why it moves. Required; only staff see it.
+            version: The report's ``triage.version`` from ``get_issue``.
+
+        Mirrors ``POST /api/issues/{issue_id}/reassign`` and ``agnes issue reassign``.
+        ``409 changed_meanwhile`` means the report changed since it was read:
+        read it again and decide again rather than retrying with the new version.
+        ``409 withdraw_not_available``: it is linked to a support tracker ticket.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/reassign",
+                json={"to": to, "reason": reason, "version": version},
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )
@@ -8871,6 +8960,8 @@ def register_foundation_tools(
         ``memory_mode``, each ``"all"`` or ``"selected"``),
         ``memory_write_mode``, ``runtime`` (``sandbox`` or ``tools``) with
         ``effective_runtime`` (what its unattended runs use right now),
+        ``run_review`` (``off``, ``background`` or ``always``) with
+        ``effective_run_review`` (whether its answers are reviewed right now),
         ``is_default``, ``created_at``. Mirrors ``GET /api/v1/agents`` and
         ``agnes agent list``.
         """

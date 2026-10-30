@@ -661,7 +661,9 @@ async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, re
     if isinstance(result, HandedOff):
         return True
     if isinstance(result, Deferred):
-        deferred = await to_thread_drain_on_cancel(_jobs_repo().defer, job_id, lease_token, result.run_after)
+        deferred = await to_thread_drain_on_cancel(
+            _jobs_repo().defer, job_id, lease_token, result.run_after, payload=result.payload
+        )
         if not deferred:
             logger.warning("worker: deferring job %s (kind=%s) found its claim gone", job_id, kind_name)
         return True
@@ -931,8 +933,11 @@ async def _run_one(
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)
                 hb_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                try:
                     await hb_task
+                except asyncio.CancelledError:
+                    if (current := asyncio.current_task()) is not None and current.cancelling():
+                        raise
     finally:
         # Safe to reset unconditionally, including when handed off: the
         # handler future already copied its own context at creation time

@@ -545,6 +545,10 @@ _Avoid_: Contested, conflicted, Attribute Conflict (a different thing in the fac
 Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**. In the approve dialog the organization-wide scope reads **No extra limit**, because the item's domains still limit who it reaches; **Reaches** there shows the result before approval.
 _Avoid_: Audience (the field's old name), visibility, share
 
+**Audience Hint**:
+Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: it never decides who an item reaches. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
+_Avoid_: Audience (alone), audience tier, scope
+
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it. One piece of knowledge waits in one proposal: knowledge about the same task as an open proposal of the same domains and Memory Scope, such as a caveat to a recipe, is combined into it with the evidence of both, and a reviewer can merge one such proposal into another. The one merged away is a **merged proposal**: it is closed, names the proposal that now holds its knowledge, and never changes an item.
 _Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal)
@@ -936,8 +940,16 @@ A conversation that only checks the agent is there, such as a greeting or "reply
 _Avoid_: Test (alone), noise, junk, spam
 
 **Topic Finding**:
-A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use.
+A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use. An **agent finding** is the same record about one named agent instead of a Topic: its conversations succeed well below the rest of the instance on the same Topics (agent low success). It records whether it qualifies for an Instruction Proposal, and never carries one person's conversations to the agent's owner.
 _Avoid_: Alert, insight, problem topic, finding (alone, which on the Improvement page also means a semantic-layer finding)
+
+**Instruction Proposal**:
+An Improvement Proposal whose target is one agent's own instructions: a small edit, drafted only when an agent finding shows the agent's behaviour, across several Topics and many people, is the problem, and the last resort after knowledge and skills. It changes text only, never the agent's scope, tools or sharing, and it is reviewed by the agent's owner (and an admin for a shared agent) before it applies.
+_Avoid_: Prompt proposal, system prompt change
+
+**Skill Proposal**:
+An Improvement Proposal whose target is a skill (`target_kind='skill'`): a candidate skill, or an update to an existing marketplace or Store skill, drafted from a low-success Topic Finding whose failures are procedural, meaning how to do the work rather than what is true. An admin reviews it on the Improvement page. It is never applied automatically, and until skill checks exist it can only be rejected or left open.
+_Avoid_: Skill suggestion, suggested skill, skill draft (the draft is its content, not the proposal)
 
 ## Home
 
@@ -1263,6 +1275,18 @@ _Avoid_: Background agent, bot, assistant (Agnes calls the thing a person talks 
 Where an agent's unattended runs (agent API calls, schedules, triggers, delegations) execute, chosen per agent by its owner: sandbox, the default, starts a Chat Sandbox per run; tools only runs it inside Agnes with just the Agnes tools the agent reaches, under the same authority, approvals, limits and records. Conversations always use a Chat Sandbox, and tools only exists only where the in-process LLM runtime is on.
 _Avoid_: Engine (the kai engine and the native runner are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
 
+**Run Review**:
+A check of an agent run's answer by a stronger model before it is delivered. The reviewer sees the task, every tool result and the proposed answer, and approves it or sends it back once with its reasons. Its model is set for the whole instance (a model route for it wins), never taken from the agent's own model. An agent's owner turns it on per agent for runs nobody waits for (`background`) or for every run (`always`), on agents running on tools only; Shadow Runs use it too. A reviewer that fails or runs out of time never holds the answer back: it is delivered unreviewed.
+_Avoid_: Advisor (one that answers the agent's questions during a run), critic, judge (that is the Shadow Judge)
+
+**Shadow Run**:
+A repeat of a finished agent run on other models, made only to measure them: the same task, instructions and read-only tools, in the background. It is never delivered or shown to the run's user and counts against no agent's or person's budget, and the Shadow Judge compares its answer with the real one. An admin turns it on with a sample rate and a daily budget.
+_Avoid_: Test run (a workflow's test run is something else), dry run, replay, A/B test
+
+**Shadow Judge**:
+The model that compares a Shadow Run's answer with the real run's answer: first whether they give the same result, and when they differ, which one the evidence supports. Its verdict is same, both supported (each is right for the data its own run saw), real better, shadow better or neither.
+_Avoid_: Reviewer (that is the Run Review), grader, evaluator
+
 **Agent Schedule**:
 A repeating run of one agent: a name, a cadence and a saved prompt. It runs as the agent's owner, so it belongs to the owner alone: only the owner, in an interactive session, can switch it on or off, run it now, edit or delete it, and nobody the agent is shared with sees it. It is not a digest setting (when a personal agent summarises for its person) or a scheduled post in a Chat Channel (run on the channel's shared access); each of those has its own owner and its own settings.
 _Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation
@@ -1520,6 +1544,18 @@ _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events)
 The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.
 _Avoid_: client identity (that is a coding-agent client's account id in session telemetry), user agent (one source of it, not the term)
 
+## LLM
+
+The model behind each server-side AI call, and how an admin chooses it.
+
+**Model Tier**:
+One of three named steps, light, standard and heavy, that an admin points at a model; a call or a Model Route can name a tier in place of a model id, so one setting moves every use of that step. Haiku, sonnet and opus are the same three names.
+_Avoid_: model policy, model mapping, tier policy
+
+**Model Route**:
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once.
+_Avoid_: model policy, model mapping, tier policy
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
@@ -1595,3 +1631,15 @@ _Avoid_: Routing rules, triage config
 **Default Responder**:
 The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
 _Avoid_: Fallback queue, catch-all
+
+**Released Key**:
+A support tracker key an issue report has let go of, when support declined the report. The report keeps the key in its history, goes to the default responder, and ignores every later push for that key; it is not filed with support again while the key stays released.
+_Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
+
+**Responder Queue**:
+The issue reports currently assigned to the responders a person answers for, shown on My reports as "Assigned to my teams". A person answers for a responder by being in the group it names, or in the coordinators group for the default responder.
+_Avoid_: Team inbox, assigned list, my queue
+
+**Reassign**:
+Moving an issue report from its responder to another one of the rubric, with a reason, by a person who answers for it or an admin. Recorded in the report's responder history, which only its responders and admins see.
+_Avoid_: Transfer, forward, route (routing is what triage does)

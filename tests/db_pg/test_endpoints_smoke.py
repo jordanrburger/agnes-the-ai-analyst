@@ -450,6 +450,7 @@ class TestContentSystemsSmoke:
         responses = [
             c.get("/api/content-systems", headers=h),
             c.get(f"/api/content-systems/{ref}", headers=h),
+            c.get(f"/api/content-systems/{ref}/page", headers=h),
             c.post("/api/content-systems/check", json={"content_system": ref, "markdown": "# Draft"}, headers=h),
         ]
         for resp in responses:
@@ -3513,7 +3514,7 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated", "categorizes", "mirror_gap"}
+        assert set(body) == {"data", "count", "truncated", "categorizes", "mirror_gap", "responder_queue"}
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 

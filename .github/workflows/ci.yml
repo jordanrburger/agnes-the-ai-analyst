@@ -893,6 +893,17 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
+      - name: No two paths differ only in case
+        run: |
+          paths=$(git ls-files | awk -F/ '{p=$1; print p; for (i = 2; i <= NF; i++) { p = p "/" $i; print p }}' | sort -u | awk '{print tolower($0)}' | sort | uniq -d)
+          modules=$(git ls-files | grep -E '\.(m?[jt]sx?)$' | sed -E 's/\.(m?[jt]sx?)$//' | sort -u | awk '{k = tolower($0); if (k in seen && seen[k] != $0) print seen[k] " / " $0; else seen[k] = $0}')
+          clashes=$(printf '%s\n%s' "$paths" "$modules" | sed '/^$/d')
+          if [ -n "$clashes" ]; then
+            echo "::error::paths, or extensionless import paths, that differ only in case resolve to the wrong file on case-insensitive file systems (macOS, Windows); rename one of each:"
+            echo "$clashes"
+            exit 1
+          fi
+
       - name: Eject the merge-queue entry on the first failure
         if: (failure() || cancelled()) && github.event_name == 'merge_group'
         run: gh run cancel "$RUN_ID" --repo "$REPO" || true
@@ -1068,7 +1079,7 @@ jobs:
             exit 1
           fi
           if [ "${{ needs.lock-check.result }}" != "success" ]; then
-            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml; run 'uv lock' and commit it"
+            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml (run 'uv lock' and commit it), or two tracked paths differ only in case (rename one)"
             exit 1
           fi
           if [ "${{ needs.decide.outputs.scope }}" = "docs" ]; then
@@ -1207,7 +1218,15 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
-          docker pull python:3.13-slim
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
+          pull python:3.13-slim
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1315,11 +1334,19 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
           compose_files=(-f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml)
           touch .env
           { awk 'toupper($1)=="FROM"{print $2}' Dockerfile; docker compose "${compose_files[@]}" config --images; } \
             | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
-            | xargs -n1 docker pull
+            | while read -r image; do pull "$image"; done
 
       - name: Log in to GHCR for the layer cache
         continue-on-error: true

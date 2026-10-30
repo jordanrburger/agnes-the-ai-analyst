@@ -156,6 +156,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
+| `quiet_minutes` | `5` | Honoured only while the `session_analysis_quiet_window` switch (`quiet_window_enabled`, off by default) is on; off, the walk uses the 5-minute floor whatever this says. Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
@@ -266,7 +267,8 @@ providers are not checked.
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
 `iter_conversations`'s `keys` — never a record's own `conversation_end`) and
-lags its upper bound by the shared `SETTLE_WINDOW`, so a conversation still
+lags its upper bound by the shared `SETTLE_WINDOW` or `session_analysis.quiet_minutes`,
+whichever is larger, so a conversation still
 mid-turn at tick time is left for the next tick rather than extracted twice.
 
 ## Incremental caching
@@ -1535,8 +1537,7 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   when the job's previous successful run had already seen the condition
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
-  proposal is made from a finding (the skill-proposal slice); this slice
-  never sets it.
+  skill proposal is drafted from a finding (see *Skill proposals* below).
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
@@ -1570,6 +1571,142 @@ names other people's conversations. The MCP tool returns node, kind, status
 and window only: no `metrics` and no `evidence`, so nothing that names a
 conversation, and no fresh per-window count of people, reaches an agent's
 transcript.
+
+#### Agent findings
+
+With the `agent_instruction_proposals` rollout switch also on
+(`features.agent_instruction_proposals`, off by default), the same job
+evaluates every named agent: not the default agent, whose sessions follow the
+workspace prompt, and not a deleted one. Design: spec
+`2026-10-22-prompts-as-a-loop-target-design.md` §2.1–2.2 and §7.
+
+- **Which conversations.** Placed, non-probe conversations in the window, with
+  the agent each session ran as (`session_facets.agent_id`). Private
+  sessions, co-sessions, memory-off sessions, Slack channel threads, builder
+  sessions and analyst sessions marked private are left out at read time,
+  even when an older facet row survived the session being made private.
+- **Agent low success** (`agent_low_success`). The agent's success rate sits
+  at least `gap_points` (15) below the rest of the instance on the same
+  Topics: each of the agent's Topics is weighted by the agent's own
+  conversations in it and compared with everyone else's success rate there,
+  so an agent that only takes hard Topics is not flagged for it; Topics no one
+  else worked in drop out of both sides. It needs `min_conversations` (20)
+  from `min_users` (3) people, and at least `min_behavioral_share` (0.6) of
+  its failures must be `misunderstanding`, `incomplete_response` or
+  `quality_issue`.
+- **Storage.** A row in `session_topic_findings` with `agent_id` set and
+  `node_id` null (Alembic revision `*_agent_findings`), at most one open per
+  agent. `metrics` and `evidence` stay as detected, like a Topic Finding's;
+  `metrics` adds the spread at detection (`failure_topics`, `failure_people`,
+  `top_person_share`), and `evidence` holds at most three conversations from
+  any one person.
+- **Qualifying for an Instruction Proposal** (`qualification`, rechecked by
+  every run while the finding is open, on that run's window, so a spread that
+  narrows to one person later stops qualifying). Each rule is checked without
+  an LLM call:
+  1. *Across tasks*: the behavioural failures span at least `min_topics` (2)
+     Topics, counting a Topic once it holds `min_failures_per_topic` (2).
+  2. *Not already explained*: no knowledge, semantic-model, source-gap or
+     skill proposal that is open, or was decided within the window, has
+     evidence on the same conversations or comes from a Topic Finding on the
+     same Topics or their Categories. `waiting_on` names them.
+  3. *Many people*: at least three people, none above a third of the
+     failures. These two floors cannot be loosened by configuration; one
+     person's preference belongs in a Standing Instruction.
+  4. *Editable*: the instructions are inline, an Instruction Artifact or a
+     git file (`instructions`), and not a Personal agent's built-in text.
+  The rule outcomes are stored, never re-derived counts, so nothing a daily
+  run writes can be differenced to single one person out.
+- **Who sees them.** Admins only, on the same list, CLI and MCP tool as Topic
+  Findings (`level` `agent`), and only while the switch is on. Nothing is
+  drafted from a finding yet.
+
+### Skill proposals
+
+A low-success Topic Finding whose failures are procedural (how to do the
+work, not what is true) becomes a skill proposal: an `improvement_proposals`
+row with `target_kind='skill'`. Design: spec §3.6. It is off by default
+behind the `session_analysis_skill_proposals` rollout switch
+(`session_analysis.skill_proposals.enabled`), needs Topic Findings on, and
+is Postgres-only.
+
+- **When it runs.** Each Topic Findings run that succeeds queues one
+  `skill-draft` job (LIGHT lane). The job reads the open low-success
+  findings on active Conversation Topics that have no routing decision yet,
+  oldest first, and makes at most ten LLM calls per run; findings the rule
+  decides cost no call, so they never wait behind ones that need the model. A Category finding is never drafted from: it
+  has no single Topic, so it stays on the Topic Findings tab as context.
+- **The procedural-or-not decision.** It is recorded on the finding
+  (`routing`: `route`, `reason`, `decided_by`, `decided_at`, `model`,
+  `problem`) and made once per finding.
+  - *By rule, with no LLM call:* when fewer than 3 of the finding's sampled
+    failures, or less than half of them, are misunderstandings, incomplete
+    responses or quality issues, the finding stays with memory
+    (`route=memory`, `decided_by=rule`). Capability gaps and tool errors
+    never count: they become issue reports for the Agnes team (*Recurring
+    failures become issues*), never a skill.
+  - *By the model, otherwise:* one structured call to the instance's
+    configured provider (`session_analysis.model` when set) decides and,
+    when the answer is procedural, drafts one skill (name, description,
+    body). A `not procedural` answer leaves the finding with memory
+    (`route=memory`, `decided_by=model`).
+- **What the drafter reads.** The Topic's name and description; the facets
+  (label, summary, `improvement_suggestion`, failure type) of the finding's
+  sampled failed conversations and of up to five succeeded ones in the
+  Topic; up to ten `knowledge_missing` statements from the Topic, of which
+  only those about how to do something count toward a skill; up to five
+  active memory items that match the Topic and that everyone may read
+  (organisation-wide scope, no memory domain and, while SharePoint access is
+  enforced, no dependency on a SharePoint file); and up to fifteen existing
+  marketplace and Store skills that match it, skipping a marketplace
+  `SKILL.md` that resolves outside its plugin directory. Never a
+  transcript, a conversation key, a person or a group-scoped or
+  domain-restricted memory item.
+  Every sample is fenced as data and the rules sit in the `system` channel.
+- **Overlap.** Existing skills are shown to the model under short refs
+  (`s1`…`s15`). Only a shown skill can become a target: a ref that was not
+  shown is ignored, and a draft named exactly like one shown skill becomes
+  an update of it. A skill that was not shown is never a target, whatever
+  the draft is called.
+  An update names its target: a marketplace's id and the repository path
+  of its `SKILL.md`, or a Store item id. When the marketplace or the Store
+  could not be listed in full, including a marketplace `SKILL.md` that could
+  not be read, the proposal says so (`overlap_checked=false`).
+- **What the draft may contain.** No conversation content, personal data or
+  customer names. The model is told so, and that instruction is the only
+  guard against a name. Mechanically, email addresses and phone numbers are
+  redacted, and a draft that repeats any eight-word run from the
+  conversation summaries, suggestions or questions it read is refused
+  (`route=held`, `problem=copies_conversation`), as is an incomplete one
+  (`problem=incomplete_draft`) or an answer that does not parse
+  (`problem=unusable_output`). A reason that repeats conversation text is
+  replaced by a generic one. A failed call (timeout, rate limit, no LLM)
+  records nothing, so the finding is tried again on a later run.
+- **The proposal.** `action` is `create` or `update`, `target_id` names the
+  existing skill for an update, and the status starts `unverified`, because
+  skills are not in `CHECKED_TARGET_KINDS`. The payload carries the skill,
+  its target, `finding_id`, `node_id`, `topic_name`, the routing reason and
+  `admin_only: true`. It has no evidence rows and `support_distinct_users`
+  is 0: the conversations behind it stay on the finding, which only the
+  admin REST route and the admin CLI return. The finding moves to `acted`
+  with `proposal_id` set, in the same transaction.
+- **Review.** Admins review it on the Improvement page beside memory and
+  semantic-layer proposals, so reviewing needs `corporate_memory_v2` on like
+  the rest of that page; curators and metric owners never see it. It is
+  never applied automatically. Until skill checks and apply land (SA2-14),
+  approving answers `409 skill_apply_unavailable` and the page offers only
+  Reject. Rejecting closes it; the finding stays `acted`.
+
+Surfaces: `GET /api/memory/proposals?target_kind=skill`, `GET` and `PATCH
+/api/memory/proposals/{id}` (the `skill` field), `routing` on `GET
+/api/admin/session-analysis/taxonomy/findings`, `agnes admin memory
+proposals list --target skill` and `show`, and `agnes admin session-analysis
+findings list`. No MCP tool reads skill proposals or a finding's routing.
+While the switch is off every one of them hides skill proposals: the list
+answers `404 skill_proposals_disabled`, a skill proposal's detail and
+decision answer `404 proposal_not_found`, and Topic Findings leave out
+`routing` and a skill proposal's `proposal_id`. Drafts made while it was on
+are kept and come back when it is turned on again.
 
 ### Impact per node
 

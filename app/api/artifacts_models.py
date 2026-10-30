@@ -1253,6 +1253,51 @@ class ArtifactReaderMenuItem(_Out):
     checked: bool
 
 
+class ArtifactSharedGroup(_Out):
+    id: str
+    name: str
+    level: str
+    is_everyone: bool = False
+    members: int | None = None
+
+
+class ArtifactBackingAccount(_Out):
+    id: str
+    label: str
+    audience_names: list[str] = Field(default_factory=list)
+    unreadable_tables: list[str] | None = None
+
+
+class ArtifactViewerAuthors(_Out):
+    approved: bool
+    group: str
+    group_id: str | None = None
+
+
+class ArtifactCadenceChoice(_Out):
+    seconds: int
+    label: str
+
+
+class ArtifactDataPanel(_Out):
+    settings: ArtifactDataSettings | None = None
+    backing_accounts: list[ArtifactBackingAccount] = Field(default_factory=list)
+    other_service_accounts: int = 0
+    remote_tables_available: bool = False
+    viewer_authors: ArtifactViewerAuthors
+    cadence_choices: list[ArtifactCadenceChoice] = Field(default_factory=list)
+
+
+class ArtifactAskContext(_Out):
+    title: str
+    back_url: str = Field(
+        description="The artifact page, or its reader link for a caller admitted only by the public link."
+    )
+    discuss_url: str | None = Field(
+        default=None, description="The artifact's Discuss conversation; null when the caller may not start a chat."
+    )
+
+
 class ArtifactPageContext(_Out):
     level: Literal["read", "contribute", "manage", "owner", "admin"]
     is_owner: bool
@@ -1280,3 +1325,5 @@ class ArtifactPageContext(_Out):
     chat_agent_options: list[ArtifactChatAgentOption] = Field(default_factory=list)
     chat_questions_limits: ArtifactChatQuestionsLimits | None = None
     reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
+    data_panel: ArtifactDataPanel | None = None
+    shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)

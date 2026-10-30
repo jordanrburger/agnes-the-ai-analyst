@@ -3129,7 +3129,7 @@ flowchart LR
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
   e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
   e_wkMemoryCapture -->|"Redacts contact details before storing [in-process]"| e_wkAnonymize
-  e_wkSessionAnalysis -->|"Facet extraction and Conversation Topic naming [in-process]"| e_wkLlmClient
+  e_wkSessionAnalysis -->|"Facet extraction, Conversation Topic naming and skill drafting [in-process]"| e_wkLlmClient
   e_wkKnowledgePackaging -->|"Digest regeneration [in-process]"| e_wkLlmClient
   e_wkArtifactsJobs -->|"Summary and code-review prompts [in-process]"| e_wkLlmClient
   e_wkCrawler -->|"Authorizes folder ACL roots and filters per-caller reindex outcomes [in-process]"| e_apiSharepointAccess
@@ -3234,7 +3234,7 @@ flowchart LR
   e_wkMemoryChecks -->|"Check turns, drafting and grading are labelled memory_check_run…"| e_apiBroker
   e_wkMemoryChecks -->|"Reads proposals and items; an applied proposal's checks become its item's…"| e_wkMemoryCapture
   e_wkMemoryChecks -->|"memory_checks, check evaluations and runs, the llm_calls ledger for the daily…"| e_appState
-  e_wkSessionAnalysis -->|"Facet extraction and Conversation Topic naming [in-process]"| e_wkLlmClient
+  e_wkSessionAnalysis -->|"Facet extraction, Conversation Topic naming and skill drafting [in-process]"| e_wkLlmClient
   e_wkSessionAnalysis -->|"Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]"| e_webhookReceivers
   e_wkSessionAnalysis -->|"Chat sessions and messages, facets, topics and export watermarks [SQL]"| e_appState
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry

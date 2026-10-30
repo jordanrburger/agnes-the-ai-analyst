@@ -114,6 +114,7 @@ person or the conversation. All three paths run the same code
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
 | `agent_scope_snapshots` | the person who started the session (`caller_user_id`) and what their session could reach (`caller_authority`) removed; the agent's own scope stays | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
+| `agent_run_shadows` (a shadow run's answer, its reviews and the judge's reasons) | deleted | deleted with the account's conversations | kept (their source is `chat_messages`, which stays) |
 | `client_sessions`, `client_session_events`, `telemetry_batches`, `otlp_inbox`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, and so are its batches still waiting in the inbox, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
@@ -251,7 +252,9 @@ elsewhere on Adoption, the digest and the `/home` status frame still count by
 session start. `USAGE_PROCESSOR_VERSION` 16
 re-reads every uploaded session once after the upgrade and fills the counts
 in; a telemetry session gets them on its next projection, or every one at once
-with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`.
+with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`, which
+re-projects them in the background below every live job on the worker's light
+lane (the script's docstring has its progress, stop and timing).
 A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations
@@ -751,7 +754,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`, `home`, `voice_summary`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -783,6 +786,10 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   an unbounded dump of every call the instance ever made.
 - `GET /api/admin/telemetry/feedback?window=&verdict=up|down` (`agnes admin
   telemetry feedback`) — the chat-turn thumbs queue, see *Feedback* below.
+- `GET /api/admin/telemetry/shadow-runs?window=1d|7d|30d|all` (`agnes admin
+  telemetry shadow-runs`) — how shadow runs on other models compared with
+  the real agent runs, per setup and run length; see
+  [Run review and shadow runs](agents.md#run-review-and-shadow-runs).
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
@@ -1862,7 +1869,7 @@ stale row, and the snapshot and list tables are upserted (the `_active` list is 
 watermark, so one failing table neither stops the others nor widens their
 windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the
-token is the vault row `ops_export/token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. Status: `agnes admin ops-export
+token is the vault row `ops_export/token`. Two tables are computed by the application rather than read from a view: `memory_impact` (one row a day: the 30-day success rate of conversations that were delivered a memory item against the comparison group, with its `basis`, plus the proposal counts) and `memory_impact_nodes` (the same counts per topic, category and theme, by opaque node id and never by name). A `basis` of `all_conversations` means no topic run was active and the comparison is not matched by topic. Two more are computed from the audit log: `change_events_daily` (per UTC day, change kind and actor class: how many significant changes were made and by how many different people) and `change_events_recent` (the newest 500 such events, one row each, with a proposal id for a memory decision so it joins `proposals_recent`). The change kinds are configuration, agent, prompt, documents, data sources, semantic and memory review; the actor class is `own` (the person's e-mail domain is one of the instance's allowed domains), `outside` (any other domain), `service` (an automated or system identity, or an event with no actor), `unknown` (the person's account no longer exists) or `human_unclassified` (no allowed domain is configured); `distinct_actors` counts people only. Only counts, class names and the proposal id leave the instance: no e-mail address, user id, resource name, setting or prompt text. Status: `agnes admin ops-export
 status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`

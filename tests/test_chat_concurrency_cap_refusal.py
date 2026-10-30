@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -44,7 +43,6 @@ from app.chat.types import SessionState, Surface
 from tests._system_db import migrated_system_db
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_ERRORS_JS = Path("app/web/static/js/chat_errors.js")
 
 TEST_USER = {"id": "capuser1", "email": "capuser1@test.com", "is_admin": False}
 
@@ -305,54 +303,6 @@ def _slice_fn(src: str, opener: str) -> str:
     return src[start : src.index("\n}\n", start) + 3]
 
 
-def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | None = None) -> dict:
-    """Run chat.js's `_submitFailureNotice` against its real dependencies.
-
-    The helpers are sliced out (chat.js is not importable under node — it
-    reaches for `document` at module scope) but `refusalCopy` and
-    `requestErrorTone` are imported from the shipped `chat_errors.js`, so what
-    this asserts on is the real mapping and the real sentences.
-
-    The outage sentence names the instance's own brand via `_brandName()`,
-    which reads `#chat-agent-select`'s `data-brand` off the live document —
-    faked here as a single node, `brand=None` leaving it absent for the
-    "Agnes" fallback (same seam as `TestWhoseNameIsInTheCopy` in
-    `tests/test_chat_reach_line.py`).
-    """
-    src = CHAT_JS.read_text(encoding="utf-8")
-    fake_wrap = "null" if brand is None else json.dumps({"dataset": {"brand": brand}})
-    script = "\n".join(
-        [
-            f"import {{ refusalCopy, requestErrorTone }} from {json.dumps(CHAT_ERRORS_JS.resolve().as_uri())};",
-            f"const _sessionsCache = {json.dumps(sessions_cache or [])};",
-            f"const document = {{ getElementById: () => ({fake_wrap}) }};",
-            _slice_fn(src, "function _brandName() {"),
-            _slice_fn(src, "function _submitFailureNotice(err) {"),
-            _slice_fn(src, "function _openConversationTitles(ids) {"),
-            f"process.stdout.write(JSON.stringify(_submitFailureNotice({json.dumps(err)})));",
-        ]
-    )
-    out = subprocess.run([_node(), "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, f"node failed:\n{out.stderr}"
-    return json.loads(out.stdout)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ---------------------------------------------------------------------------
 # …and the catch actually uses it
 # ---------------------------------------------------------------------------
@@ -364,5 +314,3 @@ def _submit_catch(js: str) -> str:
     start = js.index("async function submitUserMessage(")
     body = js[start : js.index("\n}\n", start)]
     return body[body.index("} catch (err) {") :]
-
-

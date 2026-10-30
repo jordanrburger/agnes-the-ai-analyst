@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import LLMError
 from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
+from connectors.llm.routing import route_model
 from src.observability import llm_context
 
 from .lint_corpus import CorpusDoc
@@ -95,6 +96,7 @@ def _craft_review_or_raise(
     model: str,
 ) -> List["LintFinding"]:
     prompt = build_craft_review_prompt(entity, skill_md, candidates)
+    model = route_model("store_guardrails", "craft_review", legacy_model=model)
     try:
         # Constructed inside the error boundary: the SDK import is deferred
         # to first use, so client construction must translate to

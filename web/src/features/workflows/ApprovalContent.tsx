@@ -11,7 +11,7 @@ import {
   PREVIEW_CHARS,
   prettyJson,
   previewOf,
-} from './approvalContent'
+} from './approvalModel'
 import { humanize, isObj, originText } from './present'
 import type { FieldOrigin } from './types'
 

@@ -120,6 +120,7 @@ jobs:
     if: always() && needs.identity.result == 'success' && needs.identity.outputs.official == 'true'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/macos-app.yml
     with:
       ref: ${{ github.sha }}
@@ -212,9 +213,17 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
           awk 'toupper($1)=="FROM"{print $2}' Dockerfile \
             | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
-            | xargs -n1 docker pull
+            | while read -r image; do pull "$image"; done
 
       - name: Fetch the macOS app for the image
         if: needs.macos-app.outputs.available == 'true'
@@ -637,10 +646,18 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
           touch .env
           docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml config --images \
             | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
-            | xargs -n1 docker pull
+            | while read -r image; do pull "$image"; done
 
       - name: Start Agnes from built image
         run: |

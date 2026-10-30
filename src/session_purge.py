@@ -42,6 +42,7 @@ class PurgeReport:
     llm_usage: int = 0
     llm_calls: int = 0
     agent_scope_snapshots: int = 0
+    agent_run_shadows: int = 0
     client_sessions: int = 0
     knowledge_repositories: int = 0
     failed: list[str] = field(default_factory=list)
@@ -100,6 +101,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         return report
 
     from src.repositories import (
+        agent_run_shadows_repo,
         agent_runs_repo,
         agent_schedule_proposals_repo,
         agents_repo,
@@ -143,6 +145,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_sessions(ids)
+    )
+    report.agent_run_shadows += _attempt(
+        report, "agent_run_shadows", lambda: agent_run_shadows_repo().delete_for_sessions(ids)
     )
     return report
 
@@ -194,7 +199,9 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
     report.memory_signals += _attempt(report, "memory_signals", lambda: _erase_promotions_of(user_id))
-    report.memory_notes += _attempt(report, "memory_items", lambda: memory_notes_repo().erase_user(user_id, forget_setting=True)["notes"])
+    report.memory_notes += _attempt(
+        report, "memory_items", lambda: memory_notes_repo().erase_user(user_id, forget_setting=True)["notes"]
+    )
     report.decision_usage += _attempt(
         report, "company_decision_usage", lambda: company_decision_usage_repo().delete_for_user(user_id)
     )

@@ -6,7 +6,7 @@ and documented so they can be shrunk over time.
 See: https://github.com/keboola/agnes-the-ai-analyst/issues/337
 """
 
-import os
+import json
 from pathlib import Path
 
 import pytest
@@ -21,11 +21,13 @@ _HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 
 @pytest.fixture(scope="module")
 def spec():
-    """Boot the app in test mode — same fixture strategy as test_openapi_snapshot."""
-    os.environ.setdefault("TESTING", "1")
-    from app.main import create_app
+    from app.instance_config import get_value
 
-    return create_app().openapi()
+    if get_value("plugins", "admin_routers", default=[]):
+        from app.main import create_app
+
+        return create_app().openapi()
+    return json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
 
 
 def _ops(spec):

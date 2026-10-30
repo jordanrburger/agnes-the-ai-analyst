@@ -7,8 +7,10 @@ from sqlalchemy.engine import Connection
 
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
+from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
 
 RESOLVE_CONFLICT = "resolve_conflict"
+OWNER_UPDATE = "update"
 SIGNAL_EVIDENCE = "signal"
 ORGANISATION_SCOPE = "all"
 STATEMENT_AUTHOR_KEY = "statement_author"
@@ -34,6 +36,19 @@ def reached_item_ids(proposal: dict[str, Any]) -> list[str]:
 
 def is_conflict(proposal: dict[str, Any]) -> bool:
     return (proposal.get("target_kind") or "memory") == "memory" and bool(contradicted_item_ids(proposal))
+
+
+def is_owner_update(proposal: dict[str, Any]) -> bool:
+    return (
+        (proposal.get("target_kind") or "memory") == "memory"
+        and proposal.get("action") == OWNER_UPDATE
+        and bool(proposal.get("target_id"))
+        and not _ids((proposal.get("payload") or {}).get("conflict_item_ids"))
+    )
+
+
+def on_owner_path(proposal: dict[str, Any]) -> bool:
+    return is_conflict(proposal) or is_owner_update(proposal)
 
 
 def _confirmed(row: dict[str, Any]) -> bool:
@@ -68,6 +83,7 @@ def authored_by(signal: dict[str, Any], statement: Any) -> dict[str, str] | None
         "user_id": author,
         "source": str(signal.get("source") or ""),
         "thread_id": str(signal.get("thread_id") or ""),
+        "origin": str(signal.get("origin") or ""),
         "statement": typed,
     }
 
@@ -143,8 +159,15 @@ def _reaches_only_the_organisation(proposal: dict[str, Any], item_ids: Sequence[
     return all(i is not None for i in found) and organisation_wide(proposal, [i for i in found if i is not None])
 
 
-def conflict_owner(proposal: dict[str, Any], *, conn: Connection | None = None) -> str | None:
-    if not is_conflict(proposal):
+def _from_note(proposal: dict[str, Any]) -> bool:
+    stored = (proposal.get("payload") or {}).get(STATEMENT_AUTHOR_KEY)
+    return isinstance(stored, dict) and stored.get("origin") == ORIGIN_EXPLICIT_CAPTURE
+
+
+def decision_owner(proposal: dict[str, Any], *, conn: Connection | None = None) -> str | None:
+    if not on_owner_path(proposal):
+        return None
+    if is_owner_update(proposal) and not _from_note(proposal):
         return None
     author = statement_author(proposal)
     return author if author is not None and _settles(author, proposal, conn) else None
@@ -155,7 +178,7 @@ def could_settle(user_id: str, proposal: dict[str, Any]) -> bool:
 
     payload = proposal.get("payload") or {}
     return (
-        is_conflict(proposal)
+        on_owner_path(proposal)
         and len(_ids(payload.get("domain_ids"))) == 1
         and payload.get("audience_hint") in (None, ORG_WIDE_HINT)
         and _settles(user_id, proposal, None)
@@ -163,8 +186,8 @@ def could_settle(user_id: str, proposal: dict[str, Any]) -> bool:
 
 
 def _settles(user_id: str, proposal: dict[str, Any], conn: Connection | None) -> bool:
-    named = contradicted_item_ids(proposal)
-    if not _reaches_only_the_organisation(proposal, reached_item_ids(proposal), conn):
+    named = reached_item_ids(proposal)
+    if not _reaches_only_the_organisation(proposal, named, conn):
         return False
     domains = item_domains(named, conn=conn)
     proposed = _ids((proposal.get("payload") or {}).get("domain_ids"))

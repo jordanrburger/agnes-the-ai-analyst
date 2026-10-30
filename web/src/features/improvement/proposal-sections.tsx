@@ -8,6 +8,7 @@ import {
   Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
 import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
 import { checkState } from './check-state'
@@ -30,13 +31,13 @@ import {
   whyText,
 } from './format'
 import { StatementBody } from './StatementBody'
-import { itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
+import { FINDINGS_PATH, itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
 import { proposalTitle } from './proposal-columns'
 import { ReachCell } from './ReachCell'
 import { RetiredItems } from './RetiredItems'
 import { movedToMemory } from './effects'
 import { SemanticEditChange } from './SemanticEditChange'
-import type { Domain, Item, Proposal, ProposalTopicFinding } from './types'
+import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
 
 const REEVALUABLE = ['unverified', 'verified']
@@ -81,6 +82,7 @@ function cosignButton(proposal: Proposal, handlers: ProposalHandlers, domains: D
 }
 
 function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
+  if (proposal.target_kind === 'skill') return undefined
   if (proposal.target_kind !== 'source_gap')
     return proposal.can_decide ? (
       <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
@@ -120,7 +122,11 @@ export function proposalHeader(
   const menu: OverflowMenuItem[] = []
   if (canEditStatement(proposal) && !editIsRecommended)
     menu.push({ label: 'Edit statement', onSelect: handlers.edit })
-  if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
+  if (
+    proposal.target_kind === 'memory' &&
+    REEVALUABLE.includes(proposal.status) &&
+    !requeueIsRecommended
+  )
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
@@ -353,6 +359,7 @@ export function proposalSections(
   proposal: Proposal,
   ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean; readable?: boolean },
 ): DetailSection[] {
+  if (proposal.skill) return skillSections(proposal.skill)
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal, ctx.readable ?? false),
@@ -361,6 +368,58 @@ export function proposalSections(
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
+}
+
+function skillTarget(skill: SkillProposal): string {
+  const target = skill.target
+  if (target.kind === 'new') return 'A new skill'
+  const where =
+    target.source === 'store'
+      ? 'in the Store'
+      : `in the ${target.marketplace_id ?? ''} marketplace${target.path ? ` (${target.path})` : ''}`
+  return `An update to ${target.name ?? 'an existing skill'} ${where}`
+}
+
+function skillSections(skill: SkillProposal): DetailSection[] {
+  return [
+    {
+      id: 'skill',
+      title: 'Drafted skill',
+      body: (
+        <>
+          <FactList
+            facts={[
+              { label: 'Name', value: skill.name },
+              { label: 'When to use it', value: skill.description },
+              { label: 'Proposes', value: skillTarget(skill) },
+            ]}
+          />
+          <ProseBlock source={skill.body} />
+        </>
+      ),
+    },
+    {
+      id: 'source',
+      title: 'Why it was drafted',
+      body: (
+        <>
+          {!skill.overlap_checked && (
+            <Note tone="warn">
+              The marketplace or the Store could not be listed when this was drafted, so an existing
+              skill may already cover it.
+            </Note>
+          )}
+          <FactList
+            facts={[
+              { label: 'Conversation Topic', value: skill.topic_name || 'Not named yet' },
+              { label: 'Why a skill', value: skill.routing_reason },
+            ]}
+          />
+        </>
+      ),
+      footer: <AppLink href={FINDINGS_PATH}>Open Topic Findings</AppLink>,
+    },
+  ]
 }
 
 function teachingSection(proposal: Proposal): DetailSection | null {
@@ -471,21 +530,25 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
       body: (
         <FactList
           facts={[
-            {
-              label: 'Reaches',
-              value: <ReachCell shared={proposal.shared_with} domains={domains} />,
-            },
-            {
-              label: 'Domain',
-              value: (
-                <DomainCell
-                  domainIds={proposal.domain_ids}
-                  unsharedIds={proposal.shared_with.unshared_domains}
-                  domains={domains}
-                  emptyText="None (admins decide it)"
-                />
-              ),
-            },
+            ...(proposal.skill
+              ? [{ label: 'Reaches', value: 'Not applied yet' }]
+              : [
+                  {
+                    label: 'Reaches',
+                    value: <ReachCell shared={proposal.shared_with} domains={domains} />,
+                  },
+                  {
+                    label: 'Domain',
+                    value: (
+                      <DomainCell
+                        domainIds={proposal.domain_ids}
+                        unsharedIds={proposal.shared_with.unshared_domains}
+                        domains={domains}
+                        emptyText="None (admins decide it)"
+                      />
+                    ),
+                  },
+                ]),
             ...effectFacts(proposal),
             ...(proposal.topic
               ? [

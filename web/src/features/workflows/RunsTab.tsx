@@ -41,6 +41,7 @@ import {
   budgetText,
   modeLabel,
   runElapsed,
+  runRowNote,
   scheduleNote,
   runMark,
   startedBy,
@@ -220,10 +221,11 @@ export function RunsTab({
     return {
       id: run.id,
       tone: mark.tone,
-      title: 'Run',
-      tag: run.mode === 'test' ? 'Test' : undefined,
+      title: modeLabel(run),
       context: startedBy(run),
-      detail: [runElapsed(run, now), budgetText(run.budget)].filter(Boolean).join(' · '),
+      detail: [runRowNote(run), runElapsed(run, now), budgetText(run.budget)]
+        .filter(Boolean)
+        .join(' · '),
       when: dateTime(run.started_at ?? run.created_at),
       outcome: mark.label,
       onOpen: () => setSelected(run.id),

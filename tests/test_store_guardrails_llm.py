@@ -839,7 +839,7 @@ class TestReviewGates:
             plugin_dir=plugin_dir,
             conn_factory=_conn_factory(conn),
             api_key_loader=lambda: "sk-test",
-            model_loader=lambda: "claude-haiku-4-5-20251001",
+            model_loader=lambda: "claude-haiku-5-5",
         )
         return StoreSubmissionsRepository(conn).get(sub_id)
 
@@ -951,7 +951,7 @@ class TestReviewGates:
             models = [c.kwargs["model"] for c in extractor.call_args_list]
 
         assert sub["status"] == "approved"
-        assert models == ["claude-haiku-4-5-20251001", "claude-sonnet-4-6"]
+        assert models == ["claude-haiku-5-5", "claude-sonnet-4-6"]
         assert sub["llm_findings"]["first_opinion"]["findings"][0]["severity"] == "high"
 
     def test_a_description_that_follows_the_previous_hint_passes(self, conn, plugin_dir):

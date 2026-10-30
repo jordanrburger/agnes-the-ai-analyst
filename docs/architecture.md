@@ -1845,7 +1845,6 @@ Jinja pages use the design-system page shell (see **Web UI** above):
    render-check the route (status 200; the hero renders exactly once; the canonical
    `.container` is present; no `.container:has(` and no `class="page-shell"` in the output).
 
-Reference adopters: `profile.html` (on `base_page`) and `memory_domain_detail.html` (on
-`base_ds`). Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
+Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
 pages still carry are intentional *content* widths inside the page-width `.container` (`--width-page`, 1400px), not a
 pattern to copy for new pages.

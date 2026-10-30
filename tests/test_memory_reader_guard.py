@@ -81,6 +81,7 @@ WRITES = {
     "record_direct",
     "record_direct_capped",
     "record_incomplete",
+    "park_evaluation",
     "record_personal_decline",
     "record_personal_signals",
     "record_recheck",

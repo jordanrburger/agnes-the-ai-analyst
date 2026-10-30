@@ -18,7 +18,7 @@ from .vertex_provider import VertexExtractor, resolve_vertex_settings
 logger = logging.getLogger(__name__)
 
 # Default model when not specified in config
-DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+DEFAULT_MODEL = "claude-haiku-5-5"
 
 # Default structured output strategy
 DEFAULT_STRUCTURED_OUTPUT = "auto"
@@ -28,7 +28,7 @@ DEFAULT_STRUCTURED_OUTPUT = "auto"
 # pinning them to a specific dated model. Update here when bumping the
 # fleet to a newer model family — callers stay on the abstract tier.
 MODEL_TIERS: dict[str, str] = {
-    "haiku": "claude-haiku-4-5-20251001",
+    "haiku": "claude-haiku-5-5",
     "sonnet": "claude-sonnet-4-6",
     "opus": "claude-opus-4-7",
 }
@@ -42,7 +42,6 @@ CURRENT_CLAUDE_MODELS: tuple[str, ...] = (
     "claude-fable-5-1",
     "claude-sonnet-5",
     "claude-haiku-5-5",
-    "claude-haiku-4-5-20251001",
 )
 
 
@@ -83,7 +82,7 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
         ai:
           provider: anthropic | openai_compat | vertex
           api_key: ${ANTHROPIC_API_KEY}       # not used by vertex (Google ADC)
-          model: claude-haiku-4-5-20251001
+          model: claude-haiku-5-5
           base_url: https://api.example.com/v1  # required for openai_compat
           structured_output: auto  # strict | json | auto (ignored by
                                    # anthropic/vertex — both are native json_schema)
@@ -302,6 +301,15 @@ def llm_configured(ai_config: dict | None = None) -> bool:
         return False
 
 
+ROUTING_KEYS = ("tiers", "routes", "cascades")
+
+
+def provider_settings(ai_config: dict | None) -> dict | None:
+    if not ai_config:
+        return None
+    return {key: value for key, value in ai_config.items() if key not in ROUTING_KEYS} or None
+
+
 def create_extractor_from_env_or_config(
     ai_config: dict | None,
     *,
@@ -327,6 +335,7 @@ def create_extractor_from_env_or_config(
     otherwise use ``DEFAULT_MODEL``; with an ``ai_config`` the caller sets
     the model in that dict.
     """
+    ai_config = provider_settings(ai_config)
     if ai_config:
         return create_extractor(ai_config)
 
@@ -355,6 +364,42 @@ def create_extractor_from_env_or_config(
         "vertex) OR set ANTHROPIC_API_KEY / LLM_API_KEY / "
         "ANTHROPIC_VERTEX_PROJECT_ID in the environment."
     )
+
+
+def create_routed_extractor(
+    workload: str,
+    *,
+    purpose: str | None = None,
+    legacy_model: str | None = None,
+    default_tier: str | None = None,
+    agent_model: str | None = None,
+    ai_config: dict | None = None,
+) -> StructuredExtractor:
+    from .cascade import CascadeExtractor
+    from .routing import LabelledExtractor, resolve_route, routing_enabled
+
+    ai = ai_config if ai_config is not None else _load_ai_config_or_none()
+    decision = resolve_route(
+        workload,
+        purpose,
+        ai_config=ai,
+        agent_model=agent_model,
+        legacy_model=legacy_model,
+        default_tier=default_tier,
+        enabled=routing_enabled(),
+    )
+
+    settings = provider_settings(ai)
+
+    def build(model: str | None) -> StructuredExtractor:
+        if model is None:
+            return create_extractor_from_env_or_config(settings)
+        return create_extractor_from_env_or_config({**settings, "model": model} if settings else None, model=model)
+
+    extractor = build(None if decision.source == "default" else decision.model)
+    if decision.cascade_model:
+        extractor = CascadeExtractor(extractor, build(decision.cascade_model))
+    return LabelledExtractor(extractor, decision, workload, purpose)
 
 
 def _load_ai_config_or_none() -> dict | None:

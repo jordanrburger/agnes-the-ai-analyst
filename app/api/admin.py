@@ -461,6 +461,149 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
+def _ai_routing_refusal(code: str, field: str, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"error": code, "field": field, "message": message})
+
+
+def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, str]:
+    current = current_ai.get(key)
+    merged = dict(current) if isinstance(current, dict) else {}
+    patch = patch_ai.get(key)
+    if isinstance(patch, dict):
+        for entry, value in patch.items():
+            if value is None:
+                merged.pop(entry, None)
+            else:
+                merged[entry] = value
+    return merged
+
+
+_SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
+
+
+def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
+    patch_ai = sections.get("ai")
+    if not isinstance(patch_ai, dict):
+        return
+    touched = [key for key in ("tiers", "routes", "cascades") if key in patch_ai]
+    if not touched:
+        return
+    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS, resolve_target, route_key, tier_of
+    from connectors.llm.runtime import runtime_enabled
+    from src.observability.llm_context import WORKLOADS
+
+    current_ai = _load_current_instance_yaml().get("ai")
+    current_ai = current_ai if isinstance(current_ai, dict) else {}
+
+    tiers_patch = patch_ai.get("tiers")
+    if "tiers" in patch_ai and not isinstance(tiers_patch, dict) and tiers_patch is not None:
+        raise _ai_routing_refusal("ai_tier_unknown", "ai.tiers", "ai.tiers must map a tier name to a model id")
+    for entry, value in (tiers_patch or {}).items():
+        field = f"ai.tiers.{entry}"
+        if str(entry).strip().lower() not in TIERS:
+            raise _ai_routing_refusal(
+                "ai_tier_unknown", field, f"{entry!r} is not a tier; the tiers are {', '.join(TIERS)}"
+            )
+        if value is not None and not (isinstance(value, str) and value.strip()):
+            raise _ai_routing_refusal("ai_route_empty_target", field, "a tier needs a model id")
+
+    provider = patch_ai.get("provider") if "provider" in patch_ai else current_ai.get("provider")
+    gateway = str(provider or "anthropic").strip().lower() == "openai_compat"
+    effective_tier_models = {
+        str(tier).strip().lower(): model.strip()
+        for tier, model in _effective_ai_map(current_ai, patch_ai, "tiers").items()
+        if isinstance(model, str) and model.strip()
+    }
+    effective_tiers = set(effective_tier_models)
+    tier_config = {"tiers": effective_tier_models}
+    effective_routes = _effective_ai_map(current_ai, patch_ai, "routes")
+    effective_cascades = _effective_ai_map(current_ai, patch_ai, "cascades")
+
+    for kind in ("routes", "cascades"):
+        entries = patch_ai.get(kind)
+        if kind not in patch_ai or entries is None:
+            continue
+        if not isinstance(entries, dict):
+            raise _ai_routing_refusal(
+                "ai_route_bad_key", f"ai.{kind}", f"ai.{kind} must map a workload or workload/purpose to a model"
+            )
+        for entry, value in entries.items():
+            field = f"ai.{kind}.{entry}"
+            parts = str(entry).split("/")
+            if len(parts) > 2 or any(not part.strip() for part in parts):
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key", field, "a key is a workload or workload/purpose with non-blank parts"
+                )
+            workload = parts[0].strip()
+            if workload not in WORKLOADS:
+                raise _ai_routing_refusal(
+                    "ai_route_unknown_workload",
+                    field,
+                    f"{workload!r} is not a workload an LLM call can be labelled with",
+                )
+            if value is None:
+                continue
+            if any(part != part.strip() for part in parts):
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key", field, "a key cannot have spaces around the workload or purpose"
+                )
+            if route_key(workload, parts[1] if len(parts) == 2 else None) == _SECOND_OPINION_KEY:
+                raise _ai_routing_refusal(
+                    "ai_route_bad_key",
+                    field,
+                    "the second opinion is derived from the first review (store_guardrails/llm_review) "
+                    "and cannot be routed",
+                )
+            if not (isinstance(value, str) and value.strip()):
+                raise _ai_routing_refusal("ai_route_empty_target", field, "a route needs a tier or a model id")
+            target = value.strip().lower()
+            canonical_tier = TIER_ALIASES.get(target, target if target in TIERS else None)
+            if gateway:
+                if canonical_tier is not None and canonical_tier not in effective_tiers:
+                    raise _ai_routing_refusal(
+                        "ai_route_tier_unset_on_gateway",
+                        field,
+                        f"the {canonical_tier} tier has no model set in ai.tiers, and a gateway cannot use "
+                        "the default Claude ids; set it or name the gateway's model here",
+                    )
+            if workload in CLAUDE_ONLY_WORKLOADS:
+                effective_model = resolve_target(value, tier_config)
+                if not effective_model.startswith("claude-"):
+                    raise _ai_routing_refusal(
+                        "ai_route_claude_only_workload",
+                        field,
+                        f"{workload} accepts only a Claude model, or a tier whose model is Claude "
+                        f"({value.strip()} resolves to {effective_model})",
+                    )
+            if not gateway:
+                is_claude = canonical_tier is not None or target.startswith("claude-")
+                if not is_claude and not runtime_enabled():
+                    raise _ai_routing_refusal(
+                        "ai_route_not_claude_runtime_off",
+                        field,
+                        "a non-Claude model needs the inprocess_llm_runtime switch on",
+                    )
+            if kind == "cascades" and entry not in effective_routes:
+                raise _ai_routing_refusal(
+                    "ai_cascade_without_route", field, f"{entry!r} has a cascade but no route in ai.routes"
+                )
+
+    for entry, value in (tiers_patch or {}).items():
+        if not isinstance(value, str) or value.strip().lower().startswith("claude-"):
+            continue
+        tier = str(entry).strip().lower()
+        for kind, mapping in (("routes", effective_routes), ("cascades", effective_cascades)):
+            for key, target in mapping.items():
+                workload = str(key).split("/")[0].strip()
+                if workload in CLAUDE_ONLY_WORKLOADS and isinstance(target, str) and tier_of(target) == tier:
+                    raise _ai_routing_refusal(
+                        "ai_route_claude_only_workload",
+                        f"ai.tiers.{entry}",
+                        f"ai.{kind}.{key} sends the Claude-only workload {workload} to the {tier} tier, "
+                        "so the tier needs a Claude model",
+                    )
+
+
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
     server = sections.get("server")
     if not isinstance(server, dict) or "public_url" not in server:
@@ -548,7 +691,7 @@ def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> No
         if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
             raise HTTPException(
                 status_code=422,
-                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-haiku-4-5",
+                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-sonnet-4-6",
             )
         if not isinstance(region, str) or not is_valid_vertex_region(region):
             raise HTTPException(
@@ -1112,6 +1255,8 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("issue_triage", "confidence_threshold")] = (float, 0.0, 1.0)
+    rules[("agent_review", "shadow", "sample_rate")] = (float, 0.0, 1.0)
+    rules[("agent_review", "shadow", "daily_budget_usd")] = (float, 0.0, None)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
@@ -1167,6 +1312,34 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
             continue
         span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
         raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
+
+
+def _validate_agent_review_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("agent_review")
+    if not isinstance(patch, dict):
+        return
+    from app.chat.run_shadow import is_claude_model, parse_arm
+
+    raw_shadow = patch.get("shadow")
+    shadow: dict[str, Any] = raw_shadow if isinstance(raw_shadow, dict) else {}
+    for key, value in (
+        ("reviewer_model", patch.get("reviewer_model")),
+        ("shadow.judge_model", shadow.get("judge_model")),
+    ):
+        if value not in (None, "") and not (isinstance(value, str) and is_claude_model(value)):
+            raise HTTPException(status_code=422, detail=f"agent_review.{key} must be a Claude model id, got {value!r}")
+    arms = shadow.get("arms")
+    if arms is None:
+        return
+    bad = [arm for arm in arms if parse_arm(arm) is None] if isinstance(arms, list) else [arms]
+    if bad:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "agent_review.shadow.arms entries must be a Claude model id, optionally followed by +review or "
+                f"+review@<Claude model id>, got {bad[0]!r}"
+            ),
+        )
 
 
 def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -3227,6 +3400,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "workflows",
     "knowledge",
     "agents",
+    "agent_review",
     "personal_agent",
     "agent_conversations",
     "autonomous_agent",
@@ -3498,6 +3672,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "push": "live",
     "data_apps": "live",
     "agents": "live",
+    "agent_review": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
     "autonomous_agent": "live",
@@ -4863,6 +5038,66 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "agent_review": {
+        "reviewer_model": {
+            "kind": "string",
+            "default": "claude-opus-5-5",
+            "hint": (
+                "The model that reviews an agent run's answer before it is delivered (a run review). It is set "
+                "here for the whole instance and never taken from the agent's own model setting. A Claude model "
+                "id. A model route for agent_review/run_review wins over it. Used by run reviews and the shadow runs' "
+                "reviews while the llm_model_routing switch is on. Read on every review."
+            ),
+        },
+        "shadow": {
+            "kind": "object",
+            "hint": (
+                "Shadow runs: a sample of finished agent runs on the tools runtime that only read data is repeated in "
+                "the background on other models and compared with the real answer by a judge model. Nothing is "
+                "delivered or shown to the run's user. Runs only while the llm_model_routing switch is on and both "
+                "the sample rate and the daily budget are above 0."
+            ),
+            "fields": {
+                "sample_rate": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": (
+                        "Share of eligible agent runs (0 to 1) that get a shadow run. 0 = none. Read on every run, "
+                        "and a shadow run in progress stops at its next model call when it is set to 0."
+                    ),
+                },
+                "daily_budget_usd": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": (
+                        "Most USD all shadow runs, their reviews and judges may spend in a UTC day, counted from "
+                        "the llm_calls ledger. 0 = none. Shadow runs already in progress may go over it by their "
+                        "own spend. Read before every model call."
+                    ),
+                },
+                "arms": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": ["claude-haiku-5-5+review", "claude-sonnet-5-5"],
+                    "hint": (
+                        "The model setups each sampled run is repeated with, one shadow run per entry: a Claude "
+                        "model id, optionally followed by +review (reviewed by reviewer_model) or "
+                        "+review@<model id> (reviewed by that model). An entry with the agent's own model and no "
+                        "review is skipped. Read on every run."
+                    ),
+                },
+                "judge_model": {
+                    "kind": "string",
+                    "default": "claude-opus-5-5",
+                    "hint": (
+                        "The Claude model that compares a shadow run's answer with the real one: first whether they "
+                        "give the same result, and when they differ, which one the evidence supports. Read on every "
+                        "comparison."
+                    ),
+                },
+            },
+        },
+    },
     "personal_agent": {
         "model": {
             "kind": "string",
@@ -5657,6 +5892,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "corpus; the tighter of the two wins."
             ),
         },
+        "quiet_window_enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "quiet_window_enabled", False),
+            "hint": (
+                "Honour `quiet_minutes`. Off: chat conversations are analysed after the 5-minute wait, "
+                "whatever `quiet_minutes` says."
+            ),
+        },
+        "quiet_minutes": {
+            "kind": "int",
+            "default": _session_analysis_default("quiet_minutes"),
+            "hint": (
+                "How long a chat conversation must have had no new message before it is analysed. A "
+                "conversation that goes quiet and then continues is analysed again, one AI call each "
+                "time, so a longer wait merges bursts of one conversation into one call. Clamped "
+                "5-1440 minutes; the default is the 5-minute floor."
+            ),
+        },
         "max_concurrent": {
             "kind": "int",
             "default": _session_analysis_default("max_concurrent"),
@@ -5890,6 +6143,67 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 3,
                     "hint": "Repeated teaching: distinct people teaching or correcting in the Topic. Clamped 1-10000.",
                 },
+                "agent": {
+                    "kind": "object",
+                    "hint": (
+                        "Agent findings: the same daily job also flags a named agent whose conversations succeed "
+                        "well below the rest of the instance on the same Topics. Needs "
+                        "`features.agent_instruction_proposals` on. The floors on people, Topics and one person's "
+                        "share can be made stricter, never looser."
+                    ),
+                    "fields": {
+                        "gap_points": {
+                            "kind": "float",
+                            "default": 15.0,
+                            "hint": "Percentage points below the rest of the instance on the same Topics. Clamped 1-100.",
+                        },
+                        "min_conversations": {
+                            "kind": "int",
+                            "default": 20,
+                            "hint": "The agent's conversations within the window. Clamped 1-100000.",
+                        },
+                        "min_users": {
+                            "kind": "int",
+                            "default": 3,
+                            "hint": "Distinct people among them, and behind the failures. Clamped 3-10000.",
+                        },
+                        "min_behavioral_share": {
+                            "kind": "float",
+                            "default": 0.6,
+                            "hint": "Share of failures that are misunderstanding, incomplete or poor answers. Clamped 0-1.",
+                        },
+                        "min_topics": {
+                            "kind": "int",
+                            "default": 2,
+                            "hint": "Topics the failures must span before an Instruction Proposal. Clamped 2-1000.",
+                        },
+                        "min_failures_per_topic": {
+                            "kind": "int",
+                            "default": 2,
+                            "hint": "Behavioural failures a Topic needs to count towards that span. Clamped 1-100000.",
+                        },
+                        "max_person_share": {
+                            "kind": "float",
+                            "default": 0.333,
+                            "hint": "Largest share of the failures one person may hold. Clamped 0.05-0.333.",
+                        },
+                    },
+                },
+            },
+        },
+        "skill_proposals": {
+            "kind": "object",
+            "hint": (
+                "Skill proposals: a daily job that reads each open low-success Topic Finding, decides whether its "
+                "failures are procedural and, when they are, drafts a skill for an admin to review on the "
+                "Improvement page. One LLM call per finding. Nothing is applied. Needs Topic Findings on."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "skill_proposals", "enabled"), False),
+                    "hint": "Off by default. Drafting runs after each Topic Findings run.",
+                },
             },
         },
     },
@@ -6003,7 +6317,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Who applies a memory proposal. review (default): a person decides every one. "
                 "Under auto, a create or update proposal is applied without a person only when "
                 "its memory check verified it, at least min_distinct_users people support it, it "
-                "names one domain and its audience is not narrower than everyone. A conflict applies without "
+                "names one domain and its audience hint is one auto_audience_hints allows. A conflict applies without "
                 "a reviewer only when a decision owner of every domain it touches wrote and confirmed the "
                 "newer statement themselves, its memory check verified it, it names one domain and it reaches "
                 "everyone; every other conflict and every retirement waits for a person."
@@ -6013,6 +6327,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "auto_audience_hints": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": ["org-wide"],
+            "hint": (
+                "Under auto: which audience hints a create or update may carry and still apply without a person. "
+                "org-wide (default) and team; personal never applies automatically and an unknown value is "
+                "ignored. An empty list, or one with no known value, means org-wide only. The hint never changes "
+                "the proposal's scope. Read on every call."
+            ),
         },
         "check_daily_budget_usd": {
             "kind": "float",
@@ -6052,6 +6377,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
                 "approval_policy are not consulted. Everything else still waits for a person."
+            ),
+        },
+        "check_early_stop": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Stop a memory check once the proposal can no longer be verified, instead of running every "
+                "remaining attempt and the neighbouring-item checks."
             ),
         },
         "settle_unproven": {
@@ -6840,6 +7173,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "openai. Turn on only once every API process and worker runs a release that carries it."
             ),
         },
+        "llm_model_routing_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "llm_model_routing_enabled", False),
+            "hint": (
+                "Per-task model routing: each server-side LLM call takes its model from ai.routes by workload "
+                "and purpose, ai.tiers names the light, standard and heavy models, and ai.cascades reruns a "
+                "failed structured answer once on a stronger model. ON also lets a sample of agent runs on the "
+                "tools runtime that only read data be repeated in the background on other models and compared "
+                "with the real answer (shadow runs), once agent_review.shadow sets a sample rate and a daily "
+                "budget; nothing is delivered or shown to the run's user. Off: every call uses its feature's "
+                "model setting or ai.model, as before. Turn on only once every API process and worker runs a "
+                "release that carries it."
+            ),
+        },
         "otlp_store_first": {
             "kind": "bool",
             "default": _flag_default("features", "otlp_store_first", False),
@@ -7403,6 +7750,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next report."
             ),
         },
+        "issue_responders": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_responders", False),
+            "hint": (
+                "With issue triage and its rubric on, members of a responder group work the reports assigned to "
+                "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),
@@ -7410,6 +7765,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A reply on an issue report whose support ticket was closed opens a follow-up ticket "
                 "instead of being refused. OFF by default. Turn it on only once the support intake "
                 "answers op rebind. Takes effect on the next reply."
+            ),
+        },
+        "agent_instruction_proposals": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_instruction_proposals", False),
+            "hint": (
+                "Agent findings: the daily Topic Findings job also lists named agents whose conversations keep "
+                "failing across Topics, and whether each qualifies for an Instruction Proposal. Needs Topic "
+                "Findings on. OFF by default. Takes effect on the next daily run and page load."
             ),
         },
         "review_status_column": {
@@ -8482,6 +8846,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "ai": {
+        "tiers": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": "The model behind each tier (light, standard, heavy); an unset tier uses today's default for it.",
+        },
+        "routes": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "Model per kind of AI work: key a workload or workload/purpose, value a tier or a model id. "
+                "Used while the llm_model_routing switch is on."
+            ),
+        },
+        "cascades": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "For a route key, the tier or model that reruns a call once when its structured answer fails a "
+                "check. A cascade needs a route under the same key in ai.routes."
+            ),
+        },
         "vertex": {
             "kind": "object",
             "hint": "Google Vertex AI settings, used when provider='vertex'.",
@@ -8504,8 +8895,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": {},
                     "hint": (
                         "Per-model region, for a model the region above does not serve — the EU and US "
-                        "multi-regions serve only Claude 4.7 and newer, so on eu map claude-haiku-4-5 to "
-                        "europe-west1. Keys match any snapshot of the model. Applies to every server-side "
+                        "multi-regions serve only Claude 4.7 and newer, so map an older model to a region that "
+                        "serves it. Keys match any snapshot of the model. Applies to every server-side "
                         "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
                         "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
                         "stay on the chat region."
@@ -10074,6 +10465,7 @@ def update_server_config(
     # skipping for a field this request cannot write anyway.
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
+    _validate_ai_routing(request.sections)
     _validate_ai_vertex_model_regions(request.sections)
 
     _validate_server_section(request.sections)
@@ -10105,6 +10497,7 @@ def update_server_config(
     # typo surfaces to the operator who made it.
     _validate_session_analysis_section(request.sections)
     _validate_bounded_numbers_in_patch(request.sections)
+    _validate_agent_review_section(request.sections)
     _validate_personal_agent_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
@@ -18222,7 +18615,7 @@ def configure_instance(
                 overlay["ai"] = {
                     "provider": "anthropic",
                     "api_key": "${ANTHROPIC_API_KEY}",
-                    "model": "claude-haiku-4-5-20251001",
+                    "model": "claude-haiku-5-5",
                     "structured_output": "auto",
                 }
                 changed_keys.add("ai")
@@ -18230,7 +18623,7 @@ def configure_instance(
                 overlay["ai"] = {
                     "provider": "anthropic",
                     "api_key": "${LLM_API_KEY}",
-                    "model": "claude-haiku-4-5-20251001",
+                    "model": "claude-haiku-5-5",
                     "structured_output": "auto",
                 }
                 changed_keys.add("ai")
@@ -20844,9 +21237,9 @@ def get_data_sources_overview(
     """
     from app.secrets_vault import can_store_secrets
     from app.switches import switch_value
-    from app.web.router import _source_inventory
+    from app.web.source_state import source_inventory
 
-    inventory = _source_inventory(user=user)
+    inventory = source_inventory(user=user)
     pipelines = inventory["pipelines"]
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
@@ -20875,6 +21268,6 @@ def get_source_pipelines(
     SharePoint source's facts/edges counts); every other cell is
     caller-independent.
     """
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    return _source_pipelines(user=user)
+    return source_pipelines(user=user)

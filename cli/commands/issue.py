@@ -36,6 +36,7 @@ issue_app = typer.Typer(help="Report a problem and follow your own reports", no_
 _CLIENT_HEADER = {"X-Agnes-Client": "cli"}
 _ISSUES_PATH = "/api/issues"
 _MINE_PATH = "/api/issues/mine"
+_ASSIGNED_PATH = "/api/issues/assigned"
 #: Mirrors `_MAX_SCREENSHOT_BYTES` in app/api/issues.py — checked client-side
 #: so an oversized file is refused before it is read, not after.
 _MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
@@ -294,3 +295,68 @@ def add_comment(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Comment added to {_display_ref(ref)}")
+
+
+@issue_app.command("assigned")
+def list_assigned(
+    status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
+    limit: int = typer.Option(100, "--limit", help="Max rows to show"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Issue reports assigned to your teams, most recently active first."""
+    resp = issue_status_filter.get(api_get, _ASSIGNED_PATH, status, limit)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    rows = body.get("data", [])
+    if not rows:
+        typer.echo("Nothing is assigned to your teams.")
+        return
+    typer.echo(f"{'#':<6} {'STATUS':<10}{'REPORTER':<28}{'AGE':<6}TITLE")
+    for r in rows:
+        typer.echo(
+            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}"
+            f"{_fit(r.get('created_by_email'), 28):<28}{_age(r.get('created_at')):<6}{r.get('title', '')}"
+        )
+    truncated = body.get("truncated")
+    if truncated:
+        typer.echo(f"… showing {truncated['limit']} of {truncated['total']} — raise --limit")
+
+
+@issue_app.command("resolve")
+def resolve_assigned(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    note: str | None = typer.Option(None, "--note", help="What was done about it, shown to the reporter"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Resolve an issue report assigned to a responder group you are in."""
+    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/resolve", json={"resolution_note": note})
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
+
+
+@issue_app.command("reassign")
+def reassign(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    to: str = typer.Option(..., "--to", help="Responder id from the rubric; default for the coordinators"),
+    reason: str = typer.Option(..., "--reason", help="Why it moves. Only staff see it"),
+    version: int = typer.Option(..., "--version", help="The report's triage version, from: agnes issue show --json"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Move an issue report to another responder, with a reason."""
+    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/reassign", json={"to": to, "reason": reason, "version": version})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Moved #{body['number']} to {body['responder']['name']}")

@@ -943,7 +943,8 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.router import router as web_router
-from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
+from app.api_paths import API_PATH_PREFIXES
+from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
@@ -1844,30 +1845,6 @@ async def lifespan(app):
     except Exception:
         logger.exception("startup parquet-lock sweep failed (non-fatal)")
 
-    # Seed the internal data-source registry rows so `agnes_sessions /
-    # agnes_telemetry / agnes_audit` show up in /admin/tables + `agnes
-    # catalog` on every fresh install. Idempotent — re-applies canonical
-    # name + description on every boot so operators can't drift them
-    # away from the seed.
-    #
-    # Then seed the `agnes-usage` data package that carries those tables,
-    # so an admin can grant who may query usage data at all. The two run
-    # in this order because the package's table junction has an FK onto
-    # `table_registry`; the returned set is the ids registered for the
-    # FIRST time, which is what makes package membership add-once (a
-    # member an admin removed is never written back). Both are
-    # self-contained and never fatal — see their docstrings.
-    try:
-        from connectors.internal.registry import (
-            ensure_internal_package_seeded,
-            ensure_internal_tables_registered,
-        )
-
-        newly_registered_internal = ensure_internal_tables_registered()
-        ensure_internal_package_seeded(newly_registered=newly_registered_internal)
-    except Exception:
-        logger.exception("internal data-source seed failed; continuing")
-
     # Subscribe this process to the coordination backend's cache-invalidate
     # channel (wave 2C) — v2 catalog/schema/sample TTL caches are process-
     # local, so a registry mutation handled by ONE api-serving replica must
@@ -2000,6 +1977,17 @@ async def lifespan(app):
         from src.db_pg import ensure_pg_at_head
 
         ensure_pg_at_head()
+
+    try:
+        from connectors.internal.registry import (
+            ensure_internal_package_seeded,
+            ensure_internal_tables_registered,
+        )
+
+        newly_registered_internal = ensure_internal_tables_registered()
+        ensure_internal_package_seeded(newly_registered=newly_registered_internal)
+    except Exception:
+        logger.exception("internal data-source seed failed; continuing")
 
     from src.db_pg import seed_lease
 
@@ -4227,6 +4215,7 @@ def create_app() -> FastAPI:
     # the include_router calls above.
     anchor_param_routes(app)
     anchor_literal_routes(app)
+    install_shell_catch_all(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.
@@ -4238,19 +4227,7 @@ def create_app() -> FastAPI:
     # ``"/marketplace/"`` entry once covered the whole subtree and turned
     # every shared plugin deep link into a raw JSON 401 for anyone not
     # signed in.
-    _API_PATH_PREFIXES: tuple[str, ...] = (
-        "/api/",
-        "/auth/",
-        "/cli/",
-        "/desktop/",
-        "/openapi.json",
-        "/webhooks/",
-        "/marketplace.zip",
-        "/marketplace.git",
-        "/marketplace/info",
-        "/marketplace/cowork/",
-        "/admin/chat/",
-    )
+    _API_PATH_PREFIXES = API_PATH_PREFIXES
     _PAGES_UNDER_API_PREFIXES = frozenset({"/cli/auth/start"})
 
     def _is_api_path(request) -> bool:
@@ -4401,14 +4378,12 @@ def create_app() -> FastAPI:
             return None
 
     async def _render_error(request, code: int, message: str, traceback_str: str | None = None):
-        """Render error.html with the same chrome (header, theme, static_url)
-        as any other web route. Reuses ``_build_context`` so the page picks up
-        ConfigProxy, theme overrides, session user, and ``static_url`` /
-        ``url_for`` helpers — without these, base.html + _app_rail.html
-        silently render empty header/stylesheets."""
+        from fastapi.concurrency import run_in_threadpool
+
+        from app.auth.view_as import active_ticket
         from app.logging_config import request_id_var
-        from app.web.router import _build_context, _is_debug
-        from app.web.router import templates as _web_templates
+        from app.web.router import _is_debug
+        from app.web.spa import render_state_shell
 
         title, explain, tone = _ERROR_COPY.get(code, _ERROR_COPY_FALLBACK)
         if code == 403 and isinstance(message, str) and message in _RIGHT_REFUSAL_COPY:
@@ -4445,31 +4420,39 @@ def create_app() -> FastAPI:
                         }
                 except Exception:  # noqa: BLE001 — the bridge is chrome; the 403 must render regardless
                     bridge = None
-        ctx = _build_context(
-            request,
-            user=user,
-            code=code,
-            title=title,
-            # `explain` is what the page PRINTS; `message` is the raise site's
-            # own detail, kept in the context because several branches in the
-            # template switch on the token it carries (`not_shared:…`,
-            # `admin_elevation_paused`, `view_as_self`) — but it is never
-            # rendered, which is what stopped `access_denied` reaching readers.
-            explain=explain,
-            tone=tone,
-            # Same source as the /_debug/* route guard, so the developer
-            # disclosure on this page appears exactly when those routes are
-            # mounted. `config.DEBUG` does not exist on ConfigProxy — reading
-            # it would silently render Undefined (falsy) and hide the path
-            # from developers too.
-            debug=_is_debug(),
-            message=message,
-            path=request.url.path,
-            bridge=bridge,
-            traceback=traceback_str,
-            request_id=request_id_var.get(),
+        detail = message if isinstance(message, str) else ""
+        ticket = active_ticket() if code == 403 else None
+        reason: dict[str, str] | None = None
+        if detail.startswith("not_shared:") and len(detail.split(":", 2)) == 3:
+            _, kind, name = detail.split(":", 2)
+            reason = {"kind": "not_shared", "object_kind": kind, "name": name}
+        elif detail.startswith("package_not_shared:"):
+            reason = {"kind": "not_shared", "object_kind": "data package", "name": detail.split(":", 1)[1]}
+        elif bridge:
+            reason = {"kind": "bridge", **bridge}
+        elif "view_as_self" in detail:
+            reason = {"kind": "view_as_self"}
+        elif ticket is not None:
+            reason = {"kind": "view_as", "target_email": ticket.target_email}
+        elif "admin_elevation_paused" in detail:
+            reason = {"kind": "admin_elevation_paused"}
+        debug = _is_debug()
+        error_page = {
+            "code": code,
+            "title": title,
+            "explain": explain,
+            "tone": tone,
+            "reason": reason,
+            "request_id": request_id_var.get() or None,
+            "debug": (
+                {"path": request.url.path, "message": detail, "traceback": traceback_str}
+                if traceback_str or debug
+                else None
+            ),
+        }
+        return await run_in_threadpool(
+            lambda: render_state_shell(request, user, f"Error {code}", error_page=error_page)
         )
-        return _web_templates.TemplateResponse(request, "error.html", ctx, status_code=code)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error_handler(request, exc: RequestValidationError):

@@ -26,6 +26,7 @@ import { IngredientRow, RemoveButton, RowText } from './IngredientRow'
 import type { BuilderAgent, WorkingCopy } from './model'
 import { ToolsetList } from './ToolsetList'
 import type { Ingredients } from './useIngredients'
+import { useSectionLink } from './sectionLink'
 
 export const TYPE_COLOR = {
   plugin: 'blue-inverse',
@@ -73,6 +74,7 @@ export function CapabilitiesSection({
   onEdit,
   onAdd,
 }: CapabilitiesSectionProps) {
+  const link = useSectionLink('capabilities')
   const [formSource, setFormSource] = useState<string | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [askOwner, setAskOwner] = useState<Connection | null>(null)
@@ -290,6 +292,7 @@ export function CapabilitiesSection({
 
   return (
     <BuilderSection
+      {...link}
       number={number}
       title={TITLE}
       note="what it can do"

@@ -21,13 +21,21 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.issue_responders import ResponderScope
+from src.issue_triage import Decline
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_UPLOAD_MAX_BYTES,
 )
-from src.repositories.issue_triage_pg import NOT_HELD_FROM_TRACKER_SQL, write_initial_triage
+from src.repositories.issue_triage_pg import (
+    NOT_HELD_FROM_TRACKER_SQL,
+    record_decline,
+    responder_scope_sql,
+    tracker_triage,
+    write_initial_triage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -303,6 +311,29 @@ class IssueReportsPgRepository:
         where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
         return self._list(where, params, status=status, limit=limit)
 
+    def list_for_responders(
+        self,
+        scope: ResponderScope,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        return self._list(where, params, status=status, limit=limit)
+
+    def count_for_responders(
+        self,
+        scope: ResponderScope,
+        *,
+        status: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> int:
+        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        return self._count(where, params, status)
+
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
         return self._count("r.created_by = :uid", {"uid": user_id}, status)
 
@@ -535,7 +566,12 @@ class IssueReportsPgRepository:
             from src.repositories.jobs_pg import notify_job_waiters
 
             notify_job_waiters(self._engine)
-        return self.get(issue_id)  # type: ignore[return-value]
+        row = self.get(issue_id)
+        if triage is not None and triage.responder is not None and row is not None:
+            from app.services.issue_responders import announce_assignment
+
+            announce_assignment(row, triage.responder, 1)
+        return row  # type: ignore[return-value]
 
     def add_comment(
         self,
@@ -686,6 +722,7 @@ class IssueReportsPgRepository:
         # reason: absent means none.
         removed_attachments: Sequence[str] = (),
         external_replies_closed: bool = False,
+        decline: Decline | None = None,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
@@ -724,15 +761,26 @@ class IssueReportsPgRepository:
             prior = (
                 conn.execute(
                     sa.text(
-                        "SELECT external_key, status, external_replies_closed, resolved_by FROM issue_reports "
-                        "WHERE id = :id FOR UPDATE"
+                        "SELECT r.external_key, r.status, r.external_replies_closed, r.resolved_by, "
+                        "EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id "
+                        "AND (COALESCE(CAST(:key AS text), r.external_key) IS NULL "
+                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key))) AS released "
+                        "FROM issue_reports r WHERE r.id = :id FOR UPDATE"
                     ),
-                    {"id": issue_id},
+                    {"id": issue_id, "key": external_key},
                 )
                 .mappings()
                 .first()
             )
             prior_key = prior["external_key"] if prior else None
+            released_key = external_key or prior_key
+            if prior and prior["released"]:
+                logger.warning(
+                    "support change for %s (ticket %s) ignored: the key was released",
+                    issue_id,
+                    external_key or "unnamed",
+                )
+                return self._not_applied("released", linked_key=prior_key)
             if prior and prior_key is None and prior["status"] == "resolved" and prior["resolved_by"] is not None:
                 logger.warning(
                     "support change for %s (ticket %s) ignored: the report was resolved here while it had no key",
@@ -748,6 +796,20 @@ class IssueReportsPgRepository:
                     prior_key,
                 )
                 return self._not_applied("other_ticket", linked_key=prior_key)
+            from_responder_id = None
+            if decline is not None and prior:
+                with_tracker, from_responder_id = tracker_triage(conn, issue_id)
+                if released_key is None or not with_tracker:
+                    logger.warning(
+                        "decline of %s from %s not applied: the report left the support tracker",
+                        issue_id,
+                        external_key,
+                    )
+                    decline = None
+                    status = prior["status"]
+            if decline is not None:
+                status = "open"
+                external_replies_closed = False
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -824,12 +886,31 @@ class IssueReportsPgRepository:
                     **self._apply_snapshot_comments(conn, issue_id, comments),
                     "previous": previous,
                     "current": current,
+                    "declined": False,
                 }
             outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
+            if applied and decline is not None and released_key is not None:
+                self._detach(conn, issue_id, history_key=released_key)
+                record_decline(conn, issue_id, released_key, decline, from_responder_id=from_responder_id)
+                outcome["declined"] = True
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
+        if outcome["declined"] and decline is not None:
+            self._announce_decline(issue_id, decline)
+        elif (outcome.get("current") or {}).get("status") == "resolved":
+            from app.services.issue_responders import RESOLVED, close_items
+
+            close_items(issue_id, RESOLVED)
         return outcome
+
+    def _announce_decline(self, issue_id: str, decline: Decline) -> None:
+        from app.services.issue_responders import announce_assignment
+        from src.repositories import issue_triage_repo
+
+        row, triage = self.get(issue_id), issue_triage_repo().get(issue_id)
+        if row is not None and triage is not None:
+            announce_assignment(row, decline.responder, int(triage["version"]))
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
@@ -837,6 +918,7 @@ class IssueReportsPgRepository:
             "applied": False,
             "reason": reason,
             "linked_key": linked_key,
+            "declined": False,
             "comments_added": 0,
             "attachments_added": 0,
             "last_new_support_comment_id": None,
@@ -1808,10 +1890,11 @@ class IssueReportsPgRepository:
             return bool(
                 conn.execute(
                     sa.text(
-                        "UPDATE issue_reports "
+                        "UPDATE issue_reports AS r "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND external_error IS NULL "
+                        " WHERE r.id = :id AND r.external_error IS NULL "
+                        f"  AND {NOT_HELD_FROM_TRACKER_SQL} "
                         "   AND ((external_key IS NULL AND status <> 'resolved') "
                         "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),
@@ -2156,6 +2239,48 @@ class IssueReportsPgRepository:
         "external_key_history",
     )
 
+    @classmethod
+    def _detach(cls, conn: Any, issue_id: str, *, history_key: str | None = None) -> int:
+        assignments = ", ".join(
+            f"{column} = DEFAULT" for column in cls._EXTERNAL_COLUMNS if column != "external_key_history"
+        )
+        history = (
+            "external_key_history = DEFAULT"
+            if history_key is None
+            else "external_key_history = array_append(external_key_history, CAST(:key AS text))"
+        )
+        conn.execute(
+            sa.text(
+                f"UPDATE issue_reports SET {assignments}, {history}, external_attempts = 0, "
+                "removed_attachment_ids = NULL, "
+                "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"id": issue_id, "key": history_key},
+        )
+        released_comments = int(
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comments SET external_error = NULL, external_attempts = 0, "
+                    "       next_attempt_at = current_timestamp "
+                    "WHERE issue_id = :id AND external_error IS NOT NULL"
+                ),
+                {"id": issue_id},
+            ).rowcount
+            or 0
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                "       attempts = 0, next_attempt_at = current_timestamp "
+                "  FROM issue_comments c "
+                " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                "   AND c.external_comment_id IS NULL"
+                "   AND u.removed_at IS NULL"
+            ),
+            {"id": issue_id},
+        )
+        return released_comments
+
     def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
         """Release a report from the external tracker that owns its status.
 
@@ -2194,8 +2319,6 @@ class IssueReportsPgRepository:
         re-linking, blocks until this transaction commits instead of
         interleaving with it.
         """
-        # Built from a class constant, never from caller input.
-        assignments = ", ".join(f"{column} = DEFAULT" for column in self._EXTERNAL_COLUMNS)
         with self._engine.begin() as conn:
             # `status` rides along on the SAME locked read, so the refusal
             # below can carry it. A caller that looked it up afterwards
@@ -2230,65 +2353,7 @@ class IssueReportsPgRepository:
             # "the external mirror is holding this report".
             if cleared is None and current["external_error"] is None and not current["external_replies_closed"]:
                 raise IssueNotExternallyManaged(issue_id, status=current["status"])
-            conn.execute(
-                sa.text(
-                    f"UPDATE issue_reports SET {assignments}, external_attempts = 0, "
-                    # The removed ids are the old ticket's: the next ticket
-                    # numbers its own files and must not inherit them.
-                    "removed_attachment_ids = NULL, "
-                    "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"id": issue_id},
-            )
-            # **Release the report's COMMENTS from their own stamps too.**
-            # The operator is here because the link was wrong, and the send
-            # failures recorded against this thread were recorded through
-            # that same wrong link — a tracker that answered 404 for the
-            # report answered 404 for every reply on it. Leaving those
-            # stamped would release the report and leave its conversation
-            # stranded, with no route out but SQL.
-            #
-            # Only the failure stamp. `external_comment_id` stays, here as
-            # in `_EXTERNAL_COLUMNS`: it is the echo guard, and clearing it
-            # would re-send comments the tracker already holds.
-            released_comments = int(
-                conn.execute(
-                    sa.text(
-                        "UPDATE issue_comments SET external_error = NULL, external_attempts = 0, "
-                        "       next_attempt_at = current_timestamp "
-                        "WHERE issue_id = :id AND external_error IS NOT NULL"
-                    ),
-                    {"id": issue_id},
-                ).rowcount
-                or 0
-            )
-            # **And their FILES, fully re-armed** — the stamp AND the tracker
-            # id. A file refused with `unknown_issue` was refused through the
-            # same wrong link, and a file that DID cross holds an id belonging
-            # to the old ticket: kept, the re-filed comment would name it and
-            # the new ticket would drop it. Cleared, the file is sent again to
-            # whichever ticket the report files as next, and the receiver's
-            # `idem:cattach` (per ticket since intake #24) mints a fresh id
-            # there rather than replaying the old one. Only on comments still
-            # unsent — a file whose comment has gone can never be drawn into
-            # it, so re-arming it would only ship an orphan.
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
-                    "       attempts = 0, next_attempt_at = current_timestamp "
-                    "  FROM issue_comments c "
-                    " WHERE c.id = u.comment_id AND u.issue_id = :id "
-                    "   AND c.external_comment_id IS NULL"
-                    # A removed file has no bytes to re-send, and clearing
-                    # the id support's removal matched would make that
-                    # removal read as the uploader's own.
-                    "   AND u.removed_at IS NULL"
-                ),
-                {"id": issue_id},
-            )
-            # The backoff is reset with the rest: a report whose attempts
-            # pushed `next_attempt_at` hours out would otherwise be released
-            # into a queue that will not look at it until then.
+            released_comments = self._detach(conn, issue_id)
         row = self.get(issue_id)
         if row is None:
             return None

@@ -28,15 +28,17 @@ export function ProposalQuickActions({
     )
   return (
     <>
-      <Button
-        type="button"
-        size="small"
-        variant="secondary"
-        aria-label={`Approve ${title}`}
-        onClick={() => onApprove(proposal)}
-      >
-        Approve
-      </Button>
+      {proposal.target_kind !== 'skill' && (
+        <Button
+          type="button"
+          size="small"
+          variant="secondary"
+          aria-label={`Approve ${title}`}
+          onClick={() => onApprove(proposal)}
+        >
+          Approve
+        </Button>
+      )}
       <Button
         type="button"
         size="small"

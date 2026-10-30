@@ -122,8 +122,16 @@ who receives it:
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
-    for a full window. `agnes admin session-analysis findings list|dismiss`
-    does the same from the CLI.
+    for a full window. With `agent_instruction_proposals` also on, it lists
+    named agents with low success on the same Topics too, each with whether it
+    qualifies for an Instruction Proposal. `agnes admin session-analysis
+    findings list|dismiss` does the same from the CLI.
+  - Skill proposals (on the Improvement list, admins only, while
+    `session_analysis.skill_proposals.enabled` is on): skills drafted from a
+    low-success Topic Finding whose failures are procedural, marked Skill.
+    They are never applied automatically; for now an admin reads the draft
+    and can only reject it. The Skill column on Topic Findings says what was
+    decided for each Topic and why.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 

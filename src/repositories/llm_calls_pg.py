@@ -66,6 +66,7 @@ _COLUMNS: Sequence[str] = (
     "stop_reason",
     "stream_complete",
     "response_truncated",
+    "error_reason",
 )
 
 #: Rows per INSERT statement — see ``usage_turns_pg.py``'s identical comment
@@ -74,6 +75,8 @@ _COLUMNS: Sequence[str] = (
 _CHUNK_ROWS = 500
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+_FORMAT_FAILURE_TYPES = ("LLMFormatError", "LLMTruncatedError", "LLMRefusalError")
 
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
@@ -297,6 +300,37 @@ class LlmCallsPgRepository:
             out.append(row)
         return out
 
+    def route_stats(self, *, since: datetime | None) -> list[dict[str, Any]]:
+        clauses = ["workload IS NOT NULL"]
+        params: dict[str, Any] = {"format_failure_types": list(_FORMAT_FAILURE_TYPES)}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        where = " AND ".join(clauses)
+        sql = (
+            "SELECT workload, purpose, COUNT(*) AS calls, "
+            "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
+            "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
+            "AS format_failures, "
+            "array_remove(array_agg(DISTINCT COALESCE(model_response, model_requested)), NULL) AS models "
+            f"FROM llm_calls WHERE {where} GROUP BY workload, purpose ORDER BY workload, purpose"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [
+            {
+                "workload": r["workload"],
+                "purpose": r["purpose"],
+                "calls": int(r["calls"]),
+                "cost_usd": float(r["cost_usd"]),
+                "max_input_tokens": int(r["max_input_tokens"]),
+                "format_failures": int(r["format_failures"]),
+                "models": sorted(r["models"] or []),
+            }
+            for r in rows
+        ]
+
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears
         on, keeping the spend itself.
@@ -401,6 +435,17 @@ class LlmCallsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
         return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
+
+    def memory_check_attempt_mean_cost(self, *, since: datetime) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(AVG(per_session.cost), 0) FROM ("
+            "SELECT SUM(cost_usd) AS cost FROM llm_calls WHERE created_at >= :since AND session_id IN "
+            "(SELECT session_id FROM memory_check_attempts WHERE created_at >= :since AND status <> 'running') "
+            "GROUP BY session_id) AS per_session"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, {"since": since}).scalar()
+        return float(value or 0)
 
     def memory_check_costs_finished_since(self, *, since: datetime, skip_reason: str) -> list[float]:
         stmt = sa.text(

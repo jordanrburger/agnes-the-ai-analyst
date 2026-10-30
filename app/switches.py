@@ -325,6 +325,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_responders",
+        purpose="rollout",
+        issue=6012,
+        introduced="2026-10-30",
+        config_keys=("features", "issue_responders"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Responder queues for issue reports, with issue triage on and its rubric on: a member of a "
+            "group the rubric names as a responder, or of the coordinators group, sees the reports assigned "
+            "to that group on /me/issues under Assigned to my teams, and can reply to, resolve and reassign "
+            "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
+            "reassign names another responder and a reason, is refused when the report changed since it was "
+            "read, and sends a report reassigned to the support tracker there; moving a report the support "
+            "tracker already holds is refused. The responder history is shown to responders and admins only. "
+            "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
+            "Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
@@ -982,6 +1006,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_quiet_window",
+        purpose="rollout",
+        issue=5924,
+        introduced="2026-10-29",
+        config_keys=("session_analysis", "quiet_window_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `session_analysis.quiet_minutes` lengthen how long a chat conversation must be quiet before "
+            "it is analysed, so a conversation that pauses and resumes is analysed once instead of once per "
+            "burst. Needs `session_analysis` on. Off: the setting is ignored and the existing 5-minute wait "
+            "applies."
+        ),
+    ),
+    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
@@ -1063,6 +1106,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_instruction_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-26",
+        config_keys=("features", "agent_instruction_proposals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent findings: the daily Topic Findings job also flags a named agent whose conversations succeed "
+            "well below the rest of the instance on the same Conversation Topics, and records whether the finding "
+            "qualifies for an Instruction Proposal (failures across Topics, at least three people with none above "
+            "a third, no open knowledge or skill proposal on the same conversations, instructions the loop can "
+            "edit). Admins see them on the Improvement page beside Topic Findings. A finding changes nothing by "
+            "itself; nothing is drafted yet. Needs `session_analysis_topic_findings` on. Postgres-only. Makes no "
+            "LLM calls. Off by default."
+        ),
+    ),
+    Switch(
         name="review_status_column",
         purpose="rollout",
         issue=5706,
@@ -1080,6 +1145,26 @@ SWITCHES: tuple[Switch, ...] = (
             "person can decide now first. Applied and Rejected show who decided, when and the note, newest "
             "decision first. Semantic-layer proposals are titled by metric and field and show the edit as "
             "a before and after. Off: separate Check and Next step columns, newest first, as before."
+        ),
+    ),
+    Switch(
+        name="session_analysis_skill_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "skill_proposals", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Skill proposals: after each Topic Findings run, the drafter decides for every open low-success "
+            "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
+            "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
+            "never applied in this release. Needs `session_analysis_topic_findings` on. Postgres-only. "
+            "One LLM call per finding, to the instance's configured provider. Off by default."
         ),
     ),
     Switch(
@@ -1132,6 +1217,26 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="memory_check_early_stop",
+        purpose="rollout",
+        issue=5924,
+        introduced="2026-10-29",
+        config_keys=("corporate_memory_v2", "check_early_stop"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Stops a memory check as soon as the proposal can no longer be verified, for example when the "
+            "runs with the proposal have all failed, or the runs without it have already passed, so the "
+            "remaining runs and the neighbouring-item runs are not paid for. The proposal ends as unverified "
+            "with the reason no lift, and the rates shown cover only the runs that happened. Needs "
+            "`corporate_memory_v2` on. Off: every run of every check completes, as before."
         ),
     ),
     Switch(
@@ -3183,6 +3288,31 @@ SWITCHES: tuple[Switch, ...] = (
             "runs then run in process with only its Agnes tools instead of a sandbox; off, such an agent runs "
             "in a sandbox and tools cannot be chosen. Chat and every other sandboxed run are unaffected. "
             "Read on every call. Turn on only once every API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="llm_model_routing",
+        purpose="rollout",
+        issue=5973,
+        introduced="2026-10-30",
+        config_keys=("features", "llm_model_routing_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Per-task model routing. On, each server-side LLM call takes its model from `ai.routes` by "
+            "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
+            "reruns a failed structured answer once on a stronger model. On, an agent run on the tools runtime "
+            "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
+            "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
+            "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
+            "and a judge model compares it with the real answer. The calls are in `llm_calls` under the "
+            "`agent_review` workload and each comparison is a row of `agent_run_shadows`; shadow runs need the "
+            "in-process LLM runtime. Off: every call uses its feature's model setting or `ai.model`, as before, "
+            "and no shadow run starts. Read on every call and every run."
         ),
     ),
     Switch(
