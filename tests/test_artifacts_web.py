@@ -393,7 +393,7 @@ def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo)
     no plain read row in `resource_grants`, still gets a row here — otherwise
     the detail page has nothing to render a Remove button against and the
     owner can never take the grant back (Devin review, PR #2969)."""
-    from app.web import router as web_router
+    from app.web.artifact_page_state import artifact_shared_with
 
     monkeypatch.setattr("app.services.library_sharing.current_share_group_ids", lambda *a, **k: set())
     monkeypatch.setattr(
@@ -402,7 +402,7 @@ def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo)
     )
     fake_repo.set_grant("pub-1", "grp-admins", "manage")
 
-    rows = web_router._artifact_shared_with(fake_repo, "pub-1")
+    rows = artifact_shared_with(fake_repo, "pub-1")
 
     assert rows == [{"id": "grp-admins", "name": "Admins", "level": "manage", "is_everyone": False}]
 

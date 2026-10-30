@@ -66,6 +66,7 @@ _COLUMNS: Sequence[str] = (
     "stop_reason",
     "stream_complete",
     "response_truncated",
+    "error_reason",
 )
 
 #: Rows per INSERT statement — see ``usage_turns_pg.py``'s identical comment

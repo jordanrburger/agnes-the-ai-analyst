@@ -1,0 +1,3 @@
+### Added
+
+- Every failed LLM call now records why it failed, as one value from a closed list (`prompt_too_long`, `max_tokens_too_large`, `invalid_tool_sequence`, `unsupported_parameter`, `invalid_content`, `invalid_image`, `model_not_found`, `quota_exceeded`, `billing`, `other`) in the new `llm_calls.error_reason` column, and server-side calls now record the provider's HTTP status too, where the SDK exposes one. The provider's message is read to pick the value and is never stored. The reason is exported as `error_reason` on the ops export's `llm_errors_recent` table, so a burst of `invalid_request_error` can be told apart (an over-long prompt from a broken tool sequence from an unsupported parameter) and a missing model shows as `model_not_found`.

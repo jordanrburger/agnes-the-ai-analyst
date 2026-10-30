@@ -1,0 +1,221 @@
+import logging
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import HTTPException, Request
+
+logger = logging.getLogger(__name__)
+
+ARTIFACT_CADENCE_CHOICES = [
+    (900, "Every 15 minutes"),
+    (3600, "Hourly"),
+    (21600, "Every 6 hours"),
+    (86400, "Daily"),
+]
+
+ARTIFACT_VERSION_MAX = 2_147_483_647
+
+READER_MENU_GROUP_LABELS: dict[str, str] = {
+    "primary": "Primary",
+    "read": "Read",
+    "ai": "AI",
+    "footer": "Footer",
+}
+
+READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
+    "copy_link": ("primary", "Copy link"),
+    "comment": ("primary", "Comment"),
+    "present": ("read", "Present as slides"),
+    "versions": ("read", "Version history"),
+    "markdown": ("read", "Download Markdown"),
+    "chat": ("ai", "Ask {brand} / {brand} chat"),
+    "copy_for_ai": ("ai", "Copy for an AI assistant"),
+    "about": ("footer", "About artifacts"),
+}
+
+
+def artifact_public_links_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("external_access") != "deny"
+
+
+def artifact_backing_accounts() -> list[dict]:
+    from src.repositories import user_groups_repo, users_repo
+
+    try:
+        accounts = users_repo().list_artifact_backing_accounts()
+    except Exception:
+        return []
+    try:
+        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+    except Exception:
+        group_names = {}
+    for account in accounts:
+        account["audience_names"] = [
+            group_names.get(gid, gid) for gid in account.get("artifact_audience_group_ids") or []
+        ]
+    return accounts
+
+
+def mark_unreadable_tables(accounts: list[dict], svc: Any, pub: dict) -> None:
+    for account in accounts:
+        try:
+            account["unreadable_tables"] = svc.tables_unreadable_by(pub, account["id"])
+        except Exception:
+            account["unreadable_tables"] = None
+            logger.warning("artifact data panel: could not check what %s may read", account["id"], exc_info=True)
+
+
+def artifact_unoffered_service_accounts(offered: int) -> int:
+    from src.repositories import users_repo
+
+    try:
+        active = sum(1 for a in users_repo().list_service_accounts() if a.get("active"))
+    except Exception:
+        return 0
+    return max(0, active - offered)
+
+
+def any_remote_table_registered() -> bool:
+    from src.repositories import table_registry_repo
+
+    try:
+        return any((t.get("query_mode") or "") == "remote" for t in table_registry_repo().list_all())
+    except Exception:
+        return False
+
+
+def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
+    from app.services.library_sharing import current_share_group_ids
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import user_groups_repo
+
+    granted = current_share_group_ids("artifact", artifact_id) if granted_group_ids is None else granted_group_ids
+    try:
+        levels = {g["group_id"]: g["level"] for g in repo.grants_for(artifact_id)}
+    except Exception:
+        levels = {}
+    all_group_ids = set(granted) | set(levels)
+    if not all_group_ids:
+        return []
+    try:
+        names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+    except Exception:
+        names = {}
+    rows = [
+        {
+            "id": gid,
+            "name": "Everyone" if gid == EVERYONE_TARGET_ID else names.get(gid, gid),
+            "level": levels.get(gid, "read"),
+            "is_everyone": gid == EVERYONE_TARGET_ID,
+        }
+        for gid in all_group_ids
+    ]
+    rows.sort(key=lambda r: (not r["is_everyone"], r["name"].lower()))
+    return rows
+
+
+def summary_ai_available() -> bool:
+    from src.artifacts.summaries import model_info
+
+    return bool(model_info()["configured"])
+
+
+def reader_menu_item_label(key: str, brand: str) -> str:
+    _, label = READER_MENU_ITEM_META[key]
+    return label.format(brand=brand)
+
+
+def reader_menu_item_hint(key: str, *, pub: dict, brand: str) -> str | None:
+    if key == "present":
+        if (pub.get("presentation") or "available") == "off":
+            return "Unavailable: presentation is off"
+        return None
+    if key == "comment":
+        return "Shown to readers who may comment"
+    if key == "chat":
+        return f"Ask {brand} when it is on for this document, otherwise Open in {brand} chat"
+    return None
+
+
+def reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
+    from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+    hidden = set(pub.get("reader_menu_hidden") or [])
+    items = []
+    for key in READER_MENU_ITEMS:
+        group, _ = READER_MENU_ITEM_META[key]
+        items.append(
+            {
+                "key": key,
+                "id": f"pd-menu-item-{key}",
+                "group": group,
+                "group_label": READER_MENU_GROUP_LABELS[group],
+                "label": reader_menu_item_label(key, brand),
+                "hint": reader_menu_item_hint(key, pub=pub, brand=brand),
+                "checked": key not in hidden,
+            }
+        )
+    return items
+
+
+def group_member_count(group_id: str) -> int:
+    from src.repositories import user_group_members_repo
+
+    return user_group_members_repo().count_members(group_id)
+
+
+def chat_questions_limits() -> dict[str, int]:
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    return {"max": CHAT_QUESTIONS_MAX, "max_chars": CHAT_QUESTION_MAX_CHARS}
+
+
+def artifact_ask_target(artifact_id: str, user: dict, v: str | None) -> tuple[dict, int | None]:
+    from app.api.artifacts import _service
+    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+
+    pub = resolve_agent_artifact(artifact_id)
+    level = agent_read_level(user, pub, artifact_id) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    number: int | None = None
+    if v is not None:
+        try:
+            number = int(v)
+        except ValueError:
+            number = None
+        live = {int(row["number"]) for row in _service().repo.list_versions(pub["id"])}
+        if number is None or not 1 <= number <= ARTIFACT_VERSION_MAX or number not in live:
+            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
+    return pub, number
+
+
+def artifact_ask_redirect(request: Request, user: dict, artifact_id: str, pub: dict, number: int | None) -> str | None:
+    from app.web.router import _artifact_askable, _bound_artifact_chat_supported, _bound_artifact_chat_url
+
+    if pub.get("head_version") is None or not _artifact_askable(request, user, pub):
+        return None
+    if _bound_artifact_chat_supported():
+        return _bound_artifact_chat_url(artifact_id, number)
+    return f"/chat?artifact={quote(str(artifact_id), safe='')}"
+
+
+def artifact_ask_refusal(request: Request, user: dict, pub: dict) -> dict:
+    from app.api.artifacts import _service
+    from app.api.chat import user_may_start_chat
+    from app.artifacts.access import effective_level
+
+    decorated = _service()._decorated(pub)
+    back_url = (
+        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
+    )
+    may_chat = user_may_start_chat(request.app, user)
+    return {
+        "title": str(pub.get("title") or ""),
+        "back_url": back_url,
+        "discuss_url": (
+            f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
+        ),
+    }

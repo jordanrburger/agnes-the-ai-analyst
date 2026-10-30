@@ -592,7 +592,7 @@ def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str
 
     if user is None or not artifacts_config().get("enabled"):
         return None
-    from app.web.router import artifact_ask_redirect, artifact_ask_target
+    from app.web.artifact_page_state import artifact_ask_redirect, artifact_ask_target
 
     artifact_id = request.path_params.get("artifact_id", "")
     try:
@@ -603,7 +603,7 @@ def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str
 
 
 def _artifact_ask_readable(artifact_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
-    from app.web.router import artifact_ask_target
+    from app.web.artifact_page_state import artifact_ask_target
 
     try:
         artifact_ask_target(artifact_id, user, query.get("v"))
