@@ -130,7 +130,7 @@ logger = logging.getLogger(__name__)
 
 #: Model default when neither instance.yaml nor the environment says otherwise.
 #: A cheap vision-capable tier: this runs over every page of every scan.
-FALLBACK_MODEL = "claude-haiku-4-5"
+FALLBACK_MODEL = "claude-haiku-5-5"
 
 #: Pages transcribed per document unless ``extraction.scan_ocr.max_pages``
 #: says otherwise. 50 pages is ~$0.2-0.5 at the default model — a bounded,
@@ -286,6 +286,12 @@ def _config_value(*path: str, default: Any = None) -> Any:
 
 
 def default_model() -> str:
+    from connectors.llm.routing import route_model
+
+    return route_model("ocr", "scan_ocr", legacy_model=_legacy_default_model())
+
+
+def _legacy_default_model() -> str:
     """Resolve the transcription model.
 
     ``extraction.scan_ocr.model`` (this feature's own knob) wins, then the
@@ -1164,6 +1170,7 @@ class ScanTranscriber:
             response = client.messages.create(
                 model=model,
                 max_tokens=self.settings.max_output_tokens,
+                thinking={"type": "disabled"},
                 # The rules ride the system channel with a cache breakpoint:
                 # byte-identical for every page of every document, which is the
                 # shape a cache can serve. Whether it DOES is model dependent — a
@@ -1575,6 +1582,7 @@ class ScanTranscriber:
                 response = client.messages.create(
                     model=model,
                     max_tokens=TRIAGE_MAX_OUTPUT_TOKENS,
+                    thinking={"type": "disabled"},
                     system=[
                         {
                             "type": "text",

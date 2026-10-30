@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ApprovalsSection } from './ApprovalsSection'
 import { ExecutionSection } from './ExecutionSection'
 import { GitAccessSection } from './GitAccessSection'
@@ -5,9 +6,10 @@ import { RunsSection } from './RunsSection'
 import type { SectionChrome } from './SectionLoadFailure'
 import { TriggersSection } from './TriggersSection'
 import { AUTONOMY_KEYS, type AutonomyKey } from './autonomyModel'
+import { sectionId } from './sectionLink'
 import type { Autonomy } from './useAutonomy'
 
-export const sectionId = (key: string) => `agent-builder-section-${key}`
+export { sectionId } from './sectionLink'
 
 export interface SectionOpenState {
   isOpen: (key: string) => boolean
@@ -20,15 +22,17 @@ export function AutonomySections({
   open,
   inboundEnabled,
   toolsRuntime,
+  afterExecution,
 }: {
   autonomy: Autonomy
   first: number
   open: SectionOpenState
   inboundEnabled: boolean | null | undefined
   toolsRuntime: boolean
+  afterExecution?: (number: number) => ReactNode
 }) {
   const chrome = (key: AutonomyKey): SectionChrome => ({
-    number: first + AUTONOMY_KEYS.indexOf(key),
+    number: first + AUTONOMY_KEYS.indexOf(key) + (afterExecution && key === 'runs' ? 1 : 0),
     id: sectionId(key),
     open: open.isOpen(key),
     onOpenChange: (next) => open.setOpen(key, next),
@@ -47,6 +51,7 @@ export function AutonomySections({
         autonomy={autonomy}
         toolsRuntime={toolsRuntime}
       />
+      {afterExecution?.(first + AUTONOMY_KEYS.indexOf('execution') + 1)}
       <RunsSection chrome={chrome('runs')} autonomy={autonomy} />
     </>
   )

@@ -23,8 +23,8 @@ export function DraftField({ spec, value, onChange }: DraftFieldProps) {
             value: option || NONE,
             label: option || 'None',
           }))}
-          value={value || (spec.options.includes('') ? NONE : '')}
-          placeholder="Choose…"
+          value={value}
+          placeholder={spec.label}
           onValueChange={(next) => onChange(!next || next === NONE ? '' : next)}
         />
       </FormGroup>

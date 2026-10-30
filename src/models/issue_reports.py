@@ -32,7 +32,7 @@ ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "o
 #: tracker's own workflow name, or every rename over there becomes a migration
 #: here.
 ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
-IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked")
+IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked", "released")
 #: A LIST FILTER, never a stored value: no row ever holds it. The list filter
 #: is exact equality (``issue_reports_pg._list``), so filtering on ``open``
 #: alone would drop a report the tracker moved to ``awaiting_customer`` out of

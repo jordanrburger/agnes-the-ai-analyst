@@ -429,14 +429,14 @@ def _make_extractor():
     config / env-var resolution, so an instance already set up for digests
     or corporate memory needs no separate configuration for this."""
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     ai_config = (instance_config or {}).get("ai")
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("semantic_layer", purpose="ontology_draft", ai_config=ai_config)
 
 
 @router.post("/dry-run", response_model=OntologyDryRunOut)

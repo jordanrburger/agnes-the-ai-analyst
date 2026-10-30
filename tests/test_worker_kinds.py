@@ -152,6 +152,7 @@ class TestRegisterAllKinds:
         "artifacts-filtered-run",
         "session-facets",
         "client-session-projection",
+        "client-session-reprojection",
         "private-session-batch-purge",
         "chat-upload-pdf-convert",
         "corporate-memory-improve",

@@ -301,6 +301,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_runs",
         "agent_task_list",
         "agent_schedules",
+        "agent_schedule_list",
         "agent_session_file_download",
         "agent_session_files",
         "agent_tools",
@@ -318,6 +319,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_events",
         "artifact_facets",
         "artifact_follow_list",
+        "assigned_issues_list",
         "personal_agent_digests",
         "personal_agent_rules",
         "personal_agent_settings",
@@ -584,6 +586,7 @@ _POSTING_TOOLS = frozenset(
         "ask_contact",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "agent_schedule_list",
     )
 )
 

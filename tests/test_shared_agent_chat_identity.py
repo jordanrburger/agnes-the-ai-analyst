@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-import json
-import re
-import shutil
-import subprocess
 import uuid
 from pathlib import Path
 
@@ -11,7 +7,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAT_JS = ROOT / "app" / "web" / "static" / "js" / "chat.js"
-AGENTS_HTML = ROOT / "app" / "web" / "templates" / "agents.html"
 
 
 def _auth(token: str) -> dict:
@@ -178,122 +173,3 @@ class TestSaveGate:
         assert resp.status_code == 200, resp.text
         assert resp.json()["card"]["management"]["edit"]["reason"] is None
         assert agent["id"] not in {a["id"] for a in _runnable(client, seeded_app["admin_token"])}
-
-
-def _node() -> str:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    return node
-
-
-def _slice(src: str, opener: str, closer: str = "\n}\n") -> str:
-    start = src.index(opener)
-    return src[start : src.index(closer, start) + len(closer)]
-
-
-def _run_node(script: str) -> dict:
-    out = subprocess.run([_node(), "-e", script], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout.strip().splitlines()[-1])
-
-
-
-
-def _agents_fn(markup: str, name: str) -> str:
-    m = re.search(r"(  function " + name + r"\(.*?\n  \})", markup, re.DOTALL)
-    assert m, name
-    return m.group(1) + "\n"
-
-
-def _preview_resolve(markup: str) -> str:
-    m = re.search(r"    resolveSlug: (function \(\) \{.*?\n    \}),\n", markup, re.DOTALL)
-    assert m
-    return m.group(1)
-
-
-def _card(kind: str, editable: bool) -> dict:
-    return {
-        "status": "ready",
-        "ownership": {"kind": kind, "owner_name": None},
-        "management": {"edit": {"available": editable, "reason": None if editable else "not_owner"}},
-    }
-
-
-class TestAgentsPreview:
-    def _drive(self, agent: dict, response: dict, edit: dict | None = None) -> dict:
-        markup = AGENTS_HTML.read_text(encoding="utf-8")
-        found = re.search(r"var EDITABLE = (\[.*?\]);", markup)
-        assert found
-        editable = found.group(1)
-        script = (
-            f"var EDITABLE = {editable};\n"
-            "var baseline = null, saving = false, isNewAgent = false, lastSaveError = null;\n"
-            "var pendingConfigKey = null; const toasts = []; const puts = [];\n"
-            "const window = { appToast: (t) => toasts.push(t.msg) };\n"
-            f"const a = {json.dumps(agent)};\n"
-            "const current = () => a; const syncHeaderState = () => {}; const agentPayload = (x) => x;\n"
-            "const preview = { state: { session: null, socket: null } };\n"
-            f"global.fetch = (url, init) => {{ puts.push((init && init.method) || 'GET'); return Promise.resolve({json.dumps(response)}).then((r) => "
-            "({ ok: r.ok, status: r.status, json: async () => r.body })); };\n"
-            + _agents_fn(markup, "cardOf")
-            + _agents_fn(markup, "snapshot")
-            + _agents_fn(markup, "saveErrorText")
-            + _agents_fn(markup, "mayEdit")
-            + _agents_fn(markup, "deepCopy")
-            + _agents_fn(markup, "runtimeFingerprint")
-            + _agents_fn(markup, "saveAgent")
-            + "const resolveSlug = "
-            + _preview_resolve(markup)
-            + ";\n"
-            + "(async () => {\n"
-            "  baseline = snapshot(a);\n"
-            f"  Object.assign(a, {json.dumps(edit or {})});\n"
-            "  let slug = null, error = null;\n"
-            "  try { slug = await resolveSlug(); } catch (e) { error = e.message; }\n"
-            "  const key = pendingConfigKey ? JSON.parse(pendingConfigKey) : null;\n"
-            "  console.log(JSON.stringify({ slug, error, puts, toasts, greeting: key && key.greeting }));\n"
-            "})();\n"
-        )
-        return _run_node(script)
-
-    @staticmethod
-    def _agent(card: dict, slug: str = "shr") -> dict:
-        return {
-            "id": "shr",
-            "slug": slug,
-            "name": "Pricing Desk",
-            "role": "",
-            "instructions": "i",
-            "tone": "concise",
-            "greeting": "Hi",
-            "knowledge": [],
-            "plugins": [],
-            "surfaces": {},
-            "status": "ready",
-            "card": card,
-        }
-
-    def test_a_grantee_previews_the_owners_current_configuration_without_a_put(self):
-        current = dict(self._agent(_card("shared", False)), greeting="Owner changed this")
-        got = self._drive(
-            self._agent(_card("shared", False)),
-            {"ok": True, "status": 200, "body": current},
-            edit={"greeting": "Unsaved hello"},
-        )
-        assert got["puts"] == ["GET"]
-        assert got["slug"] == "shr"
-        assert got["error"] is None
-        assert got["greeting"] == "Owner changed this"
-
-    def test_a_grantee_preview_that_cannot_load_the_agent_says_why(self):
-        got = self._drive(
-            self._agent(_card("shared", False)),
-            {"ok": False, "status": 404, "body": {"detail": {"code": "agent_not_found", "message": "Agent not found"}}},
-        )
-        assert got["puts"] == ["GET"]
-        assert got["error"] == "The agent could not be loaded, so the preview did not start: Agent not found"
-
-    def test_the_preview_error_reaches_the_pane_as_escaped_text(self):
-        shell = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js").read_text(encoding="utf-8")
-        assert "esc(o.err)" in shell

@@ -275,6 +275,7 @@ from app.worker.registry import (
     JOB_KINDS,
     LIGHT_LANE,
     ClaimContext,
+    Deferred,
     JobKind,
     register_kind,
 )
@@ -2209,6 +2210,12 @@ def _run_client_session_projection(payload: dict) -> dict:
     return run_client_session_projection(payload)
 
 
+def _run_client_session_reprojection(payload: dict) -> dict | Deferred:
+    from app.worker.kinds_client_session_projection import run_client_session_reprojection
+
+    return run_client_session_reprojection(payload)
+
+
 def _run_private_batch_purge(payload: dict) -> dict:
     from app.worker.kinds_private_batch_purge import run_private_batch_purge
 
@@ -3577,6 +3584,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="client-session-projection",
             handler=_run_client_session_projection,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="client-session-reprojection",
+            handler=_run_client_session_reprojection,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

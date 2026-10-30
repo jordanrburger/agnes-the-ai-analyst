@@ -54,6 +54,7 @@ export function renderAt(
   routes: Record<string, Handler>,
   options: {
     isAdmin?: boolean
+    canReadTranscripts?: boolean
     canChat?: boolean
     memoryReview?: Bootstrap['memory_review']
   } = {},
@@ -76,6 +77,7 @@ export function renderAt(
       name: 'Ada',
       is_admin: options.isAdmin ?? true,
       can_chat: options.canChat,
+      can_read_transcripts: options.canReadTranscripts ?? options.isAdmin ?? true,
     },
     csrf_token: 'csrf-test',
     memory_review: options.memoryReview,

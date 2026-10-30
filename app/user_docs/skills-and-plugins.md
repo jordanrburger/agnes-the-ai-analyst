@@ -30,8 +30,8 @@ does and has one button: **Add** puts a skill or plugin in your stack, and
 admin requires say **Always on**. A mark after the name says where it comes
 from: **Verified** (published or checked by your organization), **You**, or
 the person who shared it. Verified ones are listed first. Data,
-files and memory stay in the [Library](/library). (Some instances keep skills and plugins on a
-separate Marketplace page instead, reached from the navigation.)
+files and memory stay in the [Library](/library). (Some instances call this page
+Marketplace in the navigation; it is the same page, at [/marketplace](/marketplace).)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.

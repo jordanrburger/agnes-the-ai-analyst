@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import ClassVar
 
 import pytest
 
@@ -146,7 +147,10 @@ def test_a_note_from_a_private_source_is_never_shared_and_the_refusal_is_audited
 
 
 class _Draft:
-    def extract_json(self, **_kwargs):
+    prompts: ClassVar[list[str]] = []
+
+    def extract_json(self, **kwargs):
+        self.prompts.append(kwargs["prompt"])
         return {"statement": "Volumes are reported in hectolitres."}
 
 
@@ -172,6 +176,12 @@ def test_the_owner_drafts_suggests_and_withdraws_a_note_for_everyone(shared_agen
     assert drafted.status_code == 200, drafted.text
     statement = drafted.json()["statement"]
     assert statement == "Volumes are reported in hectolitres."
+    edited = env["client"].post(
+        f"{note}/promotion-draft", json={"content": "Brewery volumes are always reported in hectolitres."}, headers=owner
+    )
+    assert edited.status_code == 200, edited.text
+    assert "Brewery volumes are always reported in hectolitres." in _Draft.prompts[-1]
+    assert "Brewery volumes" not in _Draft.prompts[-2]
 
     too_long = env["client"].patch(note, json={"action": "promote", "content": "x" * 601}, headers=owner)
     assert (too_long.status_code, too_long.json()["detail"]["code"]) == (413, "statement_too_long")

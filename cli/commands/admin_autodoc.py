@@ -24,7 +24,7 @@ def _build_extractor():
 
     Isolated as a module-level seam so tests can substitute a fake extractor.
     """
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     ai_config = None
     try:
@@ -38,7 +38,7 @@ def _build_extractor():
     except Exception:
         ai_config = None
 
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("knowledge", purpose="autodoc", ai_config=ai_config)
 
 
 def autodoc_tables(

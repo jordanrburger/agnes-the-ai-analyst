@@ -1146,3 +1146,87 @@ describe('MyIssuesPage thread', () => {
     }
   })
 })
+
+describe('Assigned to my teams', () => {
+  const TRIAGE = {
+    state: 'decided',
+    version: 3,
+    responder: { id: 'data', name: 'Data team', kind: 'group' },
+    moves: [
+      {
+        move: 'triage',
+        from_name: null,
+        to_name: 'Data team',
+        to_kind: 'group',
+        confidence: 0.9,
+        reason: 'about numbers',
+        actor: null,
+        created_at: '2026-09-20T09:01:00Z',
+      },
+    ],
+    reassign_to: [
+      { id: 'default', name: 'Coordinators', kind: 'group' },
+      { id: 'support', name: 'Support', kind: 'support_tracker' },
+    ],
+  }
+  const queue = (responderQueue: boolean): Record<string, Handler> => ({
+    'GET /api/issues/mine': () => json({ data: [], count: 0, responder_queue: responderQueue }),
+    'GET /api/issues/assigned': () => json({ data: [OPEN_ONE], count: 1, responder_queue: true }),
+  })
+
+  it('offers the scope only to a member of a responder group', async () => {
+    mount(queue(false))
+    await screen.findByText(/You haven/)
+    expect(screen.queryByRole('link', { name: 'Assigned to my teams' })).toBeNull()
+  })
+
+  it('lists the reports assigned to the teams, with their reporter', async () => {
+    mount(queue(true))
+    await userEvent.click(await screen.findByRole('link', { name: 'Assigned to my teams' }))
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByRole('columnheader', { name: 'Reporter' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/issues/assigned')).toBe(true)
+  })
+
+  it('reassigns with a reason and the version it read', async () => {
+    let posted: unknown = null
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json({ ...DETAIL, triage: TRIAGE }),
+        'POST /api/issues/i1/reassign': async (req) => {
+          posted = await req.json()
+          return json({ number: 42, version: 4, responder: TRIAGE.reassign_to[0] })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('With Data team')
+    expect(within(panel).getByText('about numbers')).toBeInTheDocument()
+    const button = within(panel).getByRole('button', { name: 'Reassign' })
+    expect(button).toBeDisabled()
+    await userEvent.click(within(panel).getByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Coordinators' }))
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'not numbers')
+    await userEvent.click(button)
+    await waitFor(() =>
+      expect(posted).toEqual({ to: 'default', reason: 'not numbers', version: 3 }),
+    )
+    await toastShown('Moved #42 to Coordinators.')
+  })
+
+  it('does not offer a reassign on a report the support tracker holds', async () => {
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_key: 'TRACK-1', triage: { ...TRIAGE, reassign_to: [] } }),
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(/would withdraw it from support/)
+    expect(within(panel).queryByRole('button', { name: 'Reassign' })).toBeNull()
+  })
+})

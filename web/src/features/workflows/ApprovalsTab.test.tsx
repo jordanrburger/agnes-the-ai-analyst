@@ -20,6 +20,16 @@ describe('Workflow approvals', () => {
     expect(asked.every((url) => url.searchParams.get('artifact_id') === WF_ID)).toBe(true)
   })
 
+  it('opens only the first of several approvals and names the step and action in words', async () => {
+    const second = { ...APPROVAL, id: 'ap-2', step: 'second_note', contract: 'email.send' }
+    renderAt(TAB, {
+      'GET /api/workflow-approvals': () => json({ data: [APPROVAL, second] }),
+    })
+    expect(await screen.findByText('Notify · Post to Slack')).toBeInTheDocument()
+    expect(screen.getByText('Second note · Send an email')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
+  })
+
   it('approves only after confirming, sending the hash of what was shown', async () => {
     renderAt(TAB, {
       [DECISION]: () =>

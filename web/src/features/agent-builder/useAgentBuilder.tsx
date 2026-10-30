@@ -30,6 +30,9 @@ export interface BuilderSearch {
   schedule?: string
   newSchedule?: boolean
   tool?: string
+  tab?: 'preview'
+  share?: boolean
+  fromTemplate?: boolean
 }
 
 export interface BuilderOptions {
@@ -41,14 +44,36 @@ export type BuilderLoad =
   | { kind: 'failed'; message: string }
   | { kind: 'ready'; agent: BuilderAgent; row: IndexRow | null; context: PageContext }
 
-export function exitAddress(agentId: string | null): string {
-  return agentId && agentId !== NEW_AGENT_ID
-    ? `/agents?open=${encodeURIComponent(agentId)}`
-    : '/agents'
+const LIST_SEARCH_KEY = 'agnes.agents.listSearch'
+
+function rememberedListSearch(): URLSearchParams {
+  try {
+    return new URLSearchParams(sessionStorage.getItem(LIST_SEARCH_KEY) ?? '')
+  } catch {
+    return new URLSearchParams()
+  }
+}
+
+export function exitAddress(
+  agentId: string | null,
+  arrival: Pick<BuilderSearch, 'open' | 'share' | 'fromTemplate'> = {},
+): string {
+  const keep = new URLSearchParams()
+  if (arrival.share && arrival.open) {
+    keep.set('open', arrival.open)
+    keep.set('share', '1')
+  }
+  if (arrival.fromTemplate) keep.set('from_template', '1')
+  const query = keep.toString() ? keep : rememberedListSearch()
+  if (agentId && agentId !== NEW_AGENT_ID && !query.has('open')) query.set('open', agentId)
+  const text = query.toString()
+  return text ? `/agents?${text}` : '/agents'
 }
 
 const INDEX_KEY = ['agents-index'] as const
 const NOT_SHARED = "That agent isn't shared with you."
+
+const adminInventory = (agentId: string) => `/admin/agents#agent-${encodeURIComponent(agentId)}`
 
 function refusedName(context: PageContext | undefined) {
   return ({ id }: { id: string }) =>
@@ -91,6 +116,7 @@ export function useAgentBuilder(
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
   const createdId = useRef<string | null>(null)
   const handoff = useRef<string | null>(null)
+  const lastSaveError = useRef<string | null>(null)
 
   const latest = useRef({ agent, baseline })
   latest.current = { agent, baseline }
@@ -122,21 +148,28 @@ export function useAgentBuilder(
       )
   }, [creatingNew, context.data, search.template])
 
+  const bounce = !!search.fromTemplate || (!!search.share && !!openId)
   useEffect(() => {
-    if (openId || creatingNew) return
-    window.location.replace('/agents')
-  }, [openId, creatingNew])
+    if (!bounce && (openId || creatingNew)) return
+    window.location.replace(exitAddress(null, search))
+  }, [bounce, openId, creatingNew, search])
 
   useEffect(() => {
     const failure = loaded.error
     if (!openId || !(failure instanceof ApiError) || failure.status !== 404) return
     if (context.data?.viewer.is_admin) {
-      window.location.replace(`/admin/agents#agent-${encodeURIComponent(openId)}`)
+      window.location.replace(adminInventory(openId))
       return
     }
     flashToast(NOT_SHARED, 'info')
     window.location.replace('/agents')
   }, [openId, loaded.error, context.data])
+
+  const othersAgent = !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
+  useEffect(() => {
+    if (!openId || !othersAgent || !context.data?.viewer.is_admin) return
+    window.location.replace(adminInventory(openId))
+  }, [openId, othersAgent, context.data])
 
   useEffect(() => {
     if (agent?.is_default) window.location.replace('/chat')
@@ -169,6 +202,7 @@ export function useAgentBuilder(
   const create = (draft: BuilderAgent): Promise<BuilderAgent | null> => {
     if (creating.current) return creating.current
     const sent = snapshot(draft)
+    lastSaveError.current = null
     setSaving(true)
     const run = client
       .create(draft, search.template)
@@ -183,11 +217,14 @@ export function useAgentBuilder(
       .then((created) => {
         createdId.current = created.id
         handoff.current = created.id
-        setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
+        setExitTo(
+          `/agents/build?open=${encodeURIComponent(created.id)}${search.tab ? `&tab=${search.tab}` : ''}`,
+        )
         return created
       })
       .catch((failure: unknown) => {
-        toast.error(`Could not save: ${failText(failure)}`, { timeout: 0 })
+        lastSaveError.current = failText(failure)
+        toast.error(`Could not save: ${lastSaveError.current}`, { timeout: 0 })
         return null
       })
       .finally(() => {
@@ -201,6 +238,7 @@ export function useAgentBuilder(
   const save = (draft: BuilderAgent, { quiet = false } = {}): Promise<BuilderAgent | null> => {
     if (draft.id === NEW_AGENT_ID) return create(draft)
     const sent = snapshot(draft)
+    lastSaveError.current = null
     setSaving(true)
     return client
       .save(draft)
@@ -216,7 +254,8 @@ export function useAgentBuilder(
         return updated
       })
       .catch((failure: unknown) => {
-        toast.error(`Could not save: ${failText(failure)}`)
+        lastSaveError.current = failText(failure)
+        toast.error(`Could not save: ${lastSaveError.current}`)
         return null
       })
       .finally(() => setSaving(false))
@@ -292,11 +331,13 @@ export function useAgentBuilder(
     apply,
     save: (options?: { quiet?: boolean }) => (agent ? save(agent, options) : Promise.resolve(null)),
     savedToast: () => toast.success(savedToastText(row.data ?? undefined)),
+    saveError: () => lastSaveError.current,
+    failText,
     toggleStatus,
     remove,
     refreshSharing: refresh,
     adoptInstructions,
-    exit: exitAddress(openId),
+    exit: exitAddress(openId, search),
   }
 }
 

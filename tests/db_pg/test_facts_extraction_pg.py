@@ -199,7 +199,7 @@ class StubExtractor:
     """The model seam: canned replies, keyed by the order documents are
     submitted in."""
 
-    def __init__(self, replies, *, model: str = "claude-haiku-4-5") -> None:
+    def __init__(self, replies, *, model: str = "claude-haiku-5-5") -> None:
         self._replies = list(replies)
         self.model = model
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
@@ -795,7 +795,7 @@ def test_a_successful_sync_pass_clears_an_active_provider_limit_condition(pg_env
     extraction_conditions_repo().record(
         reason="workspace_limit",
         provider="anthropic",
-        model="claude-haiku-4-5",
+        model="claude-haiku-5-5",
         region=None,
         message="stale condition from an earlier pass",
         retry_after_s=None,
@@ -913,7 +913,7 @@ def test_the_run_reports_what_it_spent(pg_env):
     assert usage["calls"] == 1
     assert usage["input_tokens"] == 1000
     assert usage["documents"] == 1
-    assert usage["model"] == "claude-haiku-4-5"
+    assert usage["model"] == "claude-haiku-5-5"
     assert usage["estimated_cost_usd"] > 0
 
     from src.repositories import graph_ingest_runs_repo
@@ -937,7 +937,7 @@ def test_facts_llm_cache_pg_repository_round_trips(pg_env):
     repo.put(
         "key1",
         sha256="sha-1",
-        model="claude-haiku-4-5",
+        model="claude-haiku-5-5",
         fingerprint="fp1",
         response={"text": "NODES\nEDGES\n"},
         usage={"input_tokens": 1000, "output_tokens": 100},
@@ -946,7 +946,7 @@ def test_facts_llm_cache_pg_repository_round_trips(pg_env):
     assert row["response"] == {"text": "NODES\nEDGES\n"}
     assert row["usage"] == {"input_tokens": 1000, "output_tokens": 100}
     assert row["sha256"] == "sha-1"
-    assert row["model"] == "claude-haiku-4-5"
+    assert row["model"] == "claude-haiku-5-5"
     assert row["fingerprint"] == "fp1"
 
     stats = repo.stats()
@@ -954,7 +954,7 @@ def test_facts_llm_cache_pg_repository_round_trips(pg_env):
 
     # Upsert: the SAME key overwrites its own row rather than erroring.
     repo.put(
-        "key1", sha256="sha-1", model="claude-haiku-4-5", fingerprint="fp1", response={"text": "NODES\nEDGES\nmore"}
+        "key1", sha256="sha-1", model="claude-haiku-5-5", fingerprint="fp1", response={"text": "NODES\nEDGES\nmore"}
     )
     assert repo.get("key1")["response"] == {"text": "NODES\nEDGES\nmore"}
     assert repo.stats()["rows"] == 1
@@ -1524,7 +1524,7 @@ class SyncRetryBatchClient(FakeBatchClient):
         calls = self.sync_calls
         reply_text = retry_reply
 
-        def _create(*, model, max_tokens, system, messages):
+        def _create(*, model, max_tokens, thinking, system, messages):
             calls.append({"model": model, "max_tokens": max_tokens, "messages": messages})
             return _fake_message(reply_text, usage={"input_tokens": 10, "output_tokens": 5})
 

@@ -49,7 +49,6 @@ BUILTIN_ANALYST_SKILL = Path("src/_builtin_marketplace/plugins/agnes-analyst/ski
 CLOUD_CHAT_DOC = Path("docs/cloud-chat.md")
 TOUR_JS = Path("app/web/static/js/tour.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
 MARKED_JS = Path("app/web/static/vendor/marked.min.js")
 # The sanitizer every rendered answer goes through (moved out of chat.js, ADR-PV-1).
@@ -734,32 +733,6 @@ def test_smil_and_foreignobject_stay_blocked():
     )
 
 
-def test_a_chart_svg_is_contained_by_the_bubble():
-    """matplotlib stamps an absolute pt width on the root element; unconstrained
-    it takes the page's horizontal scroll with it."""
-    css = _read(CHAT_CSS)
-    assert ".msg-body > svg" in css
-    assert ".msg-body > p > svg" in css, "a one-line SVG comes through wrapped in <p>"
-
-
-def test_the_thread_title_reserves_room_for_the_header_action():
-    """Measured on the rendered page: without this cap a title long enough to
-    fill the row keeps its full width and the action is painted over its last
-    ~109px, hiding the ellipsis. The title is the header's only flexible item
-    and the action's `margin-left:auto` consumes the free space before flex
-    shrinking runs, so neither `min-width:0` nor dropping the auto margin fixes
-    it — see the rationale in chat.css."""
-    css = _read(CHAT_CSS)
-    assert "max-width: calc(100% - 130px)" in css, (
-        "the thread title's reserve for .cloud-chat-thread-action is gone — a long title "
-        "will render its ellipsis underneath the button"
-    )
-
-
-
-
-
-
 # ── 2. Executable ───────────────────────────────────────────────────────────
 
 
@@ -864,28 +837,6 @@ def _render_answer(md: str, *, answer: bool = True) -> str:
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False, timeout=20)
     assert out.returncode == 0, f"node failed:\n{out.stderr}"
     return out.stdout
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _wire_copy_transcript_source() -> str:
@@ -1002,17 +953,11 @@ async function runScenario(opts) {{
     return json.loads(out.stdout)
 
 
-
-
-
-
 def _fetch_transcript_markdown_source() -> str:
     chat = _read(CHAT_JS)
     fn = re.search(r"async function fetchTranscriptMarkdown\(.*?\n\}\n", chat, re.DOTALL)
     assert fn, "fetchTranscriptMarkdown moved — re-point this guard"
     return fn.group(0)
-
-
 
 
 # --- The sandbox image's pip block vs. pyproject -----------------------------

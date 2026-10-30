@@ -130,7 +130,17 @@ def _rounded(value: Any) -> Any:
     return float(f"{value:.3g}") if isinstance(value, float) else value
 
 
-_TAXONOMY_FINDING_FIELDS = ("id", "node_id", "level", "kind", "status", "window_start", "window_end", "detected_at")
+_TAXONOMY_FINDING_FIELDS = (
+    "id",
+    "node_id",
+    "agent_id",
+    "level",
+    "kind",
+    "status",
+    "window_start",
+    "window_end",
+    "detected_at",
+)
 
 
 _TAXONOMY_FINDINGS_LIMIT = 200
@@ -924,6 +934,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "ask_contact",
     "remember_standing_instruction",
     "agent_schedule_propose",
+    "agent_schedule_list",
     "apify_search_actors",
     "apify_fetch_actor_details",
     "apify_call_actor",
@@ -1134,6 +1145,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_reply",
     "issue_resolve",
     "issue_unlink_external",
+    "assigned_issues_list",
+    "resolve_assigned_issue",
+    "issue_reassign",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -1662,6 +1676,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
         "agent_schedule_propose",
+        "agent_schedule_list",
     }
 )
 
@@ -2055,7 +2070,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         autonomous_on = False
     if not autonomous_on:
-        hidden.update(("task_continue", "agent_task_list", "ask_contact"))
+        hidden.update(("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list"))
     try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
@@ -4206,22 +4221,38 @@ def register_foundation_tools(
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
     @tool(read_only=False, idempotent=False)
-    async def agent_schedule_propose(name: str, cadence: str, prompt: str, timezone: str = "") -> dict:
-        """Propose a recurring run of this agent for the person you are working for. Use it only when that person asked, in this conversation, for something to run repeatedly ("warn me every working day at 9:00"). It records a proposal and nothing else: no schedule exists until the person presses Create schedule. When the result has `confirm_in_chat` true, the web chat shows the person a card under your reply with the exact terms and a Create schedule button: tell them to review it and press Create schedule on that card, state the terms briefly, and do not paste the link. Otherwise give them the returned `confirm_url` link in your reply and state the exact terms you proposed. Either way say the schedule exists only after they press Create; never say it is created or running. Runs without a prompt.
+    async def agent_schedule_propose(
+        name: str = "",
+        cadence: str = "",
+        prompt: str = "",
+        timezone: str = "",
+        action: str = "create",
+        schedule_id: str = "",
+    ) -> dict:
+        """Propose a change to this agent's recurring runs for the person you are working for: `action` is `create` (a new schedule), `update` (change the name, cadence, time zone or prompt of one), `pause`, `resume` or `delete`. Use it only when that person asked, in this conversation, for it ("warn me every working day at 9:00", "move the morning report to 8:16", "pause the weekly digest"). It records a proposal and nothing else: nothing changes until the person presses the button on the card. Runs without a prompt.
 
-        Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to use the person's own time zone, else the instance default; pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
+        Before any change to an existing schedule call `agent_schedule_list` first and take the `schedule_id` from it: you cannot see the person's schedules otherwise, and you must not guess. If the person's words could mean more than one schedule, ask ONE short clarifying question in the chat and only then propose; if they match exactly one, propose it without asking. Never create a schedule whose name already exists: `agent_schedule_list` shows the existing ones, and a create with an existing name is refused with `schedule_name_exists` and that schedule's id and terms, so propose an `update` of it with `schedule_id` instead. Mutations always carry an explicit `schedule_id`.
+
+        When the result has `confirm_in_chat` true, the web chat shows the person ONE card under your reply with exactly what will change (before and after, the next runs) and an action button (Create schedule, Apply change, Pause, Resume, Delete schedule) plus Decline: tell them to review it and press the button on that card, state the change briefly, and do not paste the link. Otherwise give them the returned `confirm_url` link and state the exact terms you proposed. Either way say the change happens only after they press the button; never say it is done. A newer proposal for the same schedule replaces the older pending one, so do not propose twice for one request. On their next message call `agent_schedule_list` to see what was applied. A deleted schedule stops future runs; runs already queued or running continue and the run history stays.
+
+        Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to keep the schedule's own time zone (update) or use the person's own (create); pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
 
         Args:
-            name: Short name of the schedule, up to 64 characters.
-            cadence: When it runs, in the grammar above.
-            prompt: The instruction sent to the agent on every run.
-            timezone: IANA time zone of the cadence; empty for the person's own.
+            name: Short name of the schedule, up to 64 characters (create: required; update: only to rename).
+            cadence: When it runs, in the grammar above (create: required; update: only to change it).
+            prompt: The instruction sent to the agent on every run (create: required; update: only to change it).
+            timezone: IANA time zone of the cadence; empty to keep or default.
+            action: `create`, `update`, `pause`, `resume` or `delete`.
+            schedule_id: The schedule's id from `agent_schedule_list`; required for every action but `create`.
 
-        Returns `{"status": "proposed", "proposal_id", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "next_runs"}`. When refused (`{"status": "denied", "reason", "message"}`) tell the person the message: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
+        Returns `{"status": "proposed", "proposal_id", "action", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "next_runs", "changed_fields"}`. When refused (`{"status": "denied", "reason", "message"}`, plus `existing` for `schedule_name_exists`) tell the person the message, or fix the call: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
         """
-        payload: dict[str, Any] = {"name": name, "schedule": cadence, "prompt": prompt}
-        if timezone.strip():
-            payload["timezone"] = timezone.strip()
+        payload: dict[str, Any] = {"action": (action or "create").strip().lower()}
+        for key, value in (("name", name), ("schedule", cadence), ("prompt", prompt), ("timezone", timezone)):
+            if value.strip():
+                payload[key] = value if key == "prompt" else value.strip()
+        if schedule_id.strip():
+            payload["schedule_id"] = schedule_id.strip()
         status, data = await _wallet_call("POST", "/api/v1/agent-schedule-proposals", json_body=payload)
         if status in (200, 201):
             from app.agent_autonomy import autonomous_agent_enabled
@@ -4229,13 +4260,43 @@ def register_foundation_tools(
             return {
                 "status": "proposed",
                 "proposal_id": data.get("id"),
+                "action": data.get("action"),
                 "confirm_in_chat": autonomous_agent_enabled(),
                 "confirm_url": data.get("confirm_url"),
                 "expires_at": data.get("expires_at"),
                 "timezone": data.get("timezone"),
                 "schedule_label": data.get("schedule_label"),
                 "next_runs": data.get("next_runs"),
+                "changed_fields": data.get("changed_fields"),
             }
+        detail = data.get("detail") if isinstance(data, dict) else None
+        if isinstance(detail, dict):
+            denied: dict[str, Any] = {
+                "status": "denied",
+                "reason": detail.get("code") or f"http_{status}",
+                "message": detail.get("message") or "",
+            }
+            if detail.get("existing"):
+                denied["existing"] = detail["existing"]
+            return denied
+        return {"status": "denied", "reason": data.get("error") or f"http_{status}", "message": ""}
+
+    @tool(read_only=True)
+    async def agent_schedule_list() -> dict:
+        """List THIS agent's own schedules and its recent schedule proposals, as the person you are working for sees them. Call it before proposing any change to an existing schedule, to get the real `schedule_id`, and on the person's next message after a proposal to see whether it was applied, declined or replaced. Works only inside the person's own live web chat with this agent.
+
+        Returns `{"agent_id", "owner_timezone", "schedules": [{"id", "name", "schedule", "schedule_label", "timezone", "prompt", "enabled", "next_run_at", "next_run_local", "last_run_at", "last_status"}], "proposals": [{"id", "action", "status", "target_schedule_id", "name", "changed_fields", "stale"}]}`; `enabled` false means paused (no next run). `status` is `pending`, `applied`, `declined`, `expired` or `superseded`. When refused (`{"status": "denied", "reason", "message"}`) tell the person the message. Mirrors ``GET /api/v1/agent-schedule-proposals/schedules``.
+        """
+        status, data = await _wallet_call("GET", "/api/v1/agent-schedule-proposals/schedules")
+        if status == 200:
+            data["proposals"] = [
+                {
+                    key: item.get(key)
+                    for key in ("id", "action", "status", "target_schedule_id", "name", "changed_fields", "stale")
+                }
+                for item in data.get("proposals", [])
+            ]
+            return data
         detail = data.get("detail") if isinstance(data, dict) else None
         if isinstance(detail, dict):
             return {
@@ -6486,8 +6547,13 @@ def register_foundation_tools(
         ``level``, ``kind``, ``status`` and their window, narrowed by ``node_id`` or ``level``
         like the tree (empty for ``level="theme"``: findings sit on Topics and
         Categories; ``counts`` always cover every finding) (``truncated`` past 200), never the conversations behind them (join ``node_id`` against the tree for names
-        and health). While Topic Findings are off, ``findings`` is
-        ``{"available": false}`` with nothing in it.
+        and health). While the ``agent_instruction_proposals`` switch is on,
+        and no ``node_id`` or ``level`` narrows them, they also carry agent
+        findings (``agent_low_success``, ``level`` ``agent``): a named agent
+        whose conversations succeed well below the rest of the instance on the
+        same Topics, with ``agent_id`` set and ``node_id`` null. While Topic
+        Findings are off, ``findings`` is ``{"available": false}`` with
+        nothing in it.
 
         Reads ``GET /api/admin/session-analysis/taxonomy[/nodes/{id}|/events|/findings]``
         (aggregates only). Requires an admin PAT, the Postgres app-state
@@ -8090,8 +8156,9 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def get_issue(issue_id: str) -> dict:
-        """One issue report and its comments — a caller's own report, or any
-        report at all when the caller is an admin.
+        """One issue report and its comments — a caller's own report, one
+        assigned to a responder group the caller is in, or any report at all
+        when the caller is an admin.
 
         Args:
             issue_id: The issue id (``iss_…``), its number (``42``/``#42``), or the
@@ -8251,6 +8318,76 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/unlink-external",
                 json={"reason": reason},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def assigned_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
+        """List the issue reports assigned to a responder group the caller is in.
+
+        Args:
+            status: active (not resolved) | open | awaiting_customer | resolved | all.
+            limit: Max rows to return.
+
+        Mirrors ``GET /api/issues/assigned`` and ``agnes issue assigned``. Needs
+        responder queues on (``404 not_found`` otherwise); ``403 not_a_responder``
+        when the caller is in no responder group.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/issues/assigned",
+                params={"status": status, "limit": limit},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return ensure_output_size(r.json(), "assigned_issues_list", hint="lower `limit` or filter by status")
+
+    @tool(read_only=False)
+    async def resolve_assigned_issue(issue_id: str, resolution_note: str | None = None) -> dict:
+        """Resolve an issue report assigned to a responder group the caller is in.
+
+        Args:
+            issue_id: The issue id, or its number.
+            resolution_note: What was done about it, shown to the reporter.
+
+        Mirrors ``POST /api/issues/{issue_id}/resolve`` and ``agnes issue resolve``,
+        with the admin resolve's refusals (``409 already_resolved``,
+        ``409 externally_managed``). Do not retry either one.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/resolve",
+                json={"resolution_note": resolution_note},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_reassign(issue_id: str, to: str, reason: str, version: int) -> dict:
+        """Move an issue report to another responder of the triage rubric.
+
+        Args:
+            issue_id: The issue id, or its number.
+            to: The responder id, from the report's ``triage.reassign_to``
+                (``get_issue``); ``default`` is the coordinators.
+            reason: Why it moves. Required; only staff see it.
+            version: The report's ``triage.version`` from ``get_issue``.
+
+        Mirrors ``POST /api/issues/{issue_id}/reassign`` and ``agnes issue reassign``.
+        ``409 changed_meanwhile`` means the report changed since it was read:
+        read it again and decide again rather than retrying with the new version.
+        ``409 withdraw_not_available``: it is linked to a support tracker ticket.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/reassign",
+                json={"to": to, "reason": reason, "version": version},
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )
@@ -14400,9 +14537,7 @@ def register_foundation_tools(
         return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
 
     @tool(read_only=True, title="Show A Workflow")
-    async def workflow_show(
-        artifact_id: str, version: int | None = None, versions_before: int | None = None
-    ) -> dict:
+    async def workflow_show(artifact_id: str, version: int | None = None, versions_before: int | None = None) -> dict:
         """Read a workflow: its versions, whether it is paused, and one version's definition as YAML.
 
         Args:
@@ -14416,7 +14551,9 @@ def register_foundation_tools(
         ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        query = {k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None}
+        query = {
+            k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None
+        }
         suffix = f"?{urlencode(query)}" if query else ""
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}{suffix}")
 
@@ -14741,8 +14878,10 @@ def register_foundation_tools(
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
         "changes": {"against_version", "against_activation_id", "steps": [{"name", "change"}], "other"},
-        "checks": [{"code", "status", "kind", "message", "path", "subject"}], "disclosure", "duration_ms",
-        "probed_connections"}``. ``changes`` lists the steps added, removed or changed against the active
+        "checks": [{"code", "status", "kind", "message", "path", "subject", "fix_text", "fix_link", "fix_url"}],
+        "disclosure", "duration_ms", "probed_connections"}``. When a check has a ``fix_url``, give the user that
+        address; when it is empty give the ``fix_link`` path and where to find it in the menu, never a host you
+        see from inside your sandbox. ``changes`` lists the steps added, removed or changed against the active
         version (every step is "added" on a first activation). Mirrors ``GET /api/workflows/{id}/readiness``
         and ``agnes workflow readiness``.
         """

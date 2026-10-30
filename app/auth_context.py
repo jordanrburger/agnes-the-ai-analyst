@@ -122,7 +122,7 @@ def _can_chat(request: Any, user: Principal, account_id: str) -> bool:
 def _features(conn: Any, *, request: Any = None, user: Principal = None, account_id: str = "") -> dict[str, bool]:
     from app.auth.provider_registry import provider_allowed
     from app.instance_config import get_agent_profiles_enabled, get_agnes_features_enabled, get_news_enabled
-    from app.web.router import _data_apps_nav_enabled
+    from app.library_page import data_apps_nav_enabled
 
     return {
         "can_chat": _can_chat(request, user, account_id),
@@ -134,7 +134,7 @@ def _features(conn: Any, *, request: Any = None, user: Principal = None, account
         # (see app/web/router.py's own `provider_allowed("password")` calls).
         # The key on the wire stays `password_auth` regardless of accessor.
         "password_auth": bool(provider_allowed("password")),
-        "data_apps": bool(_data_apps_nav_enabled()),
+        "data_apps": bool(data_apps_nav_enabled()),
     }
 
 

@@ -33,6 +33,15 @@ ADMIN2 = "admin2"
 ADMIN2_EMAIL = "admin2@test.com"
 
 
+def _error(response) -> dict:
+    import json
+    import re
+
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', response.text, re.DOTALL)
+    assert match, "the error response is not the SPA shell"
+    return json.loads(match.group(1))["error"]
+
+
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
@@ -324,10 +333,10 @@ def test_a_not_found_page_in_view_as_does_not_blame_admin_pages(va):
     client = va["client"]
     assert _enter(client).status_code == 303
     admin_refusal = client.get("/admin/access", headers={"Accept": "text/html"}, follow_redirects=False)
-    assert "Admin pages are unavailable" in admin_refusal.text
+    assert _error(admin_refusal)["reason"]["kind"] == "view_as"
     missing = client.get("/no-such-page-anywhere", headers={"Accept": "text/html"}, follow_redirects=False)
     assert missing.status_code == 404
-    assert "Admin pages are unavailable" not in missing.text
+    assert _error(missing)["reason"] is None
 
 
 def test_view_as_does_not_widen_a_target_beyond_their_own_grants(va):
@@ -827,8 +836,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
         )
 
         assert r.status_code == 400
-        assert "There is no view of yourself to open" in r.text
-        assert "/admin/users" in r.text
+        assert _error(r)["reason"] == {"kind": "view_as_self"}
         assert not client.cookies.get(VIEW_AS_COOKIE)
 
 
@@ -848,32 +856,21 @@ class TestARefusalDuringViewAsSaysWhy:
         client = va["client"]
         assert _enter(client).status_code == 303
 
-        # `Accept: text/html` on purpose: the copy under test lives in
-        # error.html, and an API-shaped request gets the JSON detail instead.
-        # Which of `require_admin`'s two guards fires first is not the point —
-        # the page branches on a live ticket, not on the detail string, so it
-        # explains the mode whichever refusal brought the reader here.
         r = client.get(
             "/admin/access",
             headers={"Accept": "text/html"},
             follow_redirects=False,
         )
         assert r.status_code == 403
-        body = r.text
-        assert "viewing as" in body.lower()
-        assert ANALYST_EMAIL in body
-        # The wrong explanation and its dead-end action are both gone.
-        assert "You paused admin mode" not in body
-        assert "/settings/access#admin-mode" not in body
-        # The way out is the banner's own control, which this page carries.
-        assert 'action="/admin/view-as/exit"' in body
+        assert _error(r)["reason"] == {"kind": "view_as", "target_email": ANALYST_EMAIL}
+        assert 'action="/admin/view-as/exit"' in r.text
 
     def test_the_paused_toggle_copy_survives_when_that_is_the_real_reason(self, va) -> None:
         """A positive control: without it, the branch above could be gutting
         the elevation case rather than sitting in front of it."""
         from pathlib import Path
 
-        src = Path("app/web/templates/error.html").read_text(encoding="utf-8")
+        src = Path("web/src/features/error-page/ErrorPage.tsx").read_text(encoding="utf-8")
         assert "You paused admin mode for this browser" in src
         assert "/settings/access#admin-mode" in src
 

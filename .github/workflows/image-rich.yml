@@ -79,6 +79,7 @@ jobs:
     needs: identity
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/macos-app.yml
     with:
       ref: ${{ needs.identity.outputs.sha }}

@@ -10,7 +10,7 @@ import {
   type IndexGroup,
   type IndexOrdering,
 } from '../../patterns'
-import { agentsState } from './AgentsUseIt'
+import { agentsState, stackAnchor } from './AgentsUseIt'
 import { cardDescription, detailsLink, EntryMark, type ColumnContext } from './columns'
 import { displayName } from './display'
 import { signInState, type Entry, type ViewId } from './types'
@@ -57,6 +57,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
         variant="invisible"
         size="small"
         aria-label={`Remove ${name} from your agents`}
+        {...stackAnchor(true)}
         title="Remove from your agents"
         onClick={() => ctx.onToggleAgents(entry, false)}
       >
@@ -70,6 +71,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
         size="small"
         aria-label={`Add ${name} to your agents`}
         onClick={() => ctx.onToggleAgents(entry, true)}
+        {...stackAnchor(false)}
       >
         <PlusIcon aria-hidden size={16} />
         Add

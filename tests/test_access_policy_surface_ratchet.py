@@ -84,6 +84,7 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    REPO_ROOT / "app" / "web" / "route_helpers.py",
     # `library_page`'s row-gathering body (incl. its `get_accessible_tables`
     # call, see the EXEMPT entry below) moved here wholesale -- the same
     # "extraction must not silently leave this ratchet's view" reasoning as
@@ -369,6 +370,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "message names the successor only to a caller who can read it; it returns table ids and the admin's "
         "note and reads or returns no row, column or value"
     ),
+    "app/worker/kinds_memory_checks.py::_catalog": (
+        "narrows the table ids memory-check drafting may name to the ones the check runner account is granted, "
+        "by comparing registry ids against that account's grants; it returns ids only and reads or returns no "
+        "row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
@@ -625,7 +631,7 @@ EXEMPT: frozenset[str] = frozenset(
         # The resolver has nothing to enforce here -- its four functions each
         # take a `table_id` and produce a relation/SQL/schema for reading that
         # table's content, and this node reads no table.
-        "app/web/router.py::_registry_href_for_metric",
+        "app/web/route_helpers.py::registry_href_for_metric",
         # The chat landing's metric FALLBACK — the suggested questions it
         # offers when no data package in reach has an authored one. Same shape
         # as `_registry_href_for_metric` above and for the same reason: it

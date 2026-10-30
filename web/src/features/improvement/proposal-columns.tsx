@@ -197,21 +197,24 @@ export function waitingColumns(
     {
       id: 'reaches',
       header: 'Reaches',
-      cell: (row) => (
-        <span className="tw:inline-flex tw:flex-col tw:gap-1">
-          <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
-          {row.domain_ids.length > 0 && (
-            <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
-              <span className="tw:text-xs tw:text-muted-foreground">Domain</span>
-              <DomainCell
-                domainIds={row.domain_ids}
-                unsharedIds={row.shared_with.unshared_domains}
-                domains={domains}
-              />
-            </span>
-          )}
-        </span>
-      ),
+      cell: (row) =>
+        row.skill ? (
+          'Not applied yet'
+        ) : (
+          <span className="tw:inline-flex tw:flex-col tw:gap-1">
+            <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+            {row.domain_ids.length > 0 && (
+              <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
+                <span className="tw:text-xs tw:text-muted-foreground">Domain</span>
+                <DomainCell
+                  domainIds={row.domain_ids}
+                  unsharedIds={row.shared_with.unshared_domains}
+                  domains={domains}
+                />
+              </span>
+            )}
+          </span>
+        ),
     },
   ]
   if (showTopic) columns.splice(3, 0, TOPIC_COLUMN)

@@ -30,6 +30,7 @@ export interface SourceFormProps {
   groupsFailed: boolean
   groupIds: string[]
   onGroupIdsChange: (ids: string[]) => void
+  partialGroupIds?: string[]
   disabled: boolean
 }
 
@@ -347,21 +348,33 @@ function AccessSection({
   groupsFailed,
   groupIds,
   onGroupIdsChange,
+  partialGroupIds = [],
   disabled,
 }: Pick<
   SourceFormProps,
-  'draft' | 'groups' | 'groupsFailed' | 'groupIds' | 'onGroupIdsChange' | 'disabled'
+  | 'draft'
+  | 'groups'
+  | 'groupsFailed'
+  | 'groupIds'
+  | 'onGroupIdsChange'
+  | 'partialGroupIds'
+  | 'disabled'
 >) {
   const [term, setTerm] = useState('')
   const toggle = (id: string) =>
     onGroupIdsChange(
       groupIds.includes(id) ? groupIds.filter((current) => current !== id) : [...groupIds, id],
     )
+  const partial = partialGroupIds
+    .filter((id) => !groupIds.includes(id))
+    .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
   const summary = groupIds.length
     ? `${groupIds.length} ${groupIds.length === 1 ? 'group' : 'groups'}`
-    : signsInPerUser(draft)
-      ? 'everyone'
-      : 'admins only'
+    : partial.length
+      ? `${partial.length} ${partial.length === 1 ? 'group' : 'groups'} with some tools`
+      : signsInPerUser(draft)
+        ? 'everyone'
+        : 'admins only'
   return (
     <BuilderSection number={4} title="Access" summary={summary} defaultOpen>
       <Note tone="neutral">
@@ -369,6 +382,11 @@ function AccessSection({
           ? 'Members of these groups can connect their own account. With no group chosen, everyone can.'
           : 'These groups get the enabled tools once the source is registered.'}
       </Note>
+      {partial.length > 0 && (
+        <Note tone="neutral">
+          {`Also granted some of its tools, one by one: ${partial.join(', ')}. Change those grants on the source's page.`}
+        </Note>
+      )}
       {groupsFailed ? (
         <Note tone="warn">Could not load the groups — try reloading.</Note>
       ) : !groups ? (

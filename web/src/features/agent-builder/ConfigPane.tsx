@@ -12,6 +12,7 @@ export interface ConfigPaneProps {
   onMoreOpenChange: (open: boolean) => void
   onEdit: <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) => void
   sections?: ReactNode
+  banner?: ReactNode
   moreSections?: ReactNode
   children?: ReactNode
 }
@@ -22,7 +23,7 @@ function AddressField({ agent }: { agent: BuilderAgent }) {
   return (
     <FormGroup>
       <Label htmlFor={id}>Address for scripts and the CLI</Label>
-      <TextInput id={id} value={agent.slug} readOnly />
+      <TextInput id={id} data-ag-field="address" value={agent.slug} readOnly />
       <FormGroup.Help>{addressHint(agent.status)}</FormGroup.Help>
     </FormGroup>
   )
@@ -36,14 +37,21 @@ export function ConfigPane({
   onMoreOpenChange,
   onEdit,
   sections,
+  banner,
   moreSections,
   children,
 }: ConfigPaneProps) {
   return (
     <>
+      {banner}
       <IdentitySection number={1} agent={agent} readOnly={readOnly} onEdit={onEdit} />
       {sections}
-      <Collapsible open={moreOpen} onOpenChange={onMoreOpenChange} className="builder-section">
+      <Collapsible
+        open={moreOpen}
+        onOpenChange={onMoreOpenChange}
+        className="builder-section builder-section--group"
+        data-ag-more=""
+      >
         <div className="builder-section__head">
           <Collapsible.Trigger className="builder-section__toggle">
             <h3>More settings</h3>

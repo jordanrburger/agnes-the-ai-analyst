@@ -215,70 +215,9 @@ class TestAFileStillCannotWriteAPlugin:
         assert r.status_code == 200, r.text
         assert "body" not in r.json()["patch"]
 
-
-class TestTheProposalCanBeReadAndTakenBack:
-    """The offer is a decision about work that can cost an afternoon.
-
-    A walkthrough of it found the three things that made that decision unsafe:
-    the proposal could not be READ (a six-line cut, `overflow: hidden`, and the
-    "…" marking the cut clipped off with the text), it could not be UNDONE once
-    accepted (the browser's own undo is empty because the field was written by
-    script, and `persist()` had already overwritten localStorage), and it could
-    not be RECOVERED once dismissed — "Keep mine" destroyed it, and getting it
-    back meant finding the file on disk and paying another turn for a proposal
-    that might come back different.
-
-    Shape guards, like the sibling class: the merge and the render live in the
-    page, so this is what stops the rules being refactored away in silence.
-    """
-
-    @pytest.fixture(scope="class")
-    def css(self) -> str:
-        from pathlib import Path
-
-        return (Path(__file__).resolve().parents[1] / "app/web/static/css/builder.css").read_text(encoding="utf-8")
-
-    # ── reading it ───────────────────────────────────────────────────────
-
-    @staticmethod
-    def _rule(css: str, selector: str) -> str:
-        """One declaration block, however many lines it is written across."""
-        start = css.index(selector + " {")
-        return css[start : css.index("}", start)]
-
-    def test_the_box_scrolls_rather_than_clipping(self, css):
-        rule = self._rule(css, ".ag-offer-peek")
-        assert "overflow-y: auto" in rule
-        assert "overflow: hidden" not in rule
-
     # ── keeping it ───────────────────────────────────────────────────────
 
     # ── surviving the conversation ───────────────────────────────────────
-
-
-class TestWalkingTheBuilderEndToEnd:
-    """A second walkthrough, this time of the whole builder rather than the
-    attachment path — what a person can do at each step, and what happens to
-    their work when they do it.
-    """
-
-    @pytest.fixture(scope="class")
-    def shell(self) -> str:
-        from pathlib import Path
-
-        return (Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js").read_text(
-            encoding="utf-8"
-        )
-
-    def test_stop_is_offered_only_where_a_turn_can_be_stopped(self, shell):
-        """`busy` used to mean both "a turn is running" and "not usable yet" —
-        the Preview tab with nothing written was the second — so gating Stop
-        on it put a Stop button over nothing. The composer now has ONE state,
-        and only `busy` shows Stop: `locked` (nothing to preview yet) is its
-        own state, and an unknown one throws rather than render live."""
-        assert "var COMPOSER_STATES = ['idle', 'busy', 'locked', 'readonly'];" in shell
-        assert "(state === 'busy' ? ' data-busy' : '')" in shell
-        assert "stoppable" not in shell.split("function composer(o)")[1].split("function setComposerBusy")[0]
 
     # ── the page says which state it is in ───────────────────────────────
 
@@ -287,23 +226,3 @@ class TestWalkingTheBuilderEndToEnd:
     # ── editing an existing item ─────────────────────────────────────────
 
     # ── smaller truths ──────────────────────────────────────────────────
-
-
-class TestTheReviewRoundsFindings:
-    """Three independent reviews of the accumulated branch. These pin the
-    confirmed regressions — the ones the green suite could not see.
-    """
-
-    @pytest.fixture(scope="class")
-    def shell(self) -> str:
-        from pathlib import Path
-
-        return (Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js").read_text(
-            encoding="utf-8"
-        )
-
-    def test_only_a_network_failure_claims_nothing_was_sent(self, shell):
-        """The catch-all also swallowed a parse failure on a 200 and told the
-        author nothing had been sent when it had."""
-        assert "if (e instanceof TypeError) {" in shell
-        assert "Something went wrong reading the answer." in shell

@@ -3,12 +3,27 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_findings_config
+from app.instance_config import (
+    get_agent_findings_config,
+    get_session_analysis_clustering_config,
+    get_session_analysis_findings_config,
+)
 from src.repositories import (
     RequiresPostgresBackend,
+    agent_prompt_bindings_repo,
+    agents_repo,
     jobs_repo,
     session_taxonomy_repo,
     session_topic_findings_repo,
+)
+from src.session_analysis.agent_findings import (
+    AGENT_LOW_SUCCESS,
+    AgentFindingThresholds,
+    EditableInstructions,
+    qualify,
+)
+from src.session_analysis.agent_findings import (
+    evaluate as evaluate_agents,
 )
 from src.session_analysis.topic_findings import (
     EVIDENCE_SAMPLE,
@@ -52,17 +67,116 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
                     _stats(level, row, signals.get(row["node_id"], {})), baseline, cfg
                 ).items():
                     holding[(row["node_id"], kind)] = (level, metrics)
-        outcome = _apply(findings, holding, cfg=cfg, since=since, now=now, last_run=_last_run(now))
+        last_run = _last_run(now)
+        outcome = _apply(findings, holding, cfg=cfg, since=since, now=now, last_run=last_run)
+        agent_cfg = get_agent_findings_config()
+        if agent_cfg is not None:
+            outcome["agents"] = _run_agents(
+                findings, cfg=agent_cfg, since=since, now=now, last_run=_last_run(now, agents=True)
+            )
     from app.worker.kinds_skill_draft import enqueue_after_findings
 
     enqueue_after_findings(now)
     return {"status": "ok", "baseline_conversations": baseline.conversations, **outcome}
 
 
-def _last_run(now: datetime) -> datetime | None:
+_SOURCES = {"editor": "inline", "artifact": "artifact", "git": "git"}
+
+
+def editable_instructions(agent_id: str) -> EditableInstructions:
+    from src.personal_agent.provisioning import AGENT_INSTRUCTIONS, PREVIOUS_AGENT_INSTRUCTIONS, is_personal_agent
+
+    agent = agents_repo().get_by_id(agent_id)
+    if agent is None or agent.get("deleted_at") is not None:
+        return EditableInstructions(None, "agent_missing")
+    if agent.get("is_default"):
+        return EditableInstructions(None, "default_agent")
+    source = _SOURCES.get(agent_prompt_bindings_repo().get(agent_id)["source_mode"])
+    if source is None:
+        return EditableInstructions(None, "unknown_source")
+    built_in = {"", AGENT_INSTRUCTIONS, *PREVIOUS_AGENT_INSTRUCTIONS}
+    if source == "inline" and is_personal_agent(agent_id) and (agent.get("system_prompt") or "") in built_in:
+        return EditableInstructions(None, "personal_agent_built_in")
+    return EditableInstructions(source)
+
+
+def _qualification(
+    findings: Any,
+    agent_id: str,
+    metrics: dict[str, Any],
+    *,
+    topic_ids: list[str],
+    since: datetime,
+    until: datetime,
+    now: datetime,
+    cfg: AgentFindingThresholds,
+) -> dict[str, Any]:
+    explained_by = findings.agent_explained_by(
+        agent_id=agent_id, topic_ids=topic_ids, since=since, until=until, recent=now - timedelta(days=cfg.window_days)
+    )
+    result = qualify(metrics, explained_by=explained_by, instructions=editable_instructions(agent_id), t=cfg)
+    return {**result, "checked_at": now.isoformat()}
+
+
+def _run_agents(
+    findings: Any, *, cfg: AgentFindingThresholds, since: datetime, now: datetime, last_run: datetime | None
+) -> dict[str, int]:
+    holding = evaluate_agents(findings.agent_cells(since=since, until=now), cfg, subjects=findings.named_agents())
+    latest = findings.latest_agent()
+    counts = {"opened": 0, "held": 0, "resolved": 0, "qualified": 0}
+    for agent_id in sorted({agent for agent, _ in latest} | set(holding)):
+        current = latest.get((agent_id, AGENT_LOW_SUCCESS))
+        action = reconcile(current, holds=agent_id in holding, now=now, window_days=cfg.window_days, last_run=last_run)
+        if action == "resolve" and current is not None:
+            findings.resolve(current["id"], now=now)
+            counts["resolved"] += 1
+            continue
+        if action == "hold" and current is not None:
+            findings.hold(current["id"], window_end=now, now=now)
+            counts["held"] += 1
+            if current["status"] == "open":
+                fresh = {key: value for key, value in holding[agent_id].items() if not key.startswith("_")}
+                qualification = _qualification(
+                    findings,
+                    agent_id,
+                    fresh,
+                    topic_ids=holding[agent_id]["_topic_ids"],
+                    since=since,
+                    until=now,
+                    now=now,
+                    cfg=cfg,
+                )
+                findings.qualify(current["id"], qualification=qualification, now=now)
+                counts["qualified"] += int(qualification["qualifies"])
+        elif action == "open":
+            metrics = dict(holding[agent_id])
+            topic_ids = metrics.pop("_topic_ids")
+            qualification = _qualification(
+                findings, agent_id, metrics, topic_ids=topic_ids, since=since, until=now, now=now, cfg=cfg
+            )
+            findings.open(
+                agent_id=agent_id,
+                kind=AGENT_LOW_SUCCESS,
+                window_start=since,
+                window_end=now,
+                metrics=metrics,
+                evidence=findings.agent_evidence(
+                    agent_id=agent_id, topic_ids=topic_ids, since=since, until=now, limit=EVIDENCE_SAMPLE
+                ),
+                qualification=qualification,
+                now=now,
+            )
+            counts["opened"] += 1
+            counts["qualified"] += int(qualification["qualifies"])
+    return counts
+
+
+def _last_run(now: datetime, *, agents: bool = False) -> datetime | None:
     for job in jobs_repo().list(kind=FINDINGS_KIND, status="done", limit=20):
         result = (job.get("payload_json") or {}).get("result") or {}
         finished = job.get("finished_at")
+        if agents and "agents" not in result:
+            continue
         if result.get("status") == "ok" and finished is not None and finished < now:
             return finished
     return None

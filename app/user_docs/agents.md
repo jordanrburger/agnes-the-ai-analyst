@@ -248,6 +248,22 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   only, not in Slack or Teams. Your time zone is the one in your personal
   agent settings, else the instance default.
 
+- **Ask your agent to change them:** where the chat card is switched on, say
+  in plain words what you want about the agent's schedules: "move the morning
+  report to 8:16", "pause the weekly digest", "resume it", "delete the Friday
+  check", "run it in Prague time". The agent looks at the agent's schedules
+  first; if your words could mean several, it asks you once which one, then
+  puts one card under its reply. The card says what it will do (Change
+  schedule, Pause, Resume or Delete), shows each changed field as before and
+  after, and the next runs after the change. Press **Apply change**, **Pause**,
+  **Resume** or **Delete schedule**, or **Decline**; the list on the Agents
+  page updates by itself. Nothing changes until you press the button. If the
+  schedule was edited after the card appeared, or the agent proposed again for
+  the same schedule, the card says so and has no buttons: ask the agent again.
+  A deleted schedule stops future runs; a run already queued or running
+  finishes and the run history stays. Pausing and deleting also work while the
+  agent is paused.
+
 **When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with
@@ -739,6 +755,18 @@ runtime. If it is turned off later, an agent set to tools only runs in a
 sandbox again until it is turned back on. The same setting is
 `agnes agent update <slug> --runtime tools` (or `--runtime sandbox`), and
 `runtime` in the agent API; `agnes agent show <slug>` prints it.
+
+Your admin can also turn on **shadow runs**, which measure whether a cheaper
+model would answer as well as the one your agent uses. Some runs of agents on
+tools only, the ones that only read, are then repeated in the background on
+other models after the real answer is delivered, and a model compares the two
+answers. A shadow run can only read: it changes nothing, is never delivered or
+shown to you, and does not count toward your daily spend or the agent's
+budgets. Admins can see its answer and the comparison, and the results per
+model with `agnes admin telemetry shadow-runs`. A private
+conversation, or one that read your Personal Knowledge Repository, is never
+repeated, and when a conversation becomes private later, the answers kept
+from its shadow runs are removed.
 
 ## For technical users: CLI and API
 

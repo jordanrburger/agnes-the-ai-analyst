@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from app.web import router
+from app.web import library_state
 from types import SimpleNamespace
 
 _SCOPE = SimpleNamespace(cache_key=(), sp_enforced=False)
@@ -48,13 +48,13 @@ class _FailingFactsRepo(_SlowFactsRepo):
 
 @pytest.fixture(autouse=True)
 def _clear_cache():
-    with router._facts_summary_cache_lock:
-        router._facts_summary_cache.clear()
-        router._facts_summary_inflight.clear()
+    with library_state.facts_summary_cache_lock:
+        library_state.facts_summary_cache.clear()
+        library_state.facts_summary_inflight.clear()
     yield
-    with router._facts_summary_cache_lock:
-        router._facts_summary_cache.clear()
-        router._facts_summary_inflight.clear()
+    with library_state.facts_summary_cache_lock:
+        library_state.facts_summary_cache.clear()
+        library_state.facts_summary_inflight.clear()
 
 
 def _hammer(repo, *, threads: int = 6, user=None):
@@ -64,7 +64,7 @@ def _hammer(repo, *, threads: int = 6, user=None):
 
     def go():
         try:
-            results.append(router._cached_collection_facts_summary(repo, user, _SCOPE, "c1", limit=20, offset=0))
+            results.append(library_state.cached_collection_facts_summary(repo, user, _SCOPE, "c1", limit=20, offset=0))
         except Exception as e:  # noqa: BLE001 - recorded for the assertions
             errors.append(e)
 
@@ -96,12 +96,12 @@ def test_a_failing_leader_does_not_cache_the_error_or_strand_peers():
     assert all(isinstance(e, RuntimeError) for e in errors)
     # Nothing was cached, and no in-flight marker was left behind to block
     # the next attempt.
-    with router._facts_summary_cache_lock:
-        assert router._facts_summary_cache == {}
-        assert router._facts_summary_inflight == {}
+    with library_state.facts_summary_cache_lock:
+        assert library_state.facts_summary_cache == {}
+        assert library_state.facts_summary_inflight == {}
 
     ok = _SlowFactsRepo(delay=0.01)
-    router._cached_collection_facts_summary(ok, {"id": "u1"}, _SCOPE, "c1", limit=20, offset=0)
+    library_state.cached_collection_facts_summary(ok, {"id": "u1"}, _SCOPE, "c1", limit=20, offset=0)
     assert ok.calls == 1, "the key must still be computable after a failure"
 
 
@@ -117,10 +117,10 @@ def test_different_callers_do_not_share_a_flight():
 
 def test_one_caller_on_two_credential_surfaces_does_not_share_a_result():
     repo = _SlowFactsRepo(delay=0.01)
-    router._cached_collection_facts_summary(
+    library_state.cached_collection_facts_summary(
         repo, {"id": "admin", "credential_surface": "all"}, _SCOPE, "c1", limit=20, offset=0
     )
-    router._cached_collection_facts_summary(
+    library_state.cached_collection_facts_summary(
         repo, {"id": "admin", "credential_surface": "stack"}, _SCOPE, "c1", limit=20, offset=0
     )
     assert repo.calls == 2

@@ -261,7 +261,7 @@ def test_admin_listing_shows_purchased_source_read_only(env):
     assert detail["purchased_access_id"] == env["access"]["id"]
     assert detail["editable"] is False
     page = env["client"].get(f"/admin/mcp-sources/{env['sid']}/edit", headers=env["admin"])
-    assert page.status_code == 409
+    assert page.status_code == 403
 
 
 def test_classification_failure_is_a_typed_response(env, monkeypatch):

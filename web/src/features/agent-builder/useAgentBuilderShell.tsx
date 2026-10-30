@@ -1,15 +1,25 @@
 import { Button, Tooltip, TooltipProvider } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction, StateView, type OverflowMenuItem } from '../../patterns'
+import {
+  ConfirmAction,
+  StateView,
+  StatusMark,
+  type DetailPageProps,
+  type OverflowMenuItem,
+} from '../../patterns'
+import { Share2 } from '@keboola/design/icons'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { BuilderShellProps } from '../../patterns/BuilderShell'
 import type { LeaveCopy } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
+import { AgentPane } from '../chat/AgentPane'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import type { AboutInfo } from './aboutModel'
 import { agentBuilderApi } from './api'
 import { BuildPane } from './BuildPane'
 import { ChannelsSection } from './ChannelsSection'
@@ -19,21 +29,35 @@ import { BoundariesSection } from './BoundariesSection'
 import { ConfigPane } from './ConfigPane'
 import { plannedSurfaces } from './ingredients'
 import { InstructionHistorySection } from './InstructionHistorySection'
+import { LeadTabs, type LeadTab } from './LeadTabs'
 import {
   displayName,
   isSharedOrWaiting,
   sharingChip,
+  sharingChips,
+  type ShareChip,
   sharingTip,
   type BuilderAgent,
   type IndexRow,
 } from './model'
+import { PreviewPane } from './PreviewPane'
 import { SchedulesSection } from './SchedulesSection'
 import { StandingSection } from './StandingSection'
+import { RECIPIENT_NOTE, useAboutPage } from './useAboutPage'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
 import { useAutonomy, type AutonomyTarget } from './useAutonomy'
 import { useHiddenSection } from './useHiddenSection'
+import { ActionPolicySection } from './ActionPolicySection'
+import { InstructionsArtifactSection, instructionsHidden } from './InstructionsArtifactSection'
+import { SpendingSection } from './SpendingSection'
+import { VoiceSection } from './VoiceSection'
+import { moreKey, useMoreWork } from './useMoreWork'
+import { useBuilderVoice } from './useBuilderVoice'
+import { focusField } from './useBuilderSchedules'
+import { isCoreSection, linkedSection, SectionLinkContext } from './sectionLink'
 import { channelsHidden } from './channels'
 import { historyHidden } from './instructionHistory'
+import { useBuilderPreview } from './useBuilderPreview'
 import { useIngredientSections } from './useIngredientSections'
 import { useScheduleTemplate } from './useScheduleTemplate'
 
@@ -60,26 +84,53 @@ function headerStatus(row: IndexRow | null, agent: BuilderAgent) {
   return { label: agentStatusLabel(row), tone: agentStatus(row).tone }
 }
 
+const CHIP_MARK = { declined: 'stopped', waiting: 'draft' } as const
+
+function ShareChipView({ chip }: { chip: ShareChip }) {
+  if (chip.tone === 'declined' || chip.tone === 'waiting')
+    return <StatusMark tone={CHIP_MARK[chip.tone]} label={chip.label} />
+  return <span className="tw:text-muted-foreground">{chip.label}</span>
+}
+
 function ShareButton({ row, onClick }: { row: IndexRow | null; onClick: () => void }) {
-  const chip = sharingChip(row ?? undefined)
+  const chips = sharingChips(row ?? undefined)
   const tip = sharingTip(row ?? undefined)
   return (
     <TooltipProvider>
       <Tooltip tooltip={tip} placement="bottom">
-        <Button variant="secondary" aria-label={`Share. ${chip}. ${tip}`} onClick={onClick}>
-          Share · {chip}
+        <Button
+          variant="secondary"
+          aria-label={`Share. ${sharingChip(row ?? undefined)}. ${tip}`}
+          onClick={onClick}
+        >
+          <Share2 aria-hidden />
+          Share
+          {chips.map((chip) => (
+            <ShareChipView key={chip.label} chip={chip} />
+          ))}
         </Button>
       </Tooltip>
     </TooltipProvider>
   )
 }
 
+export interface AgentBuilderView {
+  shell: BuilderShellProps
+  about: DetailPageProps<AboutInfo> | null
+}
+
+const previewNote = (isNew: boolean) =>
+  isNew
+    ? 'A real session with this agent. Your first message saves it as a draft.'
+    : 'A real session with this agent, using the configuration on the right.'
+
 export function useAgentBuilderShell(
   api: ApiClient,
   search: BuilderSearch,
   isAdmin: boolean,
-): BuilderShellProps {
+): AgentBuilderView {
   const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
+  const moreOpenNow = useRef(false)
   const builder = useAgentBuilder(api, search, {
     onCreated: (created) => afterCreate.current(created),
   })
@@ -89,7 +140,10 @@ export function useAgentBuilderShell(
     builder.isNew,
   )
   useEffect(() => {
-    afterCreate.current = scheduleTemplate.onCreated
+    afterCreate.current = (created) => {
+      setMoreChoice({ id: created.id, open: moreOpenNow.current })
+      return scheduleTemplate.onCreated(created)
+    }
   })
   const queryClient = useQueryClient()
   const [sharing, setSharing] = useState(false)
@@ -97,6 +151,80 @@ export function useAgentBuilderShell(
   const [deleting, setDeleting] = useState(false)
   const client = agentBuilderApi(api)
   const ready = builder.load.kind === 'ready' ? builder.load : null
+  const recipient = !!ready && !builder.editable && !builder.isNew
+  const readyId = ready?.agent.id ?? null
+  const wantsInstructions =
+    search.focus === 'instructions' ||
+    search.section === 'identity' ||
+    (search.focus === 'prompt' && !search.schedule && !search.newSchedule)
+  const scrolledFor = useRef<string | null>(null)
+  const scrollSection = search.schedule || search.newSchedule ? null : linkedSection(search.section)
+  useEffect(() => {
+    const scrollKey = `${readyId}:${scrollSection}`
+    if (!readyId || !scrollSection || scrolledFor.current === scrollKey) return
+    scrolledFor.current = scrollKey
+    let moved = false
+    const mark = () => {
+      moved = true
+    }
+    const events = ['wheel', 'touchmove', 'keydown'] as const
+    for (const event of events) window.addEventListener(event, mark, { once: true, passive: true })
+    const bring = (smooth: boolean) => {
+      if (moved) return
+      document.getElementById(sectionId(scrollSection))?.scrollIntoView({
+        block: 'start',
+        behavior:
+          smooth && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+            ? 'smooth'
+            : 'auto',
+      })
+    }
+    requestAnimationFrame(() => bring(true))
+    const timers = [600, 1500].map((ms) => window.setTimeout(() => bring(false), ms))
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer)
+      for (const event of events) window.removeEventListener(event, mark)
+    }
+  }, [readyId, scrollSection])
+  const focusedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!readyId || recipient || !wantsInstructions || focusedFor.current === readyId) return
+    focusedFor.current = readyId
+    const field = () =>
+      document.querySelector<HTMLTextAreaElement>('textarea[data-ag-field="instructions"]')
+    focusField(field)
+    requestAnimationFrame(() => {
+      const box = field()
+      box?.setSelectionRange(box.value.length, box.value.length)
+    })
+  }, [readyId, recipient, wantsInstructions])
+  const preview = useBuilderPreview(api, builder, recipient)
+  const about = useAboutPage(
+    api,
+    recipient && ready
+      ? {
+          agent: ready.agent,
+          row: ready.row,
+          context: ready.context,
+          status: headerStatus(ready.row, ready.agent),
+        }
+      : null,
+    preview,
+  )
+  const navigate = useNavigate()
+  const [focusKey, setFocusKey] = useState(0)
+  const tab: LeadTab = search.tab ?? 'build'
+  const setTab = (next: LeadTab) => {
+    if (next === 'preview') setFocusKey((key) => key + 1)
+    void navigate({
+      to: '/agents/build',
+      search: (prev: BuilderSearch) => ({
+        ...prev,
+        tab: next === 'preview' ? ('preview' as const) : undefined,
+      }),
+      replace: true,
+    })
+  }
   const standingShown = !!ready?.context.switches.standing_instructions && !builder.isNew
   const firstIngredient = standingShown ? 3 : 2
   const ingredients = useIngredientSections(api, {
@@ -124,13 +252,20 @@ export function useAgentBuilderShell(
   })
   const [moreChoice, setMoreChoice] = useState<{ id: string; open: boolean } | null>(null)
   const [committing, setCommitting] = useState(false)
+  const [composerWork, setComposerWork] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
   const [scrollTo, setScrollTo] = useState<string | null>(null)
   const agentId = ready?.agent.id ?? ''
-  const openSections = openState.id === agentId ? openState.open : { approvals: !!search.tool }
+  const linked = linkedSection(search.section)
+  const initialOpen: Record<string, boolean> = {
+    approvals: !!search.tool,
+    ...(linked ? { [linked]: true } : {}),
+  }
+  const openSections = openState.id === agentId ? openState.open : initialOpen
   const setOpenSections = (change: (was: Record<string, boolean>) => Record<string, boolean>) =>
     setOpenState((was) => ({
       id: agentId,
-      open: change(was.id === agentId ? was.open : { approvals: !!search.tool }),
+      open: change(was.id === agentId ? was.open : initialOpen),
     }))
   const moreOpen =
     moreChoice?.id === agentId
@@ -138,8 +273,18 @@ export function useAgentBuilderShell(
       : (isAdmin && !builder.isNew) ||
         (!!ready && plannedSurfaces(ready.agent.surfaces) > 0) ||
         autonomy.customized ||
-        !!search.tool
+        !!search.tool ||
+        (!!linked && !isCoreSection(linked))
   const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
+  const [seenLink, setSeenLink] = useState(linked)
+  if (seenLink !== linked) {
+    setSeenLink(linked)
+    if (linked) {
+      setOpenSections((was) => ({ ...was, [linked]: true }))
+      if (!isCoreSection(linked)) setMoreChoice({ id: agentId, open: true })
+    }
+  }
+  moreOpenNow.current = moreOpen
   useEffect(() => {
     if (!scrollTo) return
     document
@@ -152,14 +297,23 @@ export function useAgentBuilderShell(
     ['agent-builder', 'instruction-history', agentId],
     historyHidden,
   )
-  const sectionWork = autonomy.pending
+  const ownerId = ready && !builder.isNew && ready.row?.ownership.kind === 'mine' ? agentId : null
+  const voiceOn = !!ready?.context.voice.available
+  const more = useMoreWork(api, ownerId, voiceOn)
+  const voiceBar = useBuilderVoice(api, voiceOn)
+  const instructionsGone = useHiddenSection(
+    moreKey(agentId, 'instruction-artifact'),
+    instructionsHidden,
+  )
+  const sectionWork = [...autonomy.pending, ...more.pending]
   const saveAll = async () => {
     if (builder.isNew) return builder.save()
     const agentChanged = builder.dirty
     if (agentChanged && !(await builder.save({ quiet: true }))) return null
     setCommitting(true)
     try {
-      const failed = await autonomy.commit()
+      if (agentChanged) await more.policy.reloadTools()
+      const failed = [...(await autonomy.commit()), ...(await more.commit())]
       if (failed.length) {
         setOpenSections((was) => ({
           ...was,
@@ -196,8 +350,9 @@ export function useAgentBuilderShell(
   })
 
   if (builder.load.kind !== 'ready') {
-    return {
+    const shell: BuilderShellProps = {
       header: { title: 'Agent', back: BACK },
+      tabParam: 'tab',
       configLabel: 'Configuration',
       config: null,
       chatLabel: 'Build',
@@ -210,12 +365,14 @@ export function useAgentBuilderShell(
         ? { config: <StateView state="loading" message="Loading agent…" /> }
         : {}),
     }
+    return { shell, about: null }
   }
 
   const { agent, row, context } = builder.load
   const { isNew, editable } = builder
   const saving = builder.saving || committing
   const dirty = builder.dirty || sectionWork.length > 0
+  const pendingWork = dirty || (builder.isNew && composerWork)
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
   const canShare =
@@ -250,6 +407,7 @@ export function useAgentBuilderShell(
     </Button>
   )
   const draftShared = agent.status === 'draft' && canShare
+  const sharedEditor = !isNew && row?.ownership.kind === 'shared'
 
   const menu: OverflowMenuItem[] = isNew
     ? []
@@ -257,7 +415,9 @@ export function useAgentBuilderShell(
         ...(owner && !agent.is_default
           ? [{ label: 'Save as template…', onSelect: () => setTemplating(true) }]
           : []),
-        { label: 'Agent panel', href: `/agents?open=${encodeURIComponent(agent.id)}` },
+        ...(context.switches.agent_panel && !agent.is_default
+          ? [{ label: 'Agent panel', onSelect: () => setPanelOpen(true) }]
+          : []),
         ...(draftShared && !blocker
           ? [{ label: 'Mark ready', onSelect: builder.toggleStatus }]
           : []),
@@ -274,14 +434,15 @@ export function useAgentBuilderShell(
     back: { href: builder.exit, label: BACK.label },
     mark: isNew ? undefined : <AgentAvatar seed={agent.id} size={32} kind="named" />,
     status: headerStatus(row, agent),
-    subtitle: !editable
-      ? row?.ownership.owner_name
-        ? `Owned by ${row.ownership.owner_name}`
-        : 'Shared with you'
-      : dirty && !isNew
-        ? 'Unsaved changes'
-        : undefined,
-    ...(editable
+    subtitle:
+      !editable || sharedEditor ? (
+        <span title="Shared with you — only the owner can edit or delete it">
+          {row?.ownership.owner_name ? `Owned by ${row.ownership.owner_name}` : 'Shared with you'}
+        </span>
+      ) : dirty && !isNew ? (
+        'Unsaved changes'
+      ) : undefined,
+    ...(editable && !sharedEditor
       ? isNew
         ? { secondaryAction: saveButton, primaryAction: markReady }
         : {
@@ -299,6 +460,9 @@ export function useAgentBuilderShell(
 
   const dialogs = (
     <>
+      {panelOpen && (
+        <AgentPane api={api} agentId={agent.id} sheet onClose={() => setPanelOpen(false)} />
+      )}
       {sharing && (
         <ShareDialog
           api={api}
@@ -322,6 +486,7 @@ export function useAgentBuilderShell(
         agentRole={agent.role}
         editHref={`/agents/build?open=${encodeURIComponent(agent.id)}&section=identity`}
         busy={saveTemplate.isPending}
+        savesFirst={builder.dirty}
         problem={saveTemplate.error ? saveTemplateProblem(saveTemplate.error) : null}
         onCancel={() => {
           setTemplating(false)
@@ -341,107 +506,198 @@ export function useAgentBuilderShell(
     </>
   )
 
-  const afterAutonomy = firstIngredient + 4 + (target ? AUTONOMY_KEYS.length : 0)
-  const boundariesNumber =
-    owner && !isNew
-      ? afterAutonomy +
-        (channelsGone ? 0 : 1) +
-        (context.switches.instruction_history && !historyGone ? 1 : 0)
-      : firstIngredient + 4
-  return {
+  const mineOwner = owner && !isNew
+  const firstMore = firstIngredient + 4
+  const ownerSpending = !!target && mineOwner && !!context.wallet
+  const recipientSpending = !isNew && !!context.wallet && row?.ownership.kind === 'shared'
+  const spendingAgent = {
+    id: agent.id,
+    slug: agent.slug ?? '',
+    owner: mineOwner,
+    scoped: autonomy.facts.data?.scoped ?? false,
+  }
+  const chrome = (key: string, number: number) => ({
+    number,
+    id: sectionId(key),
+    open: !!openSections[key],
+    onOpenChange: (open: boolean) => setOpenSections((was) => ({ ...was, [key]: open })),
+  })
+  const voiceStart =
+    firstMore +
+    (target ? AUTONOMY_KEYS.length + (ownerSpending ? 1 : 0) : 0) +
+    (recipientSpending ? 1 : 0)
+  const instructionsShown = mineOwner && voiceOn && !instructionsGone
+  const voiceShown = mineOwner && voiceOn && !more.voice.hidden
+  const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
+  const afterAutonomy = policyNumber + (mineOwner ? 1 : 0)
+  const boundariesNumber = mineOwner
+    ? afterAutonomy +
+      (channelsGone ? 0 : 1) +
+      (context.switches.instruction_history && !historyGone ? 1 : 0)
+    : voiceStart
+  const shell: BuilderShellProps = {
     header,
     configLabel: 'Configuration',
     configHint: 'what this agent is, editable by hand',
     config: (
-      <ConfigPane
-        agent={agent}
-        isNew={isNew}
-        readOnly={!editable}
-        moreOpen={moreOpen}
-        onMoreOpenChange={setMoreOpen}
-        onEdit={builder.edit}
-        sections={
-          <>
-            {standingShown && (
-              <StandingSection api={api} agentId={agent.id} owner={owner} number={2} />
-            )}
-            {ingredients.sections}
-            <SchedulesSection
-              number={firstIngredient + 2}
-              agentId={agent.id}
-              slug={agent.slug}
-              isNew={isNew}
-              draft={agent.status === 'draft'}
-              plugins={agent.plugins}
-              defaultOpen={
-                search.section === 'schedules' || !!search.schedule || !!search.newSchedule
-              }
-              template={scheduleTemplate.template}
-              api={api}
-              enabled={!isNew && row?.ownership.kind !== 'shared'}
-              link={{
-                schedule: search.schedule,
-                newSchedule: search.newSchedule,
-                focus: search.focus,
-              }}
-            />
-          </>
-        }
-        moreSections={
-          <>
-            {ingredients.moreSections}
-            {target && (
-              <AutonomySections
-                key={target.id}
-                autonomy={autonomy}
-                first={firstIngredient + 4}
-                open={{
-                  isOpen: (key) => !!openSections[key],
-                  setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
-                }}
-                inboundEnabled={context.switches.inbound_triggers}
-                toolsRuntime={context.switches.tools_runtime}
-              />
-            )}
-            {owner && !isNew && (
-              <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
-            )}
-            {owner && !isNew && context.switches.instruction_history && (
-              <InstructionHistorySection
-                api={api}
+      <SectionLinkContext.Provider value={linked}>
+        <ConfigPane
+          agent={agent}
+          isNew={isNew}
+          readOnly={!editable}
+          banner={voiceBar}
+          moreOpen={moreOpen}
+          onMoreOpenChange={setMoreOpen}
+          onEdit={builder.edit}
+          sections={
+            <>
+              {standingShown && (
+                <StandingSection api={api} agentId={agent.id} owner={owner} number={2} />
+              )}
+              {ingredients.sections}
+              <SchedulesSection
+                number={firstIngredient + 2}
                 agentId={agent.id}
                 slug={agent.slug}
-                instructions={agent.instructions}
-                dirty={builder.dirty}
-                number={afterAutonomy + (channelsGone ? 0 : 1)}
-                onRestored={builder.adoptInstructions}
+                isNew={isNew}
+                draft={agent.status === 'draft'}
+                plugins={agent.plugins}
+                defaultOpen={
+                  search.section === 'schedules' || !!search.schedule || !!search.newSchedule
+                }
+                template={scheduleTemplate.template}
+                api={api}
+                enabled={!isNew && row?.ownership.kind !== 'shared'}
+                link={{
+                  schedule: search.schedule,
+                  newSchedule: search.newSchedule,
+                  focus: search.focus,
+                }}
               />
-            )}
-            <BoundariesSection
-              number={boundariesNumber}
-              facts={autonomy.facts.data}
-              limits={context.daily_limit}
-            />
-          </>
-        }
-      >
-        {dialogs}
-      </ConfigPane>
+            </>
+          }
+          moreSections={
+            <>
+              {ingredients.moreSections}
+              {target && (
+                <AutonomySections
+                  key={target.id}
+                  autonomy={autonomy}
+                  first={firstIngredient + 4}
+                  open={{
+                    isOpen: (key) => !!openSections[key],
+                    setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+                  }}
+                  inboundEnabled={context.switches.inbound_triggers}
+                  toolsRuntime={context.switches.tools_runtime}
+                  afterExecution={
+                    ownerSpending && context.wallet
+                      ? (number) => (
+                          <SpendingSection
+                            chrome={chrome('spending', number)}
+                            client={more.client}
+                            agent={spendingAgent}
+                            wallet={context.wallet ?? { available: false }}
+                          />
+                        )
+                      : undefined
+                  }
+                />
+              )}
+              {recipientSpending && context.wallet && (
+                <SpendingSection
+                  key={agent.id}
+                  chrome={chrome('spending', firstMore)}
+                  client={more.client}
+                  agent={spendingAgent}
+                  wallet={context.wallet}
+                />
+              )}
+              {instructionsShown && (
+                <InstructionsArtifactSection
+                  key={`instructions-${agent.id}`}
+                  chrome={chrome('instructions', voiceStart)}
+                  client={more.client}
+                  agentId={agent.id}
+                />
+              )}
+              {voiceShown && (
+                <VoiceSection
+                  chrome={chrome('voice', voiceStart + (instructionsShown ? 1 : 0))}
+                  work={more}
+                  ready={context.voice.ready}
+                  agentName={agent.name}
+                  slug={agent.slug ?? ''}
+                />
+              )}
+              {mineOwner && (
+                <ActionPolicySection
+                  chrome={chrome('actionpolicy', policyNumber)}
+                  work={more}
+                  reportActions={context.switches.report_actions}
+                />
+              )}
+              {owner && !isNew && (
+                <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
+              )}
+              {owner && !isNew && context.switches.instruction_history && (
+                <InstructionHistorySection
+                  api={api}
+                  agentId={agent.id}
+                  slug={agent.slug}
+                  instructions={agent.instructions}
+                  dirty={builder.dirty}
+                  number={afterAutonomy + (channelsGone ? 0 : 1)}
+                  onRestored={builder.adoptInstructions}
+                />
+              )}
+              <BoundariesSection
+                number={boundariesNumber}
+                facts={autonomy.facts.data}
+                limits={context.daily_limit}
+              />
+            </>
+          }
+        >
+          {dialogs}
+        </ConfigPane>
+      </SectionLinkContext.Provider>
     ),
-    dirty,
+    dirty: pendingWork,
     leave: leaveCopy(isNew, agent.name.trim()),
-    chatLabel: 'Build',
+    chatLabel: 'Conversation',
     chat: (
-      <BuildPane
-        api={api}
-        agent={agent}
-        isNew={isNew}
-        readOnly={!editable}
-        context={builder.load.context}
-        templateId={search.template}
-        save={builder.save}
-        apply={builder.apply}
+      <LeadTabs
+        tab={tab}
+        onTab={setTab}
+        build={
+          <BuildPane
+            api={api}
+            agent={agent}
+            isNew={isNew}
+            readOnly={!editable}
+            context={builder.load.context}
+            templateId={search.template}
+            save={builder.save}
+            apply={builder.apply}
+            onComposerWork={setComposerWork}
+          />
+        }
+        preview={
+          <PreviewPane
+            controller={preview.controller}
+            brand={name}
+            emptyText={`Talk to ${name} the way your team will.`}
+            placeholder={`Ask ${name}…`}
+            greeting={preview.greeting}
+            note={recipient ? RECIPIENT_NOTE : previewNote(isNew)}
+            stale={preview.stale}
+            locked={agent.name.trim() ? null : 'Start by defining your agent.'}
+            focusKey={focusKey}
+          />
+        }
       />
     ),
   }
+  return { shell, about }
 }

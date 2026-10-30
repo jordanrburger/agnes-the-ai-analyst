@@ -76,11 +76,12 @@ function ExternalTracker({
   )
 }
 
-function ResolveBox({
+export function ResolveBox({
   detail,
   onResolve,
   resolving,
-}: Pick<IssueAdminPanelProps, 'detail' | 'onResolve' | 'resolving'>) {
+  trackedNotice = true,
+}: Pick<IssueAdminPanelProps, 'detail' | 'onResolve' | 'resolving'> & { trackedNotice?: boolean }) {
   const [note, setNote] = useState('')
 
   if (detail.status === 'resolved') {
@@ -98,6 +99,7 @@ function ResolveBox({
     )
   }
   if (detail.external_key) {
+    if (!trackedNotice) return null
     return (
       <p id="iss-resolved-banner" style={RESOLVED_BANNER}>
         {'Tracked as ' +
