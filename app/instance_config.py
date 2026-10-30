@@ -4186,6 +4186,8 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
+MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
 
 def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
@@ -4247,6 +4249,14 @@ def _memory_recheck_config() -> dict:
     return out
 
 
+def _memory_auto_audience_hints() -> tuple[str, ...]:
+    raw = get_value("corporate_memory_v2", "auto_audience_hints", default=None)
+    if not isinstance(raw, (list, tuple)):
+        return MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+    hints = tuple(h for h in MEMORY_AUTO_AUDIENCE_HINTS if h in raw)
+    return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+
+
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
@@ -4263,6 +4273,7 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        "auto_audience_hints": _memory_auto_audience_hints(),
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
