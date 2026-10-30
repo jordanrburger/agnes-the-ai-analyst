@@ -1,7 +1,7 @@
 """knowledge repositories: how far capture into personal memory has read
 
-Revision ID: 0423_knowledge_repo_capture
-Revises: 0422_mcp_source_instructions
+Revision ID: 0449_knowledge_repo_capture
+Revises: 0448_topic_finding_routing
 Create Date: 2026-10-28
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0423_knowledge_repo_capture"
-down_revision: str | Sequence[str] | None = "0422_mcp_source_instructions"
+revision: str = "0449_knowledge_repo_capture"
+down_revision: str | Sequence[str] | None = "0448_topic_finding_routing"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
