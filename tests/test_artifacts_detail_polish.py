@@ -43,7 +43,7 @@ def _add_versions(fake_repo, pub_id: str, numbers) -> None:  # noqa: F811
 
 def test_every_panel_header_is_a_collapse_toggle_with_a_status(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Collapsible doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     for section_id, key in (
         ("pd-access", "artifact-access"),
         ("pd-versions", "artifact-versions"),
@@ -80,7 +80,7 @@ def test_every_panel_header_is_a_collapse_toggle_with_a_status(web_client, owner
 def test_ten_versions_have_no_pager(web_client, owner_headers, fake_service, fake_repo):  # noqa: F811
     pub = _make_pub(fake_service, "Short history")
     _add_versions(fake_repo, pub["id"], range(2, 11))
-    body = _section(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text, "pd-versions")
+    body = _section(web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text, "pd-versions")
     assert "data-pager-for" not in body and "data-paged-out" not in body
 
 
@@ -89,7 +89,7 @@ def test_ten_versions_have_no_pager(web_client, owner_headers, fake_service, fak
 
 def test_choice_cards_are_clickable_as_a_whole(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Cards doc")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     for group in ("pd-data-mode", "pd-access-reach"):
         fieldset = text.split(f'id="{group}"', 1)[1].split("</fieldset>", 1)[0]
         assert fieldset.count("-card=") == 3, group  # data-mode-card / data-reach-card
@@ -117,7 +117,7 @@ def test_non_admin_manager_sees_the_account_but_no_admin_links(web_client, owner
     _with_account(monkeypatch, unoffered=5)
     pub = _make_pub(fake_service, "Account doc")
     fake_service.repo.update_settings(pub["id"], data_mode="shared", data_identity_user_id="svc1")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    text = web_client.get(f"/_legacy/artifacts/{pub['id']}", headers=owner_headers).text
     body = _section(text, "pd-data")
     assert "svc-finance" in body and "Only accounts an admin enabled for artifacts" in body
     assert "pd-data-identity-open" not in body and "/admin/users" not in body

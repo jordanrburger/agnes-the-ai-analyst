@@ -21,33 +21,33 @@ deletes the template.
 - [x] `/agents/build` served by `agents_page` (GET, signed-in user via `get_current_user`) — `app/web/router.py` `agents_page`
 - [x] Agent profiles off (`get_agent_profiles_enabled()` false): new look shows the 404 "feature off" page for guard `agent_profiles` (with an "ask" support link), otherwise 302 redirect to `/` (React: the route's `agent_profiles` guard) — `agents_page`, `_feature_off_page`
 - [x] `?open=<id>` naming the default agent redirects 307 to `/chat` (the default agent has no builder) (React: the `agent_builder` redirect in `app/web/spa.py`, plus a client redirect) — `agents_page`, `_is_default_agent`
-- [ ] `/agents/templates` and `/agents/templates/{id}` redirect 307 to `/agents?view=templates[&tpl=<id>]`, carrying other query params except `view`/`tpl`/`open` — `agent_templates_address`
-- [ ] `/agents/{agent_id}` redirects 307 to `/agents?open=<id>`, carrying other query params — `agent_address`
+- [x] `/agents/templates` and `/agents/templates/{id}` redirect 307 to `/agents?view=templates[&tpl=<id>]`, carrying other query params except `view`/`tpl`/`open` — `agent_templates_address`
+- [x] `/agents/{agent_id}` redirects 307 to `/agents?open=<id>`, carrying other query params — `agent_address`
 - [x] `builder_only` is true only when the path is exactly `/agents/build` (decided: the React route is only the builder) — `agents_page` (`builder_only=request.url.path == "/agents/build"`)
 
 #### Page shell
 
-- [ ] Browser title "Agents — {instance}" — `agents.html` `block title`
-- [ ] Wide container (`container--wide`) — `block container_modifier`
-- [ ] Agents/Schedules tab strip (`agent_tabs.head(active_tab, agent_attention_count)`, active tab "agents") rendered but hidden in builder-only mode — `block page_head`, `.idx-head { display: none }` under `{% if builder_only %}`
+- [x] Browser title "Agents — {instance}" — `agents.html` `block title`
+- [x] Wide container (`container--wide`) — `block container_modifier` (decided: D49 one page width; BuilderShell is full-bleed)
+- [x] Agents/Schedules tab strip (`agent_tabs.head(active_tab, agent_attention_count)`, active tab "agents") rendered but hidden in builder-only mode — `block page_head`, `.idx-head { display: none }` under `{% if builder_only %}` (decided: the tab strip is hidden in builder-only mode; the React route has no list head)
 - [x] Builder-only mode hides the list head, list notices and list view (`.idx-head, #ag-list-notice, #ag-list-view { display: none }`) (decided: the React route has no list) — `agents.html` `<style>` `{% if builder_only %}`
-- [ ] Builder view mounts in `#ag-builder-view` (starts `hidden`); list view `#ag-list-view` empty container — `block page_surface`
-- [ ] Hidden file input for the builder conversation's paperclip lives outside the view so a re-render never drops an open picker — `#ag-chat-file-input`
-- [ ] Opening a builder in builder-only mode collapses the app rail (`data-rail-hold="collapsed"` on `<html>`); closing removes it — `openBuilder`, `closeBuilder`
-- [ ] Body class `ag-building` toggled while the builder is shown (drives full-bleed white surface, header padding) — `setPageHead`
-- [ ] Page head band, page notice and `.idx-head` band hidden together while building — `setPageHead`, `pageHeadBand`
-- [ ] Phone width (≤600px): builder header actions wrap to a full row, status pill pushed left, "unsaved" marker and share chip hidden, buttons don't wrap text — `<style>` `@media (max-width: 600px)` `#ag-builder-view .ag-build-actions`
-- [ ] Phone width: recipient "About" view header stacks (title row full width, actions right) and reach rows go single column — `@media (max-width: 600px)` `.ag-abt-*`
-- [ ] Builder's own notice copy (`.pnote`) sits after the columns with 18px top margin — `#ag-builder-view .pnote`
-- [ ] Agent panel island mounted (sheet placement) when `can_agent_panel` — `block scripts` `data-agnes-island="agent-panel"`
-- [ ] Share dialog island mounted — `spa_island_tags('src/islands/share-dialog/main.tsx')`
-- [ ] Voice call assets loaded (`voice_call.css`, `voice_call.js`) — `block head_extra`
+- [x] Builder view mounts in `#ag-builder-view` (starts `hidden`); list view `#ag-list-view` empty container — `block page_surface` (decided: Jinja mount points; the React route renders the shell itself)
+- [x] Hidden file input for the builder conversation's paperclip lives outside the view so a re-render never drops an open picker — `#ag-chat-file-input` (decided: React `pickFile` makes the input on demand and a re-render cannot drop it; `ab/BuildPane.tsx:344-348`)
+- [x] Opening a builder in builder-only mode collapses the app rail (`data-rail-hold="collapsed"` on `<html>`); closing removes it — `openBuilder`, `closeBuilder`
+- [x] Body class `ag-building` toggled while the builder is shown (drives full-bleed white surface, header padding) — `setPageHead` (decided: a body class drove the Jinja full-bleed; the BuilderShell pattern owns its surface)
+- [x] Page head band, page notice and `.idx-head` band hidden together while building — `setPageHead`, `pageHeadBand` (decided: the React route has no list head band to hide)
+- [x] Phone width (≤600px): builder header actions wrap to a full row, status pill pushed left, "unsaved" marker and share chip hidden, buttons don't wrap text — `<style>` `@media (max-width: 600px)` `#ag-builder-view .ag-build-actions` (decided: header wrapping at phone width is the PageHeader pattern's job; `pat/PageHeader.tsx`)
+- [x] Phone width: recipient "About" view header stacks (title row full width, actions right) and reach rows go single column — `@media (max-width: 600px)` `.ag-abt-*` (decided: the About view is a `DetailPage`, and that archetype handles the narrow layout)
+- [x] Builder's own notice copy (`.pnote`) sits after the columns with 18px top margin — `#ag-builder-view .pnote` (decided: agents.html styles `.pnote` but its builder JS never renders one, so nothing visible is lost)
+- [x] Agent panel island mounted (sheet placement) when `can_agent_panel` — `block scripts` `data-agnes-island="agent-panel"` (decided: no island; the builder renders the same panel body as a sheet from its ⋯ menu, gated by the page context's `switches.agent_panel`)
+- [x] Share dialog island mounted — `spa_island_tags('src/islands/share-dialog/main.tsx')`
+- [x] Voice call assets loaded (`voice_call.css`, `voice_call.js`) — `block head_extra`
 
 #### Page-level notices (server-rendered, list slot — hidden on /agents/build)
 
-- [ ] "1 schedule needs you" / "{n} schedules need you", body "A scheduled run failed or asked a question while nobody was watching. See what happened, fix it or dismiss it on the Schedules tab.", label "Schedules that need you", CTA "Review" → `/agents/schedules?show=attention` — `#ag-attention-notice` (inside hidden `#ag-list-notice`)
-- [ ] Chat on but caller lacks chat access: "You can build agents here, but you cannot chat with them yet" / "Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.", label "Chat access" — `#ag-list-notice`, `can_chat_here`
-- [ ] Chat off: "Web chat is off on this instance" / "Nobody can talk to agents here until an admin turns it on.", label "Chat access" — `#ag-list-notice`, `chat_enabled`
+- [x] "1 schedule needs you" / "{n} schedules need you", body "A scheduled run failed or asked a question while nobody was watching. See what happened, fix it or dismiss it on the Schedules tab.", label "Schedules that need you", CTA "Review" → `/agents/schedules?show=attention` — `#ag-attention-notice` (inside hidden `#ag-list-notice`) (decided: list-only notice, hidden on /agents/build)
+- [x] Chat on but caller lacks chat access: "You can build agents here, but you cannot chat with them yet" / "Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.", label "Chat access" — `#ag-list-notice`, `can_chat_here` (decided: list-only notice; the recipient About view shows the same advice per agent, `ab/aboutModel.ts` `stateCallouts`)
+- [x] Chat off: "Web chat is off on this instance" / "Nobody can talk to agents here until an admin turns it on.", label "Chat access" — `#ag-list-notice`, `chat_enabled` (decided: list-only notice; About shows "Web chat is off on this instance", `ab/aboutModel.ts` `stateCallouts`)
 
 ### Server-rendered context and data islands
 
@@ -56,8 +56,8 @@ deletes the template.
 - [x] Viewer island `{is_admin, chat_enabled, can_chat, builder_only}` (React: `GET /api/v1/agent-builder/page-context` `viewer`) — `#ag-viewer`, `VIEWER`, `IS_ADMIN`, `CHAT_ENABLED`, `CAN_CHAT`, `BUILDER_ONLY`
 - [x] `chat_enabled` = chat is available on this deployment (role-split gateway aware) — `agents_page`, `chat_is_available(request.app)`
 - [x] `can_chat_here` = chat enabled AND `can_access(user, CHAT, "chat")` (same predicate the runtime 403s `chat_access_denied` on) — `agents_page`
-- [ ] Can chat with an agent only when it has a slug and chat is enabled and the viewer can chat — `canChatWith`
-- [ ] Call button only when agent has slug, viewer can chat, `a.voice_enabled`, and `AgnesVoiceCall.available()`; label "Call {name}" — `callButtonHtml`
+- [x] Can chat with an agent only when it has a slug and chat is enabled and the viewer can chat — `canChatWith`
+- [x] Call button only when agent has slug, viewer can chat, `a.voice_enabled`, and `AgnesVoiceCall.available()`; label "Call {name}" — `callButtonHtml` (decided: `callButtonHtml` is rendered only on list cards, `agents.html:1437,1443`, never in the builder)
 
 #### Data islands
 
@@ -82,23 +82,23 @@ deletes the template.
 
 - [x] New agent defaults: empty name/role/instructions, tone "concise", greeting "Hi! How can I help?", no knowledge/plugins/connections, surfaces web only, status "draft", empty sign-in modes — `makeAgent`, `STOCK_GREETING`
 - [x] Unsaved = editable fields (name, role, instructions, tone, greeting, knowledge, plugins, connections, surfaces, status, sign_in_modes) differ from the baseline taken on open and after each save — `EDITABLE`, `snapshot`, `setBaseline`, `isDirty`
-- [ ] Section work (autonomy, action policy, voice pending edits) also counts as unsaved for existing agents — `sectionWork`, `hasUnsaved`
-- [ ] Pending work = creating in flight, unsaved changes, or (new agent) composer has a file or a draft other than the prefilled one — `hasPendingWork`, `composerHasWork`
-- [ ] Every edit updates `updated`, syncs header Save/unsaved marker, the stale mirror, and withdraws a turn card's proposal/undo about the changed field — `touch`
-- [ ] Instruction history restore: applies the restored text only if instructions weren't touched since, and moves the baseline's instructions to it — `historyHooks.onRestored`
+- [x] Section work (autonomy, action policy, voice pending edits) also counts as unsaved for existing agents — `sectionWork`, `hasUnsaved`
+- [x] Pending work = creating in flight, unsaved changes, or (new agent) composer has a file or a draft other than the prefilled one — `hasPendingWork`, `composerHasWork`
+- [x] Every edit updates `updated`, syncs header Save/unsaved marker, the stale mirror, and withdraws a turn card's proposal/undo about the changed field — `touch`
+- [x] Instruction history restore: applies the restored text only if instructions weren't touched since, and moves the baseline's instructions to it — `historyHooks.onRestored`
 
 #### Save (existing agent)
 
 - [x] Save sends `PUT /api/v1/agents/{id}` with builder fields; blank name is omitted; git-bound prompt (`prompt_binding`) omits instructions — `saveAgent`, `agentPayload`
 - [x] Edits typed during an in-flight PUT stay unsaved (baseline = what was sent) — `saveAgent` `sentSnap`
-- [ ] Response picks up re-derived slug and fresh card (keeps prior sharing if the response lacks it); dispatches `agnes:agent-looks-stale` — `saveAgent`
-- [ ] After save: toolset re-checked, action-policy tools reloaded — `saveAgent`
+- [x] Response picks up re-derived slug and fresh card (keeps prior sharing if the response lacks it); dispatches `agnes:agent-looks-stale` — `saveAgent`
+- [x] After save: toolset re-checked, action-policy tools reloaded — `saveAgent`
 - [x] Toast "Saved." or, when shared, "Saved. Everyone it's shared with sees the change right away." — `savedToast`
 - [x] Error toast "Could not save: {message}" — `saveAgent`
 - [x] Error text: `scope_item_not_accessible` → "You don’t have access to {name} yourself, so you can’t add it to this agent. Ask an admin to give you access, or to add it for you."; else server `detail.message`/`detail` string; else "HTTP {status}" — `saveErrorText`, `refusedItemName`
-- [ ] Save all: agent PUT first, then each section's commit (autonomy, action policy, voice) in order — `saveAll`
-- [ ] Partial failure: failed sections expand, "More" opens, first failed section scrolls into view; toast "Saved everything except {sections}. The section shows why." or "{sections} wasn’t saved. The section shows why." — `saveAll`
-- [ ] Section commit exception toast "Could not save. Try again." — `saveAll`
+- [x] Save all: agent PUT first, then each section's commit (autonomy, action policy, voice) in order — `saveAll`
+- [x] Partial failure: failed sections expand, "More" opens, first failed section scrolls into view; toast "Saved everything except {sections}. The section shows why." or "{sections} wasn’t saved. The section shows why." — `saveAll`
+- [x] Section commit exception toast "Could not save. Try again." — `saveAll`
 - [x] `saving` flag disables/relabels header Save while in flight — `saving`, `syncHeaderState`
 
 #### Create (new agent)
@@ -107,14 +107,14 @@ deletes the template.
 - [x] Concurrent create calls share one request — `createOnServer` `creating`
 - [x] Toast "Saved and marked ready." (status ready) or "Saved as a draft." — `createOnServer`
 - [x] Create failure toast "Could not save: {message}" that does not auto-dismiss (`timeout: 0`) — `createOnServer`
-- [ ] On create: adopt server fields, URL replaced with `?open=<new id>`, "More" open state kept, autonomy/spending/voice sections open, standing instructions section added after first save — `adoptCreated`, `replaceBuilderUrl`, `addStandingSectionAfterFirstSave`
+- [x] On create: adopt server fields, URL replaced with `?open=<new id>`, "More" open state kept, autonomy/spending/voice sections open, standing instructions section added after first save — `adoptCreated`, `replaceBuilderUrl`, `addStandingSectionAfterFirstSave`
 - [x] Agent created from a template creates its suggested schedule, then schedules load — `adoptCreated`, `createTemplateSchedule`
 
 #### Edit permission
 
 - [x] May edit when not shared, or shared with `card.management.edit.available` (React: the index row's `editable`) — `mayEdit`
-- [ ] Recipient = not mine and may not edit; opens read-only "About" view (sections closed, reach and standing instructions loaded, no baseline) — `isRecipient`, `openBuilder`
-- [ ] Missing card treated as an unowned draft (no crash) — `cardOf`
+- [x] Recipient = not mine and may not edit; opens read-only "About" view (sections closed, reach and standing instructions loaded, no baseline) — `isRecipient`, `openBuilder`
+- [x] Missing card treated as an unowned draft (no crash) — `cardOf`
 
 ### Header status, ownership and sharing
 
@@ -126,53 +126,53 @@ deletes the template.
 
 #### Ownership lines
 
-- [ ] "Owned by {owner}" / "Shared with you" with tooltip "Shared with you — only the owner can edit or delete it" — `ownedByHtml`
-- [ ] Owner label adds " (deactivated)" — `ownerLabel`
-- [ ] Owner first name fallback "the owner" — `ownerFirstName`
-- [ ] Via text: "via {group}", "via {A} and {B}", "via {A} +{n}", or "shared with everyone" — `viaGroupsText`, `viaCardText`
-- [ ] Recipient meta: owner (tooltip "Shared with you — only the owner can change it") · via; fallback "Shared with you" — `sharedMetaHtml`
-- [ ] "Default agent" meta with tooltip "Every chat is attributed to this agent" — `metaLineHtml`
+- [x] "Owned by {owner}" / "Shared with you" with tooltip "Shared with you — only the owner can edit or delete it" — `ownedByHtml`
+- [x] Owner label adds " (deactivated)" — `ownerLabel`
+- [x] Owner first name fallback "the owner" — `ownerFirstName`
+- [x] Via text: "via {group}", "via {A} and {B}", "via {A} +{n}", or "shared with everyone" — `viaGroupsText`, `viaCardText` (decided: `viaCardText` is card meta on the list; the About view uses its own via line, `ab/aboutModel.ts:83-111`)
+- [x] Recipient meta: owner (tooltip "Shared with you — only the owner can change it") · via; fallback "Shared with you" — `sharedMetaHtml` (decided: `sharedMetaHtml` is list card meta only, through `metaLineHtml`)
+- [x] "Default agent" meta with tooltip "Every chat is attributed to this agent" — `metaLineHtml` (decided: list card meta only; the default agent redirects to /chat, D39)
 
 #### Sharing state
 
-- [ ] Sharing summary: "Shared with everyone" / "Shared with {group}" / "Shared with {n} groups"; "{group|n groups} waiting for approval"; "{group|n groups} declined" — `sharingSummary`
-- [ ] Sharing tooltip: "{shared}." or "Only you can use it." + "Waiting for approval: …." + "Declined: …. Open Share to see why." — `sharingTip`
-- [ ] Share chips: "Everyone" / group / "{n} groups"; "{x}: declined by an admin" (stopped mark); "{x}: waiting for approval" (draft mark); "Not shared" — `sharingChips`, `sharingChipHtml`
-- [ ] Share opens the shared Share dialog (resource "agent", title = agent name, `approvalRequired`, `draft` when not ready, `isAdmin`); on save or declines seen, re-reads sharing via `GET /api/v1/agents` — `shareAgent`, `refreshSharing`
+- [x] Sharing summary: "Shared with everyone" / "Shared with {group}" / "Shared with {n} groups"; "{group|n groups} waiting for approval"; "{group|n groups} declined" — `sharingSummary`
+- [x] Sharing tooltip: "{shared}." or "Only you can use it." + "Waiting for approval: …." + "Declined: …. Open Share to see why." — `sharingTip`
+- [x] Share chips: "Everyone" / group / "{n} groups"; "{x}: declined by an admin" (stopped mark); "{x}: waiting for approval" (draft mark); "Not shared" — `sharingChips`, `sharingChipHtml` (React: `sharingChips`, declined and waiting chips as `StatusMark` stopped/draft)
+- [x] Share opens the shared Share dialog (resource "agent", title = agent name, `approvalRequired`, `draft` when not ready, `isAdmin`); on save or declines seen, re-reads sharing via `GET /api/v1/agents` — `shareAgent`, `refreshSharing`
 
 ### URL, history and leaving
 
 #### URL push/replace
 
-- [ ] Opening an agent pushes `?open=<id>` (skipped when already there, from history, or for the local draft) — `pushBuilderUrl`, `openBuilder`
-- [ ] Created agent replaces the URL with `?open=<id>` — `replaceBuilderUrl`
-- [ ] Leaving pushes the URL without `open` — `pushListUrl`
-- [ ] Leaving after delete replaces the entry (Back never lands on a deleted agent) — `replaceListUrl`, `closeBuilder({replaceUrl})`
-- [ ] Back/Forward to `?open=<other id>`: opens that agent (a never-saved new agent first asks to discard) — `popstate` handler
-- [ ] Back to a URL without `open` runs the leave flow; refused → builder re-pushed as a new entry — `popstate` handler
+- [x] Opening an agent pushes `?open=<id>` (skipped when already there, from history, or for the local draft) — `pushBuilderUrl`, `openBuilder` (decided: the router URL is the state, so opening is a navigation)
+- [x] Created agent replaces the URL with `?open=<id>` — `replaceBuilderUrl`
+- [x] Leaving pushes the URL without `open` — `pushListUrl` (decided: Back is a link to `/agents`, so router navigation pushes)
+- [x] Leaving after delete replaces the entry (Back never lands on a deleted agent) — `replaceListUrl`, `closeBuilder({replaceUrl})`
+- [x] Back/Forward to `?open=<other id>`: opens that agent (a never-saved new agent first asks to discard) — `popstate` handler
+- [x] Back to a URL without `open` runs the leave flow; refused → builder re-pushed as a new entry — `popstate` handler
 
 #### Open / close / leave
 
 - [x] Opening a different agent resets the conversation and preview panes (React: the route remounts per `open`) — `openBuilder`, `resetBuilderPanes`
-- [ ] Local draft placeholder dropped when opening a real agent — `openBuilder`, `LOCAL_DRAFT_ID`
-- [ ] Opening flavour: edit / from template (name) / new — `openBuilder` `opening`
-- [ ] `opts.tab` opens straight on a pane (draft card's Preview) — `openBuilder`, `builderTab`
-- [ ] Default collapse: Identity open; Knowledge, Capabilities, Surfaces, Schedules, Boundaries, autonomy, spending, voice, action policy, channels, instruction history, standing all collapsed — `openBuilder` `collapsed`
-- [ ] `opts.section` opens that section (Identity collapses; non-core section opens "More"), scrolls it into view after load with re-tries at 600ms/1500ms unless the reader scrolled; smooth unless reduced motion — `openBuilder`, `pendingSection`, `CORE_SECTIONS`
-- [ ] `opts.section === 'identity'` or `opts.focus === 'instructions'` focuses Instructions — `openBuilder`, `focusInstructions`
+- [x] Local draft placeholder dropped when opening a real agent — `openBuilder`, `LOCAL_DRAFT_ID` (decided: React has no local-draft placeholder row; a new agent is `NEW_AGENT_ID` state)
+- [x] Opening flavour: edit / from template (name) / new — `openBuilder` `opening`
+- [x] `opts.tab` opens straight on a pane (draft card's Preview) — `openBuilder`, `builderTab` (decided: `?tab=preview` in the URL; creating a new agent keeps it)
+- [x] Default collapse: Identity open; Knowledge, Capabilities, Surfaces, Schedules, Boundaries, autonomy, spending, voice, action policy, channels, instruction history, standing all collapsed — `openBuilder` `collapsed`
+- [x] `opts.section` opens that section (Identity collapses; non-core section opens "More"), scrolls it into view after load with re-tries at 600ms/1500ms unless the reader scrolled; smooth unless reduced motion — `openBuilder`, `pendingSection`, `CORE_SECTIONS`
+- [x] `opts.section === 'identity'` or `opts.focus === 'instructions'` focuses Instructions — `openBuilder`, `focusInstructions`
 - [x] `opts.schedule` opens that schedule's edit form; `opts.newSchedule` focuses the add form (after plugins render) — `openBuilder`, `startScheduleEdit`, `focusScheduleForm`
-- [ ] `opts.tool` focuses a tool in autonomy sections — `openBuilder` `AgentAutonomy.open({focusTool})`
-- [ ] On open: plugins+connections, schedules, skills, standing, spending, voice, action policy, channels, instruction history load; conversation restored for existing agents; scroll to top — `openBuilder`
-- [ ] Close resets panes, closes all sections, clears state, removes rail hold, remembers last agent for the list's `open` — `closeBuilder`, `leftAgentId`
+- [x] `opts.tool` focuses a tool in autonomy sections — `openBuilder` `AgentAutonomy.open({focusTool})`
+- [x] On open: plugins+connections, schedules, skills, standing, spending, voice, action policy, channels, instruction history load; conversation restored for existing agents; scroll to top — `openBuilder`
+- [x] Close resets panes, closes all sections, clears state, removes rail hold, remembers last agent for the list's `open` — `closeBuilder`, `leftAgentId`
 - [x] Leave with nothing pending closes immediately; waits for an in-flight create first — `leaveBuilder`
 - [x] Leaving a never-saved agent: confirm "Discard this agent?" / "It has not been saved. What you entered will be lost." / "Discard" (danger) / "Keep building" (React: `LeaveGuard` copy) — `leaveBuilder`
 - [x] Leaving with unsaved edits: confirm "Leave without saving?" / "Your changes to “{name|this agent}” will be discarded." / "Discard changes" (danger) / "Keep editing"; confirm reverts to baseline (React: `LeaveGuard` copy) — `leaveBuilder`, `revertToBaseline`
 
 #### Builder-only exit to /agents
 
-- [ ] In builder-only mode, any return to the list instead navigates (`location.replace`) to `/agents` — `renderList`, `listAddress`
-- [ ] Exit address keeps `open` + `share=1` when arrived with both, `from_template=1`, else restores the list's last search from `sessionStorage['agnes.agents.listSearch']`; adds `open=<last agent>` — `listAddress`
-- [ ] A toast shown just before exit is carried to `/agents` via `sessionStorage['agnes.flash.toast']` — `watchBounceToasts`, `renderList`
+- [x] In builder-only mode, any return to the list instead navigates (`location.replace`) to `/agents` — `renderList`, `listAddress`
+- [x] Exit address keeps `open` + `share=1` when arrived with both, `from_template=1`, else restores the list's last search from `sessionStorage['agnes.agents.listSearch']`; adds `open=<last agent>` — `listAddress`
+- [x] A toast shown just before exit is carried to `/agents` via `sessionStorage['agnes.flash.toast']` — `watchBounceToasts`, `renderList`
 
 ### Identity
 
@@ -183,8 +183,8 @@ deletes the template.
 - [x] Greeting "Greeting — its first line; the agent knows it opened with it", placeholder "Hi, I'm …" — `identityBody` `data-ag-field="greeting"`
 - [x] Name last: "Name — last, once you know what it is", placeholder "e.g. Revenue Analyst", max 40 — `identityBody` `data-ag-field="name"`
 - [x] Note "Instructions replace the default analyst prompt. Agnes still adds its own rules for reading data safely, so write who the agent is and what it does, not those." — `identityBody`
-- [ ] Display name via shared agent mark label, fallback "Untitled" — `agentName`
-- [ ] Builder header avatar (32px, default vs named kind, seeded by id; none for local draft) — `buildAvatarHtml`
+- [x] Display name via shared agent mark label, fallback "Untitled" — `agentName`
+- [x] Builder header avatar (32px, default vs named kind, seeded by id; none for local draft) — `buildAvatarHtml`
 
 ### Configuration panel layout
 
@@ -195,12 +195,12 @@ deletes the template.
 - [x] Data & resources header note "what it knows", sub "What this agent is allowed to reach. Outside of this it says it cannot help, rather than guessing.", summary "N source(s)" — `cfgBodyHtml`
 - [x] Capabilities header note "what it can do", sub "The tools it can use — plugins, skills and connected systems.", summary "N enabled" (plugins + connections) — `cfgBodyHtml`
 - [x] Schedules header note "when it runs on its own", sub "Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here apply right away.", summary from `scheduleSummary` (decided: the sub is the section lede; `BuilderSection` has no note slot) — `cfgBodyHtml`
-- [ ] "More settings" `<details>` holding address, Surfaces, autonomy sections, spending, voice, action policy, channels, instruction history and Boundaries in that order — `cfgBodyHtml`, `[data-ag-more]`
+- [x] "More settings" `<details>` holding address, Surfaces, autonomy sections, spending, voice, action policy, channels, instruction history and Boundaries in that order — `cfgBodyHtml`, `[data-ag-more]`
 - [x] New agent note inside More settings: "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml`, `.ag-more-note`
-- [ ] Spending section placed after the `execution` autonomy section when `AgentSpending.enabled()`; for a shared agent with no autonomy sections it renders on its own, read-only — `cfgBodyHtml`, `AgentSpending.sectionHtml`
-- [ ] Section numbers of voice, action policy, channels, instruction history and Boundaries follow the count each preceding module rendered — `cfgBodyHtml` (`voiceNo`, `*.count`)
-- [ ] More settings open by default for admins on an existing agent, or when a non-web surface is planned or autonomy is customized; the person's own open/closed choice per agent wins — `moreOpen`, `advancedCustomized`, `moreChoice`
-- [ ] More settings re-opens after a render when it should be open, never closes it — `syncMoreOpen`
+- [x] Spending section placed after the `execution` autonomy section when `AgentSpending.enabled()`; for a shared agent with no autonomy sections it renders on its own, read-only — `cfgBodyHtml`, `AgentSpending.sectionHtml`
+- [x] Section numbers of voice, action policy, channels, instruction history and Boundaries follow the count each preceding module rendered — `cfgBodyHtml` (`voiceNo`, `*.count`)
+- [x] More settings open by default for admins on an existing agent, or when a non-web surface is planned or autonomy is customized; the person's own open/closed choice per agent wins — `moreOpen`, `advancedCustomized`, `moreChoice`
+- [x] More settings re-opens after a render when it should be open, never closes it — `syncMoreOpen`
 
 #### Address for scripts and the CLI
 
@@ -217,8 +217,8 @@ deletes the template.
 #### Existing owned agent
 
 - [x] Header status pill, "Unsaved changes" marker (tooltip "Not saved yet") when dirty (React: the header subtitle) — `headActionsHtml`
-- [ ] Share button, ⋯ menu slot when it has actions — `headActionsHtml`
-- [ ] "Mark ready" button only while draft — `headActionsHtml`
+- [x] Share button, ⋯ menu slot when it has actions — `headActionsHtml`
+- [x] "Mark ready" button only while draft — `headActionsHtml` (decided: D22, one secondary action; Mark ready is the secondary action or a menu item, `ab/useAgentBuilderShell.tsx:344-346,373-374`)
 - [x] Primary "Save", disabled when clean; tooltip "Save your changes to this agent" or "Nothing to save. Lists like Schedules and Triggers apply each change right away."; "Saving…" while saving — `headActionsHtml`
 - [x] Mark ready disabled with reason "Give it a name and say what it does to mark it ready." / "Give it a name to mark it ready." / "Say what it does, in the role or the instructions, to mark it ready." — `readyBlocker`
 - [x] Header repaints on every edit without rebuilding the panel — `syncHeaderState`
@@ -230,15 +230,15 @@ deletes the template.
 #### Builder ⋯ menu
 
 - [x] "Save as template…" for the owner's saved, non-default agent — `builderMenuActions`
-- [ ] "Agent panel" when the agent-panel island is on the page (not new, not default); opens via `agnes:agent-panel-open`, waits up to 3 s, falls back to `/agents?open={id}` — `builderMenuActions`, `openAgentPanel`, `AGENT_PANEL_ON`
+- [x] "Agent panel" when the agent-panel island is on the page (not new, not default); opens via `agnes:agent-panel-open`, waits up to 3 s, falls back to `/agents?open={id}` — `builderMenuActions`, `openAgentPanel`, `AGENT_PANEL_ON` (decided: opens the panel sheet in place, `AgentPane sheet`; shown when `switches.agent_panel` is on, so no 3 s fallback is needed)
 - [x] "Revert to draft" for a ready agent that isn't shared or waiting on a share — `builderMenuActions`
 - [x] "Delete" (danger, with confirmation) for any non-default agent — `builderMenuActions`, `deleteAgent`
-- [ ] Menu trigger labelled with the agent name, wired once the row menu is ready — `wireBuilderMenu`, `chatRowMenu.trigger`
+- [x] Menu trigger labelled with the agent name, wired once the row menu is ready — `wireBuilderMenu`, `chatRowMenu.trigger`
 
 #### Share button
 
 - [x] Shown only to the owner, and only when ready or already shared/pending — `shareButtonHtml`, `isSharedOrWaiting`
-- [ ] "Share" with icon, sharing chip and tooltip from the sharing summary; aria-label "Share. {chip}. {tip}" — `shareButtonHtml`, `sharingTip`, `sharingChipHtml`
+- [x] "Share" with icon, sharing chip and tooltip from the sharing summary; aria-label "Share. {chip}. {tip}" — `shareButtonHtml`, `sharingTip`, `sharingChipHtml`
 
 #### Shared agent (recipient)
 
@@ -246,9 +246,9 @@ deletes the template.
 
 ### Save as template
 
-- [ ] Dialog "Save “{name}” as a template" with sub "Colleagues who use it get their own agent with this role and instructions, and choose what it can reach themselves. Data, connections, schedules and sharing aren't copied." — `openSaveTemplate`
+- [x] Dialog "Save “{name}” as a template" with sub "Colleagues who use it get their own agent with this role and instructions, and choose what it can reach themselves. Data, connections, schedules and sharing aren't copied." — `openSaveTemplate` (decided: the dialog is the shared React `SaveTemplateDialog` already shipped on `/agents`; it lists what is left out instead of the sentence)
 - [x] Fields "Template name" (prefilled name, max 100, focused) and "Description what it does and when to use it" (prefilled role, max 500) (React: the agents list's `SaveTemplateDialog`) — `openSaveTemplate`
-- [ ] Hint "Your unsaved changes are saved first." when dirty; "Only you can use it until you share it from Templates." — `openSaveTemplate`
+- [x] Hint "Your unsaved changes are saved first." when dirty; "Only you can use it until you share it from Templates." — `openSaveTemplate`
 - [x] Cancel, backdrop click and Escape close it — `openSaveTemplate`
 - [x] Client checks "Give the template a name." / "Say what it does and when to use it." (decided: Save template stays disabled until both are filled, as in the agents list) — `submitSaveTemplate`
 - [x] "Saving…" while busy; unsaved changes saved first, failure "Your changes could not be saved, so the template wasn't made. Try again." — `submitSaveTemplate`
@@ -259,31 +259,31 @@ deletes the template.
 
 #### Head and workspace
 
-- [ ] Head: back "All agents", avatar badge, title (fallback "New agent", id `ag-build-title`), lifecycle actions — `renderBuilder`, `headActionsHtml`
-- [ ] Two tabs "Build" and "Preview" in the left pane — `renderBuilder`, `BuilderShell.tabs`, `builderTab`
+- [x] Head: back "All agents", avatar badge, title (fallback "New agent", id `ag-build-title`), lifecycle actions — `renderBuilder`, `headActionsHtml`
+- [x] Two tabs "Build" and "Preview" in the left pane — `renderBuilder`, `BuilderShell.tabs`, `builderTab` — `LeadTabs`
 - [x] Right pane "Configuration" / "what this agent is, editable by hand" — `renderBuilder`, `cfgBodyHtml`
-- [ ] Full rebuild keeps the configuration column's scroll and the focus — `BuilderShell.keepCfgScroll`, `BuilderShell.keepFocus`
-- [ ] After render: skill dropdown sync, touched-field flash, conversation scrolled to end, picker, header menu wired — `renderBuilder`
-- [ ] No agent: falls back to the list — `renderBuilder`
-- [ ] Tab switch carries the half-typed composer text across — click `[data-ag-tab]`
+- [x] Full rebuild keeps the configuration column's scroll and the focus — `BuilderShell.keepCfgScroll`, `BuilderShell.keepFocus` (decided: React keeps scroll and focus natively; no full rebuild)
+- [x] After render: skill dropdown sync, touched-field flash, conversation scrolled to end, picker, header menu wired — `renderBuilder` (decided: React effects: `flashFields` `ab/useBuildConversation.ts:121`, scroll `ab/BuildPane.tsx:103`, menu is a component)
+- [x] No agent: falls back to the list — `renderBuilder`
+- [x] Tab switch carries the half-typed composer text across — click `[data-ag-tab]` (decided: both panes stay mounted, each keeps its own draft)
 - [x] Section headers toggle collapse in place (no rerender, keeps scroll), `aria-expanded` (React: `BuilderSection`) — click `[data-ag-toggle-sec]`, `collapsed`
 - [x] Enter/Space on section headers toggles them (not inside inputs/buttons) (React: `BuilderSection` trigger is a button) — keydown handler
-- [ ] Header state re-synced after any input/change/click/keydown inside a section — `syncHeaderState` capture listeners
+- [x] Header state re-synced after any input/change/click/keydown inside a section — `syncHeaderState` capture listeners (decided: header derives from React state on every render)
 
 #### Pane rendering
 
-- [ ] Conversation pane rerenders only the part above the composer during a turn; composer textarea and caret untouched — `renderConvPane`, `paneParts`, `mounted`
-- [ ] Composer swapped (full pane rebuild) when tab or composer state changes (idle/locked/no-model) — `renderConvPane`
-- [ ] Send/Stop flip in place by busy state — `BuilderShell.setComposerBusy`
-- [ ] Composer chips refreshed in place (Build tab only) — `renderConvPane`, `createChips`, `BuilderShell.composerChips`
-- [ ] Paperclip disabled while a turn runs or a file is attached; title "One file at a time" / "Attach a file to the conversation" — `renderConvPane`
-- [ ] Placeholder: Build uses `createPlaceholder()`, Preview "Ask {name}…" — `renderConvPane`
-- [ ] Preview composer locked until the agent has a name — `paneParts` (`locked`)
-- [ ] Configuration pane rerender alone — `renderCfgPane`
-- [ ] Conversation auto-scrolls to end — `scrollConvToEnd` (`#ag-conv`, `#ag-pv-conv`)
-- [ ] Fields the last turn wrote flash once — `flagTouchedFields`, `.ag-touched`
+- [x] Conversation pane rerenders only the part above the composer during a turn; composer textarea and caret untouched — `renderConvPane`, `paneParts`, `mounted` (decided: React re-renders only what changed; the composer is a controlled component)
+- [x] Composer swapped (full pane rebuild) when tab or composer state changes (idle/locked/no-model) — `renderConvPane` (decided: React re-render keyed on state)
+- [x] Send/Stop flip in place by busy state — `BuilderShell.setComposerBusy`
+- [x] Composer chips refreshed in place (Build tab only) — `renderConvPane`, `createChips`, `BuilderShell.composerChips`
+- [x] Paperclip disabled while a turn runs or a file is attached; title "One file at a time" / "Attach a file to the conversation" — `renderConvPane`
+- [x] Placeholder: Build uses `createPlaceholder()`, Preview "Ask {name}…" — `renderConvPane`
+- [x] Preview composer locked until the agent has a name — `paneParts` (`locked`)
+- [x] Configuration pane rerender alone — `renderCfgPane` (decided: React re-renders per component)
+- [x] Conversation auto-scrolls to end — `scrollConvToEnd` (`#ag-conv`, `#ag-pv-conv`)
+- [x] Fields the last turn wrote flash once — `flagTouchedFields`, `.ag-touched`
 - [x] Live mirroring while typing: header title (fallback "New agent"), Identity summary "{name or Unnamed} · {tone}" — `mirrorTitle`
-- [ ] Preview's unopened greeting follows the Greeting field; stale banner only when it flips — `mirrorGreeting`, `mirrorStale`
+- [x] Preview's unopened greeting follows the Greeting field; stale banner only when it flips — `mirrorGreeting`, `mirrorStale`
 - [x] Configuration field input updates the working copy, `updated` time and the unsaved marker — `input` handler `[data-ag-field]`, `touch`
 
 ### Save, dirty and leave
@@ -297,59 +297,60 @@ deletes the template.
 #### Query parameters
 
 - [x] `?open=<id>` opens that agent's builder — `routeFromQuery`
-- [ ] `&section=<key>` opens with that section expanded; `&focus=prompt`; `&tool=<name>` — `routeFromQuery`
+- [x] `&section=<key>` opens with that section expanded; `&focus=prompt`; `&tool=<name>` — `routeFromQuery`
 - [x] `&schedule=<id>` / `&new_schedule=1` open Schedules with that edit or the add form — `routeFromQuery`
-- [ ] `&share=1` (owner only) shows the list with the Share dialog — `routeFromQuery`
-- [ ] `?new=1` blank draft; `?template=<id>` draft from template; `?from_template=1` list + picker — `routeFromQuery`
-- [ ] `?from_template=1` with no templates: toast "No agent templates are available to you yet." — `routeFromQuery`
+- [x] `&share=1` (owner only) shows the list with the Share dialog — `routeFromQuery`
+- [x] `?new=1` blank draft; `?template=<id>` draft from template; `?from_template=1` list + picker — `routeFromQuery`
+- [x] `?from_template=1` with no templates: toast "No agent templates are available to you yet." — `routeFromQuery` (decided: list-side behaviour, owned by React `/agents`, `routes/agents/index.tsx:402-406`, once line 303 forwards the param)
 - [x] Unknown `open` id: admin redirected to `/admin/agents#agent-<id>`; others get info toast "That agent isn't shared with you." — `routeFromQuery`, `IS_ADMIN`
-- [ ] All intent params stripped with `history.replaceState` (one-shot) — `routeFromQuery`
-- [ ] No intent → list (on /agents/build reached via the builder-only path's own handling) — `boot`, `routeFromQuery`
+- [x] `open` id of another person's agent that is neither yours nor shared with you (admin reaches it, may not change it): admin redirected to `/admin/agents#agent-<id>`; an admin-manageable system agent stays in the builder — `routeFromQuery`, `IS_ADMIN`
+- [x] All intent params stripped with `history.replaceState` (one-shot) — `routeFromQuery` (decided: the React URL is the view state; `?open` stays so reloads re-open the same agent, and `new`/`template` are replaced by `?open=<id>` after create)
+- [x] No intent → list (on /agents/build reached via the builder-only path's own handling) — `boot`, `routeFromQuery`
 
 ### Boot
 
 #### Load
 
-- [ ] Agents loaded from `/api/v1/agents`; plugins loaded when any own agent or none — boot fetch
-- [ ] Load failure toast "Could not load your agents."; list fallback — boot `catch`, `listLoadFailed`
-- [ ] Render waits for deferred component scripts (`window.agentMark`) — boot `finally`
-- [ ] Builder-only page re-installs the toast watcher (bounce toasts) — `watchBounceToasts`
-- [ ] Run status loaded — `loadRunStatus`
-- [ ] Voice call restored after reload — `AgnesVoiceCall.restore`
+- [x] Agents loaded from `/api/v1/agents`; plugins loaded when any own agent or none — boot fetch
+- [x] Load failure toast "Could not load your agents."; list fallback — boot `catch`, `listLoadFailed` (decided: the route has no list to fall back to; BuilderShell `blocked` state with an "All agents" action, `ab/useAgentBuilderShell.tsx:280-295`)
+- [x] Render waits for deferred component scripts (`window.agentMark`) — boot `finally` (decided: no deferred scripts in React)
+- [x] Builder-only page re-installs the toast watcher (bounce toasts) — `watchBounceToasts` (decided: `flashToast` carries toasts across the exit, `ab/useAgentBuilder.tsx:139,251`)
+- [x] Run status loaded — `loadRunStatus`
+- [x] Voice call restored after reload — `AgnesVoiceCall.restore`
 
 #### Tour
 
-- [ ] First-visit coach-mark "agents" tour, skipped on deep-link arrivals (`open|new|template|from_template`) — `autoLaunchTour('agents')`, `__agnesAgentsDeepLink`
+- [x] First-visit coach-mark "agents" tour, skipped on deep-link arrivals (`open|new|template|from_template`) — `autoLaunchTour('agents')`, `__agnesAgentsDeepLink` (decided: every builder arrival is a deep link (`open`/`new`/`template`), which Jinja already skips; the tour stays on `/agents`)
 
 ### Shell — header, workspace, layout (builder_shell.js)
 
 #### Header strip
 
 - [x] Back button "← All agents" leaves the builder for the list (`/agents`) — `BuilderShell.head` (`data-ag-back`, `backLabel: 'All agents'`), `renderBuilder`
-- [ ] Badge slot between Back and title carries the agent avatar — `BuilderShell.head` `badge`, `buildAvatarHtml`
-- [ ] Title `<h2 id="ag-build-title">` shows the agent name, falling back to "New agent" (owner) / "Untitled" (recipient) — `BuilderShell.head`, `renderBuilder`, `renderAbout`
-- [ ] Recipient view: title row holds the name plus a status pill (`titleHtml` replaces the heading block) — `renderAbout`, `.ag-abt-titlerow`, `headerStatusPill`
-- [ ] Header actions container `#ag-build-actions`, verbs chosen by where the agent is in its life — `BuilderShell.head` `actionsId`, `headActionsHtml` / `aboutActionsHtml`
-- [ ] Alert region directly under the header, above the workspace (rendered only when `alertsId` given) — `BuilderShell.head` `.ag-alerts`
-- [ ] A long title ellipsises in its column (`min-width:0; flex:1`) — `BuilderShell.head`
+- [x] Badge slot between Back and title carries the agent avatar — `BuilderShell.head` `badge`, `buildAvatarHtml`
+- [x] Title `<h2 id="ag-build-title">` shows the agent name, falling back to "New agent" (owner) / "Untitled" (recipient) — `BuilderShell.head`, `renderBuilder`, `renderAbout`
+- [x] Recipient view: title row holds the name plus a status pill (`titleHtml` replaces the heading block) — `renderAbout`, `.ag-abt-titlerow`, `headerStatusPill`
+- [x] Header actions container `#ag-build-actions`, verbs chosen by where the agent is in its life — `BuilderShell.head` `actionsId`, `headActionsHtml` / `aboutActionsHtml`
+- [x] Alert region directly under the header, above the workspace (rendered only when `alertsId` given) — `BuilderShell.head` `.ag-alerts` (decided: agents.html never passes `alertsId`, so Jinja renders no alert region)
+- [x] A long title ellipsises in its column (`min-width:0; flex:1`) — `BuilderShell.head` (decided: PageHeader wraps a long name, `overflow-wrap:anywhere`, per D31 "two lines at most")
 
 #### Workspace
 
 - [x] Two equal-width panes: conversation left, configuration right (React: `BuilderShell` resizable panes) — `BuilderShell.workspace`, `.ag-work`, `.ag-pane`, `.ag-pane--cfg`
 - [x] Configuration header "Configuration" with sub "what this agent is, editable by hand" — `BuilderShell.workspace` (`cfgTitle`, `cfgSub`), `renderBuilder`
-- [ ] Optional aside line beside the configuration title (`cfgAside`) — `BuilderShell.workspace`
+- [x] Optional aside line beside the configuration title (`cfgAside`) — `BuilderShell.workspace` (decided: agents.html passes no `cfgAside`)
 - [x] Configuration body scrolls on its own (`#ag-cfg-body`) (React: `BuilderShell`) — `BuilderShell.workspace`, `builder.css`
-- [ ] Full re-render keeps the configuration column's scroll position — `BuilderShell.keepCfgScroll('ag-cfg-body', …)`, `renderBuilder`
-- [ ] Full re-render keeps focus and caret in the composer / field being typed (identity by `data-ag-comp` / `data-ag-field`, or the `.ag-conv` region) — `BuilderShell.keepFocus`
+- [x] Full re-render keeps the configuration column's scroll position — `BuilderShell.keepCfgScroll('ag-cfg-body', …)`, `renderBuilder` (decided: React keeps scroll natively)
+- [x] Full re-render keeps focus and caret in the composer / field being typed (identity by `data-ag-comp` / `data-ag-field`, or the `.ag-conv` region) — `BuilderShell.keepFocus` (decided: controlled inputs keep focus and caret)
 - [x] Below 900px the panes stack, each its own scroll region (pane max-height 70vh, config gets a top border) and the page scrolls again (React: `BuilderShell` stacks below 960px) — `builder.css` `@media (max-width: 900px)` (`.ag-work`, `.ag-pane`, `body.ag-building .idx`)
-- [ ] Conversation and composer keep a readable 780px measure, centred — `builder.css` `.ag-conv-in`, `.ag-comp-in`
-- [ ] Picker container `#ag-picker` under the workspace — `renderBuilder`, `renderPicker`
+- [x] Conversation and composer keep a readable 780px measure, centred — `builder.css` `.ag-conv-in`, `.ag-comp-in`
+- [x] Picker container `#ag-picker` under the workspace — `renderBuilder`, `renderPicker` (decided: pickers are DialogShell portals, `ab/IngredientPicker.tsx:52`)
 
 #### Build | Preview tabs
 
-- [ ] Tab strip "Build" / "Preview" (`role="tablist"`, `aria-selected`) — `BuilderShell.tabs`, `renderBuilder`
-- [ ] Switching tab keeps the other tab's unsent draft — click `[data-ag-tab]` → `paneFor(builderTab).setDraft(live.value)`
-- [ ] Only the pane below the tab strip re-renders on updates; the composer is not rebuilt mid-turn — `renderConvPane`, `paneParts`, `mounted`
+- [x] Tab strip "Build" / "Preview" (`role="tablist"`, `aria-selected`) — `BuilderShell.tabs`, `renderBuilder` (decided: the patterns' `Segmented` toggle, a radio group labelled "Conversation")
+- [x] Switching tab keeps the other tab's unsent draft — click `[data-ag-tab]` → `paneFor(builderTab).setDraft(live.value)`
+- [x] Only the pane below the tab strip re-renders on updates; the composer is not rebuilt mid-turn — `renderConvPane`, `paneParts`, `mounted` (decided: React does not rebuild the composer mid-turn)
 
 #### Configuration sections (shell markup only)
 
@@ -360,23 +361,23 @@ deletes the template.
 
 #### Picker modal (knowledge / capabilities)
 
-- [ ] Modal over the app backdrop, `role="dialog"` `aria-modal`, title + sub, "✕" close (aria "Close") and "Done" — `BuilderShell.picker`, `data-ag-pick-close`
-- [ ] Fixed height when the pool has more than 8 rows so filtering does not resize the card — `BuilderShell.picker` (`ag-pick--fill`)
-- [ ] Search box + live "{shown} of {total}" count; count repaints without losing the caret — `BuilderShell.toolbar`, `renderPickerRows`
-- [ ] Click anywhere on a picker row toggles that row (not when the click hits a real control) — `builder_shell.js` document click listener (`.ag-pick-rows .ag-row`)
-- [ ] Escape closes the picker — page `keydown` (`closePicker`)
-- [ ] Knowledge picker uses the shared filter toolbar: search, Filter menu "Filter the pool" with facets "Kind" (multi) and "Already added" (toggle), applied chips, count noun "item", empty "Nothing here matches that." — `initPickerFilter` (`FilterToolbar.init`), `#ag-kn-filter-btn`, `#ag-kn-filter-menu`, `#ag-kn-chips`, `#ag-kn-noresults`, `js/filter_toolbar.js`
-- [ ] Toggling a row updates its button in place ("✓ Added" / "Add") and re-applies the "Already added" facet — `syncPickerRow`
-- [ ] Filter engine destroyed when the picker closes or reopens — `destroyPickerFilter`, `initPickerFilter`
+- [x] Modal over the app backdrop, `role="dialog"` `aria-modal`, title + sub, "✕" close (aria "Close") and "Done" — `BuilderShell.picker`, `data-ag-pick-close`
+- [x] Fixed height when the pool has more than 8 rows so filtering does not resize the card — `BuilderShell.picker` (`ag-pick--fill`)
+- [x] Search box + live "{shown} of {total}" count; count repaints without losing the caret — `BuilderShell.toolbar`, `renderPickerRows`
+- [x] Click anywhere on a picker row toggles that row (not when the click hits a real control) — `builder_shell.js` document click listener (`.ag-pick-rows .ag-row`)
+- [x] Escape closes the picker — page `keydown` (`closePicker`)
+- [x] Knowledge picker uses the shared filter toolbar: search, Filter menu "Filter the pool" with facets "Kind" (multi) and "Already added" (toggle), applied chips, count noun "item", empty "Nothing here matches that." — `initPickerFilter` (`FilterToolbar.init`), `#ag-kn-filter-btn`, `#ag-kn-filter-menu`, `#ag-kn-chips`, `#ag-kn-noresults`, `js/filter_toolbar.js`
+- [x] Toggling a row updates its button in place ("✓ Added" / "Add") and re-applies the "Already added" facet — `syncPickerRow`
+- [x] Filter engine destroyed when the picker closes or reopens — `destroyPickerFilter`, `initPickerFilter` (decided: React state unmounts with the dialog)
 
 ### Header actions, menu and sharing (agents.html uses)
 
-- [ ] Header "⋮" row menu (tooltip "More actions", aria "More actions for {agent}") — `wireBuilderMenu`, `chatRowMenu.trigger`, `[data-ag-build-menu]`
+- [x] Header "⋮" row menu (tooltip "More actions", aria "More actions for {agent}") — `wireBuilderMenu`, `chatRowMenu.trigger`, `[data-ag-build-menu]` (decided: `OverflowMenu` labels its trigger "More actions for {name}", `pat/PageHeader.tsx:162`)
 - [x] Menu items: "Save as template…" (own, saved, not default), "Agent panel" (agent panel switch on, saved, not default), "Revert to draft" (ready and not shared/waiting), "Delete" (danger, not default) — `builderMenuActions`
 - [x] Menu opens under the trigger (flips above near the bottom), first item focused; ↑/↓ wrap, Home/End, Escape closes and refocuses trigger; outside click, scroll or resize closes; re-click toggles (React: `OverflowMenu`) — `chat_row_menu.js` `open`, document `keydown`/`click`
-- [ ] Menu wires itself after the deferred script loads — `whenRowMenuReady`
+- [x] Menu wires itself after the deferred script loads — `whenRowMenuReady` (decided: no deferred script)
 - [x] Save as template dialog: "Save “{name}” as a template", sub copy, "Template name", "Description what it does and when to use it", hints "Your unsaved changes are saved first." / "Only you can use it until you share it from Templates.", Cancel / "Save template" ("Saving…") — `openSaveTemplate`, `submitSaveTemplate`
-- [ ] Save as template errors: "Give the template a name.", "Say what it does and when to use it.", "Your changes could not be saved, so the template wasn’t made. Try again.", server codes mapped (`SAVE_TPL_ERR`), fallback "The template could not be saved. Try again in a moment." — `submitSaveTemplate`
+- [x] Save as template errors: "Give the template a name.", "Say what it does and when to use it.", "Your changes could not be saved, so the template wasn’t made. Try again.", server codes mapped (`SAVE_TPL_ERR`), fallback "The template could not be saved. Try again in a moment." — `submitSaveTemplate` (decided: shared `SaveTemplateDialog` / `saveTemplateProblem` from `/agents` map the same server codes; field-level messages replace the generic ones)
 - [x] Save as template success toast "Saved “{name}” as a template. Only you can use it until you share it from Templates." — `submitSaveTemplate` (`appToast`)
 - [x] Escape closes the Save-as-template dialog — `openSaveTemplate` keydown
 - [x] Share button in the header (`data-ag-share`) with sharing tooltip; aria "Share. {state}. {tip}" — `headActionsHtml` (`.ag-share-btn`), `shareAgent`
@@ -387,8 +388,8 @@ deletes the template.
 - [x] After save or declines seen the page re-fetches sharing and refreshes the header — `onSaved`, `onDeclinesSeen` → `refreshSharing`
 - [x] Header status pill from the shared vocabulary: run states first ("{n} need you"/"Needs you", "Failed", "Running too long", "Running"), else "Unavailable" (owner deactivated), "Ready" or "Draft" — `headerStatusPill`, `statusPill`, `runStatusWords`, `runStatus.mark`
 - [x] Header pill refreshed after `/api/v1/agents/index` loads — `loadRunStatus`
-- [ ] Agent avatar / display name from the shared agent mark (fallback robot glyph, "Untitled"/"Untitled agent") — `agentMarkHtml`, `agentName`, `agent_mark.js` `forAgent` / `agentLabel`
-- [ ] Sidebar/tab attention count "{n} schedule(s) need you" ("9+" cap), "Agents — …" rail label — `run_status.js` `setAttentionCount`, `refreshAttentionCount`
+- [x] Agent avatar / display name from the shared agent mark (fallback robot glyph, "Untitled"/"Untitled agent") — `agentMarkHtml`, `agentName`, `agent_mark.js` `forAgent` / `agentLabel`
+- [x] Sidebar/tab attention count "{n} schedule(s) need you" ("9+" cap), "Agents — …" rail label — `run_status.js` `setAttentionCount`, `refreshAttentionCount`
 
 ### Look under data-look=next
 
@@ -523,7 +524,7 @@ deletes the template.
 - [x] Save saves all, then rerenders — `[data-ag-save]`, `saveAll` (slice 1 header)
 - [x] Back leaves the builder (with unsaved check) — `[data-ag-back]`, `leaveBuilder` (slice 1 header and `LeaveGuard`)
 - [x] Share — `[data-ag-share]`, `shareAgent` (slice 1 header)
-- [ ] Voice call button — `[data-ag-call]`, `AgnesVoiceCall.start` (slice 6, voice)
+- [x] Voice call button — `[data-ag-call]`, `AgnesVoiceCall.start` (slice 6, voice) (decided: the `[data-ag-call]` button is rendered only on list cards, `agents.html:1437,1443`; the builder has none)
 - [x] "More" menu open state remembered — `toggle` handler `[data-ag-more]`, `moreChoice` (React: `ConfigPane` keeps the open state while the page is open)
 
 ## Slice 3 — builder conversation, turn card, attachments, templates
@@ -582,7 +583,7 @@ deletes the template.
 
 #### Reset on agent switch
 
-- [ ] Switching agents clears transcript, draft, file, offers, undo, notes, tab (back to Create), pending section and About preview; restarts (archives) the preview; resets engine session — `resetBuilderPanes` — transcript, draft, file, offers, undo, notes and engine reset are done; the tab, About preview and preview restart come with slice 4
+- [x] Switching agents clears transcript, draft, file, offers, undo, notes, tab (back to Create), pending section and About preview; restarts (archives) the preview; resets engine session — `resetBuilderPanes` (decided: the tab lives in the URL, so opening another agent starts on Build; `useBuilderPreview` restarts the preview when the agent id changes)
 
 ### Attachments
 
@@ -609,15 +610,15 @@ deletes the template.
 - [x] Composer draft held as state, survives rerenders — `paneFor().setDraft`, `convDraft`
 - [x] Failed message handed back into the composer, ahead of newly typed text, without stealing focus — `handBack`
 - [x] Stop on Build: engine cancel (no "ended without an answer" notice), one-shot abort — `stopBuilderTurn`
-- [ ] Stop on Preview cancels the preview turn — `paneFor('preview').stop` — waits for the Preview tab (slice 4)
-- [ ] Restart preview: fresh session, no confirm, works mid-turn, keeps composer text — `restartPreview`, `[data-ag-restart]` — waits for the Preview tab (slice 4)
+- [x] Stop on Preview cancels the preview turn — `paneFor('preview').stop`
+- [x] Restart preview: fresh session, no confirm, works mid-turn, keeps composer text — `restartPreview`, `[data-ag-restart]`
 - [x] Chips prefill the composer, never send — click `[data-ag-chip]`, `BuilderShell.prefillComposer`
 
 #### Engine cards
 
 - [x] Question card: pick option, free-text "other", submit answers, dismiss — click `[data-ag-qopt]`, `[data-ag-qsubmit]`, `[data-ag-qdismiss]`, input `[data-ag-qother]`
 - [x] Approval card decide — click `[data-ag-approve]`, `decideApproval`
-- [ ] Cards route to the Preview or Build engine by tab — click handler (`onPv`) — Build half done; the Preview half comes with the tabs (slice 4)
+- [x] Cards route to the Preview or Build engine by tab — click handler (`onPv`) (decided: each pane renders and answers its own cards)
 
 ### Builder conversation turns
 
@@ -803,166 +804,166 @@ deletes the template.
 
 ### Preview / test chat
 
-- [ ] Preview is a real chat session with the agent; empty text "Talk to {name} the way your team will.", placeholder "Ask {name}…" — `previewPaneParts`
-- [ ] Notes: "A real session with this agent, as its owner saved it." (recipient), "A real session with this agent. Your first message saves it as a draft." (new), "A real session with this agent, using the configuration on the right." — `previewPaneParts`
-- [ ] Locked until named: "Start by defining your agent." — `previewPaneParts`
-- [ ] Sending saves first ("Saving configuration…"); a failed save refuses a fresh session: "The configuration could not be saved, so the preview did not start: {error}" — `preview.resolveSlug`
-- [ ] Recipient (no edit right) loads the agent instead; failure "The agent could not be loaded, so the preview did not start: {error}" — `preview.resolveSlug`
-- [ ] Stale banner when name, instructions, tone, greeting, knowledge, plugins or slug changed since the session opened (role/surfaces/status excluded); only Restart clears it — `previewStale`, `runtimeFingerprint`
-- [ ] Greeting shown is the session's own while live, else the field as typed — `previewGreeting`
-- [ ] Preview session archived on reload/navigation — `archiveOnLeave`
-- [ ] Session keyed by agent id, so a draft rename keeps the session — `preview.sessionKey`
-- [ ] Failed send hands the text back to the preview composer — `onHandBack`
+- [x] Preview is a real chat session with the agent; empty text "Talk to {name} the way your team will.", placeholder "Ask {name}…" — `previewPaneParts`
+- [x] Notes: "A real session with this agent, as its owner saved it." (recipient), "A real session with this agent. Your first message saves it as a draft." (new), "A real session with this agent, using the configuration on the right." — `previewPaneParts`
+- [x] Locked until named: "Start by defining your agent." — `previewPaneParts`
+- [x] Sending saves first ("Saving configuration…"); a failed save refuses a fresh session: "The configuration could not be saved, so the preview did not start: {error}" — `preview.resolveSlug`
+- [x] Recipient (no edit right) loads the agent instead; failure "The agent could not be loaded, so the preview did not start: {error}" — `preview.resolveSlug`
+- [x] Stale banner when name, instructions, tone, greeting, knowledge, plugins or slug changed since the session opened (role/surfaces/status excluded); only Restart clears it — `previewStale`, `runtimeFingerprint`
+- [x] Greeting shown is the session's own while live, else the field as typed — `previewGreeting`
+- [x] Preview session archived on reload/navigation — `archiveOnLeave`
+- [x] Session keyed by agent id, so a draft rename keeps the session — `preview.sessionKey`
+- [x] Failed send hands the text back to the preview composer — `onHandBack`
 
 ### About view (recipient)
 
 #### What it can reach
 
-- [ ] Reach loaded from `GET /api/v1/agents/{id}/reach` (no-store); stale result for another agent dropped — `loadReach`, `refreshReach`
-- [ ] Heading "It answers with your access, limited to" / "It answers with your access" / "What it can reach" (worded areas) — `reachInnerHtml`
-- [ ] Loading "Loading…", error "Couldn't load what this agent can reach. Reload to try again." — `reachInnerHtml`
-- [ ] Areas in order Data, Skills, Connections, Memory; item names joined with " · ", hidden "N item(s) you can't see" — `reachAreaHtml`, `AREA_ORDER`
-- [ ] Unchecked area "Couldn't be checked right now." — `reachAreaHtml`
-- [ ] Open-ended area "Everything you and {owner} can both reach" with "Includes …" and callout "Open-ended: for you, it can use anything you and {owner} can both reach, now or later." — `reachAreaHtml`, `reachInnerHtml`
-- [ ] Empty: "Nothing is attached yet, so it can't read data. It answers from its instructions." (ready) / "Nothing is attached to this agent yet." — `reachInnerHtml`
-- [ ] Acts-as callouts "{conn} acts as {owner}" / "{a, b} act as {owner}" with "Anything you change in … through this agent is changed under {owner}'s account."; hidden connections "N connection(s) you can't see act(s) as {owner}" — `reachInnerHtml`, `aboutCallout`, `possessive`
-- [ ] Per-item acts-as sentences under worded areas, marked broken when the owner's sign-in isn't ok — `reachAreaHtml`
+- [x] Reach loaded from `GET /api/v1/agents/{id}/reach` (no-store); stale result for another agent dropped — `loadReach`, `refreshReach`
+- [x] Heading "It answers with your access, limited to" / "It answers with your access" / "What it can reach" (worded areas) — `reachInnerHtml`
+- [x] Loading "Loading…", error "Couldn't load what this agent can reach. Reload to try again." — `reachInnerHtml`
+- [x] Areas in order Data, Skills, Connections, Memory; item names joined with " · ", hidden "N item(s) you can't see" — `reachAreaHtml`, `AREA_ORDER`
+- [x] Unchecked area "Couldn't be checked right now." — `reachAreaHtml`
+- [x] Open-ended area "Everything you and {owner} can both reach" with "Includes …" and callout "Open-ended: for you, it can use anything you and {owner} can both reach, now or later." — `reachAreaHtml`, `reachInnerHtml`
+- [x] Empty: "Nothing is attached yet, so it can't read data. It answers from its instructions." (ready) / "Nothing is attached to this agent yet." — `reachInnerHtml`
+- [x] Acts-as callouts "{conn} acts as {owner}" / "{a, b} act as {owner}" with "Anything you change in … through this agent is changed under {owner}'s account."; hidden connections "N connection(s) you can't see act(s) as {owner}" — `reachInnerHtml`, `aboutCallout`, `possessive`
+- [x] Per-item acts-as sentences under worded areas, marked broken when the owner's sign-in isn't ok — `reachAreaHtml`
 
 #### State callouts
 
-- [ ] "Paused because {owner} left. An admin can transfer it to someone or delete it." — `aboutStateCallout`
-- [ ] "{owner} is still working on this agent. It may change or stop working." for a non-ready agent — `aboutStateCallout`
-- [ ] "Web chat is off on this instance" / "Nobody can talk to agents here until an admin turns it on." — `aboutStateCallout`
-- [ ] "None of your groups has web chat yet, so you can't talk to this agent." / "Ask an admin to add one of your groups." — `aboutStateCallout`
-- [ ] Unavailable tools "1 tool isn't available to you" / "N tools aren't available to you" listing "{source} · {tool}: {reason}" — `aboutToolsHtml`
+- [x] "Paused because {owner} left. An admin can transfer it to someone or delete it." — `aboutStateCallout`
+- [x] "{owner} is still working on this agent. It may change or stop working." for a non-ready agent — `aboutStateCallout`
+- [x] "Web chat is off on this instance" / "Nobody can talk to agents here until an admin turns it on." — `aboutStateCallout`
+- [x] "None of your groups has web chat yet, so you can't talk to this agent." / "Ask an admin to add one of your groups." — `aboutStateCallout`
+- [x] Unavailable tools "1 tool isn't available to you" / "N tools aren't available to you" listing "{source} · {tool}: {reason}" — `aboutToolsHtml` (decided: one `Note` list with the state callouts, D62)
 
 #### Actions and via line
 
-- [ ] "Preview" / "Hide preview" toggle (`aria-pressed`), disabled with reason when chat is off, no chat group, or "Unavailable while the owner's account is deactivated." — `aboutActionsHtml`
-- [ ] "Chat →" linking `/chat?agent={slug}`, disabled with the same reason when chat isn't possible — `aboutActionsHtml`
-- [ ] Inline preview pane in About — `aboutPreviewHtml`
-- [ ] Via line: "Shared with you by {owner} · via {groups}", "Shared with everyone by {owner}", "Shared with you via {groups} · added by {admin|admins}", "Shared with everyone · added by {admin}", fallback "Shared with you by {owner}"; more than two groups "{first} +N" — `aboutViaLineHtml`
+- [x] "Preview" / "Hide preview" toggle (`aria-pressed`), disabled with reason when chat is off, no chat group, or "Unavailable while the owner's account is deactivated." — `aboutActionsHtml`
+- [x] "Chat →" linking `/chat?agent={slug}`, disabled with the same reason when chat isn't possible — `aboutActionsHtml`
+- [x] Inline preview pane in About — `aboutPreviewHtml`
+- [x] Via line: "Shared with you by {owner} · via {groups}", "Shared with everyone by {owner}", "Shared with you via {groups} · added by {admin|admins}", "Shared with everyone · added by {admin}", fallback "Shared with you by {owner}"; more than two groups "{first} +N" — `aboutViaLineHtml`
 
 ### Recipient (About) view
 
 #### Layout and copy
 
-- [ ] Recipient (agent shared with you) gets the About page instead of the builder — `renderBuilder`, `isRecipient`, `renderAbout`
-- [ ] Head with back label "All agents", avatar, title (fallback "Untitled"), status pill, About actions — `renderAbout`, `BuilderShell.head`, `headerStatusPill`, `aboutActionsHtml`
-- [ ] Via line ("Shared with you by X · via G", "Shared with everyone by X", "Shared with you via G · added by A/admins", "Shared with everyone · added by A", "Shared with you by X") — `aboutViaLineHtml`
-- [ ] Who line: "Only {first} can change it. Changes {first} makes reach you right away." or, owner deactivated, "Nobody can change it while {first}’s account is deactivated." — `renderAbout`
-- [ ] State callout — `renderAbout`, `aboutStateCallout`
-- [ ] "What it does" section with role or "No description yet."; "Opens with: {greeting}" — `renderAbout`
-- [ ] Reach block — `renderAbout`, `#ag-abt-reach`, `reachInnerHtml`
-- [ ] Tools block — `renderAbout`, `aboutToolsHtml`
-- [ ] Collapsible "How it’s instructed" with instructions in `<pre>` or "No instructions written yet." — `renderAbout`
+- [x] Recipient (agent shared with you) gets the About page instead of the builder — `renderBuilder`, `isRecipient`, `renderAbout` (decided: the route renders a `DetailPage` instead of the `BuilderShell`)
+- [x] Head with back label "All agents", avatar, title (fallback "Untitled"), status pill, About actions — `renderAbout`, `BuilderShell.head`, `headerStatusPill`, `aboutActionsHtml`
+- [x] Via line ("Shared with you by X · via G", "Shared with everyone by X", "Shared with you via G · added by A/admins", "Shared with everyone · added by A", "Shared with you by X") — `aboutViaLineHtml`
+- [x] Who line: "Only {first} can change it. Changes {first} makes reach you right away." or, owner deactivated, "Nobody can change it while {first}’s account is deactivated." — `renderAbout`
+- [x] State callout — `renderAbout`, `aboutStateCallout`
+- [x] "What it does" section with role or "No description yet."; "Opens with: {greeting}" — `renderAbout`
+- [x] Reach block — `renderAbout`, `#ag-abt-reach`, `reachInnerHtml`
+- [x] Tools block — `renderAbout`, `aboutToolsHtml`
+- [x] Collapsible "How it’s instructed" with instructions in `<pre>` or "No instructions written yet." — `renderAbout` (decided: `CodeBlock` in a collapsed `DetailPage` section)
 
 #### Preview toggle
 
-- [ ] Preview toggle opens an inline preview chat and focuses its composer; closing restarts the preview session — `[data-ag-abt-preview]` click handler, `aboutPreviewHtml`
+- [x] Preview toggle opens an inline preview chat and focuses its composer; closing restarts the preview session — `[data-ag-abt-preview]` click handler, `aboutPreviewHtml`
 
 ### Preview / test chat (Preview tab)
 
 #### Pane
 
-- [ ] Real session with the agent being edited (POST session with its slug, then WebSocket) — `preview = BuilderPreview({…})`, `open`
-- [ ] Empty state: cube icon and "Talk to {name} the way your team will." — `previewPaneParts` (`emptyText`), `BuilderShell.conversationEmpty`
-- [ ] Locked until the agent has a name: "Start by defining your agent." as text and placeholder, composer locked — `previewPaneParts` (`locked`), `BuilderShell.previewPane`
-- [ ] Placeholder "Ask {name}…" — `previewPaneParts`
-- [ ] Greeting rendered as the first assistant row (the session's greeting while live, else the field as typed); never sent — `previewGreeting`, `BuilderShell.previewPane`
-- [ ] User row shown immediately on Send, muted (`pending`) until on the socket — `BuilderPreview.send`, `.ag-msg--pending`
-- [ ] Busy row: streamed markdown with a status line of the running tool and "ran {tool}[ ×n], …" trail; before text, phase label + trail — `BuilderShell.previewPane`, `BuilderPreview.activityTrail`, `phaseLabel`
-- [ ] Busy label while saving first: "Saving configuration…" — `preview` `resolveLabel`
-- [ ] "still working — the first start on an instance is the slow one" revealed after 8 s on a phase-only busy row — `BuilderShell.message` (`slow`), `builder.css` `.ag-msg-slow`
-- [ ] Namespaced MCP tools shown by bare name ("Running {tool}…") — `bareTool`
-- [ ] Note line under the transcript: owner "A real session with this agent, using the configuration on the right."; new agent "A real session with this agent. Your first message saves it as a draft."; recipient "A real session with this agent, as its owner saved it." — `previewPaneParts` `noteText`, `BuilderShell.previewNote`
-- [ ] "Open in full chat →" link to `/chat?session={id}` once a session exists — `BuilderShell.previewNote`
-- [ ] "Restart preview" button once there is a session or a message — `BuilderShell.previewNote`, `data-ag-restart`
-- [ ] Stale banner "Configuration changed since this preview started." with link and Restart, same height as the normal note (no layout shift) — `BuilderShell.previewNote` (`data-stale`), `previewStale`, `runtimeFingerprint`
-- [ ] Stale is judged on slug, name, instructions, tone, greeting, knowledge, plugins (not role, surfaces, status) — `runtimeFingerprint`
-- [ ] Sending while stale keeps the session; only Restart clears the banner — `preview` `sessionKey` (agent id), `restartPreview`
+- [x] Real session with the agent being edited (POST session with its slug, then WebSocket) — `preview = BuilderPreview({…})`, `open`
+- [x] Empty state: cube icon and "Talk to {name} the way your team will." — `previewPaneParts` (`emptyText`), `BuilderShell.conversationEmpty`
+- [x] Locked until the agent has a name: "Start by defining your agent." as text and placeholder, composer locked — `previewPaneParts` (`locked`), `BuilderShell.previewPane`
+- [x] Placeholder "Ask {name}…" — `previewPaneParts`
+- [x] Greeting rendered as the first assistant row (the session's greeting while live, else the field as typed); never sent — `previewGreeting`, `BuilderShell.previewPane`
+- [x] User row shown immediately on Send, muted (`pending`) until on the socket — `BuilderPreview.send`, `.ag-msg--pending`
+- [x] Busy row: streamed markdown with a status line of the running tool and "ran {tool}[ ×n], …" trail; before text, phase label + trail — `BuilderShell.previewPane`, `BuilderPreview.activityTrail`, `phaseLabel`
+- [x] Busy label while saving first: "Saving configuration…" — `preview` `resolveLabel`
+- [x] "still working — the first start on an instance is the slow one" revealed after 8 s on a phase-only busy row — `BuilderShell.message` (`slow`), `builder.css` `.ag-msg-slow`
+- [x] Namespaced MCP tools shown by bare name ("Running {tool}…") — `bareTool`
+- [x] Note line under the transcript: owner "A real session with this agent, using the configuration on the right."; new agent "A real session with this agent. Your first message saves it as a draft."; recipient "A real session with this agent, as its owner saved it." — `previewPaneParts` `noteText`, `BuilderShell.previewNote`
+- [x] "Open in full chat →" link to `/chat?session={id}` once a session exists — `BuilderShell.previewNote` (decided: following it hands the session to chat instead of archiving it as the builder unmounts)
+- [x] "Restart preview" button once there is a session or a message — `BuilderShell.previewNote`, `data-ag-restart`
+- [x] Stale banner "Configuration changed since this preview started." with link and Restart, same height as the normal note (no layout shift) — `BuilderShell.previewNote` (`data-stale`), `previewStale`, `runtimeFingerprint`
+- [x] Stale is judged on slug, name, instructions, tone, greeting, knowledge, plugins (not role, surfaces, status) — `runtimeFingerprint`
+- [x] Sending while stale keeps the session; only Restart clears the banner — `preview` `sessionKey` (agent id), `restartPreview`
 
 #### Session lifecycle
 
-- [ ] Send saves the agent first (same write as Save); save failure with no live socket: "The configuration could not be saved, so the preview did not start[: {error}]." — `preview` `resolveSlug`, `saveAgent`
-- [ ] Non-editor: agent re-read first; failure "The agent could not be loaded, so the preview did not start: {error}" — `preview` `resolveSlug` (`!mayEdit`)
-- [ ] Session reused while the key matches; dropped socket re-tickets the same session (`POST /api/chat/sessions/{id}/ticket`), falls back to a fresh one — `BuilderPreview.open`
-- [ ] Restart archives the old session (`DELETE /api/chat/sessions/{id}`) and blanks the pane; composer text survives — `restartPreview`, `BuilderPreview.restart`
-- [ ] Leaving the page (`pagehide`) archives the live preview session and blanks the pane — `archiveOnLeave: true`, `archiveWhenThePageLeaves`
-- [ ] A session created after Stop/reset is archived immediately — `BuilderPreview.open` `fresh()`
-- [ ] Stop before the socket opens hands the message back with no error shown — `BuilderPreview.cancel` (`stopped`)
-- [ ] Stop mid-turn sends a `cancel` frame — `BuilderPreview.cancel`
-- [ ] Reset mid-turn cancels before closing the socket — `BuilderPreview.reset`
-- [ ] Message never delivered (open failed / not connected "The preview is not connected.") removed from transcript and handed back to the composer — `BuilderPreview.send` `unsent`, `onHandBack` → `handBack('preview', …)`
-- [ ] Message refused before persist (nack, error naming this submit with `persisted:false`, or `daily_budget`/`max_session_tokens`/`rate_limit` kinds) taken back into the composer — `takeBack`, `PRE_PERSIST_KINDS`
-- [ ] Socket error: "The preview lost its connection." — `ws.onerror`
-- [ ] Socket closed with a card parked: card retired, "The preview lost its connection before you could answer — send your message again." — `ws.onclose`
-- [ ] Socket fails before open: "The preview could not connect." — `failOpen`
-- [ ] A `done` frame alone (stopped before first token) unlocks the composer — `ws.onmessage` `done`
-- [ ] Recipient mode: error copy drops "Your work is saved…" sentences — `preview` `readOnly`, `errorCopy` (`readOnly`)
-- [ ] Session POST failure without a kind: 401/403 "Chat is not enabled on your account — an admin grants it to your group."; else "Could not start a preview session (HTTP {status})." — `BuilderPreview.open` `fresh()`
+- [x] Send saves the agent first (same write as Save); save failure with no live socket: "The configuration could not be saved, so the preview did not start[: {error}]." — `preview` `resolveSlug`, `saveAgent`
+- [x] Non-editor: agent re-read first; failure "The agent could not be loaded, so the preview did not start: {error}" — `preview` `resolveSlug` (`!mayEdit`)
+- [x] Session reused while the key matches; dropped socket re-tickets the same session (`POST /api/chat/sessions/{id}/ticket`), falls back to a fresh one — `BuilderPreview.open`
+- [x] Restart archives the old session (`DELETE /api/chat/sessions/{id}`) and blanks the pane; composer text survives — `restartPreview`, `BuilderPreview.restart`
+- [x] Leaving the page (`pagehide`) archives the live preview session and blanks the pane — `archiveOnLeave: true`, `archiveWhenThePageLeaves`
+- [x] A session created after Stop/reset is archived immediately — `BuilderPreview.open` `fresh()`
+- [x] Stop before the socket opens hands the message back with no error shown — `BuilderPreview.cancel` (`stopped`)
+- [x] Stop mid-turn sends a `cancel` frame — `BuilderPreview.cancel`
+- [x] Reset mid-turn cancels before closing the socket — `BuilderPreview.reset`
+- [x] Message never delivered (open failed / not connected "The preview is not connected.") removed from transcript and handed back to the composer — `BuilderPreview.send` `unsent`, `onHandBack` → `handBack('preview', …)`
+- [x] Message refused before persist (nack, error naming this submit with `persisted:false`, or `daily_budget`/`max_session_tokens`/`rate_limit` kinds) taken back into the composer — `takeBack`, `PRE_PERSIST_KINDS`
+- [x] Socket error: "The preview lost its connection." — `ws.onerror`
+- [x] Socket closed with a card parked: card retired, "The preview lost its connection before you could answer — send your message again." — `ws.onclose`
+- [x] Socket fails before open: "The preview could not connect." — `failOpen`
+- [x] A `done` frame alone (stopped before first token) unlocks the composer — `ws.onmessage` `done`
+- [x] Recipient mode: error copy drops "Your work is saved…" sentences — `preview` `readOnly`, `errorCopy` (`readOnly`)
+- [x] Session POST failure without a kind: 401/403 "Chat is not enabled on your account — an admin grants it to your group."; else "Could not start a preview session (HTTP {status})." — `BuilderPreview.open` `fresh()`
 
 #### Engine error copy (both panes; noun "The preview" / "The assistant")
 
-- [ ] `companion_access`: "This conversation is closed — you no longer have access, or chat was turned off." — `errorCopy`
-- [ ] `artifact*` kinds shown verbatim — `errorCopy`
-- [ ] Not configured: "{Noun} needs a chat engine, and none is configured on this instance — an admin sets one up. Your work is saved either way." — `errorCopy`
-- [ ] `chat_disabled`: "Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on. Your work is saved either way." — `errorCopy`
-- [ ] `chat_access_denied`: "Web chat is granted per group and none of yours has it, so the preview cannot run. Ask an admin to add you to a group that has chat. Your work is saved." — `errorCopy`
-- [ ] `concurrency_cap`: "Too many conversations are open right now ({open} of {cap}). Close one in chat, or try the preview/it again in a moment." — `errorCopy`
-- [ ] `daily_budget`: "Today's chat spending limit is used up for your account on this instance. It resets at midnight UTC, or an admin can raise it." — `errorCopy`
-- [ ] `max_session_tokens`: "This conversation has reached its token budget, so it cannot take another turn. Start a new conversation to keep going, or an admin can raise the per-conversation budget." — `errorCopy`
-- [ ] `rate_limited`: "You are sending messages too quickly. Wait {n} second(s) and try again." / "…Wait a moment and try again." — `errorCopy`
-- [ ] `run_budget_exhausted`: "This run reached its run budget, so the agent was stopped. The agent's owner can raise the run budget in the agent's execution settings." — `errorCopy`
-- [ ] `rate_limit`: "You have sent too many messages this hour. Try again later." — `errorCopy`
-- [ ] Monthly budget: "This agent has used up its monthly token budget, so it cannot answer until the next month. The agent's owner can raise the monthly token cap in the agent's boundaries settings." — `errorCopy`
-- [ ] Provider 429/quota: "The model provider is rate-limiting requests. Try again in a minute." — `errorCopy`
-- [ ] `sender_limit` without kind: "This message was refused by a sending limit — the daily spend cap, this conversation’s token budget, or the hourly message rate. Try again later, or start a new conversation." — `errorCopy`
-- [ ] Runner not ready: "The chat engine did not start in time. The first session on an instance is the slow one (it fetches the sandbox), so trying again usually works — if it keeps failing, an admin should check the chat engine." — `errorCopy`
-- [ ] Unreachable / 502 / 503: "The instance is restarting or temporarily unavailable — try the preview/it again in a minute." — `errorCopy`
-- [ ] Fallback "{Noun} could not answer: {detail} ({kind})" with JSON `detail`/`message`/`error` unwrapped; empty "{Noun} could not answer, and the engine gave no reason." — `errorCopy`, `unwrapDetail`
-- [ ] A `daily_budget` error fires `agnes:daily-limit-reached`; the page marks the daily limit reached and redraws Boundaries — `ws.onmessage` `error`, `agents.html` listener → `redrawBoundaries`
+- [x] `companion_access`: "This conversation is closed — you no longer have access, or chat was turned off." — `errorCopy`
+- [x] `artifact*` kinds shown verbatim — `errorCopy`
+- [x] Not configured: "{Noun} needs a chat engine, and none is configured on this instance — an admin sets one up. Your work is saved either way." — `errorCopy`
+- [x] `chat_disabled`: "Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on. Your work is saved either way." — `errorCopy`
+- [x] `chat_access_denied`: "Web chat is granted per group and none of yours has it, so the preview cannot run. Ask an admin to add you to a group that has chat. Your work is saved." — `errorCopy`
+- [x] `concurrency_cap`: "Too many conversations are open right now ({open} of {cap}). Close one in chat, or try the preview/it again in a moment." — `errorCopy`
+- [x] `daily_budget`: "Today's chat spending limit is used up for your account on this instance. It resets at midnight UTC, or an admin can raise it." — `errorCopy`
+- [x] `max_session_tokens`: "This conversation has reached its token budget, so it cannot take another turn. Start a new conversation to keep going, or an admin can raise the per-conversation budget." — `errorCopy`
+- [x] `rate_limited`: "You are sending messages too quickly. Wait {n} second(s) and try again." / "…Wait a moment and try again." — `errorCopy`
+- [x] `run_budget_exhausted`: "This run reached its run budget, so the agent was stopped. The agent's owner can raise the run budget in the agent's execution settings." — `errorCopy`
+- [x] `rate_limit`: "You have sent too many messages this hour. Try again later." — `errorCopy`
+- [x] Monthly budget: "This agent has used up its monthly token budget, so it cannot answer until the next month. The agent's owner can raise the monthly token cap in the agent's boundaries settings." — `errorCopy`
+- [x] Provider 429/quota: "The model provider is rate-limiting requests. Try again in a minute." — `errorCopy`
+- [x] `sender_limit` without kind: "This message was refused by a sending limit — the daily spend cap, this conversation’s token budget, or the hourly message rate. Try again later, or start a new conversation." — `errorCopy`
+- [x] Runner not ready: "The chat engine did not start in time. The first session on an instance is the slow one (it fetches the sandbox), so trying again usually works — if it keeps failing, an admin should check the chat engine." — `errorCopy`
+- [x] Unreachable / 502 / 503: "The instance is restarting or temporarily unavailable — try the preview/it again in a minute." — `errorCopy`
+- [x] Fallback "{Noun} could not answer: {detail} ({kind})" with JSON `detail`/`message`/`error` unwrapped; empty "{Noun} could not answer, and the engine gave no reason." — `errorCopy`, `unwrapDetail`
+- [x] A `daily_budget` error fires `agnes:daily-limit-reached`; the page marks the daily limit reached and redraws Boundaries — `ws.onmessage` `error`, `agents.html` listener → `redrawBoundaries`
 
 ### Question and approval cards (both panes)
 
 #### Question (AskUserQuestion)
 
-- [ ] Card group (aria "The assistant has a question"), optional header, question text, option buttons with descriptions (`aria-pressed`) — `BuilderShell.question`
-- [ ] Single-select toggles one option and clears "Other"; multi-select toggles each — `BuilderShell.pickOption`
-- [ ] "Other…" free-text input (max 2000) per question — `BuilderShell.question` (`data-ag-qother`)
-- [ ] "Answer" submits (only when at least one answer); "Skip" dismisses — `data-ag-qsubmit` / `data-ag-qdismiss`, `BuilderShell.questionAnswers`, `answerQuestion`
-- [ ] Card clears on answer; refused answer reopens it with the reason (`role="alert"`) — `answerQuestion`, `reopenAnswered`, `question_answer_refused`
-- [ ] A card replaces the busy row while parked — `convHtml`, `BuilderShell.previewPane`
-- [ ] Frame with no questions is not drawn — `ws.onmessage` `question_request`
+- [x] Card group (aria "The assistant has a question"), optional header, question text, option buttons with descriptions (`aria-pressed`) — `BuilderShell.question` (decided: chat's `QuestionDecisionView` on the design system's `QuestionBlock`, so the builder and chat show one question card; the preview names the agent instead of "The assistant")
+- [x] Single-select toggles one option and clears "Other"; multi-select toggles each — `BuilderShell.pickOption`
+- [x] "Other…" free-text input (max 2000) per question — `BuilderShell.question` (`data-ag-qother`)
+- [x] "Answer" submits (only when at least one answer); "Skip" dismisses — `data-ag-qsubmit` / `data-ag-qdismiss`, `BuilderShell.questionAnswers`, `answerQuestion`
+- [x] Card clears on answer; refused answer reopens it with the reason (`role="alert"`) — `answerQuestion`, `reopenAnswered`, `question_answer_refused`
+- [x] A card replaces the busy row while parked — `convHtml`, `BuilderShell.previewPane`
+- [x] Frame with no questions is not drawn — `ws.onmessage` `question_request`
 
 #### Approval
 
-- [ ] Plan approval: "Start working from this plan?", plan text, buttons "Approve plan" / "Keep planning" — `BuilderShell.approval`, `ArtifactApprovalPreview.buttons`
-- [ ] Bash: "Run this command?", command block, "Run" / "Don't run" — `BuilderShell.approval`
-- [ ] Other tool: "Allow the assistant to use “{tool}”?" (MCP prefix stripped), reason text, "Allow" / "Deny"; no tool "Allow the assistant to continue?" — `BuilderShell.approval`, `plainTool`
-- [ ] Artifact tool with server `preview`: readable sentence as the question, readable body, raw command under "Technical details" — `approvalPreview`, `approval_preview.js` `render`
-- [ ] Destructive verbs get a danger button (Move to trash, Delete forever, Delete version, Delete comment, Delete decision, Delete channel) — `approval_preview.js` `BUTTONS`
-- [ ] Verb pairs: Post comment/Don't post, Post reply/Don't post, Publish version/Don't publish, Publish/Don't publish, Share/Don't share, Stop sharing/Keep sharing, Set password/Don't set, Replace link/Keep link, Restore/Leave in trash, Apply changes/Don't change, Connect/Don't connect, Disconnect/Keep connected — `approval_preview.js` `BUTTONS`
-- [ ] Decision sends `approval_decision` allow/deny and clears the card — `decideApproval`, `data-ag-approve`
+- [x] Plan approval: "Start working from this plan?", plan text, buttons "Approve plan" / "Keep planning" — `BuilderShell.approval`, `ArtifactApprovalPreview.buttons` (decided: chat's `ApprovalDecisionView`, the same card chat shows)
+- [x] Bash: "Run this command?", command block, "Run" / "Don't run" — `BuilderShell.approval`
+- [x] Other tool: "Allow the assistant to use “{tool}”?" (MCP prefix stripped), reason text, "Allow" / "Deny"; no tool "Allow the assistant to continue?" — `BuilderShell.approval`, `plainTool`
+- [x] Artifact tool with server `preview`: readable sentence as the question, readable body, raw command under "Technical details" — `approvalPreview`, `approval_preview.js` `render`
+- [x] Destructive verbs get a danger button (Move to trash, Delete forever, Delete version, Delete comment, Delete decision, Delete channel) — `approval_preview.js` `BUTTONS`
+- [x] Verb pairs: Post comment/Don't post, Post reply/Don't post, Publish version/Don't publish, Publish/Don't publish, Share/Don't share, Stop sharing/Keep sharing, Set password/Don't set, Replace link/Keep link, Restore/Leave in trash, Apply changes/Don't change, Connect/Don't connect, Disconnect/Keep connected — `approval_preview.js` `BUTTONS`
+- [x] Decision sends `approval_decision` allow/deny and clears the card — `decideApproval`, `data-ag-approve`
 
 #### Readable approval body (approval_preview.js, brand "The assistant")
 
-- [ ] Sentence "The assistant wants to {comment on a passage|post a comment|reply|publish version N} on/of {title link|an artifact you cannot open}…" — `sentence`
-- [ ] Version notes: "(readers keep seeing pinned version N)" / "(replacing version N)", "Built on version X; the current version is Y.", "Publishes only if … is still the latest; otherwise the write is refused." — `sentence`, `baseNote`, `requireHeadNote`
-- [ ] Refusal "This {comment|reply|version} will be refused: …." / action "This request will fail even if you allow it: …. Deny it and ask The assistant again." — `refusal`, `describeAction`
-- [ ] Size line "The new version's page is …; the current one's is …. Its Markdown source is …" — `changeSummary`
-- [ ] Live-data, report-actions, design system, content system, writing style, listing, extras ("Also sets …"), ignored ("Ignored: …") lines — `liveDataNote`, `actionsNote`, `designSystemNote`, `contentSystemNote`, `writingStyleNote`, `listing`, `extras`, `ignored`
-- [ ] Query blocks (name, description, "Up to N rows", SQL) with truncation notes — `renderQueries`
-- [ ] Truncation notices ("… is longer than shown here; the remaining N characters are not shown and cannot be inspected on this card.") — `cutNotice`, `fieldNotice`
-- [ ] Link "Open current version" / "Open the artifact" (new tab) — `renderLink`
-- [ ] Action previews: headline, sentence, warnings, facts list, notes, document excerpt, link — `describeAction`, `renderAction`
-- [ ] Every string a text node; only the body goes through `AgnesMarkdown` — `render`, `renderBody`
+- [x] Sentence "The assistant wants to {comment on a passage|post a comment|reply|publish version N} on/of {title link|an artifact you cannot open}…" — `sentence` (decided: chat's `ApprovalPreviewBody`)
+- [x] Version notes: "(readers keep seeing pinned version N)" / "(replacing version N)", "Built on version X; the current version is Y.", "Publishes only if … is still the latest; otherwise the write is refused." — `sentence`, `baseNote`, `requireHeadNote`
+- [x] Refusal "This {comment|reply|version} will be refused: …." / action "This request will fail even if you allow it: …. Deny it and ask The assistant again." — `refusal`, `describeAction`
+- [x] Size line "The new version's page is …; the current one's is …. Its Markdown source is …" — `changeSummary`
+- [x] Live-data, report-actions, design system, content system, writing style, listing, extras ("Also sets …"), ignored ("Ignored: …") lines — `liveDataNote`, `actionsNote`, `designSystemNote`, `contentSystemNote`, `writingStyleNote`, `listing`, `extras`, `ignored`
+- [x] Query blocks (name, description, "Up to N rows", SQL) with truncation notes — `renderQueries`
+- [x] Truncation notices ("… is longer than shown here; the remaining N characters are not shown and cannot be inspected on this card.") — `cutNotice`, `fieldNotice`
+- [x] Link "Open current version" / "Open the artifact" (new tab) — `renderLink`
+- [x] Action previews: headline, sentence, warnings, facts list, notes, document excerpt, link — `describeAction`, `renderAction`
+- [x] Every string a text node; only the body goes through `AgnesMarkdown` — `render`, `renderBody`
 
 ### Recipient read-only (shell parts)
 
-- [ ] A recipient (shared agent, not editor) gets the About view instead of the builder: same head with "← All agents", avatar, title + status pill — `renderAbout`, `isRecipient`
-- [ ] Recipient can open an inline preview (toggle `data-ag-abt-preview`); closing it restarts (archives) the session; opening focuses the composer — `renderAbout` click handler
-- [ ] Recipient preview never saves; it re-reads the agent first — `preview` `resolveSlug` (`!mayEdit`)
+- [x] A recipient (shared agent, not editor) gets the About view instead of the builder: same head with "← All agents", avatar, title + status pill — `renderAbout`, `isRecipient`
+- [x] Recipient can open an inline preview (toggle `data-ag-abt-preview`); closing it restarts (archives) the session; opening focuses the composer — `renderAbout` click handler
+- [x] Recipient preview never saves; it re-reads the agent first — `preview` `resolveSlug` (`!mayEdit`)
 
 ## Slice 5 — schedules, standing instructions, instruction history, channels
 
@@ -1054,7 +1055,7 @@ deletes the template.
 - [x] Section shown only when the switch is on (`#ag-standing-config` present) (decided: `switches.standing_instructions` from page context) — `STANDING_ON`, `loadStanding`
 - [x] Section summary: "…" while loading, "" on failure, "N instruction(s)" or "None yet" — `standingSummary`, `[data-sec="standing"] .ag-sec-sum`
 - [x] Section inserted after Identity once a new agent is first saved (not for a new agent or a recipient), section numbers renumbered (decided: the first save navigates to `?open=<id>`, which renders the section in place) — `addStandingSectionAfterFirstSave`
-- [ ] Recipient About view shows "Your standing instructions" with "What this agent does for you every time. Only you can see your own." — `standingAboutHtml`, `renderAbout`
+- [x] Recipient About view shows "Your standing instructions" with "What this agent does for you every time. Only you can see your own." — `standingAboutHtml`, `renderAbout`
 - [x] Stale load results ignored after switching agent (generation counter) (decided: one React Query per agent) — `loadStanding`, `standingGen`, `resetStanding`
 
 #### Load and error states
@@ -1111,7 +1112,7 @@ deletes the template.
 - [x] Delete with confirm "Delete schedule "{name}"? Future runs stop; already-queued runs are unaffected."; error toast "Could not delete the schedule: …"; re-arms "Add schedule" under 20 (decided: `ConfirmAction` "Delete schedule “{name}”?" instead of `window.confirm`) — `deleteSchedule`
 - [x] Run now: "Running…" until the run ends, polls every 3 s (200 tries) (decided: `followRun`) — `runScheduleNow`
 - [x] Run now toasts: "{name} is already running." (409), "Run now needs run history, which this deployment doesn’t keep. Ask an admin." (501), "Couldn’t start {name} — try again.", "{name} succeeded.", "{name} {status}: {error}" (decided: `runNowFailure` / `runOutcomeMessage`) — `runScheduleNow`
-- [ ] Run now refreshes schedules and the rail attention badge — `runScheduleNow`, `runStatus.refreshAttentionCount`
+- [x] Run now refreshes schedules and the rail attention badge — `runScheduleNow`, `runStatus.refreshAttentionCount`
 - [x] Stale responses dropped after agent switch — `schedGen`, `toggleSchedule`, `deleteSchedule`
 
 #### Form
@@ -1127,7 +1128,7 @@ deletes the template.
 - [x] Cadence controls and day chips — `onCadenceControl`, `[data-ag-cad]`, `toggleCadenceDay`, `[data-ag-cad-day]`
 - [x] Form typing doesn't rerender (keeps caret) — input `[data-ag-sch-field]` (decided: controlled React fields keep the caret)
 - [x] Focus the form's Name (or Prompt) with scroll, reapplied at 400/1200 ms while nothing has focus; respects reduced motion — `focusScheduleForm`
-- [ ] Focus Instructions field to the end, same reapply — `focusInstructions`
+- [x] Focus Instructions field to the end, same reapply — `focusInstructions`
 
 ### Team channels (`agents_channels.js`)
 

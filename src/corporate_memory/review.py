@@ -15,11 +15,11 @@ from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
-from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
+from src.corporate_memory.conflict_owner import decision_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
+from src.corporate_memory.policy import already_known, widened_scope
 from src.corporate_memory.policy import policy_decision as decide_policy
-from src.corporate_memory.policy import widened_scope
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -56,6 +56,10 @@ CHECKS_DISABLED = "disabled"
 CHECKS_UNCHANGED = "unchanged"
 MERGEABLE_ACTIONS = frozenset({COMBINABLE_ACTION, "update"})
 RETIRED_DIRECTLY_NOTE = "Closed when the item was retired directly."
+ALREADY_KNOWN_NOTE = (
+    "Closed automatically as already known: the assistant answered every check right without this item, "
+    "and no better with it."
+)
 
 
 class ReviewError(Exception):
@@ -209,15 +213,18 @@ def _target_scope(proposal: dict[str, Any], conn: Connection | None = None) -> s
     return str(item["scope"]) if item else None
 
 
-def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None) -> bool:
-    owner = conflict_owner(proposal, conn=conn)
+def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None, decision: str) -> bool:
+    if decision == "reject":
+        latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
+        return actor_id is None and already_known(proposal, get_memory_config(), latest)
+    owner = decision_owner(proposal, conn=conn)
     if is_conflict(proposal) and (owner is None or actor_id != owner):
         return False
     verdict = decide_policy(
         proposal,
         get_memory_config(),
         manifest_unknown=manifest_blocks_auto(proposal),
-        conflict_owner=owner,
+        owner=owner if actor_id == owner else None,
         target_scope=_target_scope(proposal, conn),
     )
     return verdict == "auto"
@@ -301,7 +308,7 @@ def decide(
                 "directive_findings": findings,
                 "evidence": proposals.evidence_rows(proposal_id, conn=conn, reader=MemoryReader.organisation()),
             }
-            if policy_decision == "auto" and not _policy_allows(conn, rechecked, actor_id):
+            if policy_decision == "auto" and not _policy_allows(conn, rechecked, actor_id, decision):
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)
@@ -704,12 +711,12 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
     if proposal is None:
         logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
         return None
-    owner = conflict_owner(proposal)
+    owner = decision_owner(proposal)
     verdict = decide_policy(
         proposal,
         get_memory_config(),
         manifest_unknown=manifest_blocks_auto(proposal),
-        conflict_owner=owner,
+        owner=owner,
         target_scope=_target_scope(proposal),
     )
     if verdict != "auto":
@@ -723,6 +730,45 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
     if owner is not None:
         _audit_owner_resolution(proposal_id, result, owner)
     return result
+
+
+def close_already_known(proposal_id: str) -> dict | None:
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
+    if proposal is None:
+        return None
+    latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
+    if not already_known(proposal, get_memory_config(), latest):
+        return None
+    try:
+        result = decide(
+            proposal_id, decision="reject", actor_id=None, note=ALREADY_KNOWN_NOTE, policy_decision="auto"
+        )
+    except ReviewError as exc:
+        logger.info("memory already-known close declined for %s: %s", proposal_id, exc.code)
+        return None
+    _audit_already_known(proposal_id, latest or {})
+    return result
+
+
+def _audit_already_known(proposal_id: str, evaluation: dict) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=None,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={
+            "decision": "reject",
+            "action": "create",
+            "decided_as": "policy",
+            "reason": "already_known",
+            "evaluation_id": evaluation.get("id"),
+            "baseline_rate": evaluation.get("baseline_rate"),
+            "candidate_rate": evaluation.get("candidate_rate"),
+        },
+        result="success",
+        client_kind="system",
+    )
 
 
 def _audit_owner_resolution(proposal_id: str, result: dict, owner: str) -> None:

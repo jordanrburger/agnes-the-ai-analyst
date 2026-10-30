@@ -1969,13 +1969,13 @@ captures that are not withdrawn, limited to the latest complete prompt
 version when the conversation has a complete capture. A node with nothing in the window is still listed, with zero counts
 and `null` rates.
 
-`GET taxonomy/findings?status=&kind=&level=&node_id=&limit=` lists Topic
+`GET taxonomy/findings?status=&kind=&level=&node_id=&agent_id=&limit=` lists Topic
 Findings newest first: Conversation Topics and Categories that the daily
 `session-topic-findings` job found with `low_success`,
 `recurring_missing_knowledge` or `repeated_teaching` (conditions and
 thresholds in [`docs/session-analysis.md`](session-analysis.md) → *Topic
 Findings*). `status` (`open`, `acted`, `dismissed`, `resolved`) and `kind`
-repeat; `level` is `topic` or `category`; `limit` is 1–1000 (default 200).
+repeat; `level` is `topic`, `category` or `agent`; `limit` is 1–1000 (default 200).
 The answer is `{availability, counts, findings}`: `availability`
 `{available, reason}` says whether the job runs (it needs
 `session_analysis.findings.enabled` and Conversation Topics), `counts`
@@ -1992,7 +1992,15 @@ it: `{route, reason, decided_by, decided_at, model, problem}`, where `route` is
 `skill` (a skill proposal was drafted, its id in `proposal_id`), `memory` (the
 failures are not procedural) or `held` (a draft was refused, `problem`
 `incomplete_draft`, `copies_conversation` or `unusable_output`), and `decided_by` is `rule` when
-the sampled failure types alone decided it, with no LLM call. Because
+the sampled failure types alone decided it, with no LLM call. While the
+`agent_instruction_proposals` switch is on the list also holds agent
+findings (`kind` `agent_low_success`, `level` `agent`): `agent_id` and
+`agent_name` set, `node_id` null, and a `qualification`
+`{qualifies, rules: {across_topics, not_explained, many_people, editable},
+waiting_on, instructions, not_editable_reason, checked_at}` for an
+Instruction Proposal; `agent_id=` narrows to one agent, and `level=agent`
+to agent findings. While it is off they are left out of the list and
+`counts`, and dismissing one answers `404`. Because
 `evidence` names other people's conversations, the read is audited as
 `session_analysis.finding.list_view`; the MCP tool
 `admin_session_taxonomy` (`findings=true`) carries only node, kind, status
@@ -4473,12 +4481,13 @@ a private address, a document whose published `issuer` differs from the
 configured one, and a document whose `authorization_endpoint`,
 `token_endpoint` or `jwks_uri` is not `https://` on the issuer host. `PUT`/`DELETE` on the config and secret are guarded by the
 last-login-door rule (422 `last_login_door` when the operation would leave
-no usable sign-in method). Postgres app-state backend required (typed 501 on
+no usable sign-in method). `GET /test-result` returns the result of the test sign-in this browser session ran last (`/auth/sso/login?mode=test` stores it in the session and redirects to `/admin/sso/test-result`), 404 when it ran none. Postgres app-state backend required (typed 501 on
 DuckDB). With super admin mode on, `DELETE /api/admin/sso/identities/{user_id}` needs a super admin for every account. See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
 
 - /api/admin/sso/config
 - /api/admin/sso/client-secret
 - /api/admin/sso/test-config
+- /api/admin/sso/test-result
 - /api/admin/sso/identities
 - /api/admin/sso/identities/{user_id}
 
@@ -5321,6 +5330,19 @@ other bad field. Removals apply even when the change itself is out of date
 never gives a deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
+A change may carry `declined`: `{reason, by, at}`, sent beside status
+`resolved` when support declined the ticket rather than answering it.
+`reason` is markdown or `null`, `by` the decliner's display name (up to 300
+characters), `at` an ISO-8601 timestamp with an offset. The change must
+carry `issue_key`. Any other shape, or `declined` beside another status,
+refuses the change like any bad field; unknown keys inside it are ignored.
+With the `issue_triage` switch and an enabled rubric, the change applies its
+comments and fields, keeps the report open, hands it to the default
+responder, clears its key into `external_key_history` and releases the key
+(`docs/issue-reporting.md`, "When the support tracker declines a report").
+Otherwise the key is ignored and the change resolves the report as before.
+An instance older than the key ignores it the same way.
+
 A comment `body` may hold up to 65,536 characters, and a longer one refuses
 the batch with `400 invalid_payload` (or, with per-change results, that
 change). That is deliberately wider than the
@@ -5398,9 +5420,10 @@ and listed:
   nothing because the report would not take it (below). Each entry has
   `index`, the change's `issue_id`, its `issue_key` as received, trimmed
   (`null` when the change had none), `reason` and `linked_key`. `reason` is
-  `other_ticket` (the report is linked to the key in `linked_key`) or
+  `other_ticket` (the report is linked to the key in `linked_key`),
   `resolved_unlinked` (the report was resolved here while it had no key;
-  `linked_key` is `null`). Such a change is also counted in `stale` and
+  `linked_key` is `null`) or `released` (the key was released from the
+  report by a decline; `linked_key` is the report's current key, or `null`). Such a change is also counted in `stale` and
   leaves `ok` alone. Re-sending it changes nothing while the report stays as
   it is, so a sender should surface it to a person rather than retry, and
   treat an unknown `reason` the same way. For `other_ticket`, an unlink lets
@@ -5429,6 +5452,12 @@ clears the key so that the next filing or push links the report again. The
 same applies when the tracker changes a ticket's key (a project key rename,
 or a ticket moved to another project): its pushes are ignored until the
 report is unlinked, and the next push then links the new key.
+
+A change whose `issue_key` the report released (or, with no `issue_key`, for
+a report that released any key and has none now) applies nothing, removals
+included, and is counted `stale`, before any other check. Each is logged with
+the issue id and, with per-change results, listed in `ignored_changes` as
+`released`.
 
 A change for a report resolved here while it had no `external_key` applies
 nothing, removals included, and is counted `stale`: the report is not linked,
@@ -5539,6 +5568,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/visibility — `PUT {visibility, password?}` (owner): `instance` or `public`. An optional `password` is set in the same write as the switch to `public`, so a refused password (`400 invalid_content` for an empty one) leaves the visibility unchanged; `409 password_requires_public_link` with `instance`.
 - /api/artifacts/{artifact_id}/password
 - /api/artifacts/{artifact_id}/rotate-link
+- /api/artifacts/{artifact_id}/ask-context — `GET [?v=N]` (signed in; gated as `/artifacts/{ref}/ask` is: a grant, or a signed-in person on the CURRENT share id of a public link; otherwise, or for a `v` that names no published version, `404`) returns what the Ask refusal page shows: `title`, `back_url` (the artifact page, or its reader link for a caller admitted only by the public link) and `discuss_url` (`null` when the caller may not start a chat).
 - /api/artifacts/{artifact_id}/page-context — `GET` (read level, the same `404 artifact_not_found` as the artifact itself) returns what the Artifact detail page shows beyond the artifact row: the caller's `level`, `is_owner`, `is_page_admin`, `owner_label`, `threads_open`, `my_tags` (`null` when labels are unavailable or it is in the trash), `can_edit_summary`, `summary_ai_available`, `tags_link_to_list`, `public_links`, `ask_url`, `edit` (`{state, route, reason, agnes_url}` or `null`) and `reach` (the "Who sees what" card: `who`, `data`, `checks` with `tone` `ok`/`warn`/`danger`, `password_badge`, `password_inert_note`).
 - /api/artifacts/{artifact_id}/cover — the artifact's cover image, always 1200x630. `GET` (read level) returns the image bytes: the uploaded cover, else the one extracted from the head version's `og:image` `data:` URI, else a generated card; `Cache-Control: private, max-age=300`, and `cover_url` on every artifact row carries an `h` parameter that changes with the image. `PUT {image}` (Editor) sets the uploaded cover from a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB, 6000 px per side, 25 megapixels; SVG refused) and returns `{cover_source, cover_url}`; it publishes no version. `DELETE` (Editor) removes it and answers `204`. `400 cover_image_invalid` (with `reason`: `not_a_data_url`, `not_base64`, `svg_refused`, `unsupported_format`, `undecodable`, `dimensions_too_large`, `decompression_bomb`) and `413 cover_image_too_large`. `POST /api/artifacts` accepts the same data URL as optional `cover`. `GET /api/artifacts` rows and `GET /api/artifacts/{id}` carry `cover_source` (`author` | `extracted` | `generated`) and `cover_url`.
 - /api/artifacts/{artifact_id}/restore
@@ -5953,6 +5983,7 @@ owner). Requires Artifacts to be enabled and the Postgres app-state backend
 
 - /api/content-systems
 - /api/content-systems/{ref}
+- /api/content-systems/{ref}/page
 - /api/content-systems/check
 - /api/admin/content-systems/import-examples
 
@@ -5960,7 +5991,13 @@ owner). Requires Artifacts to be enabled and the Postgres app-state backend
 kind, title, purpose, when_to_use, publisher, provenance, digest,
 sections}]}`. `GET /api/content-systems/{ref}` adds `payload`, `brief` (fenced
 as untrusted content unless `raw=true`) and `notice`; `404
-content_system_not_found`, `422 content_system_invalid`. `POST
+content_system_not_found`, `422 content_system_invalid`. `GET
+/api/content-systems/{ref}/page` is the render model of the
+`/artifacts/content-systems/{ref}` page: `ref` may also be a bare built-in slug
+(its latest version), and the answer adds `builtin`, `precedence_rules`, the
+worked `example` and `showcase` Markdown with their artifact links,
+`latest_ref` for an older version and `back_href`; any unresolvable ref is
+`404`. `POST
 /api/content-systems/check` takes `{content_system, markdown, variant?,
 has_earlier_version?, language?}` (ISO 639-1; used when the ref is a writing style, which runs the style check instead of the structure check) and returns `{content_system, digest,
 checker_version, draft_sha256, source: "markdown", note, status: checked |
@@ -8608,6 +8645,15 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   RBAC as the page; each row is the wire row plus a `page` object projected
   from an explicit allowlist. Visiting it records the "explored your library"
   onboarding step, as the page does.
+- `GET /api/library/collections/{slug}` — the render model of the collection
+  page `/library/{slug}`: its files (`q` matches a file name or folder,
+  `status` narrows by processing status, `files_page` pages by 25), the
+  total and per-status counts, sharing, `can_share` / `can_manage`, the
+  source connection that manages it and the folder reindex panel. `404` for a
+  missing collection and for one the caller cannot open.
+- `GET /api/library/collections/{slug}/facts` — the page's Facts section
+  (`facts_page`, 20 per page): `{section: null}` when the knowledge graph is
+  off or the caller can read no facts here.
 - `GET /api/library/collections/{slug}/files/{file_id}` — the render model of
   the file page `/library/{slug}/f/{file_id}`: the file, its indexing state,
   its own sharing, its source link and what the caller may do (`can_share`,
@@ -8903,13 +8949,16 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 
 `GET /api/me/home/tile-candidates` — `200 {candidates}`: live-data queries the caller could pin, newest artifact first, at most 200, each `{artifact_id, artifact_title, query_name, description, data_mode, pinned, artifact_updated_at}`.
 
-`GET /api/me/home/day/{kind}?tz=&fresh=` — `kind` is `meetings` or `tasks`. `200 {state, items, message, more_url}`: today's meetings from the caller's Google Calendar connection, or their open assigned Linear issues, read through the caller's own connection with the same grant, sign-in, rate-limit and audit path as a passthrough tool call. `state` is `ready`, `not_connected`, `expired` (sign in again), `unavailable` (the connection offers nothing Home can list) or `error` (the upstream read failed; `message` says so). `tz` is the viewer's IANA zone and sets what today means (UTC when omitted, `422 unknown_time_zone` when not recognised); a successful answer that isn't a readable list is reported as `error`, Linear results are followed across up to four pages, and access is rechecked before a kept answer is served; answers are kept two minutes per user, zone and day unless `fresh=true`. Each item is `{id, title, url, start, end, all_day, join_url, context, organizer, location, attendees, description, status, status_name, labels, due, project}`: `attendees` are the other people invited (by name or email, up to 20), `description` is the agenda or issue text as plain text (up to 1,500 characters), and `status` is `todo`, `in_progress` or `blocked` (a Linear status or label named Blocked); all-day events start and end at local midnight. `404` while Home is off.
+`GET /api/me/home/day/{kind}?tz=&fresh=` — `kind` is `meetings` or `tasks`. `200 {state, items, message, more_url}`: today's meetings from the caller's Google Calendar connection, or their open assigned Linear issues, read through the caller's own connection with the same grant, sign-in, rate-limit and audit path as a passthrough tool call. `state` is `ready`, `not_connected`, `expired` (sign in again), `unavailable` (the connection offers nothing Home can list) or `error` (the upstream read failed; `message` says so). `tz` is the viewer's IANA zone and sets what today means (UTC when omitted, `422 unknown_time_zone` when not recognised); a successful answer that isn't a readable list is reported as `error`, Linear results are followed across up to four pages, and access is rechecked before a kept answer is served; answers are kept two minutes per user, zone and day unless `fresh=true`. Each item is `{id, title, url, start, end, all_day, join_url, context, organizer, location, attendees, description, status, status_name, stage, priority, updated_at, labels, due, project}`: `attendees` are the other people invited (by name or email, up to 20), `description` is the agenda or issue text as plain text (up to 1,500 characters), `status` is `todo`, `in_progress` or `blocked` (a Linear status or label named Blocked), `stage` is `backlog`, `triage`, `todo`, `in_progress`, `in_review` (a started status named like review, QA or verify) or `blocked`, and `priority` is 1 (urgent) to 4 (low) or `null`; for tasks the answer also carries `backlog_count`, Backlog issues being listed last for meeting matching; all-day events start and end at local midnight. `404` while Home is off.
+
+`GET /api/me/home/day/tasks/{key}?fresh=` — `key` is a Linear issue key such as `ABC-123` (`422 invalid_issue_key` otherwise). `200 {state, description, status_since, parent, blocked_by, links, comments, comment_count, more_comments}`: one of the caller's issues read through their own Linear connection (`get_issue` with relations and `list_comments`, each needing the caller's grant), for the Home issue panel. `description` is the issue markdown with Linear's own tags removed (up to 6,000 characters); `status_since` is when it entered its current status; `parent` and each `blocked_by` entry are `{key, title, status, url}`; `links` are the issue's attachments `{title, url}`; `comments` are the newest three `{author, body, created_at}`, `comment_count` how many were read (`null` when comments couldn't be read) and `more_comments` whether Linear holds more. `state` is `ready`, `not_connected`, `expired`, `unavailable` (no readable `get_issue` for the caller) or `error`. Access is rechecked before a kept answer is served; answers are kept two minutes per user and issue unless `fresh=true`. `404` while Home is off.
 
 `POST /api/me/home/day/brief {kind, id, tz, fresh, numbers}` — `kind` is `meeting` or `issue`, `id` the item's id from today's day list, `numbers` up to 8 `{label, value, change}` the page shows from the caller's Home numbers. `200 {state, bullets, sources, nothing_new, prepared_at, message}`: a brief of at most 4 bullets, each `{text, sources}` citing ids from `sources` (`{id, kind, label, url}`, `kind` `meeting`, `issue`, `previous` or `number`), written by the instance's server-side model from what the caller's own Calendar and Linear connections return (the item, the meeting's previous occurrence in the last 35 days, related issues or meetings) and the numbers sent. A bullet without a known source is dropped; no bullets means `nothing_new`. Kept per caller, item and day unless `fresh=true`. `state` is `ready`, `not_found` (no longer on today's list), `not_connected`, `expired`, `unavailable`, `not_configured` (no server-side model) or `error`. `429 rate_limited` past 6 a minute; `404` while Home is off.
 
 REST + web UI only: Home is a page a person arranges for themselves, so there is no CLI or MCP surface.
 
 - /api/me/home/day/{kind}
+- /api/me/home/day/tasks/{key}
 - /api/me/home/layout
 - /api/me/home/pins
 - /api/me/home/pins/from-query
@@ -10711,7 +10760,9 @@ While an admin views as someone, a default agent's notebook answers `404` and a 
 
 `PATCH` also accepts `promote` and `withdraw`. `promote` needs the `memory_promotion` switch (`404 promotion_unavailable` while it is off, `501 organization_scope_unavailable` while corporate memory or session analysis is off); `withdraw` works with the switch off too, so a suggestion already sent can always be taken back. `promote` with `content` (the statement, required) suggests an `active` note for everyone without giving it up: the statement, whitespace-normalised and with contact details masked, becomes a confirmed corporate-memory signal for the organisation's reviewers, and the note stays active, privately linked to it. Only the note's owner may promote it: a person's own note, an agent's shared note or one of the owner's own notes in the agent; another caller's note is `409 memory_not_shareable` until it is shared. `409 memory_not_active` for a note that is not active, `400 empty_content`, `413 statement_too_long` past 600 characters, `429 memory_rate_limited` past the hourly cap shared with `suggest`, `409 promotion_pending` while an earlier promotion of the note waits, and the `422 private_source_note` and `422 repository_derived_note` refusals as for `share`. `withdraw` takes back a promotion that is still waiting (`409 promotion_settled` once it was decided, `409 promotion_not_submitted` when there is none): the signal and its evidence are withdrawn in one transaction, and a proposal left with no other support is closed as rejected (`policy_decision: "withdrawn"`). For the owner, each row carries `promotion` (`{status: "submitted" | "applied" | "not_applied", target_kind, mark: "shared" | "led_to_correction" | null}`, omitted when there is none or it was withdrawn) and the list carries `can_suggest`; an admin reading an agent's shared notes sees neither. A proposal holding a promotion never applies without a reviewer. The audit row of `promote` carries `memory_id` and `statement_length`, never the statement or the signal.
 
-`POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft` — `200 {statement, reason}`: a generalised statement drafted from an active note, for its owner to edit before `promote`. `statement` is `null`, with a `reason` (`no_model`, `model_failed`, `nothing_to_share`, `too_long`, `unsupported_number`), when the model gives no usable draft; the note's own text is never offered in its place. The owner only, an interactive sign-in, the `memory_promotion` switch; the same refusals as `promote`. Audited as `agent.memory.promotion_draft`.
+`POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft` — `200 {statement, reason}`: a generalised statement drafted from an active note, for its owner to edit before `promote`, or from a `pending` note, for its owner to edit before `suggest`. An optional body `{content}` (at most 2000 characters) is the owner's edited text of the note, and the draft is made from it instead of the stored text. `statement` is `null`, with a `reason` (`no_model`, `model_failed`, `nothing_to_share`, `too_long`, `unsupported_number`), when the model gives no usable draft; the note's own text is never offered in its place. The owner only, an interactive sign-in, the `memory_promotion` switch; the same refusals as `promote`. Audited as `agent.memory.promotion_draft`.
+
+With the `memory_promotion` switch on, the owner's own list of their default agent's notes carries `organization_statement: {item_id, statement}` on a `pending` note in their own scope: the active organisation item they already receive (their groups and domains, none they dismissed) that the note most resembles, lexically, at the improvement agent's same-lesson threshold. It is computed when the list is read and omitted when nothing matches; a named agent's list and an admin's view never carry it.
 
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 

@@ -50,22 +50,14 @@ def _set_visibility(entity_id: str, status: str) -> None:
     store_entities_repo().set_visibility(entity_id, status)
 
 
-def _archive_item(html: str) -> str:
-    anchor = html.index('id="owner-archive-btn"')
-    return html[html.rindex("<", 0, anchor) : html.index(">", anchor) + 1]
-
-
 def _assert_owner_may_withdraw(client: TestClient, cookies, entity_id: str) -> None:
-    r = client.get(f"/marketplace/flea/{entity_id}", cookies=cookies)
-    assert r.status_code == 200, r.text
-    assert 'id="owner-archive-btn"' in r.text, "the owner has no withdraw control on their own pending upload"
-    assert "disabled" not in _archive_item(r.text)
-    assert "Delete is locked until checks finish" not in r.text
+    viewer = client.get(f"/api/marketplace/flea/{entity_id}/viewer", cookies=cookies)
+    assert viewer.status_code == 200, viewer.text
+    assert viewer.json()["owner_may_withdraw"] is True, "the owner has no withdraw control on their own pending upload"
     assert client.delete(f"/api/store/entities/{entity_id}", cookies=cookies).status_code == 204
 
 
-def test_redesigned_item_page_lets_the_owner_withdraw_a_pending_upload(web_client: TestClient, monkeypatch):
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
+def test_item_page_lets_the_owner_withdraw_a_pending_upload(web_client: TestClient):
     owner_id, cookies = _create_user(web_client, "owner@x.com")
     entity_id, _ = _seed_quarantined_entity(owner_id, "owner@x.com", "pending1", status="pending_llm")
     _set_visibility(entity_id, "pending")
@@ -73,8 +65,7 @@ def test_redesigned_item_page_lets_the_owner_withdraw_a_pending_upload(web_clien
     _assert_owner_may_withdraw(web_client, cookies, entity_id)
 
 
-def test_redesigned_plugin_page_lets_the_owner_withdraw_a_pending_upload(web_client: TestClient, monkeypatch):
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
+def test_plugin_page_lets_the_owner_withdraw_a_pending_upload(web_client: TestClient):
     _, cookies = _create_user(web_client, "owner@x.com")
     entity_id = _upload_plugin(web_client, cookies, "pending-plugin")
     _set_visibility(entity_id, "pending")

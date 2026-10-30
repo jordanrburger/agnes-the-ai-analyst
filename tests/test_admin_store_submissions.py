@@ -2639,22 +2639,11 @@ class TestMarketplaceFleaConsolidation:
             ],
         )
 
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        body = r.text
-        assert "vis-banner" in body
-        assert "Quarantined" in body
-        # blocked_llm path renders the LLM verdict summary + per-finding
-        # list. Banner must surface BOTH so the submitter knows WHY
-        # without having to ping an admin.
-        assert "Security findings" in body, "banner missing 'Security findings' section"
-        assert "run.sh" in body, "banner missing path of offending file"
-        assert "shell eval" in body, "banner missing reviewer summary"
-
         viewer = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies).json()
         assert viewer["is_owner"] is True
         assert viewer["submission"]["status"] == "blocked_llm"
         assert viewer["submission"]["llm_findings"]["summary"] == "reviewer flagged the bash eval"
+        assert "run.sh" in str(viewer["submission"]["inline_checks"])
 
     def test_review_error_banner_shows_error_detail(self, web_client):
         """#review_error — banner must surface the underlying error
@@ -2703,15 +2692,11 @@ class TestMarketplaceFleaConsolidation:
         )
         conn.close()
 
-        r = web_client.get(
-            "/marketplace/flea/ent-rev-err",
-            cookies=owner_cookies,
-        )
+        r = web_client.get("/api/marketplace/flea/ent-rev-err/viewer", cookies=owner_cookies)
         assert r.status_code == 200
-        assert "vis-banner" in r.text
-        assert "errored" in r.text or "Under review" in r.text
-        # The actionable error detail must surface.
-        assert "LLMTimeoutError" in r.text, "review_error banner must surface llm_findings.error"
+        submission = r.json()["submission"]
+        assert submission["status"] == "review_error"
+        assert "LLMTimeoutError" in submission["llm_findings"]["error"]
 
     def test_marketplace_listing_includes_owner_quarantined(self, web_client):
         """Submitter sees their own non-approved entries in the
@@ -3372,9 +3357,9 @@ class TestTheArchiveButtonAgreesWithTheEndpoint:
         user_id, cookies = _create_user(web_client, "exit@x.com")
         entity_id, _ = _seed_quarantined_entity(user_id, "exit@x.com", "unjudged", status="review_error")
 
-        page = web_client.get(f"/marketplace/flea/{entity_id}", cookies=cookies)
-        assert page.status_code == 200, page.text[:200]
-        assert 'id="owner-archive-btn"' in page.text, "the author has no visible way out"
+        viewer = web_client.get(f"/api/marketplace/flea/{entity_id}/viewer", cookies=cookies)
+        assert viewer.status_code == 200, viewer.text[:200]
+        assert viewer.json()["owner_may_withdraw"] is True, "the author has no visible way out"
 
     def test_a_flagged_upload_keeps_the_button_locked(self, web_client):
         user_id, cookies = _create_user(web_client, "flagged@x.com")
@@ -3561,23 +3546,6 @@ class TestStatusColumnUsesAHumanLabel:
 
         missing = VALID_STATUSES - set(_SUBMISSION_STATUS_LABEL)
         assert not missing, f"VALID_STATUSES has no human label for: {sorted(missing)}"
-
-
-class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
-    """TCRD-347 item 16: the quarantine-adjacent Archive tooltip on the
-    plugin detail page told the admin to use "Override (in quarantine
-    banner)" — but the Override + publish button only exists on
-    /admin/store/submissions/{id}, not on this page's quarantine banner
-    (_quarantine_banner.html)."""
-
-    def test_tooltip_no_longer_points_at_a_banner_button_that_does_not_exist(self):
-        from pathlib import Path
-
-        template = (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "marketplace_plugin_detail.html"
-        ).read_text(encoding="utf-8")
-        assert "Override (in quarantine banner)" not in template
-        assert "admin review queue" in template
 
 
 class TestStoreSubmissionsResponseModelMatchesTodaysPayload:

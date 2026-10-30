@@ -20,6 +20,7 @@ import {
   isReadOnlyKind,
 } from './errorCopy'
 import type {
+  ApprovalCard,
   ApprovalDecision,
   ChatMessage,
   ChatNotice,
@@ -381,7 +382,7 @@ const addDecision = (
   }
 }
 
-export const approvalCard = (frame: ApprovalRequestFrame): DecisionCard => ({
+export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   kind: 'approval',
   requestId: frame.request_id,
   tool: frame.tool === 'tool' ? '' : frame.tool,

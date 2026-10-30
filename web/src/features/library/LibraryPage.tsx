@@ -140,7 +140,7 @@ export interface LibraryView {
 
 const kindGroupKey = (label: string) => `${GROUP_KIND}:${label}`
 
-const DESTINATION_VIEW: Record<LibraryDestinationKey, ViewId> = {
+const DESTINATION_VIEW: Partial<Record<LibraryDestinationKey, ViewId>> = {
   data_packages: 'data',
   memory: 'memory',
 }
@@ -225,7 +225,7 @@ export function useLibraryPage({
   )
 
   const sections = useMemo(() => data?.sections ?? [], [data])
-  const narrowedPage = data?.narrowed === true
+  const narrowedPage = surface === 'library' && data?.narrowed === true
   const surfaceViews = SURFACE_VIEWS[surface]
   const term = search.q ?? ''
   const selection = useMemo(() => selectionOf(search), [search])
@@ -539,7 +539,7 @@ export function useLibraryPage({
         description: 'This browser blocks saving, so the view lasts until you reload.',
       })
   }
-  const path = SURFACE_PATHS[surface]
+  const path = destination?.path ?? SURFACE_PATHS[surface]
   const viewsModel: IndexViewsModel = {
     tabs: showSlices
       ? [
@@ -686,7 +686,7 @@ export function useLibraryPage({
     data,
     setDialog,
     surface,
-    destination
+    destination && surface === 'library'
       ? DESTINATION_VIEW[destination.key]
       : surface === 'plugins'
         ? (slice ?? undefined)

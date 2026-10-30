@@ -450,6 +450,7 @@ class TestContentSystemsSmoke:
         responses = [
             c.get("/api/content-systems", headers=h),
             c.get(f"/api/content-systems/{ref}", headers=h),
+            c.get(f"/api/content-systems/{ref}/page", headers=h),
             c.post("/api/content-systems/check", json={"content_system": ref, "markdown": "# Draft"}, headers=h),
         ]
         for resp in responses:
@@ -3063,6 +3064,20 @@ class TestLibrarySmoke:
         rr = client.delete(f"/api/library/files/{corpus_id}/membership", headers=h)
         assert rr.status_code == 200
         assert rr.json()["row"]["access"]["member"] is False
+
+    def test_collection_page_and_facts_answer_on_both_backends(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        h = _analyst_headers(seeded_app_both)
+        rc = client.post("/api/collections", json={"name": "Collection Page Smoke"}, headers=h)
+        assert rc.status_code == 201, rc.text
+        slug = rc.json()["slug"]
+
+        page = client.get(f"/api/library/collections/{slug}", headers=h)
+        assert page.status_code == 200, page.text
+        assert page.json()["files_total_all"] == 0
+        facts = client.get(f"/api/library/collections/{slug}/facts", headers=h)
+        assert facts.status_code == 200, facts.text
+        assert client.get("/api/library/collections/no-such-slug", headers=h).status_code == 404
 
     def test_collection_file_page_answers_on_both_backends(self, seeded_app_both):
         client = seeded_app_both["client"]

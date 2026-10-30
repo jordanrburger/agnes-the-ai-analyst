@@ -145,9 +145,9 @@ def test_an_unreadable_switch_leaves_onboarding_on(monkeypatch):
         raise RuntimeError("config unreadable")
 
     monkeypatch.setattr(switches, "switch_value", boom)
-    from app.web.router import _onboarding_enabled
+    from app.web.nav_availability import onboarding_enabled
 
-    assert _onboarding_enabled() is True
+    assert onboarding_enabled() is True
 
 
 # ── what the server renders ─────────────────────────────────────────────────
@@ -299,14 +299,14 @@ def test_the_page_and_the_inventory_share_one_read(seeded_app):
     `get_onboarding_enabled`, which is the function the config surface
     resolves — so the pages and the operator inventory cannot disagree about
     whether onboarding is on."""
-    import app.web.router as _router
+    import app.web.nav_availability as nav
     from app.instance_config import get_onboarding_enabled
 
-    with patch.object(_router, "get_onboarding_enabled", lambda: False) as _:
-        assert _router._onboarding_enabled() is False
+    with patch.object(nav, "get_onboarding_enabled", lambda: False) as _:
+        assert nav.onboarding_enabled() is False
     with patch.dict("os.environ", {"AGNES_ONBOARDING_ENABLED": "0"}):
         assert get_onboarding_enabled() is False
-        assert _router._onboarding_enabled() is False
+        assert nav.onboarding_enabled() is False
 
 
 def test_an_empty_env_override_is_reported_as_env_not_yaml(seeded_app):

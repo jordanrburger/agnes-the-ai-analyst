@@ -42,6 +42,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
+    ArtifactAskContext,
     ArtifactPageContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
@@ -859,6 +860,20 @@ def get_artifact_page_context(
 
     user, pub, level = ctx
     return page_context(request, user, pub, level, svc)
+
+
+@router.get("/{artifact_id}/ask-context", response_model=ArtifactAskContext)
+def get_artifact_ask_context(
+    artifact_id: str,
+    request: Request,
+    v: str | None = Query(default=None, description="A published version to ask about (default: the head)."),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is."""
+    from app.web.router import artifact_ask_refusal, artifact_ask_target
+
+    pub, _number = artifact_ask_target(artifact_id, user, v)
+    return artifact_ask_refusal(request, user, pub)
 
 
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})

@@ -40,6 +40,7 @@ export interface ReviewRoles {
   metricOwner: boolean
   curatorTools: boolean
   curatedDomainIds: readonly string[]
+  questions: boolean
   skillProposals?: boolean
 }
 
@@ -52,6 +53,7 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     metricOwner: roles ? roles.metric_owner : false,
     curatorTools: roles?.curator_tools === true,
     curatedDomainIds: roles?.curated_domain_ids ?? [],
+    questions: roles?.questions ?? true,
     skillProposals: roles?.skill_proposals === true,
   }
 }
@@ -74,6 +76,7 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
     .filter(
       (tab) =>
         (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
+        (tab.href !== QUESTIONS_PATH || roles.questions) &&
         !(fiveTabs && FOLDED_TABS.has(tab.href)) &&
         (tab.href === IMPROVEMENT_PATH ||
           (roles.curator &&

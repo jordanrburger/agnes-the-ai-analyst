@@ -31,6 +31,7 @@ WORKLOADS: frozenset[str] = frozenset(
     {
         "chat",
         "agent_api",
+        "agent_review",
         "builder",
         "extraction",
         "corporate_memory",

@@ -82,6 +82,7 @@ EXCLUDED_FROM_SWEEP = {
     "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
     "workflow_phone_calls": "turning it on lets a workflow ring real phone numbers through the Twilio account",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
+    "llm_model_routing": "adds no route; with a sample rate and a budget it repeats real agent runs on other models at real cost",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
     "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
 }
@@ -354,10 +355,16 @@ SWEEP: dict[str, SweptFlag] = {
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "memory_check_early_stop": SweptFlag(
+        ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_settle_unproven": SweptFlag(
+        ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
@@ -395,11 +402,18 @@ SWEEP: dict[str, SweptFlag] = {
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
     ),
+    "session_analysis_quiet_window": SweptFlag(
+        ("session_analysis", "quiet_window_enabled"), inert_while_off=("session_analysis",)
+    ),
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
     ),
     "session_analysis_skill_proposals": SweptFlag(
         ("session_analysis", "skill_proposals", "enabled"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings"),
+    ),
+    "agent_instruction_proposals": SweptFlag(
+        ("features", "agent_instruction_proposals"),
         inert_while_off=("session_analysis", "session_analysis_topic_findings"),
     ),
     "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),

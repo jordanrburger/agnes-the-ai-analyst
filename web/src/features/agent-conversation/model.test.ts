@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { rowStatus } from '../agents-list/model'
-import { asConversationDetail, statusLine } from './model'
+import { statusLine } from './model'
 
 const agent = (over: Partial<AgentIndexRow> = {}): AgentIndexRow =>
   ({
@@ -55,14 +55,5 @@ describe('conversation header status line', () => {
       ownership: { kind: 'shared', owner_name: 'Finn Okafor', owner_active: true } as never,
     })
     expect(statusLine(shared, [])).toBe('Shared by Finn Okafor · works when you ask')
-  })
-})
-
-describe('conversation event detail', () => {
-  it('reads a detail and ignores null', () => {
-    expect(asConversationDetail(null)).toBeNull()
-    expect(
-      asConversationDetail({ agentId: 'a1', agentSlug: 's', sessionId: 'x', readOnly: true }),
-    ).toMatchObject({ agentId: 'a1', readOnly: true, liveSessionId: null })
   })
 })

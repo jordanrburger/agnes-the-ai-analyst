@@ -1379,6 +1379,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/effective-access": "exempt:self",
     "GET /api/me/super-admins": "exempt:ui_support",
     "GET /api/me/home/day/{kind}": "exempt:self",
+    "GET /api/me/home/day/tasks/{key}": "exempt:self",
     "GET /api/me/home/layout": "exempt:self",
     "GET /api/page-data/settings": "exempt:ui_support",
     "GET /api/page-data/memory-review": "exempt:ui_support",
@@ -1668,6 +1669,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_sso --
     "GET /api/admin/sso/config": "sso.config_read",
     "GET /api/admin/sso/identities": "sso.identities_list",
+    "GET /api/admin/sso/test-result": "sso.test_result_read",
     "GET /api/admin/group-sources/okta": "group_source.read",
     "GET /api/admin/directory/sources": "directory.sources_read",
     "GET /api/directory/person": "directory.person_read",
@@ -2041,6 +2043,8 @@ READ_POSTURE: dict[str, str] = {
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/collections/{slug}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/facts": "exempt:ui_support",
     "GET /api/library/collections/{slug}/files/{file_id}": "exempt:ui_support",
     "GET /api/library/collections/{slug}/files/{file_id}/graph": "exempt:ui_support",
     "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
@@ -2329,7 +2333,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
-    "GET /_legacy/me/artifact-watches": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -2402,6 +2405,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/tables": "exempt:ui_support",
     "GET /admin/telemetry": "exempt:ui_support",
     "GET /admin/telemetry/health": "exempt:ui_support",
+    "GET /admin/sso/test-result": "exempt:ui_support",
     "GET /admin/tokens": "exempt:ui_support",
     "GET /admin/usage": "exempt:ui_support",
     "GET /admin/users": "exempt:ui_support",
@@ -2427,15 +2431,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
-    "GET /_legacy/agents/build": "exempt:ui_support",
     "GET /_legacy/artifacts/{artifact_id}": "exempt:ui_support",
-    "GET /_legacy/admin/studio/{domain}": "exempt:ui_support",
-    "GET /_legacy/marketplace/flea/{entity_id}": "exempt:ui_support",
-    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:ui_support",
-    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": "exempt:ui_support",
-    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": "exempt:ui_support",
-    "GET /_legacy/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:ui_support",
-    "GET /_legacy/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:ui_support",
+    "GET /_legacy/artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
@@ -2467,25 +2464,20 @@ READ_POSTURE: dict[str, str] = {
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
-    "GET /_legacy/library/{slug}/f/{file_id}": "exempt:ui_support",
     # The file page's graph card (TEAG-237), split out like the collection
     # Facts section below and gated on the same file access as the page.
-    "GET /library/{slug}/f/{file_id}/facts": "exempt:ui_support",
     # The Facts section of `GET /library/{slug}`, split into its own HTML
     # fragment so the page no longer waits on the fact-graph read. Same
     # collection-access gate and same read as the section it replaced, so it
     # inherits that route's posture rather than earning a new one.
-    "GET /library/{slug}/facts": "exempt:ui_support",
     # An HTML FRAGMENT of the collection page's own file rows, fetched by the
     # Library's live search (#2141). Same posture as the two pages above and
     # for the same reason — it renders rows the caller can already read on
     # `GET /library/{slug}`, and it is gated on that same collection access.
-    "GET /library/{slug}/matching-files": "exempt:ui_support",
     # An HTML FRAGMENT of a folder's own peek rows, fetched by the Library
     # when a folder row is expanded (round 2 of the 2026-09-03 incident fix
     # — a folder's files are no longer read at all at index-render time).
     # Same posture and the same reason as the row above.
-    "GET /library/{slug}/peek": "exempt:ui_support",
     "GET /login": "exempt:ui_support",
     "GET /login/email": "exempt:ui_support",
     "GET /login/password": "exempt:ui_support",
@@ -2543,7 +2535,6 @@ READ_POSTURE: dict[str, str] = {
     # as /library either way.
     "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
-    "GET /_legacy/memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /api/news": "exempt:ui_support",
@@ -2582,6 +2573,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/page-context": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/ask-context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
@@ -2658,6 +2650,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifact-starters/{kind}": "exempt:ui_support",
     "GET /api/content-systems": "exempt:ui_support",
     "GET /api/content-systems/{ref:path}": "content_system.read",
+    "GET /api/content-systems/{ref:path}/page": "content_system.read",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
@@ -2743,7 +2736,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/edit/{working_copy_id}": "exempt:ui_support",
-    "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
+    "GET /artifacts/content-systems/{_splat:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
@@ -3028,6 +3021,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-facets": "job.run",
     "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
+    "client-session-reprojection": "job.run",
     "private-session-batch-purge": "job.run",
     # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
     # -- same posture as session-facets directly above: neither

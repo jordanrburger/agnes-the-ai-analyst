@@ -156,6 +156,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
+| `quiet_minutes` | `5` | Honoured only while the `session_analysis_quiet_window` switch (`quiet_window_enabled`, off by default) is on; off, the walk uses the 5-minute floor whatever this says. Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
@@ -266,7 +267,8 @@ providers are not checked.
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
 `iter_conversations`'s `keys` — never a record's own `conversation_end`) and
-lags its upper bound by the shared `SETTLE_WINDOW`, so a conversation still
+lags its upper bound by the shared `SETTLE_WINDOW` or `session_analysis.quiet_minutes`,
+whichever is larger, so a conversation still
 mid-turn at tick time is left for the next tick rather than extracted twice.
 
 ## Incremental caching
@@ -1569,6 +1571,55 @@ names other people's conversations. The MCP tool returns node, kind, status
 and window only: no `metrics` and no `evidence`, so nothing that names a
 conversation, and no fresh per-window count of people, reaches an agent's
 transcript.
+
+#### Agent findings
+
+With the `agent_instruction_proposals` rollout switch also on
+(`features.agent_instruction_proposals`, off by default), the same job
+evaluates every named agent: not the default agent, whose sessions follow the
+workspace prompt, and not a deleted one. Design: spec
+`2026-10-22-prompts-as-a-loop-target-design.md` §2.1–2.2 and §7.
+
+- **Which conversations.** Placed, non-probe conversations in the window, with
+  the agent each session ran as (`session_facets.agent_id`). Private
+  sessions, co-sessions, memory-off sessions, Slack channel threads, builder
+  sessions and analyst sessions marked private are left out at read time,
+  even when an older facet row survived the session being made private.
+- **Agent low success** (`agent_low_success`). The agent's success rate sits
+  at least `gap_points` (15) below the rest of the instance on the same
+  Topics: each of the agent's Topics is weighted by the agent's own
+  conversations in it and compared with everyone else's success rate there,
+  so an agent that only takes hard Topics is not flagged for it; Topics no one
+  else worked in drop out of both sides. It needs `min_conversations` (20)
+  from `min_users` (3) people, and at least `min_behavioral_share` (0.6) of
+  its failures must be `misunderstanding`, `incomplete_response` or
+  `quality_issue`.
+- **Storage.** A row in `session_topic_findings` with `agent_id` set and
+  `node_id` null (Alembic revision `*_agent_findings`), at most one open per
+  agent. `metrics` and `evidence` stay as detected, like a Topic Finding's;
+  `metrics` adds the spread at detection (`failure_topics`, `failure_people`,
+  `top_person_share`), and `evidence` holds at most three conversations from
+  any one person.
+- **Qualifying for an Instruction Proposal** (`qualification`, rechecked by
+  every run while the finding is open, on that run's window, so a spread that
+  narrows to one person later stops qualifying). Each rule is checked without
+  an LLM call:
+  1. *Across tasks*: the behavioural failures span at least `min_topics` (2)
+     Topics, counting a Topic once it holds `min_failures_per_topic` (2).
+  2. *Not already explained*: no knowledge, semantic-model, source-gap or
+     skill proposal that is open, or was decided within the window, has
+     evidence on the same conversations or comes from a Topic Finding on the
+     same Topics or their Categories. `waiting_on` names them.
+  3. *Many people*: at least three people, none above a third of the
+     failures. These two floors cannot be loosened by configuration; one
+     person's preference belongs in a Standing Instruction.
+  4. *Editable*: the instructions are inline, an Instruction Artifact or a
+     git file (`instructions`), and not a Personal agent's built-in text.
+  The rule outcomes are stored, never re-derived counts, so nothing a daily
+  run writes can be differenced to single one person out.
+- **Who sees them.** Admins only, on the same list, CLI and MCP tool as Topic
+  Findings (`level` `agent`), and only while the switch is on. Nothing is
+  drafted from a finding yet.
 
 ### Skill proposals
 

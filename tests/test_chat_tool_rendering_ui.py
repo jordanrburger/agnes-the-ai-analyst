@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
 
 
@@ -34,12 +33,6 @@ def _node_run(script: str) -> str:
 
 
 # ── next_actions: the trailer is chrome, not content ─────────────────────────
-
-
-
-
-
-
 
 
 def test_the_template_carries_the_trailer_for_the_sandbox_only():
@@ -81,51 +74,13 @@ def test_strip_next_actions_block_removes_the_fence_and_keeps_the_prose():
 # ── tool labels: a reader-facing verb, never a raw tool id ───────────────────
 
 
-
-
-
-
 # ── tool results: JSON is one click away, never the primary rendering ───────
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # ── streaming: markdown renders as it arrives ────────────────────────────────
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ── turn-stopping events: visible in the transcript, not only the status bar ─
-
-
-
-
-
-
 
 
 # ── Long-message collapse: a cap for extremes, not for ordinary answers ──────
@@ -136,16 +91,6 @@ def _collapse_threshold_px() -> str:
     m = re.search(r"COLLAPSE_THRESHOLD_PX = (\d+)", _read(CHAT_JS))
     assert m, "COLLAPSE_THRESHOLD_PX must stay a plain literal"
     return m.group(1)
-
-
-
-
-
-
-
-
-
-
 
 
 # ── tool cards: header line by default, one click to the JSON ───────────────
@@ -159,36 +104,12 @@ def _collapse_threshold_px() -> str:
 # Any card expanded during a turn folds back the moment that turn ends.
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ── live segmentation: blocks render AT their position in the turn (#1504) ──
 # Tokens used to keep appending into the one pre-block bubble, so a turn that
 # went text → tool → text displayed as [all text][all blocks]. Now every
 # inline block (tool card, approval card, question card) SEALS the streaming
 # bubble; the next token opens a fresh bubble below the block, and finalize
 # renders only the text after the last seal.
-
-
-
-
-
-
 
 
 # ── the trailer is a system-prompt contract, not only project memory ─────────
@@ -241,8 +162,6 @@ def test_no_prompt_surface_keeps_the_conversation_is_over_opt_out():
     for path in (Path("config/claude_md_template.txt"), WORKSPACE_CLAUDE_MD):
         flat = re.sub(r"\s+", " ", _read(path))
         assert "Omit it in exactly two cases" in flat, path
-
-
 
 
 def test_structured_output_validation_survives_the_trailer():
@@ -358,118 +277,7 @@ def _group_source() -> str:
     return js[js.index("function _buildToolGroup()") : js.index("function renderToolCallStart(")]
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-def test_a_step_sits_tighter_to_its_prose_than_two_messages_do():
-    """`.cloud-chat-messages` is a flex column with a uniform `gap:
-    var(--space-5)` (20px) that cannot be targeted per pair. With a positive
-    8px margin a step sat 28px from the sentence above it — WIDER than the 20px
-    between two separate messages — which is backwards: a step belongs to the
-    turn it sits inside.
-
-    Hence the NEGATIVE margin, which claws 8px back off the container gap and
-    lands at 12px. It looks like a mistake and is not; this pins it so a tidy-up
-    cannot quietly restore the inversion."""
-    css = _read(CHAT_CSS)
-    for sel in (".cloud-chat-tool {", ".cloud-chat-tool-group {"):
-        rule = css[css.index(sel) :]
-        rule = rule[: rule.index("}")]
-        assert "margin: calc(var(--space-2) * -1) auto;" in rule, (
-            f"{sel} lost the negative margin — a step would space wider than a message again"
-        )
-    # The premise: the gap it is compensating for.
-    assert "gap: var(--space-5);" in css
-
-    # And the place that gap does NOT exist. Inside the group body a step is an
-    # ordinary block child, so the compensation has nothing to compensate for
-    # and collapsed every row into the one above it — measured at -8px on each
-    # boundary, header included. The override has to reset all FOUR sides; when
-    # it reset only the horizontal pair the vertical margins stayed negative.
-    grouped = css[css.index(".cloud-chat-tool-group-body > .cloud-chat-tool {") :]
-    grouped = grouped[: grouped.index("}")]
-    assert "margin: 0;" in grouped, (
-        "grouped steps must reset all four margins — the negative vertical pair overlaps them"
-    )
-    assert "margin-left" not in grouped, "the horizontal-only reset is what left the overlap"
-
-    step = css[css.index(".cloud-chat-tool--step {") :]
-    step = step[: step.index("}")]
-    assert "padding: 0" in step
-    flat = re.sub(r"\s+", " ", css)
-    for state, token in (
-        ("is-running", "--ds-accent-info-ink"),
-        ("is-done", "--ds-accent-success-ink"),
-        ("is-error", "--ds-accent-danger-line"),
-    ):
-        assert f".cloud-chat-tool.{state} .cloud-chat-tool-icon {{ color: var({token}); }}" in flat, (
-            f"{state} has no way to show itself once the status edge is gone"
-        )
-        assert flat.count(f".{state} .cloud-chat-tool-icon {{ color:") == 1, (
-            f"two rules colour the {state} icon at the same specificity — one of them is dead, "
-            "and which one depends only on file order"
-        )
-
-
-def test_every_shrink_to_content_payload_still_stops_at_the_column():
-    """`display: inline-block` takes the element's INTRINSIC width. Three tool
-    payloads use it so a short one does not paint a full-width band — and every
-    one of them also holds content that does not wrap (`white-space: pre`, long
-    JSON strings, long command lines). Without `max-width` the block grows past
-    the reading column on one long line instead of scrolling inside its own
-    `overflow`, which is the whole point of the scroll region.
-
-    The code panel had this from the start; the console block and the JSON
-    payload did not, which is the inconsistency this pins. (Review on #2049.)"""
-    css = _read(CHAT_CSS)
-    for sel in (
-        ".cloud-chat-messages .cloud-chat-tool pre.code-block-wrap {",
-        ".cloud-chat-tool-console {",
-        ".cloud-chat-tool-result.is-json pre {",
-    ):
-        rule = css[css.index(sel) :]
-        rule = rule[: rule.index("\n}")]
-        assert "display: inline-block;" in rule, f"{sel} no longer shrinks to content — re-point this guard"
-        assert "max-width: 100%;" in rule, f"{sel} shrinks to content but is unbounded — a long line escapes the column"
-
-
-def test_tool_group_css_uses_ds_tokens_only():
-    css = _read(CHAT_CSS)
-    # Anchored on the group's own last rule rather than on ".cloud-chat-tool-head
-    # {", which now also matches inside ".cloud-chat-tool--step > .cloud-chat-tool-head {"
-    # further up the file and sliced the block to nothing.
-    block = css[css.index(".cloud-chat-tool-group {") : css.index(".cloud-chat-tool-group-body > .cloud-chat-tool")]
-    assert re.search(r"#[0-9a-fA-F]{3,8}\b", block) is None, "raw hex — the group is --ds-* like everything else"
-    assert "var(--primary)" not in block, "the design system's token is --ds-primary"
-    assert "--ds-accent-danger-line" in block
-    # Success takes -ink, not -line, for the same reason the CARD's is-done does
-    # (see the WCAG 1.4.11 note above .cloud-chat-tool.is-running): the group
-    # icon is the only thing carrying the run's status, and success-line
-    # measures 3.30:1 — over the 3:1 floor, but by too little for the state a
-    # reader sees on almost every turn. The group was left behind when the card
-    # was fixed; -line here would be that regression coming back.
-    assert "--ds-accent-success-ink" in block
-    assert "--ds-accent-success-line" not in block
-
-
 # ── the composer must not grow over the transcript ─────────────────────────
 
 
-
-
-
-
 # ── approval card vs its tool row: either may arrive first ───────────────────
-
-
-
-

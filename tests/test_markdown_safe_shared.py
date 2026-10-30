@@ -52,8 +52,6 @@ def _code_lines(src: str) -> str:
 # ── contract ──────────────────────────────────────────────────────────────
 
 
-
-
 def test_no_second_markdown_to_html_path():
     """`marked` is parsed in exactly one place; anything else rendering
     markdown into innerHTML goes through `AgnesMarkdown.render`."""
@@ -65,22 +63,6 @@ def test_no_second_markdown_to_html_path():
         if re.search(r"\bmarked\.parse(Inline)?\(|\bmarked\(", code):
             offenders.append(str(path.relative_to(ROOT)))
     assert not offenders, f"marked parsed outside markdown_safe.js: {offenders}"
-
-
-def _shell_templates() -> list[Path]:
-    return sorted(p for p in TEMPLATES.rglob("*.html") if "js/components/builder_shell.js" in p.read_text("utf-8"))
-
-
-@pytest.mark.parametrize("template", _shell_templates(), ids=lambda p: p.name)
-def test_every_shell_page_loads_marked_the_module_and_the_sheet_in_order(template: Path):
-    html = template.read_text(encoding="utf-8")
-    marked = html.find("vendor/marked.min.js")
-    module = html.find("js/components/markdown_safe.js")
-    shell = html.find("js/components/builder_shell.js")
-    assert marked != -1, f"{template.name} does not load vendor/marked.min.js"
-    assert module != -1, f"{template.name} does not load markdown_safe.js"
-    assert marked < module < shell, f"{template.name}: load marked, then markdown_safe.js, then builder_shell.js"
-    assert "css/markdown.css" in html, f"{template.name} does not load markdown.css"
 
 
 def test_the_blocklist_survived_the_move():
