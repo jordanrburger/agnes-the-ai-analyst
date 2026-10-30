@@ -272,6 +272,17 @@ jobs:
             exit 1
           fi
 
+      - name: No two paths differ only in case
+        run: |
+          paths=$(git ls-files | awk -F/ '{p=$1; print p; for (i = 2; i <= NF; i++) { p = p "/" $i; print p }}' | sort -u | awk '{print tolower($0)}' | sort | uniq -d)
+          modules=$(git ls-files | grep -E '\.(m?[jt]sx?)$' | sed -E 's/\.(m?[jt]sx?)$//' | sort -u | awk '{k = tolower($0); if (k in seen && seen[k] != $0) print seen[k] " / " $0; else seen[k] = $0}')
+          clashes=$(printf '%s\n%s' "$paths" "$modules" | sed '/^$/d')
+          if [ -n "$clashes" ]; then
+            echo "::error::paths, or extensionless import paths, that differ only in case resolve to the wrong file on case-insensitive file systems (macOS, Windows); rename one of each:"
+            echo "$clashes"
+            exit 1
+          fi
+
       - name: Repo-wide guards that catch cross-PR conflicts
         env:
           TESTING: "1"
