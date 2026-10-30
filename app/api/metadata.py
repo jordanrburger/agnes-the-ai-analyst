@@ -91,7 +91,11 @@ def _error_identifiers(resp: httpx.Response, token: str) -> str:
     if isinstance(error_body, dict):
         for key in ("code", "exceptionId"):
             value = error_body.get(key)
-            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value) and (not token or token not in value):
+            if (
+                isinstance(value, str)
+                and re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value)
+                and (not token or token not in value)
+            ):
                 identifiers.append(f"{key}={value}")
     return f" ({', '.join(identifiers)})" if identifiers else ""
 
@@ -139,6 +143,8 @@ async def _put_column_descriptions(
             if job_resp.status_code != 200:
                 return f"job status {job_resp.status_code}"
             job = job_resp.json()
+            if not isinstance(job, dict):
+                return "unexpected response"
             status = job.get("status")
         if status == "error":
             logger.warning(
@@ -227,14 +233,15 @@ async def push_metadata_to_source(
         try:
             detail = detail_resp.json()
         except ValueError:
-            detail = {}
+            detail = None
         if not isinstance(detail, dict):
-            detail = {}
+            return {"status": "ok", "pushed": 0, "errors": ["table detail: unexpected response"]}
 
         is_typed = bool(detail.get("isTyped"))
         table_columns = {c for c in detail.get("columns") or [] if isinstance(c, str)}
 
         description_columns = []
+        rejected_columns = set()
         for col in columns:
             column_name = col["column_name"]
             try:
@@ -244,6 +251,7 @@ async def push_metadata_to_source(
                 continue
             if col.get("description") and column_name not in table_columns:
                 errors.append(f"{column_name}: not a column of {source_table}")
+                rejected_columns.add(column_name)
                 continue
             if col.get("description"):
                 description_columns.append({"name": column_name, "description": col["description"]})
@@ -260,7 +268,7 @@ async def push_metadata_to_source(
         if not is_typed:
             for col in columns:
                 column_name = col["column_name"]
-                if not col.get("basetype"):
+                if not col.get("basetype") or column_name in rejected_columns:
                     continue
                 try:
                     column_segment = storage_path_segment(validate_storage_id(column_name))

@@ -85,7 +85,6 @@ KEBOOLA_TO_PYARROW_TYPES = {
 }
 
 
-
 def _typed_column_metadata(table_detail: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     definition = table_detail.get("definition")
     if not (isinstance(definition, dict) and definition) and table_detail.get("isAlias"):

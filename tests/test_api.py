@@ -700,8 +700,9 @@ class TestMetadataAPI:
         mock_async_client_instance.__aenter__ = AsyncMock(return_value=mock_async_client_instance)
         mock_async_client_instance.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("httpx.AsyncClient", return_value=mock_async_client_instance), patch(
-            "app.api.metadata._DEFINITION_JOB_POLL_INTERVAL", 0
+        with (
+            patch("httpx.AsyncClient", return_value=mock_async_client_instance),
+            patch("app.api.metadata._DEFINITION_JOB_POLL_INTERVAL", 0),
         ):
             resp = client.post(
                 "/api/admin/metadata/kbc_typed/push",
@@ -764,6 +765,72 @@ class TestMetadataAPI:
         data = resp.json()
         assert data["pushed"] == 0
         assert data["errors"] == ["column descriptions: storage job failed"]
+
+    def _push_with(self, seeded_client, monkeypatch, table, get, put):
+        client, admin_token, _ = seeded_client
+
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        conn = get_system_db()
+        TableRegistryRepository(conn).register(
+            id=f"kbc_{table}",
+            name=table,
+            source_type="keboola",
+            source_table=f"in.c-main.{table}",
+        )
+        conn.close()
+        client.post(
+            f"/api/admin/metadata/kbc_{table}",
+            json={"columns": [{"column_name": "id", "description": "Row ID"}]},
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        monkeypatch.setenv("KBC_STACK_URL", "https://connection.keboola.com")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "test-token")
+
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        instance = MagicMock()
+        instance.get = AsyncMock(return_value=get)
+        instance.put = AsyncMock(return_value=put)
+        instance.post = AsyncMock()
+        instance.__aenter__ = AsyncMock(return_value=instance)
+        instance.__aexit__ = AsyncMock(return_value=False)
+        with patch("httpx.AsyncClient", return_value=instance):
+            resp = client.post(
+                f"/api/admin/metadata/kbc_{table}/push",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+        return resp, instance
+
+    def test_push_unchanged_descriptions_count_as_pushed(self, seeded_client, monkeypatch):  # noqa: F811
+        import httpx as _httpx
+
+        resp, _ = self._push_with(
+            seeded_client,
+            monkeypatch,
+            "same",
+            _httpx.Response(200, json={"isTyped": True, "columns": ["id"]}),
+            _httpx.Response(400, json={"error": "No table definition changes were provided."}),
+        )
+
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok", "pushed": 1}
+
+    def test_push_reports_an_unreadable_table(self, seeded_client, monkeypatch):  # noqa: F811
+        import httpx as _httpx
+
+        resp, instance = self._push_with(
+            seeded_client,
+            monkeypatch,
+            "gone",
+            _httpx.Response(404, json={"error": "Table not found"}),
+            _httpx.Response(202, json={}),
+        )
+
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok", "pushed": 0, "errors": ["table detail: 404"]}
+        instance.put.assert_not_called()
 
 
 # ---- Hybrid Query ----
