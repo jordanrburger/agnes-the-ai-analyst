@@ -21,13 +21,20 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.issue_triage import Decline
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_UPLOAD_MAX_BYTES,
 )
-from src.repositories.issue_triage_pg import NOT_HELD_FROM_TRACKER_SQL, write_initial_triage
+from src.repositories.issue_triage_pg import (
+    NOT_HELD_FROM_TRACKER_SQL,
+    key_released,
+    record_decline,
+    with_support_tracker,
+    write_initial_triage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -686,6 +693,7 @@ class IssueReportsPgRepository:
         # reason: absent means none.
         removed_attachments: Sequence[str] = (),
         external_replies_closed: bool = False,
+        decline: Decline | None = None,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
@@ -733,6 +741,13 @@ class IssueReportsPgRepository:
                 .first()
             )
             prior_key = prior["external_key"] if prior else None
+            if prior and key_released(conn, issue_id, external_key or prior_key):
+                logger.warning(
+                    "support change for %s (ticket %s) ignored: the key was released",
+                    issue_id,
+                    external_key or "unnamed",
+                )
+                return self._not_applied("released", linked_key=prior_key)
             if prior and prior_key is None and prior["status"] == "resolved" and prior["resolved_by"] is not None:
                 logger.warning(
                     "support change for %s (ticket %s) ignored: the report was resolved here while it had no key",
@@ -748,6 +763,14 @@ class IssueReportsPgRepository:
                     prior_key,
                 )
                 return self._not_applied("other_ticket", linked_key=prior_key)
+            released_key = external_key or prior_key
+            if decline is not None and prior and (released_key is None or not with_support_tracker(conn, issue_id)):
+                logger.warning(
+                    "decline of %s from %s not applied: the report left the support tracker", issue_id, external_key
+                )
+                decline = None
+            if decline is not None:
+                status = "open"
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -824,12 +847,32 @@ class IssueReportsPgRepository:
                     **self._apply_snapshot_comments(conn, issue_id, comments),
                     "previous": previous,
                     "current": current,
+                    "declined": False,
                 }
             outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
+            if applied and decline is not None and released_key is not None:
+                self._release_link(conn, issue_id, released_key)
+                record_decline(conn, issue_id, released_key, decline)
+                outcome["declined"] = True
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
         return outcome
+
+    @classmethod
+    def _release_link(cls, conn: Any, issue_id: str, key: str) -> None:
+        assignments = ", ".join(
+            f"{column} = DEFAULT" for column in cls._EXTERNAL_COLUMNS if column != "external_key_history"
+        )
+        conn.execute(
+            sa.text(
+                f"UPDATE issue_reports SET {assignments}, "
+                "external_key_history = array_append(external_key_history, CAST(:key AS text)), "
+                "external_attempts = 0, removed_attachment_ids = NULL, "
+                "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"id": issue_id, "key": key},
+        )
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
@@ -837,6 +880,7 @@ class IssueReportsPgRepository:
             "applied": False,
             "reason": reason,
             "linked_key": linked_key,
+            "declined": False,
             "comments_added": 0,
             "attachments_added": 0,
             "last_new_support_comment_id": None,

@@ -7,11 +7,13 @@ import sqlalchemy as sa
 
 from connectors.llm.exceptions import LLMQuotaExhaustedError, LLMTimeoutError
 from src.models.issue_triage import TRIAGE_JOB_KIND
-from tests.db_pg._issue_helpers import auth, file_report, repo
+from tests.db_pg._issue_helpers import add_comment, auth, file_report, repo
 
 pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 RUBRIC = "/api/admin/issue-triage/rubric"
+PUSH_SECRET = "push-secret-for-tests-" + "x" * 16
+DECLINED = {"reason": "Your **data team** owns this.", "by": "Jana Novakova", "at": "2026-10-28T21:57:28.456Z"}
 TRACKER = {"id": "support", "name": "Support", "description": "Agnes itself is broken.", "kind": "support_tracker"}
 
 
@@ -55,6 +57,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
     monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", PUSH_SECRET)
     import app.services.support_sender as sender
     from app import switches
 
@@ -373,3 +376,155 @@ def test_a_report_whose_triage_job_was_lost_is_queued_again(env):
     assert issue_triage_repo().requeue_stale_waiting(older_than_seconds=600) == 1
     assert issue_triage_repo().requeue_stale_waiting(older_than_seconds=600) == 0
     assert sorted(_triage_jobs(row["id"])) == ["failed", "queued"]
+
+
+def _push(env, *changes: dict) -> dict:
+    r = env["client"].post(
+        "/api/support/changes",
+        json={"contract_version": 1, "per_change_results": True, "changes": list(changes)},
+        headers=auth(PUSH_SECRET),
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _change(issue_id: str, key: str, updated_at: str, **over) -> dict:
+    return {"issue_id": issue_id, "issue_key": key, "status": "resolved", "updated_at": updated_at, **over}
+
+
+def _comment(comment_id: str, created_at: str) -> dict:
+    return {"id": comment_id, "body": "L1 reply", "author_kind": "admin", "created_at": created_at}
+
+
+def _sent_to_tracker(env) -> dict:
+    env["llm"].answer = {"responder_id": "support", "confidence": 0.9, "reason": "Agnes fails"}
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+    _run_triage(row["id"])
+    assert repo().get(row["id"])["external_key"] == "SUP-1"
+    return row
+
+
+def _pending(issue_id: str) -> bool:
+    cutover = datetime.now(UTC) - timedelta(days=7)
+    return issue_id in {r["id"] for r in repo().list_pending_reports(cutover_at=cutover)}
+
+
+def test_a_decline_hands_the_report_to_the_coordinators_and_releases_the_key(env):
+    from app.services.support_sender import deliver_report
+
+    row = _sent_to_tracker(env)
+    t0 = "2026-10-28T21:57:29+00:00"
+    body = _push(env, _change(row["id"], "SUP-1", t0, comments=[_comment("c1", t0)], declined=DECLINED))
+    assert (body["applied"], body["ignored_changes"], body["rejected_changes"]) == (1, [], [])
+
+    report = repo().get(row["id"])
+    assert (report["status"], report["external_key"], report["external_key_history"]) == ("open", None, ["SUP-1"])
+    assert report["resolved_at"] is None
+    assert [c["external_comment_id"] for c in repo().list_comments(row["id"])] == ["c1"]
+    triage = _triage(row["id"])
+    assert (triage["state"], triage["responder_id"], triage["responder_kind"]) == ("decided", "default", "group")
+    decline = _moves(row["id"])[-1]
+    assert (decline["move"], decline["from_responder_id"], decline["to_responder_id"]) == (
+        "decline",
+        "support",
+        "default",
+    )
+    assert (decline["reason"], decline["actor_id"], decline["actor_name"]) == (
+        DECLINED["reason"],
+        None,
+        "Jana Novakova",
+    )
+
+    assert deliver_report(row["id"]) is False
+    assert not _pending(row["id"])
+    add_comment(env["client"], row["id"], env["analyst_token"])
+    assert row["id"] not in {c["issue_id"] for c in repo().list_pending_comments()}
+    assert env["filed"] == [row["id"]]
+
+    t1 = "2026-10-29T08:00:00+00:00"
+    later = _push(env, _change(row["id"], "SUP-1", t1, comments=[_comment("c1", t0), _comment("c2", t1)]))
+    assert later["applied"] == 0
+    assert later["ignored_changes"] == [
+        {"index": 0, "issue_id": row["id"], "issue_key": "SUP-1", "reason": "released", "linked_key": None}
+    ]
+    assert len(repo().list_comments(row["id"])) == 2
+    assert repo().get(row["id"])["external_key"] is None
+    seen = env["client"].get(f"/api/issues/{row['id']}", headers=auth(env["analyst_token"]))
+    assert seen.status_code == 200 and "data team" not in seen.text
+
+
+@pytest.mark.parametrize("off", ["switch", "rubric", "no_key"])
+def test_without_triage_a_decline_resolves_the_report_as_today(env, off):
+    row = _sent_to_tracker(env)
+    change = _change(row["id"], "SUP-1", "2026-10-28T21:57:29+00:00", declined=DECLINED)
+    if off == "switch":
+        env["flags"]["issue_triage"] = False
+    elif off == "rubric":
+        _put_rubric(env, responders=[TRACKER], enabled=False)
+    else:
+        del change["declined"]
+
+    assert _push(env, change)["applied"] == 1
+    report = repo().get(row["id"])
+    assert (report["status"], report["external_key"]) == ("resolved", "SUP-1")
+    assert [m["move"] for m in _moves(row["id"])] == ["triage"]
+
+
+def test_a_decline_of_a_report_filed_before_the_rubric_gives_it_a_responder(env):
+    from app.services.support_sender import deliver_report
+
+    before = _create("before")
+    assert deliver_report(before["id"]) is True
+    _rubric_on(env, TRACKER)
+
+    declined = {**DECLINED, "reason": None}
+    _push(env, _change(before["id"], "SUP-1", "2026-10-28T21:57:29+00:00", declined=declined))
+
+    triage = _triage(before["id"])
+    assert (triage["state"], triage["responder_id"]) == ("decided", "default")
+    [move] = _moves(before["id"])
+    assert (move["move"], move["from_responder_id"], move["reason"]) == ("decline", None, "no reason given")
+    assert deliver_report(before["id"]) is False
+    assert not _pending(before["id"])
+
+
+def test_a_decline_after_the_report_left_the_support_tracker_applies_nothing_of_it(env):
+    from src.issue_triage import default_responder, load_rubric
+    from src.repositories import issue_triage_repo
+
+    row = _sent_to_tracker(env)
+    assert issue_triage_repo().assign(
+        row["id"],
+        state="decided",
+        responder=default_responder(load_rubric()),
+        confidence=None,
+        reason="taken back",
+        actor_id="admin1",
+        move="reassign",
+        from_states=("decided",),
+    )
+
+    assert _push(env, _change(row["id"], "SUP-1", "2026-10-28T21:57:29+00:00", declined=DECLINED))["applied"] == 1
+    assert repo().get(row["id"])["external_key"] == "SUP-1"
+    assert [m["move"] for m in _moves(row["id"])] == ["triage", "reassign"]
+
+
+@pytest.mark.parametrize(
+    "declined, status, key",
+    [
+        ("yes", "resolved", "SUP-1"),
+        ({**DECLINED, "by": ""}, "resolved", "SUP-1"),
+        ({**DECLINED, "at": "2026-10-28T21:57:28"}, "resolved", "SUP-1"),
+        (DECLINED, "open", "SUP-1"),
+        (DECLINED, "resolved", None),
+    ],
+)
+def test_a_malformed_decline_refuses_its_change(env, declined, status, key):
+    row = _sent_to_tracker(env)
+    change = _change(row["id"], key, "2026-10-28T21:57:29+00:00", status=status, declined=declined)
+
+    body = _push(env, change)
+    assert body["applied"] == 0
+    assert [r["index"] for r in body["rejected_changes"]] == [0]
+    assert repo().get(row["id"])["status"] == "open"

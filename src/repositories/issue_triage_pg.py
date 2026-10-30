@@ -8,7 +8,16 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.issue_triage import MOVE_FAILED, MOVE_TRIAGE, MOVE_UNSURE, REASON_WITHHELD, InitialTriage, Responder
+from src.issue_triage import (
+    MOVE_DECLINE,
+    MOVE_FAILED,
+    MOVE_TRIAGE,
+    MOVE_UNSURE,
+    REASON_WITHHELD,
+    Decline,
+    InitialTriage,
+    Responder,
+)
 from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
@@ -28,17 +37,19 @@ def _insert_move(
     confidence: float | None,
     reason: str | None,
     actor_id: str | None,
-) -> None:
+    actor_name: str | None = None,
+) -> str:
+    move_id = f"irm_{uuid4().hex[:16]}"
     conn.execute(
         sa.text(
             """INSERT INTO issue_responder_moves
                  (id, issue_id, move, from_responder_id, to_responder_id, to_responder_kind,
-                  confidence, reason, actor_id, created_at)
+                  confidence, reason, actor_id, actor_name, created_at)
                VALUES (:id, :issue_id, :move, :from_id, :to_id, :to_kind, :confidence, :reason, :actor,
-                       current_timestamp)"""
+                       :actor_name, current_timestamp)"""
         ),
         {
-            "id": f"irm_{uuid4().hex[:16]}",
+            "id": move_id,
             "issue_id": issue_id,
             "move": move,
             "from_id": from_responder_id,
@@ -47,7 +58,66 @@ def _insert_move(
             "confidence": confidence,
             "reason": reason,
             "actor": actor_id,
+            "actor_name": actor_name,
         },
+    )
+    return move_id
+
+
+def key_released(conn: Connection, issue_id: str, key: str | None) -> bool:
+    return (
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM issue_released_keys WHERE issue_id = :id "
+                "AND (CAST(:key AS text) IS NULL OR external_key = :key) LIMIT 1"
+            ),
+            {"id": issue_id, "key": key},
+        ).first()
+        is not None
+    )
+
+
+def with_support_tracker(conn: Connection, issue_id: str) -> bool:
+    kind = conn.execute(
+        sa.text("SELECT responder_kind FROM issue_triage WHERE issue_id = :id FOR UPDATE"), {"id": issue_id}
+    ).first()
+    return kind is None or kind[0] == "support_tracker"
+
+
+def record_decline(conn: Connection, issue_id: str, key: str, decline: Decline) -> None:
+    responder = decline.responder
+    prior = conn.execute(
+        sa.text("SELECT responder_id FROM issue_triage WHERE issue_id = :id"), {"id": issue_id}
+    ).scalar()
+    conn.execute(
+        sa.text(
+            """INSERT INTO issue_triage (issue_id, state, responder_id, responder_kind, set_at)
+               VALUES (:id, 'decided', :responder_id, :responder_kind, current_timestamp)
+               ON CONFLICT (issue_id) DO UPDATE SET
+                 state = 'decided', responder_id = EXCLUDED.responder_id,
+                 responder_kind = EXCLUDED.responder_kind, confidence = NULL,
+                 set_at = current_timestamp, set_by = NULL"""
+        ),
+        {"id": issue_id, "responder_id": responder.id, "responder_kind": responder.kind},
+    )
+    move_id = _insert_move(
+        conn,
+        issue_id,
+        move=MOVE_DECLINE,
+        from_responder_id=prior,
+        responder=responder,
+        confidence=None,
+        reason=decline.reason,
+        actor_id=None,
+        actor_name=decline.by,
+    )
+    conn.execute(
+        sa.text(
+            """INSERT INTO issue_released_keys (issue_id, external_key, cause, move_id, released_at)
+               VALUES (:id, :key, 'decline', :move_id, :at)
+               ON CONFLICT (issue_id, external_key) DO NOTHING"""
+        ),
+        {"id": issue_id, "key": key, "move_id": move_id, "at": decline.at},
     )
 
 

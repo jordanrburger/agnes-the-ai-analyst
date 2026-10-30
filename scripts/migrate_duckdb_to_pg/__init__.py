@@ -142,6 +142,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "mcp_source_status": ["source_id"],
     "mcp_source_instructions": ["source_id"],
     "issue_triage": ["issue_id"],
+    "issue_released_keys": ["issue_id", "external_key"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
