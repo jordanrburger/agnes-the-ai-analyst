@@ -4970,10 +4970,10 @@ html[data-ui-layout="rail"] .rail-agent-channels > .cloud-chat-list {
 html[data-ui-layout="rail"] .rail-agent-channels-label {
     display: block;
     padding: 8px var(--rail-row-pad-x) 2px calc(var(--rail-content-x) + 4px);
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-text-muted);
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-agent-channel:not(.is-active):not(:hover) {
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-agent-channel:not(.is-active):not(:hover):not(:focus-within) {
     color: var(--ds-text-muted);
 }

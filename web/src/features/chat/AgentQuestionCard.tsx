@@ -56,10 +56,11 @@ export const AgentQuestionCard = ({
         <span>{agentQuestionStatus(current)}</span>
         {exchange && !writing && (
           <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-            {exchange.choices.map((choice) => (
+            {exchange.choices.map((choice, index) => (
               <Button
                 key={choice.answer}
                 size="small"
+                variant={index === 0 ? 'primary' : 'secondary'}
                 title={choice.text}
                 onClick={() => submit(choice.answer)}
                 disabled={busy}
