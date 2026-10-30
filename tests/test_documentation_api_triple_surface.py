@@ -460,6 +460,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
     "/api/admin/issues/{issue_id}/unlink-external": ("admin issue unlink", "issue_unlink_external"),
+    "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
+    "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
+    "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -1394,6 +1397,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/marketplace/flea/{entity_id}/edit": (
+        "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
+        "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
+        "status`, and an agent edits with `store_update`, so the page-only pre-fill needs no surface of its own"
+    ),
     "/api/marketplace/flea/{entity_id}/viewer": (
         "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
         "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "
@@ -3451,6 +3459,10 @@ _EXEMPT: dict[str, str] = {
         "llm-cost`. No MCP tool: an agent has no business reading every "
         "user's spend."
     ),
+    "/api/admin/telemetry/llm-routes": (
+        "admin telemetry, as llm-cost above. CLI surface `agnes admin "
+        "telemetry llm-routes`. No MCP tool."
+    ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
         "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
@@ -3460,6 +3472,11 @@ _EXEMPT: dict[str, str] = {
         "admin-only chat feedback queue read, same reasoning as llm-cost "
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
+    ),
+    "/api/admin/telemetry/shadow-runs": (
+        "admin-only read of how shadow runs on other models compared with the real agent runs, same reasoning as "
+        "llm-cost above. CLI surface `agnes admin telemetry shadow-runs`. No MCP tool: an agent has no business "
+        "reading every agent's run comparisons and spend."
     ),
     "/api/admin/telemetry/web-journeys": (
         "admin-only web-chat journey timing telemetry read (#2951 phase 1), "

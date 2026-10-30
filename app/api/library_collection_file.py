@@ -173,7 +173,7 @@ def get_collection_file_page(
     its own sharing, where it lives at the source and what the caller may do
     with it. 404 for a missing file and for one the caller cannot open, through
     its collection or through its own share."""
-    from app.web.router import file_page_state
+    from app.web.library_state import file_page_state
 
     state = file_page_state(slug, file_id, user, conn)
     col, row = state["collection"], state["file"]
@@ -219,8 +219,8 @@ def get_collection_file_graph(
     file, grouped by type, with its relationships and quotes, or why it has
     nothing yet. `card` is null when the graph is off or never looks at this
     file."""
-    from app.web.router import _resolve_library_file, file_graph_state
+    from app.web.library_state import file_graph_state, resolve_library_file
 
-    col, _row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
+    col, _row, is_admin, can_parent = resolve_library_file(slug, file_id, user, conn)
     view = file_graph_state(col, file_id, scope, is_admin=is_admin, can_parent=can_parent)
     return FileGraphResponse(card=_card(view) if view else None)

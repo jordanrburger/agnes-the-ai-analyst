@@ -505,12 +505,15 @@ extend-immutable-calls = [
 "tests/db_pg/test_wallet_spenders_pg.py" = ["F811"]
 "tests/source_access/test_backstop.py" = ["F811"]
 "tests/source_access/test_query_passthrough.py" = ["F811"]
+"tests/test_admin_llm_routes.py" = ["F811"]
 "tests/test_agent_run_needs_attention.py" = ["F811"]
+"tests/test_artifacts_fold_comment.py" = ["F811"]
 "tests/test_broker_rate_limit_retry.py" = ["F811"]
 "tests/test_chat_deck_preview_routes.py" = ["F811"]
 "tests/test_data_app_secrets_api.py" = ["F811"]
 "tests/test_data_app_settings_api.py" = ["F811"]
 "tests/test_kai_sandbox_profile_claim.py" = ["F811"]
+"tests/test_route_shadow_compare.py" = ["F811"]
 
 [tool.uv]
 dev-dependencies = [

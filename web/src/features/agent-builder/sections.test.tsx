@@ -70,6 +70,19 @@ describe('IdentitySection', () => {
       'How the agent speaks.',
     )
   })
+
+  it('keeps a greeting that runs over more than one line', () => {
+    const greeting = 'Hi, I am the pipeline watcher.\nAsk me about failed loads.'
+    render(
+      <IdentitySection
+        number={1}
+        agent={{ ...newAgent(), greeting }}
+        readOnly={false}
+        onEdit={() => undefined}
+      />,
+    )
+    expect(screen.getByRole('textbox', { name: 'Greeting' })).toHaveValue(greeting)
+  })
 })
 
 describe('section links', () => {

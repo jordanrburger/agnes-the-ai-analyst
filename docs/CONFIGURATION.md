@@ -578,6 +578,19 @@ ceiling or outside an allowlist. See [`agents.md`](agents.md).
 |------|----------------------|---------|----------|
 | Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` / `max_run_minutes_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD / 30 minutes) | `get_agent_execution_config()` |
 
+### AI model routing
+
+Behind the `llm_model_routing` switch ([`feature-flags.md`](feature-flags.md)).
+Keys are read on every call and take effect on the next extractor built. See
+[`llm-routing.md`](llm-routing.md#model-routing-llm_model_routing) for the
+resolution order, the cascade and the refusals.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Model for each tier: `light`, `standard`, `heavy` (aliases `haiku`, `sonnet`, `opus`) | `ai.tiers` | unset: each tier uses today's `MODEL_TIERS` | `connectors/llm/routing.py::resolve_tier()`, every call |
+| Model or tier per workload, or per `workload/purpose` (the purpose key wins) | `ai.routes` | `{}` (no routes: calls use their feature's model setting or `ai.model`) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
+| Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
+
 ### Session analysis (conversation facet extraction)
 
 See [`session-analysis.md`](session-analysis.md) for the full reference —
