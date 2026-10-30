@@ -183,8 +183,16 @@ def _owner_email(user_id: str) -> str:
     return str(owner["email"])
 
 
+def _prepares_exchange_answer(run: dict[str, Any]) -> bool:
+    from src.agent_exchanges.guard import is_answer_session
+
+    return is_answer_session(run.get("session_id"))
+
+
 def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: str) -> dict[str, Any]:
     from app.chat.agent_conversations import max_open_topics, new_thread_session_id, normalize_topic_title
+    from src.agent_exchanges.guard import REFUSAL_CODE as EXCHANGE_READ_ONLY_CODE
+    from src.agent_exchanges.settings import is_exchange_subject
     from src.repositories.agent_conversations_pg import TopicLimitReached
 
     subject = str(subject_id or "").strip()
@@ -211,8 +219,12 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                 assert held is not None
                 if held["subject_id"] == subject:
                     return _continue_view(conn, held, bound=True, yielded=link["yielded_at"] is not None)
+                if is_exchange_subject(held.get("subject_id")):
+                    raise TaskRefusal(403, EXCHANGE_READ_ONLY_CODE)
                 if link["yielded_at"] is not None:
                     raise TaskRefusal(409, "run_holds_task")
+            elif _prepares_exchange_answer(run):
+                raise TaskRefusal(403, EXCHANGE_READ_ONLY_CODE)
             if not autonomous_enabled():
                 raise TaskRefusal(409, "autonomous_agent_disabled")
             now = _now()

@@ -18,7 +18,7 @@ This works only between your own agents. Agents of other people are asked throug
 - **When your agent works on its own** (a routine or a task): the task waits for the other agent and continues by itself once the result is in.
 - **From a team channel:** only you can ask your agent to hand work to your other agents. If someone else in the channel asks, your agent says it cannot, and the result of a handoff you started there goes to your private conversation with your agent, not to the channel.
 
-Ask your agent "how is the work you handed off going?" at any time; it reads the same state.
+Ask your agent "how is the work you handed off going?" at any time; it reads the same state. From a terminal, `agnes agent exchange handoffs` lists the work your agents handed to one another and where each stands.
 
 ## Limits
 

@@ -413,6 +413,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-exchanges/{exchange_id}": ("agent exchange show", "agent_exchange_get"),
     "/api/v1/agent-exchanges/{exchange_id}/answer": ("agent exchange approve", "agent_exchange_answer"),
     "/api/v1/agent-exchanges/{exchange_id}/withdraw": ("agent exchange withdraw", "agent_exchange_withdraw"),
+    "/api/v1/colleagues": ("agent exchange colleagues", "colleagues_find"),
+    "/api/v1/agent-handoffs": ("agent exchange handoffs", "agent_handoffs_list"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -1401,7 +1403,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 _AGENT_EXCHANGE_RUN_REASON = (
     "called from an agent's own live run with that run's session credential (a reply to another person's "
-    "agent, a handoff to another agent of the same owner, a colleague lookup, the owner's Sharing Rules set "
+    "agent, a wait on a thread, the owner's Sharing Rules set "
     "from their own chat): the matching MCP tool is the surface. No CLI verb: a person at a terminal holds no "
     "running agent session"
 )
@@ -3176,9 +3178,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-exchanges/propose": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/agent-exchanges/send": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/agent-exchanges/{exchange_id}/reply": _AGENT_EXCHANGE_RUN_REASON,
-    "/api/v1/agent-handoffs": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/agent-thread-waits": _AGENT_EXCHANGE_RUN_REASON,
-    "/api/v1/colleagues": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/own-sharing-rules": _AGENT_EXCHANGE_RUN_REASON,
     "/api/v1/me/agent-exchange-policy": _EXCHANGE_POLICY_REASON,
     "/api/v1/agent-questions/{question_id}/answer": _AGENT_QUESTION_ANSWER_REASON,

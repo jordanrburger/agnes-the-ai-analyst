@@ -1789,13 +1789,15 @@ def _checkin_on(conn: Any, row: dict[str, Any], task: dict[str, Any] | None, *, 
 
 
 def consult_verdict(chat_id: str, target_slug: str, caller_user_id: str) -> str | None:
-    if not settings.enabled():
-        return None
-    from src.repositories import agents_repo
+    from src.repositories import agents_repo, use_pg
 
+    if not use_pg():
+        return None
     task = _repo().answer_task_for_session(chat_id)
     if task is None:
         return None
+    if not settings.enabled():
+        return settings.DISABLED_CODE
     exchange = _repo().open_for_task(str(task["task_id"]))
     if exchange is None:
         return "no_open_question"

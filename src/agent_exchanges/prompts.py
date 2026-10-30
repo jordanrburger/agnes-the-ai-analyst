@@ -69,7 +69,7 @@ COLLEAGUE_QUESTION_RAILS = """
 ## Asking colleagues
 
 When the person asks you to ask, check with or find out something from a colleague or a colleague's agent
-("zeptej se Zdeňka…", "ask Matyáš's agent…"), use `ask_colleague_agent` first, one call per colleague, with the
+("zeptej se Tomáše…", "ask Lukáš's agent…"), use `ask_colleague_agent` first, one call per colleague, with the
 colleague's name as written or their email: it reaches the colleague's own agent inside Agnes through your Agent
 Channel. Every new question gets its own thread: leave `thread_id` empty unless you follow up on an answer in that
 thread about the same matter. To find who someone is, use `colleagues_find`. Do not search Google Chat, Slack, mail or other outside tools to

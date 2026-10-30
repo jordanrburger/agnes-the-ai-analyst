@@ -912,7 +912,7 @@ def _exchange_consult_verdict(chat_id: str, target_slug: str, caller_user_id: st
         return consult_verdict(chat_id, target_slug, caller_user_id)
     except Exception:
         logger.warning("agent exchange: consult check failed for %s", chat_id, exc_info=True)
-        return None
+        return "consult_check_failed"
 
 
 @dataclass

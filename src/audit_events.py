@@ -1049,6 +1049,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person or their agent withdrew a question to another person's agent that was still waiting for an answer.",
     ),
+    "agent.colleagues.find": AuditEvent(
+        "agent.colleagues.find",
+        "read",
+        "Someone looked colleagues up by name or email to ask their agent.",
+    ),
     "agent.exchange.policy_set": AuditEvent(
         "agent.exchange.policy_set",
         "mutation",

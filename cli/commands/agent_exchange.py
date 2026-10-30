@@ -101,6 +101,49 @@ def list_exchanges(
         typer.echo(f"{row['id']}  {row['status']:<20} {who}: {row['question'][:80]}{mark}")
 
 
+@exchange_app.command("colleagues")
+def colleagues(
+    query: str = typer.Argument(..., help="Part of a name or email, as you would write it"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Find a colleague on this instance by name or email, and whether their agent can be asked."""
+    resp = api_get("/api/v1/colleagues", params={"q": query})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo(f"Nobody on this instance matches {query!r}.")
+        return
+    for row in rows:
+        mark = "can be asked" if row.get("can_be_asked") else "does not accept questions from agents"
+        typer.echo(f"{row['name']} <{row['email']}>  {mark}")
+
+
+@exchange_app.command("handoffs")
+def handoffs(
+    limit: int = typer.Option(20, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List work your agents handed to one another, newest first, with where each stands."""
+    resp = api_get("/api/v1/agent-handoffs", params={"limit": limit})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("None of your agents has handed work to another yet.")
+        return
+    for row in rows:
+        typer.echo(f"{row['id']}  {row['status']:<9} {row['from_agent']} -> {row['to_agent']}: {row['goal'][:80]}")
+
+
 @exchange_app.command("show")
 def show(
     exchange_id: str = typer.Argument(..., help="Exchange id"),

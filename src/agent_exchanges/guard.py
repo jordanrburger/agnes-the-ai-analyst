@@ -6,8 +6,6 @@ import re
 import time
 from typing import Any
 
-from src.agent_exchanges import settings
-
 logger = logging.getLogger(__name__)
 
 REFUSAL_CODE = "exchange_answer_read_only"
@@ -35,23 +33,24 @@ _cache: dict[str, tuple[float, bool]] = {}
 
 
 def is_answer_session(session_id: str | None) -> bool:
-    if not session_id or not settings.enabled():
+    if not session_id:
         return False
     now = time.monotonic()
     hit = _cache.get(session_id)
     if hit is not None and now - hit[0] < _CACHE_SECONDS:
         return hit[1]
     try:
-        from src.repositories import agent_exchanges_repo
+        from src.repositories import agent_exchanges_repo, use_pg
 
+        if not use_pg():
+            return False
         value = bool(agent_exchanges_repo().is_answer_session(session_id))
     except Exception:
         logger.warning("agent exchange guard: could not classify session %s; refusing", session_id, exc_info=True)
         return True
-    if value:
-        if len(_cache) > 2000:
-            _cache.clear()
-        _cache[session_id] = (now, value)
+    if len(_cache) > 2000:
+        _cache.clear()
+    _cache[session_id] = (now, value)
     return value
 
 
