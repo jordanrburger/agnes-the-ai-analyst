@@ -429,3 +429,17 @@ def test_issue_detail_follows_a_revoked_grant_past_the_cache(client, connected, 
         assert c.get("/api/me/home/day/tasks/TEAG-369", headers=h).json()["state"] == "ready"
     monkeypatch.setattr(home_day, "_named_tool", lambda source, name, user: None)
     assert c.get("/api/me/home/day/tasks/TEAG-369", headers=h).json()["state"] == "unavailable"
+
+
+def test_a_caller_without_reach_or_grant_gets_neither_list_nor_issue(client, monkeypatch):
+    import app.api.mcp_policy as policy
+    from app.auth import elevation
+
+    c, h = client
+    source = {"id": "lin", "name": "Linear"}
+    monkeypatch.setattr(home_day, "_source_for", lambda user, kind: (source, "connected"))
+    monkeypatch.setattr(home_day, "_tool_for", lambda src, kind: {"tool_id": "lin.list_issues"})
+    monkeypatch.setattr(elevation, "admin_reach", lambda subject, conn=None, **kw: False)
+    monkeypatch.setattr(policy, "user_may_use_tool", lambda tool, user_id: False)
+    assert c.get("/api/me/home/day/tasks?fresh=true", headers=h).json()["state"] == "unavailable"
+    assert c.get("/api/me/home/day/tasks/TEAG-1?fresh=true", headers=h).json()["state"] == "unavailable"

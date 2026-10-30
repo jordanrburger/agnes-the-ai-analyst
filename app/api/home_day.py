@@ -374,9 +374,9 @@ class _Target(NamedTuple):
 
 def _may_use(tool: dict, user: dict) -> bool:
     from app.api.mcp_policy import user_may_use_tool
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
 
-    return is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])
+    return admin_reach(user) or user_may_use_tool(tool, user["id"])
 
 
 def _target(user: dict, kind: str) -> _Target | DayFeed:
