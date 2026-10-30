@@ -89,22 +89,23 @@ def reprojection_job() -> dict | None:
 def start_reprojection() -> tuple[str, dict]:
     from src.repositories import client_sessions_repo
 
-    job = reprojection_job() or {}
-    status = job.get("status")
-    if status in ("queued", "running"):
-        return "running", job
-    if status == "failed":
-        state, payload = "resumed", job["payload_json"]
-    else:
-        total = len(client_sessions_repo().forget_projections())
-        state, payload = "started", {**_REPROJECTION_START, "total": total}
-    row = jobs_repo().enqueue(
-        REPROJECTION_KIND,
-        payload,
-        priority=REPROJECTION_PRIORITY,
-        max_attempts=job_max_attempts(REPROJECTION_KIND),
-        idempotency_key=REPROJECTION_KIND,
-    )
+    store = client_sessions_repo()
+    with store.exclusive_reprojection_start() as acquired:
+        job = reprojection_job() or {}
+        status = job.get("status")
+        if not acquired or status in ("queued", "running"):
+            return "running", job
+        if status == "failed":
+            state, payload = "resumed", job["payload_json"]
+        else:
+            state, payload = "started", {**_REPROJECTION_START, "total": len(store.forget_projections())}
+        row = jobs_repo().enqueue(
+            REPROJECTION_KIND,
+            payload,
+            priority=REPROJECTION_PRIORITY,
+            max_attempts=job_max_attempts(REPROJECTION_KIND),
+            idempotency_key=REPROJECTION_KIND,
+        )
     return ("running" if row["deduped"] else state), row
 
 

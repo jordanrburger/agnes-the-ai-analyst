@@ -362,10 +362,13 @@ def test_re_running_the_backfill_queues_nothing_while_one_is_queued_and_resumes_
 ):
     from app.worker import kinds_client_session_projection as module
     from scripts.backfill_usage_turn_days import main
-    from src.repositories import jobs_repo
+    from src.repositories import client_sessions_repo, jobs_repo
     from src.session_telemetry.projection import project_session
 
     sid = _ingest(pg_factories, "claude_rich", PERSON)
+    project_session(sid)
+    with client_sessions_repo().exclusive_reprojection_start():
+        assert module.start_reprojection() == ("running", {}) and _projected(sid)
     assert main(["--reproject-telemetry"]) == 0
     project_session(sid)
     assert main(["--reproject-telemetry"]) == 0

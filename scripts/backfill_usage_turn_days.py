@@ -43,14 +43,18 @@ backfill only its idle time: at 1 s a session, 150,000 sessions take about two
 days.
 
 Progress: ``--reprojection-status`` prints the job's state and the sessions
-re-projected, skipped (already up to date), failed and remaining. The backfill
-has drained when the state is ``done`` with ``remaining 0``. The job and its
+re-projected, skipped (already up to date), failed and remaining, and how many
+sessions the cursor has passed that are still behind: the failed ones, which
+keep their mark until a live projection or the next backfill, and live
+sessions waiting for their own projection job. The backfill has drained when
+the state is ``done`` with ``remaining 0``. The job and its
 progress are also in ``GET /api/v1/jobs?kind=client-session-reprojection``
 (admin), and the telemetry health page names a running re-projection as the
 reason reports are behind. The counts are saved once a step, so a stop or a
 crash can leave them short by one step's sessions; ``remaining`` is counted
 fresh each time. Running ``--reproject-telemetry`` again while one is queued or
-running queues nothing. ``--stop-reprojection`` cancels it; a step already
+running queues nothing, and so does a second one started while the first is
+still marking sessions. ``--stop-reprojection`` cancels it; a step already
 running finishes its 30 seconds and does not queue itself again. The next
 ``--reproject-telemetry`` resumes where it stopped, and one after a drained
 backfill starts a new one.
@@ -75,9 +79,11 @@ def _report(job: dict | None) -> None:
         log.info("%s: none has run", REPROJECTION_KIND)
         return
     progress = {**job["payload_json"], **(job["payload_json"].get("result") or {})}
-    remaining = client_sessions_repo().count_sessions_behind_after(progress["after"])
+    store = client_sessions_repo()
+    remaining = store.count_sessions_behind_after(progress["after"])
+    passed = store.projection_backlog()["sessions"] - remaining
     log.info(
-        "%s: %s, %d of %d sessions re-projected, %d skipped, %d failed, %d remaining%s",
+        "%s: %s, %d of %d sessions re-projected, %d skipped, %d failed, %d remaining, %d passed but still behind%s",
         REPROJECTION_KIND,
         job["status"],
         progress["projected"],
@@ -85,6 +91,7 @@ def _report(job: dict | None) -> None:
         progress["skipped"],
         progress["failed"],
         remaining,
+        passed,
         f" ({job['error']})" if job.get("error") else "",
     )
 
