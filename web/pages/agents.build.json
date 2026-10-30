@@ -15,6 +15,7 @@
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "seed": "agent-builder"
+    "seed": "agent-builder",
+    "reason": "No masks: the Jinja twin is deleted, so only the pixel selftest runs here and masks would only narrow it. The comparison against the twin was rebuilt from agents.html before #6010 (TEAG-1076, 2026-10-30) and passes structure, a11y and twin a11y with these structure masks, to reuse if the twin is ever restored for a re-check: [data-sec=\"identity\"] .ag-field | #agent-builder-section-identity div:has(> label) | .ag-more-addr | div:has(> label):has([data-ag-field=\"address\"]) | [data-ag-toggle-sec=\"knowledge\"] | [data-ag-toggle-sec=\"capabilities\"] | #agent-builder-section-knowledge > .builder-section__head | #agent-builder-section-capabilities > .builder-section__head | details[data-ag-more] > summary | [data-ag-more] > .builder-section__head | .ag-send | [data-testid=\"prompt-input\"] button[aria-label=\"Send message\"] | [data-testid=\"prompt-input\"] > label | .ag-back | .page-header__back | .site-footer. Each covers a design-system part as shipped or chrome: FormGroup help split from the label, the read-only address TextInput, the BuilderShell IconButton add (D11), Collapsible for More settings, PromptInput, the PageHeader back link, the footer."
   }
 }
