@@ -54,7 +54,8 @@ rest after triage. Tell the operator about every Urgent child at once.
 ## Before filing: duplicates and merges
 
 1. Map every finding to existing TEAG issues: first the children of every
-   other parent labelled `QA` (`linear issue list --team TEAG --all-states
+   parent labelled `QA`, including the one this run files into (an earlier run
+   of the same day may have filed the same defect there) (`linear issue list --team TEAG --all-states
    --label QA`, then each parent's sub-issues, open and closed), then anything
    else (read the issue, not just its title), into
    `$RUN/triage/linear_map.jsonl`: `{finding, match, match_state, relation,
