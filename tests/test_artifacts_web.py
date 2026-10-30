@@ -377,22 +377,18 @@ def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fa
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["/me/artifact-watches", "/_legacy/me/artifact-watches"])
-def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config, path):
+def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
     fake_config["enabled"] = False
-    r = web_client.get(path, headers=viewer_headers, follow_redirects=False)
+    r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/"
 
 
-def test_my_watches_page_serves_the_spa_shell_and_keeps_its_jinja_twin(web_client, viewer_headers, monkeypatch):
+def test_my_watches_page_serves_the_spa_shell(web_client, viewer_headers, monkeypatch):
     monkeypatch.setitem(spa.GUARDS, "artifacts", lambda: True)
     shell = web_client.get("/me/artifact-watches", headers=viewer_headers)
     assert shell.status_code == 200
     assert 'id="agnes-spa"' in shell.text
-    twin = web_client.get("/_legacy/me/artifact-watches", headers=viewer_headers)
-    assert twin.status_code == 200
-    assert 'id="aw-page"' in twin.text
 
 
 # ---------------------------------------------------------------------------

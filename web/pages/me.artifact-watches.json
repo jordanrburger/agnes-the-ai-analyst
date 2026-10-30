@@ -8,44 +8,12 @@
     "title": "My watches",
     "chrome": "app",
     "guard": "artifacts",
-    "admin": false
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
     "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. With the switch off the page 302s home like the other artifact pages (before the gate it rendered a shell whose API calls answered 503). Unblocked together with /artifacts."
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/me/artifact-watches",
-    "flipped": "2026-10-29",
-    "heads": {
-      "jinja": [
-        "app/web/templates/me_artifact_watches.html",
-        "app/web/templates/_artifact_watch_form.html",
-        "app/web/templates/_aw_auth_header_fields.html",
-        "app/web/templates/_webhook_guide.html",
-        "app/web/static/js/artifact_watch.js",
-        "app/web/static/css/admin_page.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/artifact_watch.css"
-      ],
-      "react": [
-        "web/src/routes/me/artifact-watches.tsx",
-        "web/src/features/artifact-watches/",
-        "web/src/features/artifacts-filters/ChannelFields.tsx",
-        "web/src/features/artifacts-filters/useChannelDraft.ts"
-      ]
-    },
-    "shared": [
-      {
-        "path": "app/api/artifact_watches.py",
-        "note": "the channels, test, update, delete and my-watches endpoints both heads call; a field one head reads must stay in WatchChannel / ArtifactWatch"
-      },
-      {
-        "path": "web/src/features/artifacts-filters/watchChannelApi.ts",
-        "note": "the React channel form's wording, digest options and surface states mirror _artifact_watch_form.html and artifact_watch.js; change both when either changes"
-      }
-    ]
   }
 }

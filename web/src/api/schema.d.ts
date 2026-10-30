@@ -522,36 +522,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/studio/{domain}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Studio
-         * @description Authoring-agent studio — available to all signed-in users while the
-         *     instance-level Studio toggle is on (off → redirect home).
-         *
-         *     A generic form-based builder with an embedded assistant panel. The domain
-         *     config (``app/web/studio.py``) drives the fields, the chat profile, and the
-         *     create endpoint, so all five authoring agents share one surface. Most
-         *     domains: admins create directly, non-admins submit a suggestion to the
-         *     moderation queue (the page renders the right action via ``is_admin``).
-         *     Domains with ``submit_directly=True`` (e.g. the Skill Builder) skip the
-         *     queue entirely — everyone posts straight to ``endpoint``, which runs its
-         *     own guardrail/review pipeline instead.
-         */
-        get: operations["studio_admin_studio__domain__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/usage": {
         parameters: {
             query?: never;
@@ -22611,6 +22581,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/day/tasks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Issue Detail
+         * @description One of the caller's Linear issues in depth: description, how long it has
+         *     sat in its status, parent, blockers, linked pull requests and the newest
+         *     comments, read through the caller's own Linear connection.
+         */
+        get: operations["get_issue_detail_api_me_home_day_tasks__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/day/{kind}": {
         parameters: {
             query?: never;
@@ -34734,29 +34726,6 @@ export interface paths {
          *     the surface being hidden, so it bounces home instead.
          */
         get: operations["me_ai_connector_page_me_ai_connector_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/artifact-watches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Me Artifact Watches Page
-         * @description A reader's artifact watches: their channels (Test, Pause, Remove),
-         *     every artifact they watch, and a form for a new channel. A static shell —
-         *     js/artifact_watch.js fetches everything from
-         *     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.
-         */
-        get: operations["me_artifact_watches_page_me_artifact_watches_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -47529,6 +47498,11 @@ export interface components {
         /** DayFeed */
         DayFeed: {
             /**
+             * Backlog Count
+             * @description Assigned issues in Backlog: counted, not listed.
+             */
+            backlog_count?: number | null;
+            /**
              * Items
              * @default []
              */
@@ -47584,8 +47558,18 @@ export interface components {
             location?: string | null;
             /** Organizer */
             organizer?: string | null;
+            /**
+             * Priority
+             * @description Linear priority: 1 urgent, 2 high, 3 medium, 4 low.
+             */
+            priority?: number | null;
             /** Project */
             project?: string | null;
+            /**
+             * Stage
+             * @description Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching.
+             */
+            stage?: ("backlog" | "triage" | "todo" | "in_progress" | "in_review" | "blocked") | null;
             /**
              * Start
              * @description Meeting start, ISO 8601 with offset.
@@ -47597,6 +47581,8 @@ export interface components {
             status_name?: string | null;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -54707,6 +54693,80 @@ export interface components {
             max_chars: number;
             /** Max Count */
             max_count: number;
+        };
+        /** LinearIssueComment */
+        LinearIssueComment: {
+            /** Author */
+            author?: string | null;
+            /** Body */
+            body: string;
+            /** Created At */
+            created_at?: string | null;
+        };
+        /** LinearIssueDetail */
+        LinearIssueDetail: {
+            /**
+             * Blocked By
+             * @default []
+             */
+            blocked_by: components["schemas"]["LinearIssueRef"][];
+            /**
+             * Comment Count
+             * @description None when comments couldn't be read.
+             */
+            comment_count?: number | null;
+            /**
+             * Comments
+             * @description The newest comments first.
+             * @default []
+             */
+            comments: components["schemas"]["LinearIssueComment"][];
+            /**
+             * Description
+             * @description Markdown with Linear's own tags removed, clipped.
+             */
+            description?: string | null;
+            /**
+             * Links
+             * @description Pull requests and other attachments on the issue.
+             * @default []
+             */
+            links: components["schemas"]["LinearIssueLink"][];
+            /**
+             * More Comments
+             * @description Linear holds more comments than were counted.
+             * @default false
+             */
+            more_comments: boolean;
+            parent?: components["schemas"]["LinearIssueRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "not_connected" | "expired" | "unavailable" | "error";
+            /**
+             * Status Since
+             * @description When the issue entered its current status.
+             */
+            status_since?: string | null;
+        };
+        /** LinearIssueLink */
+        LinearIssueLink: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** LinearIssueRef */
+        LinearIssueRef: {
+            /** Key */
+            key: string;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
         };
         /** LinkedProjectionSummary */
         LinkedProjectionSummary: {
@@ -75074,39 +75134,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    studio_admin_studio__domain__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                domain: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -120601,6 +120628,56 @@ export interface operations {
             };
         };
     };
+    get_issue_detail_api_me_home_day_tasks__key__get: {
+        parameters: {
+            query?: {
+                /** @description Skip the two-minute cache. */
+                fresh?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinearIssueDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_day_api_me_home_day__kind__get: {
         parameters: {
             query?: {
@@ -148006,37 +148083,6 @@ export interface operations {
         };
     };
     me_ai_connector_page_me_ai_connector_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    me_artifact_watches_page_me_artifact_watches_get: {
         parameters: {
             query?: never;
             header?: {

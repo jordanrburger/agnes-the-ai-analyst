@@ -104,7 +104,6 @@ from app.web.nav_availability import (
     workflows_available,
 )
 from app.web.static_assets import static_url
-from app.web.studio import get_domain as get_studio_domain
 from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -1729,9 +1728,6 @@ _SUBMISSION_STATUS_LABEL: dict[str, str] = {
 }
 
 
-
-
-
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
     """Whether to offer this caller the ``/semantic-layer`` browse pages.
 
@@ -1771,7 +1767,6 @@ def _entity_facet_token(value: str) -> str:
     token, so the two can never disagree.
     """
     return value.replace("|", " ")
-
 
 
 #: How many collections `library_page` reads in its one flat
@@ -1893,37 +1888,6 @@ async def artefacts_redirect():
     return RedirectResponse(url="/library", status_code=307)
 
 
-def _is_default_agent(agent_id: str) -> bool:
-    from src.repositories import agents_repo
-
-    opened = agents_repo().get_by_id(agent_id)
-    return bool(opened and opened.get("is_default"))
-
-
-def _instruction_history_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_instruction_history"))
-
-
-def _agent_artifact_reach_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_artifact_reach"))
-
-
-def _standing_instructions_enabled() -> bool:
-    from src.standing_instructions import settings
-
-    return settings.enabled()
-
-
-def _report_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("report_actions"))
-
-
 @router.get("/agents/templates", include_in_schema=False)
 @router.get("/agents/templates/{template_id}", include_in_schema=False)
 def agent_templates_address(request: Request, template_id: str = "") -> RedirectResponse:
@@ -1939,36 +1903,6 @@ def agent_templates_address(request: Request, template_id: str = "") -> Redirect
 async def agent_address(agent_id: str, request: Request) -> RedirectResponse:
     query = [("open", agent_id), *((k, v) for k, v in request.query_params.multi_items() if k != "open")]
     return RedirectResponse(f"/agents?{urlencode(query)}", status_code=307)
-
-
-def _voice_enabled() -> bool:
-    from src.voice.config import voice_config
-
-    try:
-        return bool(voice_config().enabled)
-    except Exception:
-        logger.warning("chat page: voice configuration read failed", exc_info=True)
-        return False
-
-
-def _voice_page_state() -> dict[str, bool]:
-    from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
-
-    try:
-        available = bool(voice_config().enabled)
-    except Exception:
-        logger.warning("agents page: voice configuration read failed", exc_info=True)
-        return {"available": False, "ready": False}
-    if not available:
-        return {"available": False, "ready": False}
-    try:
-        require_voice_ready()
-    except VoiceNotConfigured:
-        return {"available": True, "ready": False}
-    except Exception:
-        logger.warning("agents page: voice readiness check failed", exc_info=True)
-        return {"available": True, "ready": False}
-    return {"available": True, "ready": True}
 
 
 def _connection_statuses_or_none(user: dict) -> list[dict] | None:
@@ -2489,59 +2423,6 @@ def _feature_off_page(request: Request, user: dict | None, guard: str) -> Respon
     return render_state_shell(request, user, str(payload["name"]), chrome=chrome, off_page=payload)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/me/artifact-watches", response_class=HTMLResponse)
-async def me_artifact_watches_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """A reader's artifact watches: their channels (Test, Pause, Remove),
-    every artifact they watch, and a form for a new channel. A static shell —
-    js/artifact_watch.js fetches everything from
-    ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
-    if not artifacts_nav_enabled():
-        return _feature_off_page(request, user, "artifacts") or RedirectResponse(url="/", status_code=302)
-    return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/studio/{{domain}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/studio/{domain}", response_class=HTMLResponse)
-async def studio(
-    domain: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Authoring-agent studio — available to all signed-in users while the
-    instance-level Studio toggle is on (off → redirect home).
-
-    A generic form-based builder with an embedded assistant panel. The domain
-    config (``app/web/studio.py``) drives the fields, the chat profile, and the
-    create endpoint, so all five authoring agents share one surface. Most
-    domains: admins create directly, non-admins submit a suggestion to the
-    moderation queue (the page renders the right action via ``is_admin``).
-    Domains with ``submit_directly=True`` (e.g. the Skill Builder) skip the
-    queue entirely — everyone posts straight to ``endpoint``, which runs its
-    own guardrail/review pipeline instead.
-    """
-    if not get_studio_enabled():
-        return _feature_off_page(request, user, "studio") or RedirectResponse("/", status_code=302)
-    spec = get_studio_domain(domain)
-    if spec is None:
-        raise HTTPException(status_code=404, detail="unknown studio domain")
-    return templates.TemplateResponse(
-        request,
-        "admin_studio.html",
-        {
-            **_chrome_ctx(request, user),
-            "domain": spec,
-            "profile_slug": spec.profile,
-            # Not a chrome key (see _chrome_ctx's docstring) — this page's own
-            # template is the one place that needs it, so it's set here.
-            "is_admin": is_user_admin(user["id"]),
-        },
-    )
-
-
 def _simulate_preview_ctx(request: Request) -> dict | None:
     """Who the admin came here to fix, when they arrived from the person lens.
 
@@ -2884,10 +2765,6 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 # Store + My AI Stack — community marketplace + per-user composition page.
 # ---------------------------------------------------------------------------
-
-
-
-
 
 
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
@@ -5265,35 +5142,10 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     return ctx
 
 
-def _chat_pin_to_home_enabled() -> bool:
-    from app.instance_config import artifacts_config, get_home_dashboard_enabled
-    from src.repositories import use_pg
-
-    try:
-        return bool(get_home_dashboard_enabled() and artifacts_config().get("enabled") and use_pg())
-    except Exception:
-        logger.warning("chat: could not resolve Pin to Home availability", exc_info=True)
-        return False
-
-
 def _artifact_public_links_enabled() -> bool:
     from app.instance_config import artifacts_config
 
     return artifacts_config().get("external_access") != "deny"
-
-
-def _web_journey_metrics_enabled() -> bool:
-    """Whether chat.js should post web-journey timing samples this request.
-
-    Both the kill switch and the Postgres app-state backend (the ingest
-    route and ``web_journey_samples`` are PG-only, A3) must hold — resolved
-    fresh per call, never cached, so an admin's switch flip or a backend
-    migration reaches the next page load.
-    """
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    return bool(switch_value("web_journey_metrics")) and use_pg()
 
 
 def _chat_instance_org() -> str:

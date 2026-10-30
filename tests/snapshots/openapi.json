@@ -38395,6 +38395,18 @@
       },
       "DayFeed": {
         "properties": {
+          "backlog_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Assigned issues in Backlog: counted, not listed.",
+            "title": "Backlog Count"
+          },
           "items": {
             "default": [],
             "items": {
@@ -38551,6 +38563,18 @@
             ],
             "title": "Organizer"
           },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Linear priority: 1 urgent, 2 high, 3 medium, 4 low.",
+            "title": "Priority"
+          },
           "project": {
             "anyOf": [
               {
@@ -38561,6 +38585,26 @@
               }
             ],
             "title": "Project"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "backlog",
+                  "triage",
+                  "todo",
+                  "in_progress",
+                  "in_review",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching.",
+            "title": "Stage"
           },
           "start": {
             "anyOf": [
@@ -38604,6 +38648,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "url": {
             "anyOf": [
@@ -58219,6 +58274,203 @@
           "chars"
         ],
         "title": "LimitsOut",
+        "type": "object"
+      },
+      "LinearIssueComment": {
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "LinearIssueComment",
+        "type": "object"
+      },
+      "LinearIssueDetail": {
+        "properties": {
+          "blocked_by": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LinearIssueRef"
+            },
+            "title": "Blocked By",
+            "type": "array"
+          },
+          "comment_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when comments couldn't be read.",
+            "title": "Comment Count"
+          },
+          "comments": {
+            "default": [],
+            "description": "The newest comments first.",
+            "items": {
+              "$ref": "#/components/schemas/LinearIssueComment"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Markdown with Linear's own tags removed, clipped.",
+            "title": "Description"
+          },
+          "links": {
+            "default": [],
+            "description": "Pull requests and other attachments on the issue.",
+            "items": {
+              "$ref": "#/components/schemas/LinearIssueLink"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "more_comments": {
+            "default": false,
+            "description": "Linear holds more comments than were counted.",
+            "title": "More Comments",
+            "type": "boolean"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinearIssueRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "not_connected",
+              "expired",
+              "unavailable",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue entered its current status.",
+            "title": "Status Since"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "LinearIssueDetail",
+        "type": "object"
+      },
+      "LinearIssueLink": {
+        "properties": {
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "LinearIssueLink",
+        "type": "object"
+      },
+      "LinearIssueRef": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "LinearIssueRef",
         "type": "object"
       },
       "LinkedProjectionSummary": {
@@ -117613,65 +117865,6 @@
           }
         },
         "summary": "Admin Scheduler Runs Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/studio/{domain}": {
-      "get": {
-        "description": "Authoring-agent studio \u2014 available to all signed-in users while the\ninstance-level Studio toggle is on (off \u2192 redirect home).\n\nA generic form-based builder with an embedded assistant panel. The domain\nconfig (``app/web/studio.py``) drives the fields, the chat profile, and the\ncreate endpoint, so all five authoring agents share one surface. Most\ndomains: admins create directly, non-admins submit a suggestion to the\nmoderation queue (the page renders the right action via ``is_admin``).\nDomains with ``submit_directly=True`` (e.g. the Skill Builder) skip the\nqueue entirely \u2014 everyone posts straight to ``endpoint``, which runs its\nown guardrail/review pipeline instead.",
-        "operationId": "studio_admin_studio__domain__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "domain",
-            "required": true,
-            "schema": {
-              "title": "Domain",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Studio",
         "tags": [
           "web"
         ]
@@ -184942,6 +185135,83 @@
         ]
       }
     },
+    "/api/me/home/day/tasks/{key}": {
+      "get": {
+        "description": "One of the caller's Linear issues in depth: description, how long it has\nsat in its status, parent, blockers, linked pull requests and the newest\ncomments, read through the caller's own Linear connection.",
+        "operationId": "get_issue_detail_api_me_home_day_tasks__key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Skip the two-minute cache.",
+            "in": "query",
+            "name": "fresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Skip the two-minute cache.",
+              "title": "Fresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinearIssueDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Issue Detail",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/day/{kind}": {
       "get": {
         "description": "Today's meetings (Google Calendar) or the caller's open assigned issues\n(Linear), read through the caller's own connection with the same grant,\nsign-in and rate-limit gates as any passthrough tool call.",
@@ -225551,56 +225821,6 @@
           }
         },
         "summary": "Me Ai Connector Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/me/artifact-watches": {
-      "get": {
-        "description": "A reader's artifact watches: their channels (Test, Pause, Remove),\nevery artifact they watch, and a form for a new channel. A static shell \u2014\njs/artifact_watch.js fetches everything from\n``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.",
-        "operationId": "me_artifact_watches_page_me_artifact_watches_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Artifact Watches Page",
         "tags": [
           "web"
         ]
