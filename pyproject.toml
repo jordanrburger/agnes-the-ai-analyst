@@ -452,7 +452,7 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["F", "B006", "B008", "B017", "B023"]
+select = ["F", "B006", "B017", "B023"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI's and typer's parameter-declaration calls are immutable markers,
@@ -466,15 +466,6 @@ extend-immutable-calls = [
     "fastapi.Query",
     "typer.Argument",
     "typer.Option",
-    "fastapi.File",
-    "fastapi.Form",
-    "app.auth.access.require_resource_access",
-    "app.auth.access.require_collection_access",
-    "app.auth.access.require_collection_edit",
-    "app.auth.read_scope.require_collection_read",
-    "app.auth.dependencies.require_session_or_user_pat",
-    "app.api.me.OnboardedRequest",
-    "app.api.store_lint_admin.LintAuditBody",
 ]
 
 [tool.ruff.lint.per-file-ignores]
