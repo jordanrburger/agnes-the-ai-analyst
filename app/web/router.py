@@ -7,7 +7,6 @@ import asyncio
 import logging
 import os
 import re
-import secrets
 import threading
 import time
 from collections.abc import Mapping
@@ -90,6 +89,7 @@ from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
 from app.web import vocabulary
+from app.web.csrf import WEB_CSRF_COOKIE, get_or_mint_web_csrf, refresh_web_csrf_cookie, web_csrf_ok
 from app.web.look import look_mode, look_next
 from app.web.nav_availability import (
     agent_conversations_nav_enabled,
@@ -690,7 +690,7 @@ def _view_as_state(ctx) -> dict | None:
     request = ctx.get("request")
     csrf_token = ""
     if isinstance(request, Request):
-        csrf_token = request.cookies.get(_WEB_CSRF_COOKIE, "")
+        csrf_token = request.cookies.get(WEB_CSRF_COOKIE, "")
     return {
         "viewer_email": ticket.viewer_email,
         "target_email": ticket.target_email,
@@ -3160,62 +3160,6 @@ async def activity_center_redirect():
     return RedirectResponse(url="/admin/activity", status_code=308)
 
 
-_WEB_CSRF_COOKIE = "web_csrf"
-
-
-def _get_or_mint_web_csrf(request: Request) -> str:
-    """Double-submit CSRF token for state-changing web form POSTs (F2).
-
-    Reuses the caller's existing ``web_csrf`` cookie value when present so
-    several open tabs keep working; otherwise mints a fresh random token. The
-    issuing page must set the cookie via :func:`_set_web_csrf_cookie` on the
-    same response that embeds the token in the form / page JS.
-    """
-    return request.cookies.get(_WEB_CSRF_COOKIE) or secrets.token_urlsafe(32)
-
-
-def _set_web_csrf_cookie(response: Response, request: Request, token: str) -> None:
-    """Set the ``web_csrf`` double-submit cookie (HttpOnly, SameSite=Strict)."""
-    response.set_cookie(
-        _WEB_CSRF_COOKIE,
-        token,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="strict",
-        path="/",
-    )
-
-
-def _refresh_web_csrf_cookie(response: Response, request: Request, token: str) -> None:
-    """Set the cookie only when the caller did not already have one.
-
-    Used on REJECTION paths. Because the cookie is ``SameSite=Strict`` a
-    cross-site POST arrives without it, so unconditionally setting it there
-    would let any site rotate a signed-in admin's token and break the tabs
-    they already have open — a nuisance the CSRF check itself is supposed to
-    prevent, not create (review finding on #1142).
-    """
-    if request.cookies.get(_WEB_CSRF_COOKIE):
-        return
-    _set_web_csrf_cookie(response, request, token)
-
-
-def _web_csrf_ok(request: Request, supplied: str) -> bool:
-    """True when the supplied token matches the ``web_csrf`` cookie (F2).
-
-    A cross-site attacker cannot read the cookie, so cannot forge a matching
-    hidden form field / ``X-CSRF-Token`` header; ``compare_digest`` keeps the
-    comparison timing-safe. Compared as UTF-8 bytes: the str overload raises
-    TypeError on non-ASCII input, and both values are caller-controlled.
-    """
-    cookie_token = request.cookies.get(_WEB_CSRF_COOKIE, "")
-    return (
-        bool(supplied)
-        and bool(cookie_token)
-        and secrets.compare_digest(supplied.encode("utf-8"), cookie_token.encode("utf-8"))
-    )
-
-
 @router.post("/auth/logout", response_class=HTMLResponse)
 async def logout_submit(
     request: Request,
@@ -3236,7 +3180,7 @@ async def logout_submit(
     item on every page must not fire on ambient cookie auth alone, the same
     reasoning the F2 security review applied to :func:`slack_bind_confirm`.
     """
-    if not _web_csrf_ok(request, csrf_token):
+    if not web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
 
     if user is not None:
@@ -3308,7 +3252,7 @@ async def view_as_enter(
     subject), so re-entering requires exiting first — and the read-only guard
     refuses this very POST anyway.
     """
-    if not _web_csrf_ok(request, csrf_token):
+    if not web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
     ticket = _begin_view_as(request, user, user_id, return_to)
 
@@ -3343,7 +3287,7 @@ async def view_as_enter_json(
     token taken from the ``X-CSRF-Token`` header. Returns the page to open;
     the browser navigates there itself.
     """
-    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
     ticket = _begin_view_as(request, user, payload.user_id, payload.return_to)
 
@@ -3439,7 +3383,7 @@ def _attach_view_as_cookie(response: Response, request: Request, ticket: str) ->
     )
     # Guarantee the banner's exit form has a token to submit even if the
     # caller reached here without one in their jar.
-    _refresh_web_csrf_cookie(response, request, _get_or_mint_web_csrf(request))
+    refresh_web_csrf_cookie(response, request, get_or_mint_web_csrf(request))
 
 
 @router.post("/admin/view-as/exit")
@@ -3471,7 +3415,7 @@ async def view_as_exit(
     )
     from src.audit_helpers import log_safe
 
-    if not _web_csrf_ok(request, csrf_token):
+    if not web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
 
     # The ticket alone is a BEARER string — `verify_ticket` checks signature
@@ -5449,7 +5393,7 @@ async def me_profile_refetch_groups(
     Requires the ``X-CSRF-Token`` header to match the ``web_csrf`` cookie
     issued by the profile page (F2 double-submit; the cookie fallback in the
     auth layer means even JSON POSTs are not automatically CSRF-exempt)."""
-    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
     from app.auth.group_sync import fetch_user_groups
 
