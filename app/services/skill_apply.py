@@ -172,6 +172,21 @@ async def _publish_new(
         raise _store_error(exc) from exc
 
 
+def _published_before(name: str, description: str, body: str, *, user: dict) -> tuple[str, Any] | None:
+    from src.repositories import store_entities_repo
+    from src.skill_catalog import current_skill_text
+
+    entity = store_entities_repo().get_by_owner_and_name(str(user["id"]), name, exclude_archived=True)
+    if entity is None or entity.get("type") != "skill" or entity.get("publisher_kind") != "organization":
+        return None
+    current = current_skill_text({"source": "store", "entity_id": str(entity["id"])})
+    if current is None or (entity.get("description") or "").strip() != description.strip():
+        return None
+    if current.split("\n---\n", 1)[-1].strip() != body.strip():
+        return None
+    return str(entity["id"]), entity.get("version")
+
+
 async def _revise(
     entity_id: str,
     description: str,
@@ -245,20 +260,24 @@ async def apply_skill(
             "groups": [],
         }
     chosen = _known_groups(groups)
-    created = await _publish_new(
-        name,
-        description,
-        text,
-        user=user,
-        request=request,
-        background_tasks=background_tasks,
-        conn=conn,
-    )
-    granted, failed = _grant(created.id, chosen, user=user, background_tasks=background_tasks)
+    published = _published_before(name, description, body, user=user)
+    if published is None:
+        created = await _publish_new(
+            name,
+            description,
+            text,
+            user=user,
+            request=request,
+            background_tasks=background_tasks,
+            conn=conn,
+        )
+        published = (str(created.id), created.version)
+    entity_id, version = published
+    granted, failed = _grant(entity_id, chosen, user=user, background_tasks=background_tasks)
     return {
         "destination": DESTINATION_STORE,
-        "entity_id": created.id,
-        "version": created.version,
+        "entity_id": entity_id,
+        "version": version,
         "groups": granted,
         "groups_failed": failed,
     }

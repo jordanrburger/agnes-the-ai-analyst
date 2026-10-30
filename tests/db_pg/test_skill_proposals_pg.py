@@ -182,10 +182,8 @@ def _settle_checks(proposal_id: str, *, verdict: str, reason: str) -> None:
 
 
 def test_with_apply_on_a_skill_is_checked_then_published_to_the_store_for_the_chosen_groups(world, monkeypatch):
-    from src.repositories import resource_grants_repo, store_entities_repo
+    from src.repositories import improvement_proposals_repo, resource_grants_repo, store_entities_repo
     from src.session_analysis.skill_checks import checked_target_kinds
-
-    from src.repositories import improvement_proposals_repo
 
     client, admin = world["client"], _auth(world["admin_token"])
     proposals = improvement_proposals_repo()
@@ -230,5 +228,13 @@ def test_with_apply_on_a_skill_is_checked_then_published_to_the_store_for_the_ch
     assert applied["groups_failed"] == []
     entity = store_entities_repo().get(applied["entity_id"])
     assert (entity["type"], entity["name"], entity["publisher_kind"]) == ("skill", "invoice-totals", "organization")
+    from app.services.skill_apply import _published_before
+    from src.corporate_memory.scope import MemoryReader
+    from src.session_analysis.skill_checks import drafted_skill
+
+    name, description, body = drafted_skill(proposals.get(proposal["id"], reader=MemoryReader.organisation()))
+    owner = {"id": entity["owner_user_id"]}
+    assert _published_before(name, description, body, user=owner) == (entity["id"], entity["version"])
+    assert _published_before(name, description, body + "\n4. Changed.", user=owner) is None
     grants = [g for g in resource_grants_repo().list_all("store_entity") if g["resource_id"] == applied["entity_id"]]
     assert [(g["requirement"], g.get("scope")) for g in grants] == [("required", "everyone")]

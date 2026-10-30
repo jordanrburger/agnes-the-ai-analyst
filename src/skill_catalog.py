@@ -109,8 +109,13 @@ def current_skill_text(target: dict) -> str | None:
             return _read_contained(root / path, root)
         if target.get("source") == "store":
             from app.api.store import _find_skill_md, _plugin_dir
+            from app.utils import get_store_dir
 
-            plugin = _plugin_dir(str(target.get("entity_id") or ""))
+            entity_id = str(target.get("entity_id") or "")
+            store = get_store_dir().resolve()
+            plugin = _plugin_dir(entity_id)
+            if not entity_id or plugin.resolve().parent.parent != store:
+                return None
             found = _find_skill_md(plugin) if plugin.is_dir() else None
             return _read_contained(found, plugin) if found else None
     except Exception:
