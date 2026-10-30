@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,6 +11,7 @@ from src.knowledge_repository.locks import writer_lock
 from src.knowledge_repository.reader import RepositoryReader
 
 REMOVAL_MESSAGE = "Remove Local-Only Paths from the hosted repository"
+ERASE_CAPTURE_WAIT_S = 120.0
 
 
 class RepositoryRefusal(Exception):
@@ -59,30 +62,53 @@ def create(user_id: str) -> dict[str, Any]:
     return own(user_id) or {}
 
 
+@contextmanager
+def _capture_paused(user_id: str) -> Iterator[None]:
+    from src.repositories import RequiresPostgresBackend, memory_signals_repo
+
+    try:
+        signals = memory_signals_repo()
+    except RequiresPostgresBackend:
+        yield
+        return
+    with signals.try_personal_routing_lock(user_id, timeout_s=ERASE_CAPTURE_WAIT_S) as held:
+        if not held:
+            raise RepositoryRefusal(
+                "repository_busy", 409, "Your repository's pages are being read into your notes; try again"
+            )
+        yield
+
+
 def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
-    from src.repositories import RequiresPostgresBackend
+    from src.knowledge_repository import capture
+    from src.repositories import RequiresPostgresBackend, memory_items_repo
 
     lock = writer_lock(user_id)
     if not lock.acquire(timeout=120):
         raise RepositoryRefusal("repository_busy", 409, "A push to this repository is running; try again")
     try:
-        size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
-        staged = storage.stage_erase(user_id)
-        try:
-            row_deleted = _repo().delete(user_id)
-            _index_repo().clear(user_id)
-        except RequiresPostgresBackend:
-            row_deleted = False
-        except Exception:
-            if staged is not None:
-                storage.restore(user_id, staged)
-            raise
-        try:
-            purged = storage.purge_erased(user_id)
-        except OSError as exc:
-            raise RepositoryRefusal(
-                "knowledge_repository_erase_failed", 500, "The repository could not be removed from disk; try again"
-            ) from exc
+        with _capture_paused(user_id):
+            size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
+            staged = storage.stage_erase(user_id)
+            try:
+                with memory_items_repo().transaction() as conn:
+                    capture.erase_notes(user_id, conn=conn)
+                    row_deleted = _repo().delete(user_id, conn=conn)
+                    _index_repo().clear(user_id, conn=conn)
+            except RequiresPostgresBackend:
+                row_deleted = False
+            except Exception:
+                if staged is not None:
+                    storage.restore(user_id, staged)
+                raise
+            try:
+                purged = storage.purge_erased(user_id)
+            except OSError as exc:
+                raise RepositoryRefusal(
+                    "knowledge_repository_erase_failed",
+                    500,
+                    "The repository could not be removed from disk; try again",
+                ) from exc
     finally:
         lock.release()
     return {"erased": bool(row_deleted or staged is not None or purged), "size_bytes": size}

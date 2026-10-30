@@ -22938,6 +22938,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/knowledge-repository/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capture Progress
+         * @description How far your repository has been read into your own personal notes, and how many notes drawn from it are saved or wait for you.
+         */
+        get: operations["get_capture_progress_api_me_knowledge_repository_capture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository/capture/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Capture Backfill
+         * @description Start reading the pages of your repository not read yet into your own personal notes, ten pages at a time, through the same checks as after a push. Follow it with `GET /capture`. `409 personal_memory_off` while memory about you is off, `503 capture_backfill_not_queued` when it could not be queued.
+         */
+        post: operations["start_capture_backfill_api_me_knowledge_repository_capture_backfill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository/files/{path}": {
         parameters: {
             query?: never;
@@ -42031,6 +42071,29 @@ export interface components {
             changes: components["schemas"]["CaptureChangeOut"][];
             /** Status */
             status: string;
+        };
+        /**
+         * CaptureProgress
+         * @description How far your Personal Knowledge Repository has been read into your own personal notes: the entity, topic, project and source pages it reads, how many of them are read at their current version, and the notes drawn from them that are saved or wait for you.
+         */
+        CaptureProgress: {
+            /** Active Notes */
+            active_notes: number;
+            /** Captured Files */
+            captured_files: number;
+            /** Eligible Files */
+            eligible_files: number;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Queued
+             * @default false
+             */
+            queued: boolean;
+            /** Remaining Files */
+            remaining_files: number;
+            /** Waiting Notes */
+            waiting_notes: number;
         };
         /** CatalogParentPackage */
         CatalogParentPackage: {
@@ -122024,6 +122087,96 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_capture_progress_api_me_knowledge_repository_capture_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureProgress"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_capture_backfill_api_me_knowledge_repository_capture_backfill_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureProgress"];
+                };
             };
             /** @description Not authenticated */
             401: {

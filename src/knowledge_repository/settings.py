@@ -11,6 +11,7 @@ DEFAULTS: dict[str, Any] = {
     "max_blob_mb": 20,
     "default_local_only_paths": (),
     "lease_ttl_minutes": 20,
+    "capture_max_per_run": 5,
 }
 
 MAX_LOCAL_ONLY_PATHS = 200
@@ -53,6 +54,10 @@ def max_blob_bytes() -> int:
 
 def lease_ttl() -> timedelta:
     return timedelta(minutes=min(int(setting("lease_ttl_minutes")), MAX_LEASE_TTL_MINUTES))
+
+
+def capture_max_per_run() -> int:
+    return int(setting("capture_max_per_run"))
 
 
 def in_rollout_audience(user_id: str) -> bool:

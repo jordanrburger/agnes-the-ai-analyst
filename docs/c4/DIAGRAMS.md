@@ -1322,7 +1322,7 @@ flowchart LR
   e_wkFacts["Fact extraction<br/>[Component in role: worker: Python, LLM]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMemoryCapture["Corporate memory capture<br/>[Component in role: worker: Python, LLM]"]
-  e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component in role: worker: Python, git]"]
+  e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component in role: worker: Python, git, LLM]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_extracts[("Extracts tree<br/>[Container in Agnes: Filesystem]")]
@@ -1400,7 +1400,7 @@ flowchart LR
   e_apiKnowledgeRepositoryGit -->|"Writer lease check and the per-repository advisory lock held for the whole…"| e_appState
   e_apiKnowledgeRepository -->|"Creates and erases bare repositories; commits removals of Local-Only Paths [git]"| e_stateDisk
   e_apiIdentityApi -->|"Deleting a user erases their repository [in-process]"| e_apiKnowledgeRepository
-  e_apiKnowledgeRepository -->|"Queues knowledge-repository-index after every change of HEAD [job queue]"| e_wkKnowledgeRepositoryIndex
+  e_apiKnowledgeRepository -->|"Queues knowledge-repository-index after every change of HEAD, and the person's…"| e_wkKnowledgeRepositoryIndex
   e_apiMcp -->|"knowledge_repository_search, _read and _links, listed only where the caller…"| e_apiKnowledgeRepository
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
@@ -2744,7 +2744,7 @@ flowchart LR
   e_wkSessionCollector["Session collector<br/>[Component in role: worker: Python]"]
   e_wkKnowledgePackaging["Knowledge packaging and digests<br/>[Component in role: worker: Python]"]
   e_wkMarketplaceSync["Marketplace sync<br/>[Component in role: worker: Python, git]"]
-  e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component in role: worker: Python, git]"]
+  e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component in role: worker: Python, git, LLM]"]
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
@@ -3191,7 +3191,7 @@ flowchart LR
         e_wkSessionCollector["Session collector<br/>[Component: Python]"]
         e_wkKnowledgePackaging["Knowledge packaging and digests<br/>[Component: Python]"]
         e_wkMarketplaceSync["Marketplace sync<br/>[Component: Python, git]"]
-        e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component: Python, git]"]
+        e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component: Python, git, LLM]"]
         e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component: Python]"]
       end
     end
@@ -3212,7 +3212,7 @@ flowchart LR
   e_apiSessionTelemetry -->|"Queues private-session-batch-purge [job queue]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Facet decisions shared with the chat driver [in-process]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Captures memory signals [in-process]"| e_wkMemoryCapture
-  e_apiKnowledgeRepository -->|"Queues knowledge-repository-index after every change of HEAD [job queue]"| e_wkKnowledgeRepositoryIndex
+  e_apiKnowledgeRepository -->|"Queues knowledge-repository-index after every change of HEAD, and the person's…"| e_wkKnowledgeRepositoryIndex
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync
   e_wkRuntime -->|"corporate-memory-improve [in-process]"| e_wkMemoryCapture
   e_wkRuntime -->|"corporate-memory-check and corporate-memory-recheck, claimed only by a process…"| e_wkMemoryChecks
@@ -3222,6 +3222,7 @@ flowchart LR
   e_wkRuntime -->|"knowledge-repository-index [in-process]"| e_wkKnowledgeRepositoryIndex
   e_wkKnowledgeRepositoryIndex -->|"Reads each person's bare repository at HEAD [git]"| e_stateDisk
   e_wkKnowledgeRepositoryIndex -->|"knowledge_repository_files, _chunks and _links rows and indexed_sha [SQL]"| e_appState
+  e_wkKnowledgeRepositoryIndex -->|"Repository-derived personal notes through the capture dispatcher…"| e_wkMemoryCapture
   e_wkRuntime -->|"session-facets, session-topics, session-taxonomy-name, session-failure-issues…"| e_wkSessionAnalysis
   e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
   e_wkMemoryCapture -->|"Conversation records and knowledge-signal references [in-process]"| e_wkSessionAnalysis

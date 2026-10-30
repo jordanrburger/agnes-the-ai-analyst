@@ -5028,6 +5028,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "past it can be taken by another place. Read on every acquire and renew."
             ),
         },
+        "capture_max_per_run": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Most personal notes one push may add from a person's repository, when notes from Personal "
+                "Knowledge Repositories are on (knowledge_repository_capture switch). Pages left over are read "
+                "after the next push or by the person's own backfill. Read on every capture run."
+            ),
+        },
     },
     "agent_review": {
         "reviewer_model": {
@@ -7658,9 +7667,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "knowledge_repository_capture", False),
             "hint": (
-                "Deliver personal notes drawn from a person's Personal Knowledge Repository, only to their own "
-                "private conversations on their default agent or an agent they own. Needs the Personal Knowledge "
-                "Repository and chat user memory. OFF by default: no such note is delivered anywhere."
+                "Read each person's changed repository pages into their own personal notes after every push, and "
+                "deliver those notes only to their own private conversations on their default agent or an agent "
+                "they own. Needs the Personal Knowledge Repository and chat user memory. OFF by default: nothing "
+                "is read from repositories and no such note is delivered anywhere."
             ),
         },
         "improvement_five_tabs": {

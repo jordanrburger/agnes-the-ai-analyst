@@ -21775,6 +21775,50 @@
         "title": "CaptureOut",
         "type": "object"
       },
+      "CaptureProgress": {
+        "description": "How far your Personal Knowledge Repository has been read into your own personal notes: the entity, topic, project and source pages it reads, how many of them are read at their current version, and the notes drawn from them that are saved or wait for you.",
+        "properties": {
+          "active_notes": {
+            "title": "Active Notes",
+            "type": "integer"
+          },
+          "captured_files": {
+            "title": "Captured Files",
+            "type": "integer"
+          },
+          "eligible_files": {
+            "title": "Eligible Files",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "queued": {
+            "default": false,
+            "title": "Queued",
+            "type": "boolean"
+          },
+          "remaining_files": {
+            "title": "Remaining Files",
+            "type": "integer"
+          },
+          "waiting_notes": {
+            "title": "Waiting Notes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "eligible_files",
+          "captured_files",
+          "remaining_files",
+          "active_notes",
+          "waiting_notes"
+        ],
+        "title": "CaptureProgress",
+        "type": "object"
+      },
       "CatalogParentPackage": {
         "properties": {
           "name": {
@@ -187472,6 +187516,118 @@
           }
         },
         "summary": "Create Own Repository",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/capture": {
+      "get": {
+        "description": "How far your repository has been read into your own personal notes, and how many notes drawn from it are saved or wait for you.",
+        "operationId": "get_capture_progress_api_me_knowledge_repository_capture_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Capture Progress",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/capture/backfill": {
+      "post": {
+        "description": "Start reading the pages of your repository not read yet into your own personal notes, ten pages at a time, through the same checks as after a push. Follow it with `GET /capture`. `409 personal_memory_off` while memory about you is off, `503 capture_backfill_not_queued` when it could not be queued.",
+        "operationId": "start_capture_backfill_api_me_knowledge_repository_capture_backfill_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Capture Backfill",
         "tags": [
           "knowledge-repository"
         ]

@@ -987,12 +987,12 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 
 *Component · FastAPI*
 
-/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. Owner search, read and links over the index; inside chat only in a session claimed private to the owner (conditions 1-7, its own origin list; a Slack DM reads non-private notes only), which also withholds that session from admin transcript routes and OTLP content export. Repository data is read only through RepositoryReader, which has owner, private-session, index-job and counts-only readers and no admin reader.
+/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. The person's capture progress and backfill (/capture, /capture/backfill); the erase also erases the notes drawn from the repository. Owner search, read and links over the index; inside chat only in a session claimed private to the owner (conditions 1-7, its own origin list; a Slack DM reads non-private notes only), which also withholds that session from admin transcript routes and OTLP content export. Repository data is read only through RepositoryReader, which has owner, private-session, index-job and counts-only readers and no admin reader.
 
 - Uses:
   - → `appState` App state — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - → `stateDisk` Instance data disk — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
-  - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Queues knowledge-repository-index after every change of HEAD [job queue]
+  - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Queues knowledge-repository-index after every change of HEAD, and the person's capture backfill [job queue]
 - Used by:
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
   - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
@@ -2766,6 +2766,7 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
   - ← `wkRuntime` Job runtime — corporate-memory-improve [in-process]
+  - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Repository-derived personal notes through the capture dispatcher (personal_repo, personal_note only) [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
 
@@ -2851,15 +2852,16 @@ Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/\
 
 ##### Personal Knowledge Repository index — `wkKnowledgeRepositoryIndex`
 
-*Component · Python, git*
+*Component · Python, git, LLM*
 
-knowledge-repository-index: after every change of a person's repository HEAD (a push or a server commit) diffs indexed_sha..HEAD, labels each Markdown note with Scout's per-note privacy rules from the pushed privacy policy (failing closed to private), and writes its chunks, embeddings and [[wikilinks]] to an owner-only index. Never a Collection.
+knowledge-repository-index: after every change of a person's repository HEAD (a push or a server commit) diffs indexed_sha..HEAD, labels each Markdown note with Scout's per-note privacy rules from the pushed privacy policy (failing closed to private), and writes its chunks, embeddings and [[wikilinks]] to an owner-only index. Never a Collection. Then queues knowledge-repository-capture, which reads the changed entity, topic, project and source pages through the capture reader into the owner's own Memory Notes (personal_repo, at most capture_max_per_run per push, third-party statements refused by a model check), retires notes whose page was deleted, moved out or no longer says them, and runs the person's chunked backfill.
 
 - Uses:
   - → `stateDisk` Instance data disk — Reads each person's bare repository at HEAD [git]
   - → `appState` App state — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Repository-derived personal notes through the capture dispatcher (personal_repo, personal_note only) [in-process]
 - Used by:
-  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Queues knowledge-repository-index after every change of HEAD [job queue]
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Queues knowledge-repository-index after every change of HEAD, and the person's capture backfill [job queue]
   - ← `wkRuntime` Job runtime — knowledge-repository-index [in-process]
 
 ##### Artifacts maintenance jobs — `wkArtifactsJobs`
