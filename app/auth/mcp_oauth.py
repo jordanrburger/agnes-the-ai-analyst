@@ -647,9 +647,6 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
                 error_description="refresh token is bound to a resource this server no longer serves",
             )
 
-        # Revoke old refresh token (rotation).
-        oauth_clients_repo().revoke_refresh_token(refresh_token.token)
-
         effective_scopes = scopes or list(refresh_token.scopes)
         jti = uuid.uuid4().hex
         access_jwt = create_access_token(
@@ -676,24 +673,20 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             # generic ``"web"`` default.
             extra_claims={"scope": "mcp-oauth"},
         )
-        oauth_clients_repo().save_access_token(
-            token=access_jwt,
-            client_id=client.client_id,
-            scopes=effective_scopes,
-            expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
-            subject=subject,
-            resource=resource,
-        )
-
         new_refresh = secrets.token_urlsafe(48)
-        oauth_clients_repo().save_refresh_token(
-            token=new_refresh,
+        rotated = oauth_clients_repo().rotate_refresh_token(
+            old_token=refresh_token.token,
             client_id=client.client_id,
-            scopes=effective_scopes,
             subject=subject,
-            expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
+            scopes=effective_scopes,
             resource=resource,
+            access_token=access_jwt,
+            access_expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
+            refresh_token=new_refresh,
+            refresh_expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
         )
+        if not rotated:
+            raise TokenError(error="invalid_grant", error_description="refresh token is no longer valid")
 
         return OAuthToken(
             access_token=access_jwt,

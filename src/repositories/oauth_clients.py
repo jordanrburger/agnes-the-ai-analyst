@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -31,6 +32,9 @@ def _hash(value: str) -> str:
     separately.)
     """
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+_GRANT_LOCK = threading.Lock()
 
 
 class OAuthClientsRepository:
@@ -165,21 +169,7 @@ class OAuthClientsRepository:
         subject: str | None = None,
         resource: str | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
-        self.conn.execute(
-            """
-            INSERT INTO oauth_access_tokens
-                (token, client_id, scopes, expires_at, subject, resource, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (token) DO UPDATE SET
-                client_id  = excluded.client_id,
-                scopes     = excluded.scopes,
-                expires_at = excluded.expires_at,
-                subject    = excluded.subject,
-                resource   = excluded.resource
-            """,
-            [_hash(token), client_id, json.dumps(scopes), expires_at, subject, resource, now],
-        )
+        self._upsert_token("oauth_access_tokens", token, client_id, scopes, expires_at, subject, resource)
 
     def get_access_token(self, token: str) -> Optional[dict[str, Any]]:
         return self.get_access_token_by_hash(_hash(token))
@@ -216,21 +206,7 @@ class OAuthClientsRepository:
         expires_at: int | None = None,
         resource: str | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
-        self.conn.execute(
-            """
-            INSERT INTO oauth_refresh_tokens
-                (token, client_id, scopes, expires_at, subject, resource, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (token) DO UPDATE SET
-                client_id  = excluded.client_id,
-                scopes     = excluded.scopes,
-                expires_at = excluded.expires_at,
-                subject    = excluded.subject,
-                resource   = excluded.resource
-            """,
-            [_hash(token), client_id, json.dumps(scopes), expires_at, subject, resource, now],
-        )
+        self._upsert_token("oauth_refresh_tokens", token, client_id, scopes, expires_at, subject, resource)
 
     def get_refresh_token(self, token: str) -> Optional[dict[str, Any]]:
         row = self.conn.execute(
@@ -251,16 +227,77 @@ class OAuthClientsRepository:
             [now, _hash(token)],
         )
 
+    def rotate_refresh_token(
+        self,
+        old_token: str,
+        client_id: str,
+        subject: str,
+        scopes: list[str],
+        resource: str | None,
+        access_token: str,
+        access_expires_at: int,
+        refresh_token: str,
+        refresh_expires_at: int,
+    ) -> bool:
+        with _GRANT_LOCK:
+            self.conn.execute("BEGIN TRANSACTION")
+            try:
+                claimed = self.conn.execute(
+                    "UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token = ? AND revoked_at IS NULL "
+                    "RETURNING token",
+                    [datetime.now(timezone.utc), _hash(old_token)],
+                ).fetchall()
+                if len(claimed) != 1:
+                    self.conn.execute("ROLLBACK")
+                    return False
+                self._upsert_token(
+                    "oauth_access_tokens", access_token, client_id, scopes, access_expires_at, subject, resource
+                )
+                self._upsert_token(
+                    "oauth_refresh_tokens", refresh_token, client_id, scopes, refresh_expires_at, subject, resource
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+        return True
+
     def revoke_client_grant(self, client_id: str, subject: str) -> None:
         now = datetime.now(timezone.utc)
-        self.conn.execute("BEGIN TRANSACTION")
-        try:
-            for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
-                self.conn.execute(
-                    f"UPDATE {table} SET revoked_at = ? WHERE client_id = ? AND subject = ? AND revoked_at IS NULL",
-                    [now, client_id, subject],
-                )
-            self.conn.execute("COMMIT")
-        except Exception:
-            self.conn.execute("ROLLBACK")
-            raise
+        with _GRANT_LOCK:
+            self.conn.execute("BEGIN TRANSACTION")
+            try:
+                for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
+                    self.conn.execute(
+                        f"UPDATE {table} SET revoked_at = ? WHERE client_id = ? AND subject = ? AND revoked_at IS NULL",
+                        [now, client_id, subject],
+                    )
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+
+    def _upsert_token(
+        self,
+        table: str,
+        token: str,
+        client_id: str,
+        scopes: list[str],
+        expires_at: int | None,
+        subject: str | None,
+        resource: str | None,
+    ) -> None:
+        self.conn.execute(
+            f"""
+            INSERT INTO {table}
+                (token, client_id, scopes, expires_at, subject, resource, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (token) DO UPDATE SET
+                client_id  = excluded.client_id,
+                scopes     = excluded.scopes,
+                expires_at = excluded.expires_at,
+                subject    = excluded.subject,
+                resource   = excluded.resource
+            """,
+            [_hash(token), client_id, json.dumps(scopes), expires_at, subject, resource, datetime.now(timezone.utc)],
+        )
