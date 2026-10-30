@@ -2415,10 +2415,9 @@ def flea_edit(
     refuse_principal_read(user)
 
     pending = None
-    if entity.get("visibility_status") == "pending":
-        latest = store_submissions_repo().latest_for_entity(entity_id)
-        if latest and latest.get("status") in ("pending_inline", "pending_llm"):
-            pending = FleaEditPending(id=latest["id"], status=latest["status"])
+    latest = store_submissions_repo().latest_for_entity(entity_id)
+    if latest and latest.get("status") in ("pending_inline", "pending_llm"):
+        pending = FleaEditPending(id=latest["id"], status=latest["status"])
 
     return FleaEditResponse(
         entity_id=entity_id,

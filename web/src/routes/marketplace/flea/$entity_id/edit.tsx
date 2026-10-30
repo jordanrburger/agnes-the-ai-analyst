@@ -50,7 +50,11 @@ function FleaEditRoute() {
     } catch (error) {
       const blocked = blockedEntity(error)
       if (blocked) {
-        await navigate({ to: '/marketplace/flea/$entity_id', params: { entity_id: blocked }, ignoreBlocker: true })
+        await navigate({
+          to: '/marketplace/flea/$entity_id',
+          params: { entity_id: blocked },
+          ignoreBlocker: true,
+        })
         return
       }
       throw new Error(editError(error), { cause: error })
@@ -58,7 +62,11 @@ function FleaEditRoute() {
     await queryClient.invalidateQueries({ queryKey: ['marketplace-detail'] })
     await queryClient.invalidateQueries({ queryKey })
     toast('Saved', 'success')
-    await navigate({ to: '/marketplace/flea/$entity_id', params: { entity_id }, ignoreBlocker: true })
+    await navigate({
+      to: '/marketplace/flea/$entity_id',
+      params: { entity_id },
+      ignoreBlocker: true,
+    })
   }
 
   return (

@@ -11,8 +11,7 @@ const MESSAGES: Record<string, string> = {
   type_locked:
     'Cannot change the entity type. Upload a new entity if you need a different form factor.',
   conflict_global_suffix: "That name conflicts with another user's plugin slug.",
-  invalid_name_format:
-    'Name must be lowercase letters / digits / hyphens, starting with a letter.',
+  invalid_name_format: 'Name must be lowercase letters / digits / hyphens, starting with a letter.',
 }
 
 const str = (values: FormValues, name: string): string => {
@@ -41,7 +40,7 @@ export function editValues(entity: FleaEdit): FormValues {
 export function toSave(entity: FleaEdit, values: FormValues): FleaEditSave {
   const name = str(values, 'name')
   return {
-    name,
+    name: name === entity.name ? '' : name,
     title: str(values, 'title') || humanizeName(name || entity.name, entity.title_acronyms),
     tagline: str(values, 'tagline'),
     description: typeof values.description === 'string' ? values.description : '',
@@ -130,12 +129,18 @@ export function editError(error: unknown): string {
     if (known) return known
     if (code === 'validation_failed' || code === 'security_blocked')
       return uploadError(error)
-        .replace('Bundle needs fixing before it can be submitted.', 'New version needs fixing before it can be saved.')
+        .replace(
+          'Bundle needs fixing before it can be submitted.',
+          'New version needs fixing before it can be saved.',
+        )
         .replace('Upload blocked:', 'Save blocked:')
         .replace('in the bundle.', 'in the new bundle.')
         .replace('Nothing was uploaded.', 'The previous version is still live.')
   }
-  const plain = error instanceof ApiError && typeof error.detail === 'string' ? MESSAGES[error.detail] : undefined
+  const plain =
+    error instanceof ApiError && typeof error.detail === 'string'
+      ? MESSAGES[error.detail]
+      : undefined
   if (plain) return plain
   return uploadError(error).replace(/^Upload failed/, 'Save failed')
 }
