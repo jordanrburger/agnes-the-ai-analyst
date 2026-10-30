@@ -641,7 +641,13 @@ function Control(props: ControlProps) {
               aria-label={o.label}
               checked={on}
               disabled={disabled || last}
-              title={last ? 'Keep at least one ticked' : undefined}
+              title={
+                last
+                  ? item.key === 'auth.providers'
+                    ? 'Keep at least one way to sign in'
+                    : 'Keep at least one ticked'
+                  : undefined
+              }
               onCheckedChange={(next: boolean) =>
                 onChange({
                   value: next ? [...list, o.value] : list.filter((v) => v !== o.value),

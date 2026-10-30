@@ -112,13 +112,14 @@ corporate_memory_v2:
   a team-hinted create applies with the scope its proposal carries (`all` for
   everything the agent writes), and the widening rule above still holds. The
   owner path and the trusted-upstream path keep requiring `org-wide` or no
-  hint.
+  hint. Allowing `team` also lets through a lesson whose hint the signal pass
+  could not read, because `FALLBACK_AUDIENCE` records it as `team`.
 
   **Re-checking waiting proposals.** A proposal is offered to the policy when
   its check finishes and when the improvement agent writes it. Every memory
   check tick (every 10 minutes) also offers it again: the tick runs
   `review.sweep_verified()` over open `verified` memory proposals, oldest
-  first, looking at up to 100 and applying at most 20 a pass, so a proposal
+  first, looking at up to 500 and applying at most 20 a pass, so a proposal
   verified before an admin switched to `auto`, lowered `min_distinct_users`
   or allowed `team` applies on the next tick. `policy_decision` stays the
   only decider: under `review` the sweep applies nothing (it does not even
@@ -156,7 +157,7 @@ corporate_memory_v2:
 - **`auto_audience_hints`** — consulted under `auto` only; a list from
   `org-wide` and `team`, default `[org-wide]`. An empty list, or one naming
   no known hint, means the default. Editable in `/admin/server-config`
-  (Corporate memory → Audiences applied automatically).
+  (Corporate memory → Knowledge applied automatically).
 
 This is the fail-closed rule: with no configuration, `approval_policy` is
 `review`, and an unknown value falls back to `review` too, so every proposal

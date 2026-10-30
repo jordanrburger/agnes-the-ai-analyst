@@ -4864,12 +4864,13 @@ FIELDS: dict[str, _Field] = {
         "it is applied automatically. Between 1 and 50.",
     },
     "corporate_memory_v2.auto_audience_hints": {
-        "label": "Audiences applied automatically",
+        "label": "Knowledge applied automatically",
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Which audiences automatic approval may apply knowledge for. Knowledge about one person "
-        "always waits for a reviewer. This never widens who sees an item.",
+        "help": "Which knowledge automatic approval may apply, by who it was learned to concern. Knowledge "
+        "about one person always waits for a reviewer. An item applied this way reaches who its proposal "
+        "names, usually everyone, without a reviewer narrowing it to a group.",
         "control": "checks",
         "option_labels": {
             "org-wide": ["Everyone in the organization", ""],
