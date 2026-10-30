@@ -76,7 +76,7 @@ guardrails:
   #   haiku  — ~$0.001/review, default, good enough for routine uploads
   #   sonnet — ~$0.015/review, deeper reasoning, fewer false negatives
   #   opus   — ~$0.075/review, only for high-stakes deployments
-  # Or pin a concrete model ID like "claude-haiku-4-5-20251001".
+  # Or pin a concrete model ID like "claude-haiku-5-5".
   review_model: "haiku"
 
   # v30: per-submitter daily cap on inline-blocked uploads. Rejects
@@ -275,7 +275,7 @@ is a rollout switch.
 Cost: scales with the chosen tier and the bundle (estimated at 4
 characters per token, ~2k output tokens per call). A 200 KB bundle is about
 14k input tokens at the 50 KB budget and about 55k with
-`store_review_gates` on: roughly $0.024 → $0.065 per review on Haiku 4.5,
+`store_review_gates` on: roughly $0.0024 → $0.0065 per review on Haiku 5.5,
 $0.07 → $0.20 on Sonnet 4.6, $0.12 → $0.33 on Opus 4.7. A second opinion
 runs only when the first review would block on security and adds one call
 on the next tier: about $0.20 for that 200 KB bundle on Sonnet after Haiku,

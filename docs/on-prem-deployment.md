@@ -1507,8 +1507,8 @@ for you, so set it wherever you define the engine's environment, next to the
 
 ```
 LLM_MODEL_NAME=claude-opus-5-5
-TITLE_MODEL_NAME=claude-haiku-4-5
-SUGGESTIONS_MODEL_NAME=claude-haiku-4-5
+TITLE_MODEL_NAME=claude-haiku-5-5
+SUGGESTIONS_MODEL_NAME=claude-haiku-5-5
 ```
 
 `LLM_MODEL_NAME` is the chat model; the other two are the cheap tier the

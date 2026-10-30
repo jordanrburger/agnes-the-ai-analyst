@@ -214,10 +214,7 @@ that model not found or not permitted (a Vertex project that hasn't enabled
 Haiku 5.5, for instance), the run falls back to `session_analysis.model`, then
 `ai.model`, and logs a warning. With an OpenAI-compatible provider, a blank key
 keeps using `session_analysis.model`, then `ai.model`. Session facet extraction
-itself stays on `session_analysis.model`, so an instance that pinned
-`claude-haiku-4-5` there keeps it for facets while memory moves to Haiku 5.5;
-set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
-4.5 too. The routing table is in `docs/llm-routing.md`.
+itself stays on `session_analysis.model`. The routing table is in `docs/llm-routing.md`.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one

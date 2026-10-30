@@ -548,7 +548,7 @@ def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> No
         if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
             raise HTTPException(
                 status_code=422,
-                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-haiku-4-5",
+                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-sonnet-4-6",
             )
         if not isinstance(region, str) or not is_valid_vertex_region(region):
             raise HTTPException(
@@ -8575,8 +8575,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": {},
                     "hint": (
                         "Per-model region, for a model the region above does not serve — the EU and US "
-                        "multi-regions serve only Claude 4.7 and newer, so on eu map claude-haiku-4-5 to "
-                        "europe-west1. Keys match any snapshot of the model. Applies to every server-side "
+                        "multi-regions serve only Claude 4.7 and newer, so map an older model to a region that "
+                        "serves it. Keys match any snapshot of the model. Applies to every server-side "
                         "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
                         "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
                         "stay on the chat region."
@@ -18293,7 +18293,7 @@ def configure_instance(
                 overlay["ai"] = {
                     "provider": "anthropic",
                     "api_key": "${ANTHROPIC_API_KEY}",
-                    "model": "claude-haiku-4-5-20251001",
+                    "model": "claude-haiku-5-5",
                     "structured_output": "auto",
                 }
                 changed_keys.add("ai")
@@ -18301,7 +18301,7 @@ def configure_instance(
                 overlay["ai"] = {
                     "provider": "anthropic",
                     "api_key": "${LLM_API_KEY}",
-                    "model": "claude-haiku-4-5-20251001",
+                    "model": "claude-haiku-5-5",
                     "structured_output": "auto",
                 }
                 changed_keys.add("ai")
