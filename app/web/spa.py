@@ -323,10 +323,10 @@ def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> s
 
 
 def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
-    from app.web.router import _is_default_agent
+    from app.web.page_flags import is_default_agent
 
     open_id = request.query_params.get("open")
-    return "/chat" if open_id and _is_default_agent(open_id) else None
+    return "/chat" if open_id and is_default_agent(open_id) else None
 
 
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
