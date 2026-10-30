@@ -673,17 +673,23 @@ class JobsPgRepository:
             ).first()
         return mutated is not None
 
-    def defer(self, job_id: str, lease_token: str, run_after: datetime) -> bool:
+    def defer(self, job_id: str, lease_token: str, run_after: datetime, *, payload: dict | None = None) -> bool:
         with self._engine.begin() as conn:
             mutated = conn.execute(
                 sa.text(
                     """UPDATE jobs
                        SET status = 'queued', run_after = :run_after, attempts = GREATEST(attempts - 1, 0),
-                           lease_expires_at = NULL, leased_by = NULL, lease_token = NULL
+                           lease_expires_at = NULL, leased_by = NULL, lease_token = NULL,
+                           payload_json = COALESCE(:payload_json, payload_json)
                        WHERE id = :id AND lease_token = :lease_token AND status = 'running'
                        RETURNING id"""
                 ),
-                {"run_after": run_after, "id": job_id, "lease_token": lease_token},
+                {
+                    "run_after": run_after,
+                    "id": job_id,
+                    "lease_token": lease_token,
+                    "payload_json": None if payload is None else json.dumps(payload),
+                },
             ).first()
         return mutated is not None
 

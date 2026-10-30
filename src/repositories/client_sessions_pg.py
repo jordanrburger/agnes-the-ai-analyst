@@ -55,6 +55,7 @@ _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
 _PURGE_DELETE_CHUNK = 500
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
+_BEHIND = "revision > coalesce(projected_revision, 0)"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
 _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE = 7_301_302
 _CONVERSATION_KINDS = ("prompt", "response", "thinking")
@@ -1330,13 +1331,31 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "select count(*) as sessions, min(last_received_at) as oldest_received_at "
-                        "from client_sessions where revision > coalesce(projected_revision, 0)"
+                        f"from client_sessions where {_BEHIND}"
                     )
                 )
                 .mappings()
                 .one()
             )
         return {"sessions": row["sessions"], "oldest_received_at": row["oldest_received_at"]}
+
+    def sessions_behind_after(self, after: str, limit: int) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(f"select id from client_sessions where id > :after and {_BEHIND} order by id limit :limit"),
+                    {"after": after, "limit": limit},
+                ).scalars()
+            )
+
+    def count_sessions_behind_after(self, after: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(f"select count(*) from client_sessions where id > :after and {_BEHIND}"),
+                    {"after": after},
+                ).scalar_one()
+            )
 
     def senders(self, since: datetime, until: datetime) -> dict:
         with self._engine.connect() as conn:

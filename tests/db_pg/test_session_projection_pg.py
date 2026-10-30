@@ -262,6 +262,130 @@ def test_a_failed_enqueue_is_counted_and_a_second_reprocess_repairs_it(pg_factor
     assert _jobs(pg_factories) == [("queued", sid)]
 
 
+def _settle(job: dict, result: Any) -> None:
+    import asyncio
+
+    from app.worker import runtime
+    from src.repositories import jobs_repo
+
+    if not asyncio.run(runtime._settle_typed_result(job["id"], job["kind"], job["lease_token"], result)):
+        jobs_repo().complete(job["id"], "w", job["lease_token"], result)
+
+
+def _claim_and_run() -> tuple[dict, Any] | None:
+    from app.worker import kinds_client_session_projection as module
+    from src.repositories import jobs_repo
+
+    handlers = {
+        module.KIND: module.run_client_session_projection,
+        module.REPROJECTION_KIND: module.run_client_session_reprojection,
+    }
+    job = jobs_repo().claim_next(kinds=list(handlers), worker_id="w")
+    if job is None:
+        return None
+    result = handlers[job["kind"]](job["payload_json"])
+    _settle(job, result)
+    return job, result
+
+
+def _drain(limit: int = 10) -> list[tuple[dict, Any]]:
+    ran: list[tuple[dict, Any]] = []
+    while len(ran) < limit and (step := _claim_and_run()):
+        ran.append(step)
+    return ran
+
+
+def _bump(engine, session_id: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :id"), {"id": session_id})
+
+
+@pytest.fixture
+def instant_steps(monkeypatch):
+    from app.worker import kinds_client_session_projection as module
+
+    monkeypatch.setattr(module, "REPROJECTION_STEP", timedelta(0))
+
+
+def _projected(session_id: str) -> bool:
+    from src.repositories import client_sessions_repo
+
+    session = client_sessions_repo().get(session_id)
+    return session["projected_revision"] == session["revision"]
+
+
+def test_a_live_projection_runs_before_the_backfill_which_then_skips_its_session(pg_factories, instant_steps):
+    from app.worker import kinds_client_session_projection as module
+    from src.session_telemetry.projection import project_session
+
+    first, second = _ingest(pg_factories, "claude_rich", PERSON), _ingest(pg_factories, "codex_basic", PERSON)
+    project_session(first)
+    project_session(second)
+    assert module.start_reprojection()[0] == "started"
+    _bump(pg_factories, second)
+    assert module.enqueue_projection(second, paced=True) is True
+    with pg_factories.begin() as conn:
+        conn.execute(sa.text("update jobs set run_after = now() where kind = 'client-session-projection'"))
+    job, result = _claim_and_run()
+    assert (job["kind"], job["payload_json"]["session_id"], result["skipped"]) == (module.KIND, second, None)
+    assert _projected(second) and not _projected(first)
+    ran = _drain()
+    assert [job["kind"] for job, _ in ran] == [module.REPROJECTION_KIND] * 2
+    steps = [result for _, result in ran]
+    assert {key: steps[-1][key] for key in ("total", "projected", "skipped", "failed", "drained")} == {
+        "total": 2,
+        "projected": 1,
+        "skipped": 0,
+        "failed": 0,
+        "drained": True,
+    }
+    assert _projected(first) and _projected(second)
+    assert _all(pg_factories, "select count(*) from jobs where kind = 'client-session-reprojection'") == [(1,)]
+
+
+def test_a_failing_session_is_counted_and_the_backfill_moves_past_it(pg_factories, instant_steps):
+    from app.worker import kinds_client_session_projection as module
+
+    broken, sound = _ingest(pg_factories, "claude_rich", PERSON), _ingest(pg_factories, "codex_basic", PERSON)
+    with pg_factories.begin() as conn:
+        conn.execute(
+            sa.text("update client_session_events set attrs = '[1]'::jsonb where session_id = :id"), {"id": broken}
+        )
+    module.start_reprojection()
+    results = [result for _, result in _drain()]
+    assert (results[-1]["projected"], results[-1]["failed"], results[-1]["drained"]) == (1, 1, True)
+    assert _projected(sound) and not _projected(broken)
+
+
+def test_re_running_the_backfill_queues_nothing_while_one_is_queued_and_resumes_a_stopped_one(
+    pg_factories, instant_steps
+):
+    from app.worker import kinds_client_session_projection as module
+    from scripts.backfill_usage_turn_days import main
+    from src.repositories import jobs_repo
+    from src.session_telemetry.projection import project_session
+
+    sid = _ingest(pg_factories, "claude_rich", PERSON)
+    assert main(["--reproject-telemetry"]) == 0
+    project_session(sid)
+    assert main(["--reproject-telemetry"]) == 0
+    assert module.start_reprojection()[0] == "running"
+    assert _projected(sid)
+    count_sql = "select count(*) from jobs where kind = 'client-session-reprojection'"
+    assert _all(pg_factories, count_sql) == [(1,)]
+    _bump(pg_factories, sid)
+    job = jobs_repo().claim_next(kinds=[module.REPROJECTION_KIND], worker_id="w")
+    assert main(["--stop-reprojection"]) == 0
+    _settle(job, module.run_client_session_reprojection(job["payload_json"]))
+    assert _all(pg_factories, count_sql) == [(1,)] and module.reprojection_job()["status"] == "failed"
+    _bump(pg_factories, sid)
+    state, job = module.start_reprojection()
+    assert (state, job["payload_json"]["total"]) == ("resumed", 1) and not _projected(sid)
+    _drain()
+    assert module.reprojection_job()["payload_json"]["result"]["drained"] is True and _projected(sid)
+    assert module.start_reprojection()[0] == "started" and not _projected(sid)
+
+
 def test_the_reprocess_response_reports_the_requeue(tmp_path, monkeypatch, pg_engine):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
