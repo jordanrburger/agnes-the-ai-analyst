@@ -45,6 +45,12 @@ def missed(item: dict[str, Any], missed_by: str) -> bool:
     return verdict is not None and not verdict["caught"]
 
 
+def has_verdict(item: dict[str, Any], missed_by: str) -> bool:
+    if not missed_by:
+        return item.get("full_suite_only") is not None
+    return item.get("pr_lane", {}).get(missed_by) is not None
+
+
 def incident_targets(incidents: list[dict[str, Any]], missed_by: str = "") -> Targets:
     targets: Targets = []
     for item in incidents:
@@ -183,8 +189,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     incidents = json.loads(args.incidents.read_text(encoding="utf-8"))["incidents"]
     rules = json.loads(RULES_FILE.read_text(encoding="utf-8"))
-    if not args.missed_by and not any(item.get("full_suite_only") is not None for item in incidents):
-        parser.error("the incidents carry no PR-lane verdict; build them with mq_incidents.py --replay")
+    if not any(has_verdict(item, args.missed_by) for item in incidents):
+        lane = f"{args.missed_by} " if args.missed_by else ""
+        parser.error(f"the incidents carry no {lane}PR-lane verdict; build them with mq_incidents.py --replay")
     durations = read_durations(args.repo)
     existing = {*discover(*MAIN_SUITE, args.repo), *discover(*PG_SUITE, args.repo)}
     if args.validate:
