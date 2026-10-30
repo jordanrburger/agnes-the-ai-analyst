@@ -1,7 +1,7 @@
 """issue_triage: a version per assignment, so a reassign made from a stale view is refused
 
-Revision ID: 0443_issue_triage_version
-Revises: 0442_issue_released_keys
+Revision ID: 0444_issue_triage_version
+Revises: 0443_agent_run_shadows
 Create Date: 2026-10-30
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0443_issue_triage_version"
-down_revision: str | Sequence[str] | None = "0442_issue_released_keys"
+revision: str = "0444_issue_triage_version"
+down_revision: str | Sequence[str] | None = "0443_agent_run_shadows"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
