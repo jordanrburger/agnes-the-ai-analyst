@@ -533,8 +533,7 @@ def _support_tracker_categorizes() -> bool:
     already stored. An operator who retires the tracker turns the push off,
     and every category it wrote stays on its rows — hiding the column then
     would take real, still-true data off the page. So: a tracker can still
-    push, OR something already has one. Read live, same reasoning as
-    ``issue_reporting_available``.
+    push, OR something already has one.
     """
     try:
         from app import support_config
