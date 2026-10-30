@@ -3457,6 +3457,11 @@ _EXEMPT: dict[str, str] = {
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
     ),
+    "/api/admin/telemetry/shadow-runs": (
+        "admin-only read of how shadow runs on other models compared with the real agent runs, same reasoning as "
+        "llm-cost above. CLI surface `agnes admin telemetry shadow-runs`. No MCP tool: an agent has no business "
+        "reading every agent's run comparisons and spend."
+    ),
     "/api/admin/telemetry/web-journeys": (
         "admin-only web-chat journey timing telemetry read (#2951 phase 1), "
         "same reasoning as llm-cost/feedback above. CLI surface `agnes admin "

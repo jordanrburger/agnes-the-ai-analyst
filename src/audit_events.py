@@ -148,6 +148,9 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
     ),
     "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
+    "usage.shadow_runs": AuditEvent(
+        "usage.shadow_runs", "read", "An admin read how shadow runs compared with the real agent runs."
+    ),
     "usage.next_actions": AuditEvent(
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),

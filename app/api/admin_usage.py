@@ -825,6 +825,100 @@ def llm_cost(
     return {"window": window, "by": by, "groups": groups, "totals": totals, "notes": notes}
 
 
+_SHADOW_COUNTS = (
+    "runs",
+    "not_completed",
+    "judged",
+    "same",
+    "both_supported",
+    "real_better",
+    "shadow_better",
+    "neither",
+)
+
+
+def _require_model_routing() -> None:
+    from app.chat.run_shadow import SWITCH
+    from app.switches import switch_value
+
+    if not switch_value(SWITCH):
+        raise HTTPException(status_code=404, detail={"error": "llm_model_routing_disabled", "message": "Not found"})
+
+
+def _agent_run_shadows_repo() -> Any:
+    from src.repositories import agent_run_shadows_repo
+
+    return agent_run_shadows_repo()
+
+
+def _rounded(value: Any, digits: int, scale: float = 1.0) -> float | None:
+    return None if value is None else round(float(value) / scale, digits)
+
+
+def _agree_share(counts: dict[str, Any]) -> float | None:
+    judged = counts["judged"]
+    return round((counts["same"] + counts["both_supported"]) / judged, 3) if judged else None
+
+
+def _shadow_group(row: dict[str, Any]) -> dict[str, Any]:
+    counts = {key: int(row[key]) for key in _SHADOW_COUNTS}
+    return {
+        "arm": row["arm"],
+        "real_model_calls": row["real_model_calls"],
+        **counts,
+        "agree_share": _agree_share(counts),
+        "real_usd": _rounded(row["real_usd"], 6),
+        "shadow_usd": _rounded(row["shadow_usd"], 6),
+        "spent_usd": _rounded(row["spent_usd"], 6),
+        "real_s": _rounded(row["real_ms"], 1, 1000),
+        "shadow_s": _rounded(row["shadow_ms"], 1, 1000),
+        "revised_share": _rounded(row["revised_share"], 3),
+    }
+
+
+class ShadowRunsResponse(BaseModel):
+    window: str
+    groups: list[dict[str, Any]]
+    totals: dict[str, Any]
+    notes: list[str]
+
+
+@router.get("/shadow-runs", response_model=ShadowRunsResponse)
+def shadow_runs(
+    window: str = Query("30d", description="1d|7d|30d|all"),
+    admin: dict = Depends(require_admin),
+    _switch: None = Depends(_require_model_routing),
+    repo: Any = Depends(_agent_run_shadows_repo),
+):
+    """How shadow runs compared with the real agent runs they repeated, per model setup (``arm``) and real-run
+    length in model calls (``real_model_calls``): the judge's verdicts, ``agree_share`` (``same`` or
+    ``both_supported`` as a share of judged runs), the average cost and wall time of the real run against the
+    shadow run (judge excluded), what the shadow runs spent with the judge, and the share of revised answers.
+    Reads ``agent_run_shadows``: Postgres-backed instances only (typed 501 otherwise), and only while the
+    ``llm_model_routing`` switch is on (404 otherwise).
+    """
+    if window not in _CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
+    days = _CHAT_COST_WINDOWS[window]
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
+    groups = [_shadow_group(row) for row in repo.summary(since=since)]
+    totals: dict[str, Any] = {key: sum(group[key] for group in groups) for key in _SHADOW_COUNTS}
+    totals["agree_share"] = _agree_share(totals)
+    totals["spent_usd"] = round(sum(group["spent_usd"] or 0.0 for group in groups), 6)
+    notes = [
+        "agree_share counts same and both_supported over judged runs; a run that stopped, failed or could not be "
+        "judged counts in runs only.",
+        "real_usd is the real run's ledger cost; shadow_usd is the shadow run's executor and review cost without "
+        "the judge; spent_usd adds the judge.",
+    ]
+    if not groups:
+        notes.append(
+            "No shadow runs in this window. They need agents on the tools runtime and "
+            "agent_review.shadow.sample_rate and agent_review.shadow.daily_budget_usd above 0."
+        )
+    return {"window": window, "groups": groups, "totals": totals, "notes": notes}
+
+
 @router.get("/llm-calls")
 def llm_calls(
     session_id: str | None = Query(None),

@@ -1636,6 +1636,7 @@ window, use `GET /export`.
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess
+- /api/admin/telemetry/shadow-runs
 - /api/admin/telemetry/summary
 - /api/admin/telemetry/web-journeys
 

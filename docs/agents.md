@@ -277,9 +277,15 @@ UTC. `run_review` is kept for reviews of real runs.
 - the shadow answer, its first 20,000 characters, for checking the judge. The
   real answer is the run's chat message (`session_id`, `turn_id`).
 
-This query shows, per setup and run length, how often the shadow answer
-agreed (`same` or `both_supported`, as a share of the judged runs) and what
-it cost against the real run, judge excluded:
+`agnes admin telemetry shadow-runs [--window 1d|7d|30d|all] [--json]` (REST
+`GET /api/admin/telemetry/shadow-runs`, admins only, while the switch is on;
+the window defaults to 30 days) shows, per setup and real-run length (1-2,
+3-5, 6-10 or 11+ model calls): the runs, those that did not complete, the
+judged ones, `agree_share` (`same` or `both_supported` as a share of the
+judged runs), the count of each other verdict, the average cost and wall time
+of the real run against the shadow run (`real_usd`, `shadow_usd`, judge
+excluded; `spent_usd` adds the judge) and `revised_share`. The same numbers
+in SQL, to slice them further (per agent, say):
 
 ```sql
 SELECT arm,
