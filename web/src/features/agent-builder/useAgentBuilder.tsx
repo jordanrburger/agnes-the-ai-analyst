@@ -165,8 +165,7 @@ export function useAgentBuilder(
     window.location.replace('/agents')
   }, [openId, loaded.error, context.data])
 
-  const othersAgent =
-    !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
+  const othersAgent = !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
   useEffect(() => {
     if (!openId || !othersAgent || !context.data?.viewer.is_admin) return
     window.location.replace(adminInventory(openId))
