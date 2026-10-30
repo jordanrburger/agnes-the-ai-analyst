@@ -7,15 +7,16 @@ contract lives in [`api-reference.md`](api-reference.md); the design is
 ## The `/agents` builder
 
 Everything an owner configures for unattended runs is also in the builder at
-`/agents`, in five sections after **Schedules** (spec §H). They render only for
+`/agents/build`, in five sections after **Schedules** (spec §H). They render only for
 an agent you own — a shared agent's builder is view-and-chat only, and every
 route behind them is owner-scoped — and each one is a thin client of the REST
 API below, so the builder, the CLI and a script can never disagree. The code is
-`app/web/static/js/agents_autonomy.js`, composed by `agents.html`.
+`web/src/features/agent-builder/AutonomySections.tsx`, composed by the React
+builder at `web/src/routes/agents/build.tsx`.
 
 | Section | What it does | API |
 |---|---|---|
-| **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch server-side; no API reports it). | `/api/v1/agents/{slug}/triggers*` |
+| **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch from `GET /api/v1/agent-builder/page-context`). | `/api/v1/agents/{slug}/triggers*` |
 | **Unattended approvals** | Every tool the agent can reach that would ask for approval, grouped by MCP source, each with a "run without asking" toggle, plus one toggle per source that approves all of its tools (`source:<id>`). Mutating tools are flagged: they still need an admin's `allow_mutating` grant. Approvals for tools the agent can no longer reach are kept (they are inert) until you clear them. Saved as one replace. | `GET/PUT /api/v1/agents/{id}/tool-approvals` |
 | **Credentials** | The agent's own credentials: kind, target, last update. Add one for an MCP source you can reach (the source must be in the agent's connection scope, and must use a bearer or basic credential) or a github.com token with its allowed repositories. Values are password fields and never shown again; **Replace** writes a new value (changing a git binding's repositories needs the token again, since the stored one is never read back), **Remove** falls back to your own credential. | `/api/v1/agents/{id}/credentials*` |
 | **Execution** | **Runtime** (where its unattended runs execute, see [Agent runtime](#agent-runtime-sandbox-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine and on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to `sandbox`. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |

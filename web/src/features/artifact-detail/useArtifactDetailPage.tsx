@@ -3,13 +3,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { AppLink, ConfirmAction, type DetailPageProps, type OverflowMenuItem } from '../../patterns'
+import {
+  AppLink,
+  ConfirmAction,
+  StateView,
+  type DetailPageProps,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { AccessSection } from './AccessSection'
-import { reachChoices, reachOf } from './access'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
@@ -18,7 +23,7 @@ import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
-import { atLeast, listHref, metaLine, plural, shareLinks } from './model'
+import { atLeast, listHref, metaLine, plural, reachLabel, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
 import { ShareLinks } from './ShareLinks'
 import { useSettingsSections } from './useSettingsSections'
@@ -51,6 +56,9 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   const mode = panel.settings?.data_mode
   return isDataMode(mode) ? mode : 'none'
 }
+
+const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly unknown[] = []) =>
+  hooks.length + watching.length > 0 ? plural(hooks.length + watching.length, 'webhook') : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 
@@ -91,6 +99,22 @@ export function useArtifactDetailPage(
     queryKey: KEYS.accessRequests(artifactId),
     queryFn: () => client.accessRequests(artifactId),
     enabled: owner,
+  })
+  const manager = page.data ? atLeast(page.data.context.level, 'manage') : false
+  const reads = useQuery({
+    queryKey: KEYS.reads(artifactId),
+    queryFn: () => client.reads(artifactId),
+    enabled: manager,
+  })
+  const webhooks = useQuery({
+    queryKey: KEYS.webhooks(artifactId),
+    queryFn: () => client.webhooks(artifactId),
+    enabled: manager,
+  })
+  const watches = useQuery({
+    queryKey: KEYS.watches(artifactId),
+    queryFn: () => client.watches(artifactId),
+    enabled: page.data !== undefined,
   })
   const settings = useSettingsSections(client, artifactId)
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
@@ -189,6 +213,17 @@ export function useArtifactDetailPage(
     query: page,
     loading: 'Loading artifact',
     notFound: 'This artifact does not exist, or you cannot open it.',
+    failed: (
+      <StateView
+        state="failed"
+        message="Couldn’t load this artifact."
+        action={
+          <Button variant="secondary" onClick={() => void page.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    ),
     sectionsBar: true,
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
@@ -221,6 +256,7 @@ export function useArtifactDetailPage(
           onSelect: () => void copy(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
+        ...(can.owner && !can.trashed ? [{ label: 'Share…', href: '#pd-access' }] : []),
         ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
         ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
         ...(can.setPassword
@@ -285,12 +321,23 @@ export function useArtifactDetailPage(
         menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
       }
     },
-    aside: ({ context }) => {
+    aside: ({ artifact, context }) => {
       return [
         {
           id: 'pd-reach',
           title: 'Who sees what',
-          body: <ReachCard reach={context.reach} isPageAdmin={context.is_page_admin} />,
+          body: (
+            <ReachCard
+              reach={context.reach}
+              isPageAdmin={context.is_page_admin}
+              canShare={atLeast(context.level, 'owner') && artifact.status !== 'trashed'}
+              canChangeData={
+                atLeast(context.level, 'manage') &&
+                artifact.status !== 'trashed' &&
+                Boolean(context.data_panel)
+              }
+            />
+          ),
         },
       ]
     },
@@ -306,12 +353,10 @@ export function useArtifactDetailPage(
           id: 'pd-access',
           title: 'People & access',
           meta: [
-            reachChoices(instanceName, true).find(
-              (c) => c.value === reachOf(artifact, context.public_links),
-            )?.title,
+            reachLabel(artifact, context.public_links),
             plural((context.shared_groups ?? []).length, 'group'),
           ].join(' · '),
-          collapsible: 'closed' as const,
+          collapsible: 'open' as const,
           body: (
             <AccessSection
               api={api}
@@ -414,7 +459,7 @@ export function useArtifactDetailPage(
         {
           id: 'pd-comments-section',
           title: 'Comments',
-          meta: context.threads_open > 0 ? `${context.threads_open} open` : 'none open',
+          meta: `${context.threads_open} open`,
           collapsible: 'open',
           body: (
             <CommentsSection
@@ -424,6 +469,7 @@ export function useArtifactDetailPage(
               trashed={can.trashed}
               head={head}
               foldUrl={context.fold_url}
+              commentsVisible={Boolean(artifact.comments_visible)}
               reviewUrl={artifact.review_url}
               liveVersions={liveVersions}
               onChanged={refresh}
@@ -499,7 +545,10 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-analytics',
                 title: 'Access analytics',
-                meta: artifact.readership_enabled ? 'recording on' : 'recording off',
+                meta: [
+                  artifact.readership_enabled ? 'recording on' : 'recording off',
+                  ...(reads.data ? [plural(reads.data.summary.total, 'open')] : []),
+                ].join(' · '),
                 collapsible: artifact.readership_enabled ? ('open' as const) : ('closed' as const),
                 body: (
                   <AnalyticsSection
@@ -516,7 +565,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-notifications',
                 title: 'Webhooks',
-                meta: 'a URL or your agent hears what happens here',
+                meta: subscriptionsMeta(webhooks.data, watches.data),
                 collapsible: 'closed' as const,
                 body: (
                   <WebhooksSection
@@ -534,7 +583,7 @@ export function useArtifactDetailPage(
                 {
                   id: 'pd-notifications',
                   title: 'Watch this artifact',
-                  meta: 'only you see this',
+                  meta: (watches.data ?? []).length > 0 ? 'Watching' : undefined,
                   collapsible: 'closed' as const,
                   body: (
                     <WatchSection
