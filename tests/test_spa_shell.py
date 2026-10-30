@@ -148,7 +148,7 @@ def test_artifacts_page_opens_only_where_artifacts_can_run(
 ) -> None:
     import src.repositories
 
-    monkeypatch.setattr(spa, "_artifacts_enabled", lambda: True)
+    monkeypatch.setattr(spa, "artifacts_enabled", lambda: True)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
     monkeypatch.setattr(src.repositories, "use_pg", lambda: pg)
     monkeypatch.setattr(spa, "_artifact_settings", dict)
@@ -780,7 +780,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
+            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa.static_url("css/icon_btn.css")]},
             {"path": "/admin/gated", "spa": True, "guard": "always_off"},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},
@@ -1628,7 +1628,7 @@ def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target
     assert r.headers["location"] == target
 
 
-@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", False), ("/agents/schedules", True)])
+@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", True), ("/agents/schedules", True)])
 def test_the_agents_sub_pages_are_not_agent_addresses(seeded_app_fresh, path: str, is_spa: bool) -> None:
     token = seeded_app_fresh["analyst_token"]
     r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
@@ -1649,6 +1649,6 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
         )
 
     r = get(default["id"])
-    assert r.status_code == 307
+    assert r.status_code == 302
     assert r.headers["location"] == "/chat"
     assert get("named-agent").status_code == 200

@@ -55,6 +55,7 @@ class HandedOff:
 @dataclass(frozen=True)
 class Deferred:
     run_after: datetime
+    payload: dict | None = None
 
 
 @dataclass

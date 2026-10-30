@@ -5324,6 +5324,19 @@ other bad field. Removals apply even when the change itself is out of date
 never gives a deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
+A change may carry `declined`: `{reason, by, at}`, sent beside status
+`resolved` when support declined the ticket rather than answering it.
+`reason` is markdown or `null`, `by` the decliner's display name (up to 300
+characters), `at` an ISO-8601 timestamp with an offset. The change must
+carry `issue_key`. Any other shape, or `declined` beside another status,
+refuses the change like any bad field; unknown keys inside it are ignored.
+With the `issue_triage` switch and an enabled rubric, the change applies its
+comments and fields, keeps the report open, hands it to the default
+responder, clears its key into `external_key_history` and releases the key
+(`docs/issue-reporting.md`, "When the support tracker declines a report").
+Otherwise the key is ignored and the change resolves the report as before.
+An instance older than the key ignores it the same way.
+
 A comment `body` may hold up to 65,536 characters, and a longer one refuses
 the batch with `400 invalid_payload` (or, with per-change results, that
 change). That is deliberately wider than the
@@ -5401,9 +5414,10 @@ and listed:
   nothing because the report would not take it (below). Each entry has
   `index`, the change's `issue_id`, its `issue_key` as received, trimmed
   (`null` when the change had none), `reason` and `linked_key`. `reason` is
-  `other_ticket` (the report is linked to the key in `linked_key`) or
+  `other_ticket` (the report is linked to the key in `linked_key`),
   `resolved_unlinked` (the report was resolved here while it had no key;
-  `linked_key` is `null`). Such a change is also counted in `stale` and
+  `linked_key` is `null`) or `released` (the key was released from the
+  report by a decline; `linked_key` is the report's current key, or `null`). Such a change is also counted in `stale` and
   leaves `ok` alone. Re-sending it changes nothing while the report stays as
   it is, so a sender should surface it to a person rather than retry, and
   treat an unknown `reason` the same way. For `other_ticket`, an unlink lets
@@ -5432,6 +5446,12 @@ clears the key so that the next filing or push links the report again. The
 same applies when the tracker changes a ticket's key (a project key rename,
 or a ticket moved to another project): its pushes are ignored until the
 report is unlinked, and the next push then links the new key.
+
+A change whose `issue_key` the report released (or, with no `issue_key`, for
+a report that released any key and has none now) applies nothing, removals
+included, and is counted `stale`, before any other check. Each is logged with
+the issue id and, with per-change results, listed in `ignored_changes` as
+`released`.
 
 A change for a report resolved here while it had no `external_key` applies
 nothing, removals included, and is counted `stale`: the report is not linked,
@@ -5542,6 +5562,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/visibility — `PUT {visibility, password?}` (owner): `instance` or `public`. An optional `password` is set in the same write as the switch to `public`, so a refused password (`400 invalid_content` for an empty one) leaves the visibility unchanged; `409 password_requires_public_link` with `instance`.
 - /api/artifacts/{artifact_id}/password
 - /api/artifacts/{artifact_id}/rotate-link
+- /api/artifacts/{artifact_id}/ask-context — `GET [?v=N]` (signed in; gated as `/artifacts/{ref}/ask` is: a grant, or a signed-in person on the CURRENT share id of a public link; otherwise, or for a `v` that names no published version, `404`) returns what the Ask refusal page shows: `title`, `back_url` (the artifact page, or its reader link for a caller admitted only by the public link) and `discuss_url` (`null` when the caller may not start a chat).
 - /api/artifacts/{artifact_id}/page-context — `GET` (read level, the same `404 artifact_not_found` as the artifact itself) returns what the Artifact detail page shows beyond the artifact row: the caller's `level`, `is_owner`, `is_page_admin`, `owner_label`, `threads_open`, `my_tags` (`null` when labels are unavailable or it is in the trash), `can_edit_summary`, `summary_ai_available`, `tags_link_to_list`, `public_links`, `ask_url`, `edit` (`{state, route, reason, agnes_url}` or `null`) and `reach` (the "Who sees what" card: `who`, `data`, `checks` with `tone` `ok`/`warn`/`danger`, `password_badge`, `password_inert_note`).
 - /api/artifacts/{artifact_id}/cover — the artifact's cover image, always 1200x630. `GET` (read level) returns the image bytes: the uploaded cover, else the one extracted from the head version's `og:image` `data:` URI, else a generated card; `Cache-Control: private, max-age=300`, and `cover_url` on every artifact row carries an `h` parameter that changes with the image. `PUT {image}` (Editor) sets the uploaded cover from a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB, 6000 px per side, 25 megapixels; SVG refused) and returns `{cover_source, cover_url}`; it publishes no version. `DELETE` (Editor) removes it and answers `204`. `400 cover_image_invalid` (with `reason`: `not_a_data_url`, `not_base64`, `svg_refused`, `unsupported_format`, `undecodable`, `dimensions_too_large`, `decompression_bomb`) and `413 cover_image_too_large`. `POST /api/artifacts` accepts the same data URL as optional `cover`. `GET /api/artifacts` rows and `GET /api/artifacts/{id}` carry `cover_source` (`author` | `extracted` | `generated`) and `cover_url`.
 - /api/artifacts/{artifact_id}/restore

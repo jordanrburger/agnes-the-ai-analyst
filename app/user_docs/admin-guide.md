@@ -1295,7 +1295,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   placed in Categories, the page shows **No Conversation Categories yet** with
   the reason (for example that **Group conversations into topics** is off under
   [Instance settings](/admin/server-config)). `agnes admin sessions list
-  --category` takes a Category's name or id.
+  --category` takes a Category's name or id. A chat conversation is analysed
+  once it has had no new message for 5 minutes. With **Use a longer wait after
+  the last message** on, **Wait after the last message** under Session analysis
+  in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
+  once instead of once per burst, and a fresh chat shows up in this page, and
+  yields memory signals, that much later.
 - [Issue reports](/admin/issues): problems people reported. If you turn on
   **failure_issues** under session analysis in
   [Instance settings](/admin/server-config), {{ brand }} also files a report

@@ -22,11 +22,19 @@ export interface SettingsSections {
 }
 
 const slidesIntro = (slides: number | null | undefined, presentation: string | null | undefined) =>
-  slides
-    ? `Slides by the author. This document marks ${slides} slide${slides === 1 ? '' : 's'} of its own; presentation mode plays them exactly as written.${presentation === 'start' ? '' : ' Choose “Open as a presentation” so readers start in it.'}`
-    : slides === 0
-      ? 'Not built as slides. Presentation mode cuts this document into slides at its headings.'
-      : null
+  slides ? (
+    <p>
+      <strong>Slides by the author.</strong> This document marks {slides} slides of its own;
+      presentation mode plays them exactly as written.
+      {presentation === 'start' ? '' : ' Choose “Open as a presentation” so readers start in it.'}
+    </p>
+  ) : slides === 0 ? (
+    <p>
+      <strong>Not built as slides.</strong> Presentation mode cuts this document into slides itself,
+      at its horizontal rules or main headings. A deck published with each slide marked (
+      <code>{'<section class="slide">'}</code>) plays as its author laid it out.
+    </p>
+  ) : null
 
 export function useSettingsSections(
   client: ArtifactDetailApi,
@@ -157,18 +165,22 @@ export function useSettingsSections(
           id: 'pd-readers',
           title: 'For readers',
           meta: readersStatus(artifact, context.author_slides, hidden),
-          collapsible: 'closed',
+          collapsible: 'open',
           body: forms.body(
             {
               id: 'readers',
               title: 'For readers',
-              intro: [
-                'What a reader sees when they open this document — whether it plays as a slide presentation, whether the document menu shows, and which of its shortcuts you choose to show.',
-                slidesIntro(context.author_slides, artifact.presentation),
-                'Hiding a shortcut does not restrict access through its URL.',
-              ]
-                .filter(Boolean)
-                .join(' '),
+              intro: (
+                <>
+                  <p>
+                    What a reader sees when they open this document — whether it plays as a slide
+                    presentation, whether the document menu shows, and which of its shortcuts you
+                    choose to show.
+                  </p>
+                  {slidesIntro(context.author_slides, artifact.presentation)}
+                  <p>Hiding a shortcut does not restrict access through its URL.</p>
+                </>
+              ),
               fields: readerFields,
               values: readersInitial,
               onSubmit: (values) => save(readersBody(values, items), 'Saved'),
@@ -182,7 +194,7 @@ export function useSettingsSections(
           id: 'pd-chat',
           title: `Ask ${brand}`,
           meta: artifact.chat_enabled ? 'On' : 'Off',
-          collapsible: 'closed',
+          collapsible: 'open',
           body: forms.body(
             {
               id: 'chat',

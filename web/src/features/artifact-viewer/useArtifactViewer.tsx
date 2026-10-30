@@ -113,10 +113,15 @@ export function useArtifactViewer(
   api: ApiClient,
   bootstrap: Bootstrap,
   id: string,
+  enabled = true,
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
   const queryClient = useQueryClient()
-  const artifact = useQuery({ queryKey: VIEWER_KEYS.artifact(id), queryFn: client.artifact })
+  const artifact = useQuery({
+    queryKey: VIEWER_KEYS.artifact(id),
+    queryFn: client.artifact,
+    enabled,
+  })
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
@@ -314,7 +319,7 @@ export function useArtifactViewer(
   const hides = readerHides(data, viewer?.level)
   const commentsCtx = {
     api,
-    id,
+    id: enabled ? id : '',
     manage,
     versions: (versions.data ?? []).map((v) => v.number).sort((a, b) => b - a),
     head,

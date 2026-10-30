@@ -18,42 +18,36 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
 })
 
 function ArtifactRoute() {
-  const { bootstrap } = Route.useRouteContext()
-  return bootstrap.artifacts?.viewer === true ? <ArtifactViewerRoute /> : <ArtifactDetailRoute />
-}
-
-function ArtifactViewerRoute() {
-  const { artifact_id } = Route.useParams()
-  const { api, bootstrap } = Route.useRouteContext()
-  const { page, overlays } = useArtifactViewer(api, bootstrap, artifact_id)
-  const bar: typeof page.bar = bootstrap.framed
-    ? (entity) => ({ ...page.bar(entity), back: undefined })
-    : page.bar
-  return (
-    <ViewerPage
-      {...page}
-      bar={bar}
-      loading="Loading artifact…"
-      failed={<StateView size="page" state="failed" message="This artifact couldn’t be loaded." />}
-      notFound={
-        <StateView size="page" state="not_found" message="This artifact no longer exists." />
-      }
-    >
-      {overlays}
-    </ViewerPage>
-  )
-}
-
-function ArtifactDetailRoute() {
   const { artifact_id } = Route.useParams()
   const search = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
-  const page = useArtifactDetailPage(
+  const viewerOn = bootstrap.artifacts?.viewer === true
+  const viewer = useArtifactViewer(api, bootstrap, artifact_id, viewerOn)
+  const detail = useArtifactDetailPage(
     api,
     artifact_id,
     search,
     bootstrap.instance.brand_short || 'Agnes',
     bootstrap.instance.name,
+    !viewerOn,
   )
-  return <DetailPage<ArtifactPage> {...page} />
+  if (viewerOn) {
+    const { page, overlays } = viewer
+    return (
+      <ViewerPage
+        {...page}
+        bar={bootstrap.framed ? (entity) => ({ ...page.bar(entity), back: undefined }) : page.bar}
+        loading="Loading artifact…"
+        failed={
+          <StateView size="page" state="failed" message="This artifact couldn’t be loaded." />
+        }
+        notFound={
+          <StateView size="page" state="not_found" message="This artifact no longer exists." />
+        }
+      >
+        {overlays}
+      </ViewerPage>
+    )
+  }
+  return <DetailPage<ArtifactPage> {...detail} />
 }

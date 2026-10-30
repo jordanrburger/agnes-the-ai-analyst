@@ -355,6 +355,9 @@ SWEEP: dict[str, SweptFlag] = {
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "memory_check_early_stop": SweptFlag(
+        ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_proposal_merge": SweptFlag(
@@ -398,6 +401,9 @@ SWEEP: dict[str, SweptFlag] = {
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "session_analysis_failure_issues": SweptFlag(
         ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "session_analysis_quiet_window": SweptFlag(
+        ("session_analysis", "quiet_window_enabled"), inert_while_off=("session_analysis",)
     ),
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)

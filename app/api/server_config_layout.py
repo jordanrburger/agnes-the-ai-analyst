@@ -1217,6 +1217,23 @@ FIELDS: dict[str, _Field] = {
         "type. Each one is an AI call, so this caps spend "
         "per run. 1 to 10000.",
     },
+    "session_analysis.quiet_window_enabled": {
+        "label": "Use a longer wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turn on to apply the wait below. Off: chat conversations are analysed after 5 quiet minutes.",
+        "control": "toggle",
+    },
+    "session_analysis.quiet_minutes": {
+        "label": "Wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long a chat conversation must be quiet before it is analysed. A longer wait merges "
+        "bursts of one conversation into one AI call. 5 to 1440.",
+    },
     "session_analysis.max_concurrent": {
         "label": "Parallel extractions",
         "area": "server",
@@ -4780,6 +4797,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.check_early_stop": {
+        "label": "Stop memory checks that cannot succeed",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
+        "remaining attempt. The proposal ends as unverified with the reason no lift.",
         "control": "toggle",
     },
     "corporate_memory_v2.settle_unproven": {

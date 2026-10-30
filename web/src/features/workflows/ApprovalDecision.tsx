@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
-import { actionLabel } from './approvalContent'
+import { actionLabel } from './approvalModel'
 import { approvalOriginFacts, DestinationView, SentView } from './ApprovalContent'
 import { ORIGINS_LABEL, ORIGINS_UNAVAILABLE } from './present'
 import { SectionCard } from '../../patterns/SectionCard'

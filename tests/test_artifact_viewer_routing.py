@@ -12,7 +12,13 @@ from tests.test_artifacts_web import (  # noqa: F401
 )
 
 
-def test_switch_on_serves_the_react_viewer(
+def _route_entry(text: str) -> str:
+    head = '{"path":"/artifacts/{artifact_id}"'
+    start = text.index(head)
+    return text[start : text.index("}", start + len(head))]
+
+
+def test_switch_on_opens_the_artifact_as_a_full_screen_viewer(
     web_client,  # noqa: F811
     owner_headers,  # noqa: F811
     fake_service,  # noqa: F811
@@ -22,12 +28,17 @@ def test_switch_on_serves_the_react_viewer(
     pub = _make_pub(fake_service, "Viewer doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="agnes-bootstrap"' in text
-    assert 'id="pd-people-add-input"' not in text
+    assert '"app_screen":true' in _route_entry(text)
 
 
-def test_switch_off_keeps_the_previous_page(web_client, owner_headers, fake_service, monkeypatch):  # noqa: F811
+def test_switch_off_serves_the_artifact_page_inside_the_app(
+    web_client,  # noqa: F811
+    owner_headers,  # noqa: F811
+    fake_service,  # noqa: F811
+    monkeypatch,
+):
     monkeypatch.setattr("app.web.spa.switched_on", lambda route: False)
     pub = _make_pub(fake_service, "Old page doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert 'id="agnes-bootstrap"' not in text
-    assert 'id="pd-people-add-input"' in text
+    assert 'id="agnes-bootstrap"' in text
+    assert "app_screen" not in _route_entry(text)

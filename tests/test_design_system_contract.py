@@ -229,8 +229,6 @@ def test_legacy_primary_token_family_shimmed_in_dark_theme() -> None:
 
 _NO_RAW_HEX_TEMPLATES = (
     # Paper-theme rebrand sweep: page-local colours moved to --ds-* tokens.
-    # (marketplace_plugin_detail.html is intentionally excluded — its dark
-    # hero + terminal-mock retain fixed hex by design.)
     "memory_domain_detail.html",
 )
 
@@ -1229,32 +1227,6 @@ def test_raw_hex_light_background_detector_ignores_dark_literals() -> None:
     assert raw_hex_light_background_offenders(css) == []
 
 
-def test_plugin_detail_chip_icons_are_sized_wherever_the_chip_renders() -> None:
-    """`buildInnerCardChip()` emits ONE chip into TWO structures — the legacy
-    photo card's body and the redesigned object row's trailing meta slot — so its
-    stylesheet must be scoped to the page, not to `.inner-card`.
-
-    The regression: the redesign moved the chip into `.detail-object__meta`,
-    outside `.inner-card`, and the whole rule block (including
-    `width: 13px; height: 13px` on the inline SVGs) stopped matching. Inline SVG
-    with a `viewBox` and no dimensions falls back to the intrinsic
-    replaced-element box, so each glyph rendered at ~160px — three of them across
-    the row, in a chip meant to be 13px punctuation.
-    """
-    src = (TEMPLATES / "marketplace_plugin_detail.html").read_text()
-    # The redesigned renderer really does put the chip outside `.inner-card` —
-    # if this changes, the rest of this test is asserting about nothing. Matched
-    # loosely (bare call or hoisted local) so this stays a check on WHERE the
-    # chip lands, not on how the renderer spells it.
-    assert re.search(r'class="detail-object__meta">\$\{\s*(?:chip|buildInnerCardChip\(it\))\s*\}', src), (
-        "the object-row renderer no longer wraps the chip in .detail-object__meta"
-    )
-    assert ".plugin-detail .inv-chip svg" in src, "the chip's SVG size rule is missing"
-    assert ".inner-card .inv-chip" not in src, (
-        "chip rules are scoped to .inner-card again — the object-row chip loses all of them, including the SVG size"
-    )
-
-
 # --------------------------------------------------------------------------- #
 # #497 §1 — native-dialog contract guard.
 #
@@ -1286,9 +1258,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #   - `_legacy`-suffixed templates are frozen byte-for-byte (repo
 #     convention) and stay grandfathered until the legacy page itself is
 #     retired, not "fixed" in place.
-#   - agents.html keeps exactly one `window.confirm(` on purpose —
-#     tests/test_ui_layout_theme.py asserts it is present on /agents — so it
-#     stays grandfathered here rather than converted.
 #   - A few entries (_app_scripts.html, admin_marketplaces.html,
 #     admin_tables.html, catalog_legacy.html) match only inside a `//` or
 #     `<!-- -->` comment that talks ABOUT confirm()/alert() rather than
@@ -1304,7 +1273,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "agents.html",
     "agents_legacy.html",
     "catalog_legacy.html",
     "data_app_detail_legacy.html",

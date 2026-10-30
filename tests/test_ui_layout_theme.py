@@ -235,42 +235,6 @@ class TestRailOptIn:
         assert resp.status_code == 307
         assert resp.headers["location"] == "/library"
 
-    def test_agents_page_opens_builder_from_query(self, web_client, admin_cookie, monkeypatch):
-        """The builder is an in-page view, so the Library reaches it through
-        query params: `?new=1` (the "Build an agent" CTA) lands straight in the
-        builder on a fresh agent, and `?open=<id>` (the Library's agent cards)
-        opens that agent. Without this the page always rendered the LIST and
-        both deep links silently dead-ended one click short of the builder."""
-        resp = web_client.get("/agents/build", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert "routeFromQuery" in text
-        assert "params.get('open')" in text
-        assert "params.get('new')" in text
-        # Boot routes through the query BEFORE falling back to the list.
-        assert "if (!routeFromQuery()) renderList();" in text
-        # One-shot — the param is stripped so a reload can't mint a second agent.
-        assert "params.delete('new')" in text
-        # `?new=1` shares the create path with the "+ New agent" button rather
-        # than rendering an unsaved shell (the server owns the id).
-        assert "createAgent(null)" in text
-
-    def test_agent_builder_has_delete_action(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/agents/build", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
-        assert fn, "headActionsHtml not found"
-        existing = fn.group(1).rsplit("return headerStatusPill(a) +", 1)[-1]
-        assert existing.index("data-ag-build-menu") < existing.index("data-ag-save")
-        menu = re.search(r"function builderMenuActions\(a\) \{(.*?)\n  \}", text, re.DOTALL)
-        assert menu, "builderMenuActions not found"
-        assert "deleteAgent(a.id, { confirm: true })" in menu.group(1)
-        assert "ownership.kind !== 'default'" in menu.group(1)
-        assert "window.confirm(" in text
-        assert "if (isNewAgent) {" in text
-        assert "baseline = null; isNewAgent = false;" in text
-
     def test_agents_page_requires_auth(self, web_client, monkeypatch):
         resp = web_client.get("/agents", follow_redirects=False)
         assert resp.status_code in (302, 303, 307, 401, 403)
@@ -1455,34 +1419,6 @@ class TestDetailPageTemplateIsShared:
     default instance — there is only this template now.)
     """
 
-    # (path-builder key, the type badge the header must print)
-    PAPER_PAGES = (("/marketplace/curated/agnes-builtin/agnes-analyst", "Plugin"),)
-
-    def test_every_detail_page_speaks_the_panels_language(self, web_client, admin_cookie, monkeypatch):
-        """`detail--panels` is the scaffold's shared default, not a per-page
-        opt-in — a default each page has to remember to ask for is a default
-        that drifts."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        path = "/marketplace/curated/agnes-builtin/agnes-analyst"
-        resp = web_client.get(path, cookies=admin_cookie)
-        assert resp.status_code == 200, path
-        assert "detail--panels" in resp.text, f"{path} is not on the shared container language"
-        assert "detail-cols" in resp.text, f"{path} is missing the two-column shell"
-        assert "detail-aside" in resp.text, f"{path} is missing the rail"
-
-    def test_the_marketplace_pages_render_through_the_shared_hero(self, web_client, admin_cookie, monkeypatch):
-        """They used to hand-write the header. The tell is the type badge and
-        the overflow menu, which only the shared hero emits."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        text = web_client.get("/marketplace/curated/agnes-builtin/agnes-analyst", cookies=admin_cookie).text
-        assert 'class="detail-type"' in text, "the plugin header must name the resource type"
-        assert ">Plugin<" in text
-        assert '<details class="detail-menu">' in text, "secondary actions belong in the overflow menu"
-        # The hydration hooks survived the move onto the shared hero.
-        assert 'id="hero-name"' in text
-        assert 'id="hero-icon"' in text
-        assert 'id="details-list"' in text
-
     def test_shared_concepts_use_one_component_each(self):
         """Sharing, versions, the admin ladder and 'what is inside this' are
         defined once in the scaffold. A page that re-specifies one of them
@@ -1491,21 +1427,8 @@ class TestDetailPageTemplateIsShared:
         for macro in (
             "macro visibility_chip(",
             "macro side_sharing(",
-            "macro version_timeline(",
-            "macro store_menu(",
-            "macro objects(",
         ):
             assert macro in scaffold, f"the shared scaffold is missing `{macro}`"
-
-        # The store-entity action ladder existed twice, byte-similar, on the
-        # plugin and the skill/agent pages. Neither may rebuild it.
-        for page in (
-            "app/web/templates/marketplace_plugin_detail.html",
-            "app/web/templates/marketplace_item_detail.html",
-        ):
-            assert "detail.store_menu(" in open(page).read(), (
-                f"{page} must reach the Edit/Archive/Hard-delete ladder through the shared macro"
-            )
 
 
 class TestRedesignedPageContracts:
@@ -1670,18 +1593,6 @@ class TestDetailPageParity:
     #: pages, so a later edit can't silently drop it again.
     FORKED_PAIR_INVARIANTS = (
         (
-            "marketplace_plugin_detail",
-            "own_private",
-            "#1177 — the author's own Private row sits at 'hidden' and must stay deletable",
-        ),
-        ("marketplace_item_detail", "own_private", "#1177 — same gate on the skill/agent page"),
-        (
-            "marketplace_plugin_detail",
-            "d.installable !== true",
-            "#1178 — install is gated on the server-resolved flag, not on the status alone",
-        ),
-        ("marketplace_item_detail", "d.installable !== true", "#1178 — same gate on the skill/agent page"),
-        (
             "library_detail",
             "/f/",
             "the per-file page's only entry point — without it, "
@@ -1739,9 +1650,3 @@ class TestSidebarShortcutsMenusAndCounts:
         assert "modalOpen()" in handler
         assert 'getElementById("new-chat")' in handler and "link.click()" in handler
         assert 'document.addEventListener("keydown", startNewChat);' in js
-
-
-
-
-
-
