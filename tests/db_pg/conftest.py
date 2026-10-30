@@ -433,10 +433,16 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
 
 @pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
-    yield
     if "pg_engine_with_schema" not in request.fixturenames:
+        yield
         return
     engine: Engine = request.getfixturevalue("pg_engine_with_schema")
+    _truncate_user_tables(engine)
+    yield
+    _truncate_user_tables(engine)
+
+
+def _truncate_user_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         tables = [
             row[0]
