@@ -566,7 +566,7 @@ def request_done(channel: dict, request_id: str, *, turn_id: str | None, actor_u
     if row is None or row["channel_id"] != channel["id"]:
         raise CollaborativeError(404, "request_not_found")
     if row["status"] != REQUEST_OPEN:
-        raise CollaborativeError(409, "request_not_open", status=row["status"])
+        raise CollaborativeError(409, "request_not_open", current_status=row["status"])
     done = repo.mark_request_done(request_id)
     if done is None:
         raise CollaborativeError(409, "request_not_open", status=REQUEST_DONE)

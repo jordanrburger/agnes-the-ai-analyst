@@ -104,26 +104,6 @@ def collaborative_sessions_enabled() -> bool:
     return shared_context_enabled()
 
 
-GUARD_RAIL_CLASSIFIER_ENGINES = ("llm", "jev")
-DEFAULT_GUARD_RAIL_CLASSIFIER_ENGINE = "llm"
-
-
-def guard_rail_classifier_engine() -> str:
-    from app.instance_config import get_value
-
-    raw = get_value("chat_channels", "guard_rail_classifier", default=DEFAULT_GUARD_RAIL_CLASSIFIER_ENGINE)
-    engine = str(raw or "").strip().lower()
-    return engine if engine in GUARD_RAIL_CLASSIFIER_ENGINES else DEFAULT_GUARD_RAIL_CLASSIFIER_ENGINE
-
-
-def guard_rail_classifier_url() -> str | None:
-    from app.instance_config import get_value
-
-    raw = get_value("chat_channels", "guard_rail_classifier_url", default=None)
-    url = raw.strip() if isinstance(raw, str) else ""
-    return url or None
-
-
 def guard_rail_classifier_model() -> str | None:
     from app.instance_config import get_value
 

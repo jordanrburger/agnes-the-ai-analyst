@@ -14,7 +14,8 @@ collab_app = typer.Typer(
     help=(
         "Work in one session with several people, each lending their own harness.\n\n"
         "A Collaborative Session is a conversation of yours promoted into a session other people join. Everyone who "
-        "accepts lends their whole harness (connections, data, Store skills, memory notes, standing instructions); "
+        "accepts lends the read-only part of their harness they pick (connections, data, Store skills; never memory "
+        "notes, standing instructions or the Personal Knowledge Repository); "
         "every use runs as that person and is checked against their guard rails. Each member "
         "gets a member session beside the main session; read and post with `agnes channel messages|post "
         "<thread id>`. Where Collaborative Sessions are off the server answers `collaborative_sessions_disabled`."
@@ -67,7 +68,7 @@ def _require_consent(consent: bool, hint: str, *, as_json: bool) -> None:
     if not consent:
         _typed_error(
             "contribution_consent_required",
-            f"Pass --consent to confirm you lend your whole harness under your guard rails; {hint}.",
+            f"Pass --consent to confirm you lend what you picked under your guard rails; {hint}.",
             as_json=as_json,
         )
 
@@ -79,9 +80,8 @@ def _harness_counts(harness: dict) -> str:
         parts.append(f"{len(connections)} connection(s): " + ", ".join(c.get("name", "") for c in connections))
     if harness.get("tables") or harness.get("collections"):
         parts.append(f"{harness.get('tables', 0)} table(s), {harness.get('collections', 0)} collection(s)")
-    for key, word in (("skills", "skill(s)"), ("memory_notes", "memory note(s)"), ("instructions", "instruction(s)")):
-        if harness.get(key):
-            parts.append(f"{harness[key]} {word}")
+    if harness.get("skills"):
+        parts.append(f"{harness['skills']} skill(s)")
     return "; ".join(parts) or "nothing usable right now"
 
 
@@ -199,8 +199,7 @@ def collab_show(
 def _promoted(body: dict) -> str:
     agent = body.get("agent") or {}
     lines = [f"Created Collaborative Session {body.get('id')}: {body.get('title')}"]
-    allowed = " (now allowed in channels)" if body.get("agent_allowed_in_channels") else ""
-    lines.append(f"Agent: {agent.get('name') or agent.get('slug') or agent.get('id')}{allowed}")
+    lines.append(f"Agent: {agent.get('name') or agent.get('slug') or agent.get('id')}")
     imported = body.get("imported_messages")
     count = f", starting with {imported} imported message(s)" if imported else ""
     lines.append(f"Main session: {body.get('main_thread_id')}{count} (agents only)")
@@ -270,7 +269,7 @@ def collab_promote(
     Give --conversation for an Agnes conversation or --session for a Claude Code or Codex session on this machine
     (`--session current` inside one); with neither the main session starts empty. The source stays as it is; the
     main session starts with its user and assistant messages (tool calls and their output are left out, secrets
-    are redacted). You become the owner and lend your whole harness under your own guard rails (give exactly one
+    are redacted). You become the owner and lend what you pick (--lend-connection, --lend-data, --lend-skills) under your own guard rails (give exactly one
     of --guard-rails and --guard-rails-file), and every person in --invite gets an invitation. --consent is
     required.
     """

@@ -1340,7 +1340,7 @@ What a member lends to a Collaborative Session when they accept, as they pick it
 _Avoid_: Context, toolbox, credentials, account
 
 **Decision Function**:
-The model that decides every use of a lent Harness against the lender's Guard Rails Document before it runs: allow, refuse, or ask the lender with a proposed answer. It writes nothing in the session; the agent does. The lender's answers are kept as precedents. Also called JEV after the first model of this kind.
+The model that decides every use of a lent Harness against the lender's Guard Rails Document before it runs: allow, refuse, or ask the lender with a proposed answer. It writes nothing in the session; the agent does. The lender's answers are kept as precedents. Fixed rules run before it, so it only decides reads inside what the lender lent.
 _Avoid_: Classifier (in user-facing text), approval, moderator, guard
 
 **Guard Rail Question**:

@@ -199,7 +199,7 @@ def _engine_tools() -> bool:
     return getattr(provider, "provides_own_credentials", False) is True
 
 
-def _session_agent(conversation: Any, user: dict) -> tuple[dict, bool]:
+def _session_agent(conversation: Any, user: dict) -> dict:
     from src.chat_channels import rules
     from src.repositories import agents_repo
 
@@ -212,17 +212,14 @@ def _session_agent(conversation: Any, user: dict) -> tuple[dict, bool]:
         and rules.agent_unavailable_code(agent["id"]) is None
         and rules.user_may_run_agent(user["id"], agent["id"])
     ):
-        return agent, False
+        return agent
     default = agents.get_or_create_default(user["id"])
-    allowed = False
     if not bool(default.get("allow_in_channels")):
-        _channels().set_agent_allows_channels(default["id"], True)
-        default = agents.get_by_id(default["id"]) or default
-        allowed = True
+        raise CollaborativeError(403, "agent_not_allowed_in_channels", agent_slug=default.get("slug"))
     rules.prime_agents({default["id"]: default})
     if default.get("deleted_at") is not None or not rules.user_is_active(str(default.get("owner_user_id") or "")):
         raise CollaborativeError(409, "collaborative_session_agent_unavailable")
-    return default, allowed
+    return default
 
 
 def _own_harness(channel: dict, user: dict) -> dict | None:
@@ -537,7 +534,7 @@ def promote(
         if conversation is None or artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
             raise CollaborativeError(422, "artifact_not_in_conversation", artifact_id=artifact)
         _require_artifact_editable(artifact, user)
-    agent, allowed = _session_agent(conversation, user)
+    agent = _session_agent(conversation, user)
     channels = _channels()
     try:
         channel = channels.create_channel(
@@ -583,7 +580,7 @@ def promote(
     if artifact:
         grant_artifact_access(channel, user)
     invitations = invite(channel, user, people, message)
-    return {"channel": channel, "imported": imported, "agent_allowed_in_channels": allowed, "invitations": invitations}
+    return {"channel": channel, "imported": imported, "invitations": invitations}
 
 
 def _require_artifact_editable(artifact_id: str, user: dict) -> None:
@@ -626,7 +623,7 @@ def accept(
 
     invitation, channel = _invitation_for(invitation_id, user, session_id=session_id)
     if invitation["status"] != INVITATION_PENDING:
-        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
     if not consent:
         raise CollaborativeError(422, "contribution_consent_required")
     if channel.get("archived_at") is not None:
@@ -637,7 +634,7 @@ def accept(
         raise CollaborativeError(422, "member_lacks_chat")
     _require_room_for_harness(channel, user)
     if _repo().answer_invitation(invitation_id, status=INVITATION_ACCEPTED) is None:
-        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
     channels = _channels()
     try:
         channels.add_member(
@@ -684,10 +681,10 @@ def decline(invitation_id: str, user: dict, *, session_id: str) -> dict:
 
     invitation, _channel = _invitation_for(invitation_id, user, session_id=session_id)
     if invitation["status"] != INVITATION_PENDING:
-        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
     answered = _repo().answer_invitation(invitation_id, status=INVITATION_DECLINED)
     if answered is None:
-        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
     return answered
 
 
@@ -701,10 +698,10 @@ def cancel_invitation(channel: dict, invitation_id: str, user: dict, *, manager:
     if not manager and invitation["invited_by_user_id"] != user["id"]:
         raise CollaborativeError(403, "channel_role_required", required=["owner", "manager"])
     if invitation["status"] != INVITATION_PENDING:
-        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
     answered = repo.answer_invitation(invitation_id, status=INVITATION_CANCELLED)
     if answered is None:
-        raise CollaborativeError(409, "invitation_not_pending", status=invitation["status"])
+        raise CollaborativeError(409, "invitation_not_pending", current_status=invitation["status"])
     return answered
 
 
@@ -759,8 +756,6 @@ def harness_view(r: cc.Resolved) -> dict:
         "tables": len(r.tables),
         "collections": len(r.collections),
         "skills": len(a.get("skills") or []),
-        "memory_notes": len(a.get("notes") or []),
-        "instructions": len(a.get("instructions") or []),
         "scope": cc.harness_scope(r.contribution.get("options")),
     }
 
@@ -815,9 +810,7 @@ def invitation_views(channel: dict, rows: list[dict], info: dict | None = None) 
     ]
 
 
-def detail_view(
-    channel: dict, user: dict, *, agent_allowed_in_channels: bool = False, imported_messages: int | None = None
-) -> dict:
+def detail_view(channel: dict, user: dict, *, imported_messages: int | None = None) -> dict:
     from src.repositories import agents_repo, users_repo
     from src.repositories.chat_channel_contributions_pg import LIVE_STATUSES
     from src.repositories.collaborative_sessions_pg import INVITATION_CANCELLED
@@ -863,7 +856,6 @@ def detail_view(
         "artifact_id": channel.get("artifact_id"),
         "source_conversation_id": channel.get("source_conversation_id"),
         "consent_text": CONSENT_TEXT,
-        "agent_allowed_in_channels": agent_allowed_in_channels,
         "imported_messages": imported_messages,
         "members": member_views,
         "invitations": invitation_views(channel, invitations, info),

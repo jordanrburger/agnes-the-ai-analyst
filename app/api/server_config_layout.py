@@ -4621,6 +4621,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
+    "features.channel_shared_context_enabled": {
+        "label": "Let people share their own context in channels and sessions",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Members bring their own items to a channel, and a chat can become a Collaborative Session where invited people lend a read-only part of their harness under their own guard rails. Needs Chat Channels. Off by default.",
+    },
     "features.agent_glass_avatars_enabled": {
         "label": "Show glass-bot avatars for agents",
         "area": "server",
@@ -4690,20 +4697,6 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Which kinds of things members may contribute to contributed channels. Empty means every kind.",
-    },
-    "chat_channels.guard_rail_classifier": {
-        "label": "What checks guard rails in Collaborative Sessions",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Decides each use of a member's lent harness against their guard rails: the configured model (llm) or a decision model (jev). A use it cannot decide is refused.",
-    },
-    "chat_channels.guard_rail_classifier_url": {
-        "label": "Decision model address",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Base URL of the decision model used when guard rails are checked by jev. Its API key, if any, is the vault row guard_rail_classifier_key.",
     },
     "features.autonomous_agent_enabled": {
         "label": "Let agents work on their own",

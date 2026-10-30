@@ -4918,25 +4918,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every use."
             ),
         },
-        "guard_rail_classifier": {
-            "kind": "select",
-            "default": "llm",
-            "options": ["llm", "jev"],
-            "hint": (
-                "What decides each use of a member's lent harness in a Collaborative Session against their "
-                "guard rails: llm asks the instance's configured model, jev asks a decision model at "
-                "guard_rail_classifier_url. When it cannot answer, the use is refused. Read on every call."
-            ),
-        },
-        "guard_rail_classifier_url": {
-            "kind": "string",
-            "default": None,
-            "hint": (
-                "Base URL of the decision model used when guard_rail_classifier is jev; Agnes posts to "
-                "<url>/v1/systemone. Its API key, if it needs one, is the vault row "
-                "guard_rail_classifier_key. Read on every call."
-            ),
-        },
         "guard_rail_classifier_model": {
             "kind": "string",
             "default": None,
@@ -7351,6 +7332,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "member may read. Needs agent conversations. OFF answers 404 chat_channels_disabled on every "
                 "channel route and cancels running channel turns; nothing is deleted. Turn on only once every "
                 "gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "channel_shared_context_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "channel_shared_context_enabled", False),
+            "hint": (
+                "Contributed channels and Collaborative Sessions: members bring their own items to a channel, and "
+                "a chat can be promoted into a session where invited people lend a read-only part of their "
+                "harness under their own guard rails. Needs Chat Channels. Postgres only. OFF answers 404 on the "
+                "routes and refuses new turns; nothing is deleted."
             ),
         },
         "agent_topics_enabled": {

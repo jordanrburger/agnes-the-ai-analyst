@@ -53934,16 +53934,6 @@
             "title": "Contribution Id",
             "type": "string"
           },
-          "instructions": {
-            "default": 0,
-            "title": "Instructions",
-            "type": "integer"
-          },
-          "memory_notes": {
-            "default": 0,
-            "title": "Memory Notes",
-            "type": "integer"
-          },
           "scope": {
             "anyOf": [
               {
@@ -96204,11 +96194,6 @@
         "properties": {
           "agent": {
             "$ref": "#/components/schemas/AgentOut"
-          },
-          "agent_allowed_in_channels": {
-            "default": false,
-            "title": "Agent Allowed In Channels",
-            "type": "boolean"
           },
           "archived": {
             "title": "Archived",
@@ -216002,7 +215987,7 @@
     },
     "/api/v1/channel-seat/collab/requests/{request_id}/done": {
       "post": {
-        "description": "For the session's agent in the main session only: mark a member request done, when the answer from the member's session arrived. `409 main_session_only`, `404 request_not_found`, `409 request_not_open` with its `status`.",
+        "description": "For the session's agent in the main session only: mark a member request done, when the answer from the member's session arrived. `409 main_session_only`, `404 request_not_found`, `409 request_not_open` with its `current_status`.",
         "operationId": "seat_member_request_done_api_v1_channel_seat_collab_requests__request_id__done_post",
         "parameters": [
           {
@@ -216123,7 +216108,7 @@
     },
     "/api/v1/channel-seat/context/{contribution_id}": {
       "get": {
-        "description": "For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of the member's view, and `item` reads one piece of it: `note:<id>`, `skill:<id>` or `instructions`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. In a Collaborative Session a read of a piece of the member's view is first decided against the member's guard rails: `403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked (`question_id`, `lender`, `proposal`), `403 guard_rail_classifier_unavailable` when no decision could be made. `409 contribution_unusable` with the reason when it stopped working.",
+        "description": "For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of what the member lent, and `item` reads one of its skills, `skill:<id>`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. A lent harness never carries memory notes, standing instructions or a Personal Knowledge Repository. In a Collaborative Session every read of a lent harness is first decided against the member's guard rails: `403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked (`question_id`, `lender`, `proposal`), `403 guard_rail_classifier_unavailable` when no decision could be made and the read is outside what the member lent. `409 contribution_unusable` with the reason when it stopped working.",
         "operationId": "seat_read_api_v1_channel_seat_context__contribution_id__get",
         "parameters": [
           {
@@ -216205,7 +216190,7 @@
     },
     "/api/v1/channel-seat/context/{contribution_id}/call": {
       "post": {
-        "description": "For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). A contributed connection offers only the read-only tools its contributor picked. A lent harness offers every tool of the member's connections, writes included: each call is first decided against the member's guard rails (`403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked and carries `question_id`, `lender` and `proposal`, `403 guard_rail_classifier_unavailable` when no decision could be made), and a call that changed something is noted in the main session, except your own harness used in your own member session. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`.",
+        "description": "For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). A contributed connection offers only the read-only tools its contributor picked. A lent harness offers only the read-only tools of the connections its member picked. A call that would change something, or a tool that deletes, grants, sends or administers, is refused before anything else (`403 contribution_guard_rail`). Every other call is decided against the member's guard rails (`403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked and carries `question_id`, `lender` and `proposal`); when no decision can be made, a read inside what the member lent goes ahead and anything else is refused with `403 guard_rail_classifier_unavailable`. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`.",
         "operationId": "seat_call_api_v1_channel_seat_context__contribution_id__call_post",
         "parameters": [
           {
@@ -219008,7 +218993,7 @@
         ]
       },
       "post": {
-        "description": "Promote one of the caller's conversations, or a Claude Code or Codex session (`session`: its tool, session id and user and assistant messages; `source_conversation_id` becomes `<tool>:<session id>`), into a Collaborative Session; with neither, the main session starts empty. Giving both is `422 promote_source_ambiguous`. A Collaborative Session is a contributed channel of kind `collaborative_session` whose main session starts with the conversation's transcript (each imported message carries `imported_from_conversation_id`), with the caller as owner lending their whole harness under their own `guard_rails` (required, Markdown, no secrets), their member session, and one pending invitation per invitee (emails or user ids, at most 20, each notified in their inbox and by Slack or Telegram where linked). The agent is the conversation's agent when the caller may run it and its owner allows channels, else the caller's default agent, which is allowed in channels on the spot (`agent_allowed_in_channels`). `goal` defaults to the title; `artifact_id` must be one the conversation wrote. `consent` must be true. The conversation stays as it is. `404 conversation_not_found`, `409 conversation_not_promotable` (a co-session, a channel seat or an agent's conversation, with `reason`), `409 conversation_already_promoted` with `collaborative_session_id`, `409 collaborative_session_agent_unavailable`, `422 guard_rails_required|guard_rails_too_long|guard_rails_contains_secret`, `422 contribution_consent_required`, `422 invitee_not_found|invitee_lacks_chat|invitee_is_you|too_many_invitees` naming the `invitee`, `422 artifact_not_in_conversation`.",
+        "description": "Promote one of the caller's conversations, or a Claude Code or Codex session (`session`: its tool, session id and user and assistant messages; `source_conversation_id` becomes `<tool>:<session id>`), into a Collaborative Session; with neither, the main session starts empty. Giving both is `422 promote_source_ambiguous`. A Collaborative Session is a contributed channel of kind `collaborative_session` whose main session starts with the conversation's transcript (each imported message carries `imported_from_conversation_id`), with the caller as owner lending the part of their harness they pick (`scope`) under their own `guard_rails` (required, Markdown, no secrets), their member session, and one pending invitation per invitee (emails or user ids, at most 20, each notified in their inbox and by Slack or Telegram where linked). The agent is the conversation's agent when the caller may run it and its owner allows channels, else the caller's default agent, which its owner must already allow in channels (`403 agent_not_allowed_in_channels` with `agent_slug` otherwise; promotion never changes that setting). `goal` defaults to the title; `artifact_id` must be one the conversation wrote. `consent` must be true. The conversation stays as it is. `404 conversation_not_found`, `409 conversation_not_promotable` (a co-session, a channel seat or an agent's conversation, with `reason`), `409 conversation_already_promoted` with `collaborative_session_id`, `409 collaborative_session_agent_unavailable`, `422 guard_rails_required|guard_rails_too_long|guard_rails_contains_secret`, `422 contribution_consent_required`, `422 invitee_not_found|invitee_lacks_chat|invitee_is_you|too_many_invitees` naming the `invitee`, `422 artifact_not_in_conversation`.",
         "operationId": "create_collaborative_session_api_v1_collaborative_sessions_post",
         "parameters": [
           {
@@ -219669,7 +219654,7 @@
     },
     "/api/v1/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept": {
       "post": {
-        "description": "Accept an invitation: the caller joins as a member, their `guard_rails` are stored (left out: the drafted text as it is), their whole harness is lent as one `harness` contribution, their member session is created and the main session gets a `member_joined:<user_id>` note. `consent` must be true. `404 invitation_not_found` (not the caller's), `409 invitation_not_pending` with its `status`, `422 guard_rails_*`, `422 contribution_consent_required`, `422 member_lacks_chat`, `409 member_limit_reached`, `409 channel_archived`.",
+        "description": "Accept an invitation: the caller joins as a member, their `guard_rails` are stored (left out: the drafted text as it is), the part of their harness they pick (`scope`) is lent as one `harness` contribution, their member session is created and the main session gets a `member_joined:<user_id>` note. `consent` must be true. `404 invitation_not_found` (not the caller's), `409 invitation_not_pending` with its `current_status` (also when two accepts race), `422 guard_rails_*`, `422 contribution_consent_required`, `422 member_lacks_chat`, `409 member_limit_reached`, `409 channel_archived`.",
         "operationId": "accept_collaborative_session_invitation_api_v1_collaborative_sessions__session_id__invitations__invitation_id__accept_post",
         "parameters": [
           {

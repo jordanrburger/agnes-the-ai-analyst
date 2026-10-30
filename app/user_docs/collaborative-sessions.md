@@ -1,6 +1,6 @@
 ---
 title: "Collaborative Sessions: one session, several people, each with their own harness"
-summary: Promote a conversation of yours into a session other people join, each lending their whole harness under their own guard rails.
+summary: Promote a conversation of yours into a session other people join, each lending a read-only part of their harness under their own guard rails.
 section: Building with Agnes
 order: 16
 requires: collaborative_sessions
@@ -12,9 +12,9 @@ In a chat, open **⋯** and choose **Make collaborative** to start one, or **Col
 
 A **Collaborative Session** is one session that several people work in with one agent. You start it by promoting a conversation of yours and inviting people; the conversation itself stays as it is.
 
-Everyone who accepts **lends what they pick**: connections they are signed in to, the tables and collections they can read, their Store skills. Nothing they leave unticked is lent, and memory notes and standing instructions are never lent. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. Only tools that read are lent: nothing in a harness can create, send or delete anything.
+Everyone who accepts **lends what they pick**: connections they are signed in to, the tables and collections they can read, their Store skills. Nothing they leave unticked is lent, and memory notes, standing instructions and the Personal Knowledge Repository are never lent. Every use runs **as that person**, with their own access, and is checked against **their guard rails** first. Only tools that read are lent: nothing in a harness can create, send or delete anything.
 
-It is built on [channels where everyone brings their own things](/documentation/channel-contributions): instead of sharing items one by one, each member lends everything at once and sets the rules in one document.
+It is built on [channels where everyone brings their own things](/documentation/channel-contributions): instead of sharing items one by one, each member picks what they lend at once and sets the rules in one document.
 
 ## Promote a conversation
 
@@ -33,7 +33,7 @@ The invitation arrives in your inbox, and by Slack or Telegram where you linked 
 
 ## Guard rails
 
-Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind every use of your harness for the other members and everything the agent does in the main session: nobody can make the agent use your harness against them. In your own member session your own harness is yours, as in your own chat: no guard rails and no questions.
+Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind every use of your harness for the other members and everything the agent does in the main session: nobody can make the agent use your harness against them. Your guard rails also apply to your own use of your harness in your own member session, because everyone in the session can read it.
 
 Never put a password, token or key in your guard rails; text that looks like one is refused.
 

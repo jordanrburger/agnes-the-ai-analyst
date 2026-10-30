@@ -16,6 +16,8 @@ const ERRORS: Record<string, string> = {
   conversation_not_promotable: 'This chat cannot become a Collaborative Session.',
   conversation_already_promoted: 'This chat is already a Collaborative Session.',
   collaborative_session_agent_unavailable: 'No agent can run this session for you.',
+  agent_not_allowed_in_channels:
+    'Your agent is not allowed in shared sessions. Allow it in channels on its settings first.',
   invitation_not_pending: 'This invitation was already answered.',
   invitation_not_found: 'This invitation is no longer there.',
   member_lacks_chat: 'You cannot use chat here, so you cannot join.',

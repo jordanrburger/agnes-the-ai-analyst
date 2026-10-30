@@ -37,34 +37,6 @@ def test_lenders_for_query_picks_the_asker_first_then_the_earliest_member_per_ta
     assert gate.lenders_for_query(ctx, "select 1; select 2", "asker") is None
 
 
-def test_own_harness_in_own_member_session_skips_the_decision_function(monkeypatch):
-    import src.repositories as repos
-
-    threads = {"th-ana": {"id": "th-ana", "member_session_user_id": "u-ana"}, "th-main": {"id": "th-main"}}
-    monkeypatch.setattr(repos, "chat_channel_repo", lambda: SimpleNamespace(get_thread=lambda tid: threads.get(tid)))
-    monkeypatch.setattr(gate, "classify", lambda request: (_ for _ in ()).throw(AssertionError("classifier called")))
-    monkeypatch.setattr(gate, "applies", lambda r, channel: True)
-    r = SimpleNamespace(
-        contribution={"id": "c1", "contributed_by_user_id": "u-ana"}, guard_rails=[], contributor_name="Ana"
-    )
-    own = SimpleNamespace(actor_user_id="u-ana", thread_id="th-ana", turn_id=None)
-
-    verdict = gate.decide(
-        r,
-        channel={"id": "ch1"},
-        principal=own,
-        tool="calendar_cancel_event",
-        arguments={},
-        description="",
-        mutating=True,
-        how="tool",
-    )
-
-    assert verdict is not None and verdict.decision == "allow" and verdict.engine == gate.ENGINE_OWN_SESSION
-    assert not gate.own_member_session(SimpleNamespace(actor_user_id="u-ana", thread_id="th-main"), "u-ana")
-    assert not gate.own_member_session(SimpleNamespace(actor_user_id="u-petr", thread_id="th-ana"), "u-ana")
-
-
 def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_allows_to_the_asker():
     rails = "My GitHub only for issues about the offsite."
     args = {"owner": "keboola", "repo": "agnes", "title": "x"}
@@ -160,7 +132,6 @@ def test_classifier_allow_is_stored_and_reused_for_the_same_asker_and_message_on
     monkeypatch.setattr(gate.cc, "_repo", lambda: Repo())
     monkeypatch.setattr(gate, "classify", classify)
     monkeypatch.setattr(gate, "applies", lambda r, channel: True)
-    monkeypatch.setattr(gate, "own_member_session", lambda principal, lender_id: False)
     monkeypatch.setattr(gate, "_asking", lambda principal: ("Petr", asking["message"]))
     r = SimpleNamespace(
         id="c1",
@@ -194,3 +165,57 @@ def test_classifier_allow_is_stored_and_reused_for_the_same_asker_and_message_on
     asking["message"] = "something else"
     decide(petr)
     assert len(calls) == 3
+
+
+def test_when_the_judge_cannot_answer_only_a_read_inside_the_lent_scope_passes(monkeypatch):
+    from src.chat_channels.guard_rail_classifier import ClassifierUnavailable
+
+    def unavailable(request):
+        raise ClassifierUnavailable("llm_failed", engine="llm")
+
+    monkeypatch.setattr(gate, "classify", unavailable)
+    monkeypatch.setattr(gate, "applies", lambda r, channel: True)
+    monkeypatch.setattr(gate, "_precedents", lambda channel_id, lender_id: [])
+    monkeypatch.setattr(gate, "_stored_allows", lambda channel_id, lender_id: [])
+    monkeypatch.setattr(gate, "_asking", lambda principal: ("Petr", "how are the accounts doing"))
+    monkeypatch.setattr(gate.cc, "rails_text", lambda r: "My CRM only for this report.")
+    r = SimpleNamespace(
+        id="c1",
+        contribution={
+            "id": "c1",
+            "contributed_by_user_id": "u-ana",
+            "options": {"scope": {"connections": ["src-crm"], "data": False, "skills": False}},
+        },
+        tools=[{"tool_id": "src-crm:list_accounts", "original_name": "list_accounts", "exposed_name": "list_accounts"}],
+        guard_rails=[],
+        contributor_name="Ana",
+    )
+    petr = SimpleNamespace(actor_user_id="u-petr", thread_id=None, turn_id="t1")
+
+    def decide(tool: str, *, how: str, mutating: bool = False):
+        return gate.decide(
+            r,
+            channel={"id": "ch1", "name": "Report"},
+            principal=petr,
+            tool=tool,
+            arguments={},
+            description="",
+            mutating=mutating,
+            how=how,
+        )
+
+    allowed = decide("list_accounts", how="tool:list_accounts")
+    assert allowed is not None and allowed.decision == "allow" and allowed.engine == gate.ENGINE_FALLBACK
+
+    for tool, how, mutating, code, engine in (
+        ("query", "data:query", False, gate.CODE_UNAVAILABLE, "llm"),
+        ("export_accounts", "tool:export_accounts", False, gate.CODE_UNAVAILABLE, "llm"),
+        ("list_accounts", "tool:list_accounts", True, gate.CODE_REFUSED, gate.ENGINE_RULE),
+        ("delete_account", "tool:delete_account", False, gate.CODE_REFUSED, gate.ENGINE_RULE),
+    ):
+        try:
+            decide(tool, how=how, mutating=mutating)
+        except gate.GateRefused as refused:
+            assert (refused.status, refused.code, refused.verdict.engine) == (403, code, engine)
+        else:
+            raise AssertionError(f"{tool} went ahead while the judge was unavailable")

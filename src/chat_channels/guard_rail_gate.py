@@ -45,7 +45,6 @@ class Verdict:
     engine: str | None = None
 
 
-ENGINE_OWN_SESSION = "own_session"
 ENGINE_RULE = "rule"
 ENGINE_FALLBACK = "fallback_in_scope"
 DENIED_TOOL_WORDS = re.compile(
@@ -308,17 +307,6 @@ def in_lent_scope(r: cc.Resolved, how: str, tool: str, mutating: bool) -> bool:
     return how == "read"
 
 
-def own_member_session(principal: Any, lender_id: str) -> bool:
-    from src.repositories import chat_channel_repo
-
-    actor = str(getattr(principal, "actor_user_id", "") or "")
-    thread_id = getattr(principal, "thread_id", None)
-    if not actor or actor != lender_id or not thread_id:
-        return False
-    thread = memoized(("gate_thread", thread_id), lambda: chat_channel_repo().get_thread(thread_id))
-    return bool(thread) and str(thread.get("member_session_user_id") or "") == actor
-
-
 def decide(
     r: cc.Resolved,
     *,
@@ -334,8 +322,6 @@ def decide(
     if not applies(r, channel):
         return None
     lender_id = str(r.contribution["contributed_by_user_id"])
-    if own_member_session(principal, lender_id):
-        return Verdict(DECISION_ALLOW, "Your own harness in your own member session.", engine=ENGINE_OWN_SESSION)
     rails = _rails_document(r)
     ruled = fixed_rule(tool, mutating)
     if ruled is not None:
@@ -585,9 +571,9 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
     else:
         lenders = lenders_for_item(ctx, tool, arguments, user.actor_user_id)
 
-    def run(r: cc.Resolved) -> GateRefused | None:
+    def run(r: cc.Resolved) -> Verdict | GateRefused | None:
         try:
-            decide(
+            return decide(
                 r,
                 channel=channel,
                 principal=user,
@@ -599,7 +585,6 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
             )
         except GateRefused as exc:
             return exc
-        return None
 
     if len(lenders) > 1:
         with ThreadPoolExecutor(max_workers=min(len(lenders), LENDER_WORKERS_MAX)) as pool:
@@ -607,9 +592,23 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
             outcomes = [f.result() for f in futures]
     else:
         outcomes = [run(r) for r in lenders]
-    for r, exc in zip(lenders, outcomes):
-        if exc is None:
-            continue
+    refusals = [(r, exc) for r, exc in zip(lenders, outcomes) if isinstance(exc, GateRefused)]
+    if not refusals:
+        for r, verdict in zip(lenders, outcomes):
+            if isinstance(verdict, Verdict):
+                cc.record_call(
+                    r,
+                    channel_id=channel["id"],
+                    turn_id=user.turn_id,
+                    actor_user_id=user.actor_user_id,
+                    tool=tool,
+                    arguments=arguments,
+                    status="done",
+                    result=f"allowed by {verdict.engine or 'the decision function'}",
+                    **record_fields(None, verdict),
+                )
+        return
+    for r, exc in refusals:
         cc.record_call(
             r,
             channel_id=channel["id"],

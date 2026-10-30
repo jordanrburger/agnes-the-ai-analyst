@@ -1269,7 +1269,7 @@ CATALOG: dict[str, AuditEvent] = {
     "collaborative_session.accept": AuditEvent(
         "collaborative_session.accept",
         "mutation",
-        "A person accepted an invitation, set their guard rails and lent their whole harness to the session.",
+        "A person accepted an invitation, set their guard rails and lent what they picked of their harness to the session.",
     ),
     "collaborative_session.decline": AuditEvent(
         "collaborative_session.decline",

@@ -100,8 +100,6 @@ class HarnessOut(BaseModel):
     tables: int = 0
     collections: int = 0
     skills: int = 0
-    memory_notes: int = 0
-    instructions: int = 0
     scope: HarnessScope | None = None
 
 
@@ -147,7 +145,6 @@ class SessionOut(BaseModel):
     artifact_id: str | None = None
     source_conversation_id: str | None = None
     consent_text: str
-    agent_allowed_in_channels: bool = False
     imported_messages: int | None = None
     members: list[MemberOut]
     invitations: list[InvitationOut]
@@ -317,7 +314,7 @@ def _require_open(channel: dict) -> None:
 
 @router.post("/collaborative-sessions", response_model=SessionOut, status_code=201)
 def create_collaborative_session(body: CreateBody, user: dict = Depends(_person)) -> dict:
-    """Promote one of the caller's conversations, or a Claude Code or Codex session (`session`: its tool, session id and user and assistant messages; `source_conversation_id` becomes `<tool>:<session id>`), into a Collaborative Session; with neither, the main session starts empty. Giving both is `422 promote_source_ambiguous`. A Collaborative Session is a contributed channel of kind `collaborative_session` whose main session starts with the conversation's transcript (each imported message carries `imported_from_conversation_id`), with the caller as owner lending their whole harness under their own `guard_rails` (required, Markdown, no secrets), their member session, and one pending invitation per invitee (emails or user ids, at most 20, each notified in their inbox and by Slack or Telegram where linked). The agent is the conversation's agent when the caller may run it and its owner allows channels, else the caller's default agent, which is allowed in channels on the spot (`agent_allowed_in_channels`). `goal` defaults to the title; `artifact_id` must be one the conversation wrote. `consent` must be true. The conversation stays as it is. `404 conversation_not_found`, `409 conversation_not_promotable` (a co-session, a channel seat or an agent's conversation, with `reason`), `409 conversation_already_promoted` with `collaborative_session_id`, `409 collaborative_session_agent_unavailable`, `422 guard_rails_required|guard_rails_too_long|guard_rails_contains_secret`, `422 contribution_consent_required`, `422 invitee_not_found|invitee_lacks_chat|invitee_is_you|too_many_invitees` naming the `invitee`, `422 artifact_not_in_conversation`."""
+    """Promote one of the caller's conversations, or a Claude Code or Codex session (`session`: its tool, session id and user and assistant messages; `source_conversation_id` becomes `<tool>:<session id>`), into a Collaborative Session; with neither, the main session starts empty. Giving both is `422 promote_source_ambiguous`. A Collaborative Session is a contributed channel of kind `collaborative_session` whose main session starts with the conversation's transcript (each imported message carries `imported_from_conversation_id`), with the caller as owner lending the part of their harness they pick (`scope`) under their own `guard_rails` (required, Markdown, no secrets), their member session, and one pending invitation per invitee (emails or user ids, at most 20, each notified in their inbox and by Slack or Telegram where linked). The agent is the conversation's agent when the caller may run it and its owner allows channels, else the caller's default agent, which its owner must already allow in channels (`403 agent_not_allowed_in_channels` with `agent_slug` otherwise; promotion never changes that setting). `goal` defaults to the title; `artifact_id` must be one the conversation wrote. `consent` must be true. The conversation stays as it is. `404 conversation_not_found`, `409 conversation_not_promotable` (a co-session, a channel seat or an agent's conversation, with `reason`), `409 conversation_already_promoted` with `collaborative_session_id`, `409 collaborative_session_agent_unavailable`, `422 guard_rails_required|guard_rails_too_long|guard_rails_contains_secret`, `422 contribution_consent_required`, `422 invitee_not_found|invitee_lacks_chat|invitee_is_you|too_many_invitees` naming the `invitee`, `422 artifact_not_in_conversation`."""
     try:
         result = cs.promote(
             user,
@@ -346,13 +343,11 @@ def create_collaborative_session(body: CreateBody, user: dict = Depends(_person)
             "imported_messages": result["imported"],
             "invitations": len(result["invitations"]),
             "artifact_id": body.artifact_id,
-            "agent_allowed_in_channels": result["agent_allowed_in_channels"],
         },
     )
     return cs.detail_view(
         channel,
         user,
-        agent_allowed_in_channels=result["agent_allowed_in_channels"],
         imported_messages=result["imported"],
     )
 
@@ -393,7 +388,7 @@ def invite_to_collaborative_session(
 def accept_collaborative_session_invitation(
     session_id: str, invitation_id: str, body: AcceptBody, user: dict = Depends(_person)
 ) -> dict:
-    """Accept an invitation: the caller joins as a member, their `guard_rails` are stored (left out: the drafted text as it is), their whole harness is lent as one `harness` contribution, their member session is created and the main session gets a `member_joined:<user_id>` note. `consent` must be true. `404 invitation_not_found` (not the caller's), `409 invitation_not_pending` with its `status`, `422 guard_rails_*`, `422 contribution_consent_required`, `422 member_lacks_chat`, `409 member_limit_reached`, `409 channel_archived`."""
+    """Accept an invitation: the caller joins as a member, their `guard_rails` are stored (left out: the drafted text as it is), the part of their harness they pick (`scope`) is lent as one `harness` contribution, their member session is created and the main session gets a `member_joined:<user_id>` note. `consent` must be true. `404 invitation_not_found` (not the caller's), `409 invitation_not_pending` with its `current_status` (also when two accepts race), `422 guard_rails_*`, `422 contribution_consent_required`, `422 member_lacks_chat`, `409 member_limit_reached`, `409 channel_archived`."""
     try:
         channel = cs.accept(
             invitation_id,

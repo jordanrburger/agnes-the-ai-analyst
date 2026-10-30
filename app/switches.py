@@ -2513,7 +2513,7 @@ SWITCHES: tuple[Switch, ...] = (
             "collections, read-only tools of an MCP connection they are signed in to, Store skills and plugins, "
             "uploads, memory notes and written instructions; `POST /api/v1/chat-channels/{id}/contributions`). A "
             "Collaborative Session is such a channel made by promoting a conversation "
-            "(`POST /api/v1/collaborative-sessions`): invited people accept, lend their harness under their own guard "
+            "(`POST /api/v1/collaborative-sessions`): invited people accept, lend the read-only part of their harness they pick under their own guard "
             "rails and get a member session. Every contribution runs as the member who contributed it and every use "
             "is checked again; every use of a lent harness is decided against the lender's guard rails first "
             "(allow, refuse, or ask the lender). Needs `chat_channels`. Off: the routes answer "

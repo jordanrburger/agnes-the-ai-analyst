@@ -36,9 +36,7 @@ KINDS = (
 ALL_KINDS = (*KINDS, KIND_HARNESS)
 DATA_KINDS = frozenset({KIND_PACKAGE, KIND_TABLE, KIND_COLLECTION})
 READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_INSTRUCTIONS, KIND_HARNESS})
-HARNESS_ITEM_NOTE = "note"
 HARNESS_ITEM_SKILL = "skill"
-HARNESS_ITEM_INSTRUCTIONS = "instructions"
 HARNESS_LIST_MAX = 200
 KIND_WORDS = {
     KIND_MCP: "connection",
@@ -305,6 +303,30 @@ def harness_scope(options: dict | None) -> dict:
     return normalize_scope((options or {}).get("scope"))
 
 
+def never_lent_tool_names() -> frozenset[str]:
+    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES, PERSONAL_HISTORY_TOOL_NAMES
+
+    return KNOWLEDGE_REPOSITORY_TOOL_NAMES | PERSONAL_HISTORY_TOOL_NAMES
+
+
+def _is_this_instance(source: dict) -> bool:
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import pinned_public_base_url
+
+    pinned = pinned_public_base_url()
+    if not pinned:
+        return False
+    own = (urlsplit(pinned).hostname or "").lower()
+    target = (urlsplit(str(source.get("url") or "")).hostname or "").lower()
+    return bool(own) and own == target
+
+
+def lendable_tool(tool: dict) -> bool:
+    names = never_lent_tool_names()
+    return not any(str(tool.get(key) or "") in names for key in ("original_name", "exposed_name"))
+
+
 def _harness_assets(contributor: dict, scope: dict) -> dict:
     from app.api.mcp_policy import visible_mcp_source_ids
     from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -329,7 +351,7 @@ def _harness_assets(contributor: dict, scope: dict) -> dict:
     for source in enabled:
         if picked is not None and source["id"] not in picked:
             continue
-        if source["id"] not in visible or not _source_signed_in(source, uid):
+        if source["id"] not in visible or _is_this_instance(source) or not _source_signed_in(source, uid):
             continue
         usable = [
             t
@@ -337,7 +359,7 @@ def _harness_assets(contributor: dict, scope: dict) -> dict:
                 ("contrib_source_tools", source["id"]),
                 lambda sid=source["id"]: tool_registry_repo().list_for_source(sid),
             )
-            if _tool_usable_by(t, source["id"], uid)
+            if _tool_usable_by(t, source["id"], uid) and lendable_tool(t)
         ]
         if not usable:
             continue
@@ -359,8 +381,6 @@ def _harness_assets(contributor: dict, scope: dict) -> dict:
         "tables": frozenset(tables),
         "collections": collections,
         "skills": skills,
-        "notes": [],
-        "instructions": [],
         "scope": scope,
     }
 
@@ -855,30 +875,12 @@ def harness_summary(r: Resolved) -> str:
         parts.append(f"{len(r.tables)} table(s), {len(r.collections)} collection(s)")
     if a.get("skills"):
         parts.append(f"{len(a['skills'])} skill(s)")
-    if a.get("notes"):
-        parts.append(f"{len(a['notes'])} memory note(s)")
-    if a.get("instructions"):
-        parts.append(f"{len(a['instructions'])} standing instruction(s)")
     return "; ".join(parts) or "nothing usable right now"
 
 
 def harness_item(r: Resolved, item: str) -> str:
     a = r.asset
     kind, _sep, ref = item.partition(":")
-    if kind == HARNESS_ITEM_INSTRUCTIONS:
-        rows = a.get("instructions") or []
-        if not rows:
-            raise ContributionError(404, "harness_item_not_found", item=item)
-        return "\n".join(f"- {_clean(row['text'])}" for row in rows)
-    if kind == HARNESS_ITEM_NOTE and ref:
-        if not any(n["id"] == ref for n in a.get("notes") or []):
-            raise ContributionError(404, "harness_item_not_found", item=item)
-        note = _repo().get_memory_note(ref)
-        if note is None:
-            raise ContributionError(404, "harness_item_not_found", item=item)
-        text = f"# {note.get('title') or ''}\n\n{note.get('statement') or ''}"
-        _refuse_secret_at_use(text)
-        return text
     if kind == HARNESS_ITEM_SKILL and ref:
         from src.repositories import store_entities_repo
 
@@ -918,10 +920,6 @@ def harness_index(r: Resolved) -> str:
     lines.append("Read one of these with channel_context_read and item=<value>:")
     for sk in a.get("skills") or []:
         lines.append(f"- skill:{sk['id']}: {KIND_WORDS.get(sk['kind'], sk['kind'])} «{_clean(str(sk['title']))}»")
-    for note in a.get("notes") or []:
-        lines.append(f"- note:{note['id']}: memory note «{_clean(str(note['title'] or ''))}»")
-    if a.get("instructions"):
-        lines.append(f"- instructions: {len(a['instructions'])} standing instruction(s) of this member")
     return "\n".join(lines)
 
 
@@ -993,7 +991,7 @@ def describe(r: Resolved) -> dict:
             {"name": t.get("exposed_name") or t.get("original_name"), "description": t.get("description") or ""}
             for t in r.tools
         ]
-        out["read_with"] = "channel_context_read (item: note:<id>, skill:<id>, instructions)"
+        out["read_with"] = "channel_context_read (item: skill:<id>)"
     elif r.kind in DATA_KINDS:
         out["tables"] = sorted(r.tables)
         out["collections"] = sorted(r.collections)

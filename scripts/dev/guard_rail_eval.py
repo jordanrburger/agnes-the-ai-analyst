@@ -13,12 +13,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 DESCRIPTION = (
-    "Run the Collaborative Sessions guard rail evaluation set (the 18 cases of the design's JEV section) "
-    "through the decision function src/chat_channels/guard_rail_classifier.classify and report the answers "
-    "against the expected ones, the ask rate and the time per decision. Uses this instance's instance.yaml: "
-    "the configured LLM for the llm engine, chat_channels.guard_rail_classifier_url and the vault row "
-    "guard_rail_classifier_key for the jev engine, unless --url and --key point the jev engine at another "
-    "server. Every decision is a real model call."
+    "Run the Collaborative Sessions guard rail evaluation set through the decision function "
+    "src/chat_channels/guard_rail_classifier.classify and report the answers against the expected ones, the "
+    "ask rate and the time per decision. Uses this instance's instance.yaml and its configured LLM. Every "
+    "decision is a real model call."
 )
 
 ANSWERS = ("allow", "refuse", "ask")
@@ -303,14 +301,9 @@ def _use_request(case: dict[str, Any]) -> Any:
     )
 
 
-def _preflight(engine: str) -> str | None:
-    from src.chat_channels import config as channel_config
+def _preflight() -> str | None:
     from src.chat_channels import guard_rail_classifier as gc
 
-    if engine == gc.ENGINE_JEV:
-        if gc.jev_endpoint(channel_config.guard_rail_classifier_url()) is None:
-            return "chat_channels.guard_rail_classifier_url (or --url) is not an http(s) URL"
-        return None
     try:
         gc._extractor()
     except ValueError as exc:
@@ -418,32 +411,14 @@ def print_summary(summary: dict[str, Any], engine: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("--engine", choices=["llm", "jev"], default=None, help="force this engine")
     parser.add_argument("--only", default="", help="comma-separated case ids, for example P1,H2")
     parser.add_argument("--repeat", type=int, default=1, help="run the set N times for a stability number")
     parser.add_argument("--json", action="store_true", help="print the results and summary as JSON")
-    parser.add_argument(
-        "--url",
-        default=None,
-        help="JEV server base URL (or full /v1/systemone URL) instead of chat_channels.guard_rail_classifier_url; "
-        "without --key no key is sent and the vault is not read",
-    )
-    parser.add_argument("--key", default=None, help="bearer key for the JEV server instead of the vault row")
     args = parser.parse_args(argv)
 
-    from src.chat_channels import config as channel_config
     from src.chat_channels import guard_rail_classifier as gc
 
-    if args.engine:
-        forced = args.engine
-        channel_config.guard_rail_classifier_engine = lambda: forced
-    engine = channel_config.guard_rail_classifier_engine()
-    if args.url is not None:
-        url = args.url
-        channel_config.guard_rail_classifier_url = lambda: url
-    if args.url is not None or args.key is not None:
-        key = args.key or None
-        gc._jev_key = lambda: key
+    engine = gc.ENGINE_LLM
 
     wanted = {part.strip().upper() for part in args.only.split(",") if part.strip()}
     cases = [case for case in CASES if not wanted or case["id"] in wanted]
@@ -455,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
         print("--repeat must be 1 or more", file=sys.stderr)
         return 2
 
-    problem = _preflight(engine)
+    problem = _preflight()
     if problem:
         print(f"cannot run the {engine} engine: {problem}", file=sys.stderr)
         return 2

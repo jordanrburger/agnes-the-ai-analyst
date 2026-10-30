@@ -537,7 +537,7 @@ def update_contribution(
             options=prepared["options"] if row["kind"] == cc.KIND_MCP else None,
         )
     except cpg.ContributionNotLive as exc:
-        raise _error(409, "contribution_not_live", status=exc.status) from exc
+        raise _error(409, "contribution_not_live", current_status=exc.status) from exc
     content_changed = (prepared["body"] or None) != (row.get("body") or None) or (
         row["kind"] == cc.KIND_MCP and prepared["options"] != row["options"]
     )
@@ -556,7 +556,7 @@ def update_contribution(
                 only_from=(cpg.STATUS_ACTIVE,),
             )
         except cpg.ContributionNotLive as exc:
-            raise _error(409, "contribution_not_live", status=exc.status) from exc
+            raise _error(409, "contribution_not_live", current_status=exc.status) from exc
     _audit(
         user["id"],
         "chat_channel.contribution_update",
@@ -581,7 +581,7 @@ def end_contribution(
     try:
         chat_channel_contributions_repo().set_status(contribution_id, status=status, reason=text, by_user_id=user["id"])
     except cpg.ContributionNotLive as exc:
-        raise _error(409, "contribution_not_live", status=exc.status) from exc
+        raise _error(409, "contribution_not_live", current_status=exc.status) from exc
     _audit(
         user["id"],
         "chat_channel.contribution_withdraw" if mine else "chat_channel.contribution_remove",
@@ -605,7 +605,7 @@ def _decide(channel_id: str, contribution_id: str, user: dict, approve: bool) ->
             only_from=(cpg.STATUS_PENDING,),
         )
     except cpg.ContributionNotLive as exc:
-        raise _error(409, "contribution_not_pending", status=exc.status) from exc
+        raise _error(409, "contribution_not_pending", current_status=exc.status) from exc
     _audit(
         user["id"],
         "chat_channel.contribution_approve" if approve else "chat_channel.contribution_reject",
@@ -765,7 +765,7 @@ def seat_read(
     item: str | None = Query(default=None, max_length=300),
     seat: tuple[Any, dict] = Depends(_seat),
 ) -> dict:
-    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of the member's view, and `item` reads one piece of it: `note:<id>`, `skill:<id>` or `instructions`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. In a Collaborative Session a read of a piece of the member's view is first decided against the member's guard rails: `403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked (`question_id`, `lender`, `proposal`), `403 guard_rail_classifier_unavailable` when no decision could be made. `409 contribution_unusable` with the reason when it stopped working."""
+    """For the channel's agent only: read one contribution (instructions, a note, a skill or plugin's skills, a file's text, or how to use a data item or a connection), headed by its contributor. For a lent harness, without `item` it returns the index of what the member lent, and `item` reads one of its skills, `skill:<id>`, as the index lists them; `404 harness_item_not_found`, `422 harness_item_invalid`. A lent harness never carries memory notes, standing instructions or a Personal Knowledge Repository. In a Collaborative Session every read of a lent harness is first decided against the member's guard rails: `403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked (`question_id`, `lender`, `proposal`), `403 guard_rail_classifier_unavailable` when no decision could be made and the read is outside what the member lent. `409 contribution_unusable` with the reason when it stopped working."""
     principal, channel = seat
     tool = "channel_context_read"
     arguments = {"item": item} if item else {}
@@ -787,10 +787,10 @@ def seat_read(
                 tool=tool,
                 arguments=arguments or {"item": "index"},
                 description=(
-                    f"Read one piece of the member's personal view: {item}."
+                    f"Read one of the skills the member lent: {item}."
                     if item
-                    else "Read the index of the member's harness: their connections and tools, the titles of their "
-                    "memory notes and skills, and whether they have standing instructions."
+                    else "Read the index of what the member lent: their connections and read-only tools, how many "
+                    "tables and collections, and the titles of their skills."
                 ),
                 mutating=False,
                 how="read",
@@ -814,7 +814,7 @@ def seat_read(
 
 @router.post("/channel-seat/context/{contribution_id}/call", response_model=SeatCallOut)
 async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, dict] = Depends(_seat)) -> dict:
-    """For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). A contributed connection offers only the read-only tools its contributor picked. A lent harness offers every tool of the member's connections, writes included: each call is first decided against the member's guard rails (`403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked and carries `question_id`, `lender` and `proposal`, `403 guard_rail_classifier_unavailable` when no decision could be made), and a call that changed something is noted in the main session, except your own harness used in your own member session. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
+    """For the channel's agent only: call one tool of a contributed connection or a lent harness, as its contributor (their grants, their sign-in, never an admin short-circuit). A contributed connection offers only the read-only tools its contributor picked. A lent harness offers only the read-only tools of the connections its member picked. A call that would change something, or a tool that deletes, grants, sends or administers, is refused before anything else (`403 contribution_guard_rail`). Every other call is decided against the member's guard rails (`403 contribution_guard_rail` with `guard_rail_reason` is final, `409 contribution_guard_rail_pending` means the lender was asked and carries `question_id`, `lender` and `proposal`); when no decision can be made, a read inside what the member lent goes ahead and anything else is refused with `403 guard_rail_classifier_unavailable`. `403 contribution_tool_not_shared`, `403 contribution_tool_refused` with the gate's reason, `409 contribution_unusable`."""
     import asyncio
 
     principal, channel = seat
@@ -870,13 +870,6 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
         result=summary,
         **gate.record_fields(None, verdict),
     )
-    own_use = verdict is not None and verdict.engine == gate.ENGINE_OWN_SESSION
-    if mutating and not is_error and not own_use and r.kind == cc.KIND_HARNESS and channel.get("main_thread_id"):
-        await asyncio.to_thread(
-            _note_harness_write,
-            channel["main_thread_id"],
-            f"harness_write:{body.tool}:{r.contribution['contributed_by_user_id']}:{principal.actor_user_id}",
-        )
     await asyncio.to_thread(
         cc.record_use,
         r,
@@ -886,12 +879,6 @@ async def seat_call(contribution_id: str, body: SeatCallBody, seat: tuple[Any, d
         how=f"tool:{body.tool}",
     )
     return {"id": r.id, "tool": body.tool, "contributed_by": r.contributor_name, "is_error": is_error, "text": text}
-
-
-def _note_harness_write(thread_id: str, body: str) -> None:
-    from src.repositories import chat_channel_repo
-
-    chat_channel_repo().post_system_message(thread_id, body=body)
 
 
 def _library_view(rail: dict) -> dict:
@@ -1078,7 +1065,7 @@ def put_contribution_guard_rails(
     try:
         repo.set_contribution_guard_rails(contribution_id, rails)
     except cpg.ContributionNotLive as exc:
-        raise _error(409, "contribution_not_live", status=exc.status) from exc
+        raise _error(409, "contribution_not_live", current_status=exc.status) from exc
     updated = repo.get(contribution_id)
     if (
         not before <= after

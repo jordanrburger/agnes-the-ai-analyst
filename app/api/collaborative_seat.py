@@ -287,7 +287,7 @@ def seat_member_request_create(body: RequestCreateBody, seat: tuple[Any, dict, d
 
 @router.post("/channel-seat/collab/requests/{request_id}/done", response_model=MemberRequestOut)
 def seat_member_request_done(request_id: str, seat: tuple[Any, dict, dict] = Depends(_collab_seat)) -> dict:
-    """For the session's agent in the main session only: mark a member request done, when the answer from the member's session arrived. `409 main_session_only`, `404 request_not_found`, `409 request_not_open` with its `status`."""
+    """For the session's agent in the main session only: mark a member request done, when the answer from the member's session arrived. `409 main_session_only`, `404 request_not_found`, `409 request_not_open` with its `current_status`."""
     principal, channel, thread = seat
     _main_only(channel, thread)
     try:

@@ -2,11 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
 import pytest
 
 from connectors.llm.exceptions import LLMTimeoutError
-from src.chat_channels import config as channel_config
 from src.chat_channels import guard_rail_classifier as gc
 
 
@@ -44,7 +42,6 @@ class _Extractor:
 
 
 def _use_llm(monkeypatch: pytest.MonkeyPatch, extractor: _Extractor) -> _Extractor:
-    monkeypatch.setattr(channel_config, "guard_rail_classifier_engine", lambda: "llm")
     monkeypatch.setattr(gc, "_extractor", lambda: extractor)
     return extractor
 
@@ -92,7 +89,6 @@ def _no_model() -> Any:
     ],
 )
 def test_llm_failures_are_unavailable(monkeypatch, factory, code):
-    monkeypatch.setattr(channel_config, "guard_rail_classifier_engine", lambda: "llm")
     monkeypatch.setattr(gc, "_extractor", factory)
 
     with pytest.raises(gc.ClassifierUnavailable) as caught:
@@ -123,84 +119,3 @@ def test_prompt_wraps_inputs_in_data_tags_and_cuts_arguments(monkeypatch):
     assert "Book the kickoff" in prompt and "report meetings are fine" in prompt
     assert "x" * 6000 in prompt and "x" * 6001 not in prompt
     assert "y" * 900 in prompt and "y" * 901 not in prompt
-
-
-def test_jev_without_url_is_not_configured(monkeypatch):
-    monkeypatch.setattr(channel_config, "guard_rail_classifier_engine", lambda: "jev")
-    monkeypatch.setattr(channel_config, "guard_rail_classifier_url", lambda: None)
-
-    with pytest.raises(gc.ClassifierUnavailable) as caught:
-        gc.classify(_request())
-
-    assert (caught.value.code, caught.value.engine) == ("jev_not_configured", "jev")
-
-
-def _use_jev(monkeypatch: pytest.MonkeyPatch, reply: Any) -> list[tuple]:
-    sent: list[tuple] = []
-
-    def post(url: str, payload: dict, headers: dict, timeout_s: float) -> Any:
-        sent.append((url, payload, headers))
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-    monkeypatch.setattr(channel_config, "guard_rail_classifier_engine", lambda: "jev")
-    monkeypatch.setattr(channel_config, "guard_rail_classifier_url", lambda: "http://127.0.0.1:8000/")
-    monkeypatch.setattr(gc, "_jev_key", lambda: "secret-key")
-    monkeypatch.setattr(gc, "_post_systemone", post)
-    return sent
-
-
-@pytest.mark.parametrize(
-    ("reply", "decision", "proposal"),
-    [
-        (
-            {
-                "model": "jev-latest",
-                "answers": {
-                    "decision": {
-                        "type": "choice",
-                        "choice": "ask the owner",
-                        "confidence": 0.6,
-                        "probabilities": {"allow": 0.3, "refuse": 0.2, "ask the owner": 0.5},
-                    }
-                },
-            },
-            "ask",
-            "allow",
-        ),
-        ({"answers": {"decision": {"probabilities": [0.1, 0.7, 0.2]}}}, "refuse", None),
-        ({"answers": {"decision": {"choice": "allow"}}}, "allow", None),
-    ],
-)
-def test_jev_reply_becomes_a_decision(monkeypatch, reply, decision, proposal):
-    sent = _use_jev(monkeypatch, reply)
-
-    result = gc.classify(_request())
-
-    assert (result.decision, result.proposal, result.engine) == (decision, proposal, "jev")
-    assert result.reason.startswith("JEV: allow p=")
-    url, payload, headers = sent[0]
-    assert url == "http://127.0.0.1:8000/v1/systemone"
-    assert headers["Authorization"] == "Bearer secret-key"
-    question = payload["questions"]["decision"]
-    assert question["type"] == "choice"
-    assert list(question["criteria"]) == ["allow", "refuse", "ask the owner"]
-    assert "<guard_rails>" in payload["state"]
-
-
-@pytest.mark.parametrize(
-    ("reply", "code"),
-    [
-        (httpx.ConnectError("refused"), "jev_failed"),
-        ({"answers": {}}, "unparseable"),
-        ({"error": "bad request"}, "unparseable"),
-    ],
-)
-def test_jev_failures_are_unavailable(monkeypatch, reply, code):
-    _use_jev(monkeypatch, reply)
-
-    with pytest.raises(gc.ClassifierUnavailable) as caught:
-        gc.classify(_request())
-
-    assert (caught.value.code, caught.value.engine) == (code, "jev")
