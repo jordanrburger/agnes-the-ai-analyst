@@ -362,16 +362,17 @@ def test_an_agent_exchange_answer_and_the_agent_it_consults_never_read_the_repos
     from src.agent_tasks.commands import dispatch_task
     from src.db_pg import get_engine
     from src.knowledge_repository import sandbox_route
-    from src.repositories import agent_tasks_pg, chat_session_repo
+    from src.repositories import agent_tasks_pg, agents_repo, chat_session_repo
     from src.source_access.session_origin import inherited_origin
 
     monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
-    topic = _session("analyst@test.com", agent_id="helper")
+    agents_repo().create(id="answers", owner_user_id="analyst1", name="Answers", slug="answers", status="ready")
+    topic = _session("analyst@test.com", agent_id="answers")
     with get_engine().begin() as conn:
         task = agent_tasks_pg.create_on(
             conn,
             task_id="task_exchange_a6",
-            agent_id="helper",
+            agent_id="answers",
             owner_user_id="analyst1",
             subject_id="agent-thread:thread-a6",
             subject_label="Other's agent asks: what did Sam agree?",
@@ -387,17 +388,17 @@ def test_an_agent_exchange_answer_and_the_agent_it_consults_never_read_the_repos
         ).scalar_one()
     payload = payload if isinstance(payload, dict) else json.loads(payload)
     answering = chat_session_repo().create_session(
-        user_email="analyst@test.com", surface=Surface.API, agent_id="helper", origin=_agent_response_origin(payload)
+        user_email="analyst@test.com", surface=Surface.API, agent_id="answers", origin=_agent_response_origin(payload)
     )
     consulted = chat_session_repo().create_session(
         user_email="analyst@test.com",
         surface=Surface.API,
-        agent_id="helper",
+        agent_id="answers",
         origin=inherited_origin(answering.id),
         delegated_from=answering.id,
         delegation_depth=1,
     )
-    control = _session("analyst@test.com", origin="schedule", agent_id="helper", surface=Surface.API)
+    control = _session("analyst@test.com", origin="schedule", agent_id="answers", surface=Surface.API)
     assert _search(vault, _bearer(_session_token("analyst@test.com", control.id))).status_code == 200
 
     for session in (answering, consulted):

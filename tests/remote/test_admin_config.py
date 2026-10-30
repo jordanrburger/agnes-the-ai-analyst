@@ -145,6 +145,14 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "memory_curator_tools"),
         (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
     ),
+    "agent_exchanges": SweptFlag(
+        ("features", "agent_exchanges_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
+    ),
+    "agent_handoffs": SweptFlag(
+        ("features", "agent_handoffs_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
+    ),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "studio": SweptFlag(
         ("studio", "enabled"),
