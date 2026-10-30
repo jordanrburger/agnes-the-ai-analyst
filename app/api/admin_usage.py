@@ -225,7 +225,7 @@ def _stream_parquet(cols, rows):
 # POST /api/admin/telemetry/ask — LLM Text-to-SQL (Phase C.3)
 # ---------------------------------------------------------------------------
 
-_ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-4-5-20251001")
+_ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-5-5")
 _ASK_ROW_CAP = 1000
 _ASK_TIMEOUT_MS = 30_000
 

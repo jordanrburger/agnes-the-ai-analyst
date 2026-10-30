@@ -159,16 +159,28 @@ class TestEmailAuth:
         send now surfaces as an error instead of rendering this page)."""
         monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
         monkeypatch.setattr("smtplib.SMTP", _recording_smtp([]))
-        resp = client.post("/auth/email/send-link/web", data={"email": "ml@test.com"})
-        assert resp.status_code == 200
-        assert "Check Your Email" in resp.text
+        resp = client.post("/auth/email/send-link/web", data={"email": "ml@test.com"}, follow_redirects=False)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/login/email?sent=1"
+        resp = client.post(
+            "/auth/email/send-link/web", data={"email": "ml@test.com"}, headers={"Accept": "application/json"}
+        )
+        assert resp.json()["sent"]["email"] == "ml@test.com"
 
     def test_send_link_web_unregistered(self, client, monkeypatch):
-        """Anti-enumeration: an unknown email gets the identical sent page."""
         monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
-        resp = client.post("/auth/email/send-link/web", data={"email": "nobody@test.com"})
-        assert resp.status_code == 200
-        assert "Check Your Email" in resp.text
+        resp = client.post("/auth/email/send-link/web", data={"email": "nobody@test.com"}, follow_redirects=False)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/login/email?sent=1"
+        resp = client.post(
+            "/auth/email/send-link/web", data={"email": "nobody@test.com"}, headers={"Accept": "application/json"}
+        )
+        assert resp.json()["sent"] == {
+            "email": "nobody@test.com",
+            "console_mode": False,
+            "magic_url": None,
+            "expires_minutes": resp.json()["sent"]["expires_minutes"],
+        }
 
     def test_magic_link_falls_back_to_request_origin_not_localhost(self, client, monkeypatch):
         """With no pinned public origin, the emailed link must follow the
@@ -234,7 +246,9 @@ class TestEmailAuth:
 
         users_repo().create(id="ml-old-1", email="older@test.com", name="Older")
         token = "tok_older_account_12345"
-        users_repo().update(id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
+        users_repo().update(
+            id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc)
+        )
         resp = client.post("/auth/email/verify", json={"email": "older@test.com", "token": token})
         assert resp.status_code == 200
         assert any(a.get("is_default") for a in agents_repo().list_for_user("ml-old-1"))

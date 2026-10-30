@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 
 MODEL = "claude-haiku-4-5-20251001"
+BUILT_IN_HAIKU = "claude-haiku-5-5"
 
 BUILDERS = [
     "app.api.package_builder",
@@ -343,13 +344,13 @@ def _facts_model(_monkeypatch):
 
 
 DIRECT_SDK_SITES = [
-    (_auto_title_model, MODEL),
+    (_auto_title_model, BUILT_IN_HAIKU),
     (_llm_review_model, (GUARDRAIL_MODEL, GUARDRAIL_MODEL)),
     (_craft_review_model, GUARDRAIL_MODEL),
-    (_scan_ocr_model, "claude-haiku-4-5"),
-    (_vision_model, MODEL),
-    (_anonymization_model, "claude-haiku-4-5"),
-    (_facts_model, "claude-haiku-4-5"),
+    (_scan_ocr_model, BUILT_IN_HAIKU),
+    (_vision_model, BUILT_IN_HAIKU),
+    (_anonymization_model, BUILT_IN_HAIKU),
+    (_facts_model, BUILT_IN_HAIKU),
 ]
 
 
@@ -360,21 +361,21 @@ def test_direct_sdk_sites_resolve_as_before(resolve, expected, instance_config, 
         name: "claude-opus-5-5"
         for name in ("auto_title", "store_guardrails", "ocr", "vision", "anonymization", "extraction")
     }
-    instance_config(ai=_ai(routes=routes, tiers={"light": "claude-haiku-5-5"}))
+    instance_config(ai=_ai(routes=routes, tiers={"light": "claude-sonnet-5-5"}))
     with patch("connectors.llm.routing.routing_enabled", return_value=False):
         assert resolve(monkeypatch) == expected
 
 
 def test_auto_title_follows_light_tier(instance_config, monkeypatch):
-    instance_config(ai=_ai(tiers={"light": "claude-haiku-5-5"}))
+    instance_config(ai=_ai(tiers={"light": "claude-sonnet-5-5"}))
     with patch("connectors.llm.routing.routing_enabled", return_value=True):
-        assert _auto_title_model(monkeypatch) == "claude-haiku-5-5"
+        assert _auto_title_model(monkeypatch) == "claude-sonnet-5-5"
 
 
 def test_auto_title_never_follows_a_non_claude_light_tier(instance_config, monkeypatch):
     instance_config(ai=_ai(tiers={"light": "gemini-2.5-flash"}))
     with patch("connectors.llm.routing.routing_enabled", return_value=True):
-        assert _auto_title_model(monkeypatch) == MODEL
+        assert _auto_title_model(monkeypatch) == BUILT_IN_HAIKU
 
 
 def _two_stage_review(tmp_path, second_error=None):

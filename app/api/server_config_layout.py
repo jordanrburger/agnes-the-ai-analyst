@@ -1217,6 +1217,23 @@ FIELDS: dict[str, _Field] = {
         "type. Each one is an AI call, so this caps spend "
         "per run. 1 to 10000.",
     },
+    "session_analysis.quiet_window_enabled": {
+        "label": "Use a longer wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Turn on to apply the wait below. Off: chat conversations are analysed after 5 quiet minutes.",
+        "control": "toggle",
+    },
+    "session_analysis.quiet_minutes": {
+        "label": "Wait after the last message",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long a chat conversation must be quiet before it is analysed. A longer wait merges "
+        "bursts of one conversation into one AI call. 5 to 1440.",
+    },
     "session_analysis.max_concurrent": {
         "label": "Parallel extractions",
         "area": "server",
@@ -1426,6 +1443,55 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
+    },
+    "session_analysis.findings.agent.gap_points": {
+        "label": "Success gap that flags an agent",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many percentage points below the rest of the instance, on the same Topics, an agent's success rate must sit. 1 to 100.",
+    },
+    "session_analysis.findings.agent.min_conversations": {
+        "label": "Conversations before an agent check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many of an agent's conversations, within the window, are needed before its success rate is judged. 1 to 100000.",
+    },
+    "session_analysis.findings.agent.min_users": {
+        "label": "People before an agent check",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those conversations, and the failures behind an Instruction Proposal, must come from. 3 to 10000; never fewer than 3.",
+    },
+    "session_analysis.findings.agent.min_behavioral_share": {
+        "label": "Share of an agent's failures that are behavioural",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How much of an agent's failure must be misunderstanding, incomplete or poor answers. 0.0 to 1.0.",
+    },
+    "session_analysis.findings.agent.min_topics": {
+        "label": "Topics an agent's failures must span",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many Conversation Topics an agent's failures must span before an Instruction Proposal is considered; failures in one Topic are a skill question. 2 to 1000.",
+    },
+    "session_analysis.findings.agent.min_failures_per_topic": {
+        "label": "Failures that count a Topic",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many of an agent's behavioural failures a Topic needs before it counts towards that span. 1 to 100000.",
+    },
+    "session_analysis.findings.agent.max_person_share": {
+        "label": "Largest share one person may hold",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The largest share of an agent's failures one person may account for before an Instruction Proposal is considered; above it, the behaviour is that person's preference. 0.05 to 0.333; never above a third.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -1978,6 +2044,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Which Google Vertex AI region fact extraction uses. Quotas are "
         "per region, so pinning different regions can raise total "
         "throughput.",
+    },
+    "features.agent_instruction_proposals": {
+        "label": "Flag agents that need attention",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
+        "control": "toggle",
     },
     "features.stack_auto_membership": {
         "label": "Add granted items automatically",
@@ -3521,8 +3595,48 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "Lets each AI call take its model from the routes and tiers you set, so light tasks can use a "
-        "cheaper model and hard ones a stronger one. Off by default.",
+        "cheaper model and hard ones a stronger one. Also lets Agnes repeat a sample of agent runs that only read "
+        "data in the background on other models and compare the answers (shadow runs), once a sample rate and a "
+        "daily budget are set; nothing is shown to people. Off by default.",
         "control": "toggle",
+    },
+    "agent_review.reviewer_model": {
+        "label": "Run review model",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "The Claude model that checks an agent run's answer before it is delivered. Set here for the whole "
+        "instance, never taken from the agent's own model setting.",
+    },
+    "agent_review.shadow.sample_rate": {
+        "label": "Shadow run sample rate",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "Share of eligible agent runs, from 0 to 1, repeated as shadow runs. 0 turns them off.",
+    },
+    "agent_review.shadow.daily_budget_usd": {
+        "label": "Shadow run daily budget",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "Most all shadow runs, their reviews and the judge may spend in a UTC day. 0 turns them off.",
+    },
+    "agent_review.shadow.arms": {
+        "label": "Shadow run models",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "One shadow run per entry: a Claude model id, optionally followed by +review or +review@ and the "
+        "model id that reviews it.",
+    },
+    "agent_review.shadow.judge_model": {
+        "label": "Shadow run judge model",
+        "area": "ai",
+        "group": "Agent run review",
+        "tier": "advanced",
+        "help": "The Claude model that compares a shadow run's answer with the real one.",
     },
     "ai.model": {
         "label": "AI model",
@@ -4747,6 +4861,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.check_early_stop": {
+        "label": "Stop memory checks that cannot succeed",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
+        "remaining attempt. The proposal ends as unverified with the reason no lift.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.settle_unproven": {
+        "label": "Settle proposals checks show no gain for",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
+        "checks again once when they fail with and without it.",
         "control": "toggle",
     },
     "corporate_memory_v2.proposal_merge": {

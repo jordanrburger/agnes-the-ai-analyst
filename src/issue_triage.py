@@ -27,6 +27,8 @@ REASON_NO_RESPONDERS = "the rubric names no responder"
 MOVE_TRIAGE = "triage"
 MOVE_UNSURE = "triage_unsure"
 MOVE_FAILED = "triage_failed"
+MOVE_DECLINE = "decline"
+REASON_NO_DECLINE_REASON = "no reason given"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
@@ -76,6 +78,14 @@ class Decision:
     confidence: float | None
     reason: str
     move: str = MOVE_TRIAGE
+
+
+@dataclass(frozen=True)
+class Decline:
+    responder: Responder
+    reason: str
+    by: str
+    at: datetime
 
 
 @dataclass(frozen=True)
@@ -256,6 +266,8 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
+    if repo.has_released(str(row["id"])):
+        return True
     triage = repo.get(str(row["id"]))
     if triage is not None:
         return triage.get("responder_kind") != "support_tracker"
@@ -263,6 +275,22 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         return False
     repo.ensure_waiting(str(row["id"]))
     return True
+
+
+def decline_responder() -> Responder | None:
+    if not triage_on():
+        return None
+    rubric = load_rubric()
+    return default_responder(rubric) if rubric.enabled else None
+
+
+def decline_plan(declined: Mapping[str, Any], responder: Responder) -> Decline:
+    return Decline(
+        responder=responder,
+        reason=declined["reason"] or REASON_NO_DECLINE_REASON,
+        by=declined["by"],
+        at=declined["at"],
+    )
 
 
 def initial_triage(*, source_surface: str, page_url: str | None) -> InitialTriage | None:

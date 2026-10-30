@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -94,7 +95,7 @@ const VIEWER: FleaViewer = {
   },
 }
 
-function mount(path: string) {
+function mount(path: string, route: Partial<Bootstrap['routes'][number]> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -104,7 +105,7 @@ function mount(path: string) {
     csrf_token: 'csrf-test',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
-    routes: [{ path, spa: true }],
+    routes: [{ path, spa: true, ...route }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
@@ -148,6 +149,58 @@ describe('marketplace detail — flea plugin', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add to my agents' }))
     expect(await screen.findByRole('button', { name: 'Remove from my agents' })).toBeInTheDocument()
     expect(calls).toContain('POST /api/store/entities/e1/install')
+  })
+})
+
+describe('marketplace detail — flea owner and nested items', () => {
+  it('opens the builder from Edit on the owner’s own skill', async () => {
+    handlers.set('GET /api/marketplace/flea/e1/detail', () =>
+      json({ ...PLUGIN, display_name: 'Forecast', visibility_status: 'approved' }),
+    )
+    handlers.set('GET /api/marketplace/flea/e1/viewer', () =>
+      json({ ...VIEWER, type: 'skill', visibility_status: 'approved', submission: null }),
+    )
+    mount('/marketplace/flea/e1')
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for Forecast' }))
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toHaveAttribute(
+      'href',
+      '/skills?edit=e1',
+    )
+    expect(screen.getByRole('menuitem', { name: 'Edit listing' })).toHaveAttribute(
+      'href',
+      '/marketplace/flea/e1/edit',
+    )
+  })
+
+  it('links a skill inside a plugin back to the skills, not to the plugin’s list', async () => {
+    const skill: InnerDetail = {
+      marketplace_id: '',
+      plugin_name: 'sales-kit',
+      kind: 'skill',
+      name: 'forecast',
+      description: 'Forecast a quarter',
+      body: '',
+      relpath: 'skills/forecast/SKILL.md',
+      marketplace_name: '',
+      manifest_name: 'sales-kit',
+      parent_display_name: 'Sales kit',
+      publisher_kind: 'user',
+      verification_state: 'none',
+      files: [],
+      docs: [],
+      use_cases: [],
+      parent_stack_count: 0,
+    }
+    handlers.set('GET /api/marketplace/flea/e1/skill/forecast', () => json(skill))
+    handlers.set('GET /api/marketplace/flea/e1/viewer', () => json(VIEWER))
+    mount('/marketplace/flea/e1/skill/forecast', {
+      detail_back: { href: '/library?section=skill', label: 'All skills' },
+    })
+    expect(await screen.findByRole('link', { name: /All skills/ })).toHaveAttribute(
+      'href',
+      '/library?section=skill',
+    )
+    expect(screen.queryByRole('link', { name: /All community plugins/ })).not.toBeInTheDocument()
   })
 })
 

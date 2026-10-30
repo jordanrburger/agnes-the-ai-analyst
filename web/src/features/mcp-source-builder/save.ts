@@ -124,7 +124,7 @@ function memberAccessGroups(groupIds: string[], groups: Group[]): string[] {
   return everyone ? [everyone.id] : []
 }
 
-function updatePayload(draft: McpDraft) {
+export function updatePayload(draft: McpDraft) {
   const stdio = draft.transport === 'stdio'
   const connection = connectionPayload(draft)
   return {

@@ -148,7 +148,7 @@ def test_artifacts_page_opens_only_where_artifacts_can_run(
 ) -> None:
     import src.repositories
 
-    monkeypatch.setattr(spa, "_artifacts_enabled", lambda: True)
+    monkeypatch.setattr(spa, "artifacts_enabled", lambda: True)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
     monkeypatch.setattr(src.repositories, "use_pg", lambda: pg)
     monkeypatch.setattr(spa, "_artifact_settings", dict)
@@ -775,12 +775,13 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             "name": "user@example.com",
             "is_admin": False,
             "can_chat": False,
+            "can_read_transcripts": False,
         },
         "csrf_token": "tok",
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
+            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa.static_url("css/icon_btn.css")]},
             {"path": "/admin/gated", "spa": True, "guard": "always_off"},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},
@@ -863,10 +864,10 @@ def test_chat_page_data_tells_chat_whether_agent_conversations_are_on(
 ) -> None:
     from app.api import page_data
     from app.chat import agent_conversations
-    from app.web import router
+    from app.web import page_flags
 
     monkeypatch.setattr(agent_conversations, "conversations_enabled", lambda: switch_on)
-    monkeypatch.setattr(router, "_voice_enabled", lambda: False)
+    monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
     assert page_data.chat_page_data(PLAIN_USER)["agent_conversations"] is switch_on
 
@@ -880,10 +881,10 @@ def test_chat_page_data_offers_pin_to_home_only_to_the_owner(
     monkeypatch: pytest.MonkeyPatch, switch_on: bool, view_as: bool, shown: bool
 ) -> None:
     from app.api import page_data
-    from app.web import router
+    from app.web import page_flags
 
-    monkeypatch.setattr(router, "_chat_pin_to_home_enabled", lambda: switch_on)
-    monkeypatch.setattr(router, "_voice_enabled", lambda: False)
+    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
     assert page_data.chat_page_data(PLAIN_USER)["pin_to_home"] is shown
@@ -1059,6 +1060,35 @@ def test_shell_bootstrap_carries_the_rail_only_behind_client_navigation(
     if on:
         assert data["nav"]["user"]["email"] == "user@example.com"
         assert data["nav"]["can"]["can_chat"] is True
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
+    spa.install_shell_catch_all(client.app)
+    monkeypatch.setattr(spa, "SPA_ROUTES", list(ROUTES))
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: on)
+    monkeypatch.setattr(
+        spa, "_build_context", lambda request, user=None, **extra: {"user": user, "session": {"user": user}}
+    )
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: PLAIN_USER
+    html = {"accept": "text/html"}
+    assert client.get("/admin/widgets").text.startswith("APP|") is on
+    r = client.get("/no/such/page", headers=html)
+    assert r.status_code == 404
+    assert r.text.startswith("APP|Page not found|") is on
+    assert ('"not_found":true' in r.text) is on
+    assert not client.get("/api/no-such", headers=html).text.startswith("APP|")
+    assert not client.get("/static/x.css", headers=html).text.startswith("APP|")
+    assert not client.get("/_pub/no-such", headers=html).text.startswith("APP|")
+    assert not client.get("/no/such/page").text.startswith("APP|")
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: None
+    r = client.get("/no/such?x=1", headers=html, follow_redirects=False)
+    assert (r.status_code, r.headers.get("location")) == (
+        (302, "/login?next=%2Fno%2Fsuch%3Fx%3D1") if on else (404, None)
+    )
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
@@ -1598,7 +1628,7 @@ def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target
     assert r.headers["location"] == target
 
 
-@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", False), ("/agents/schedules", True)])
+@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", True), ("/agents/schedules", True)])
 def test_the_agents_sub_pages_are_not_agent_addresses(seeded_app_fresh, path: str, is_spa: bool) -> None:
     token = seeded_app_fresh["analyst_token"]
     r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
@@ -1619,6 +1649,6 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
         )
 
     r = get(default["id"])
-    assert r.status_code == 307
+    assert r.status_code == 302
     assert r.headers["location"] == "/chat"
     assert get("named-agent").status_code == 200

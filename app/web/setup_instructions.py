@@ -825,9 +825,9 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
     codex = agent == "codex"
     ca_pem: str | None = None
     try:
-        from app.web.router import _read_agnes_ca_pem
+        from app.web.tls_trust import read_agnes_ca_pem
 
-        ca_pem = _read_agnes_ca_pem()
+        ca_pem = read_agnes_ca_pem()
     except Exception:
         logger.exception("_default_llms_txt_body: could not read Agnes CA pem; assuming publicly-trusted cert")
         ca_pem = None

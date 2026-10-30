@@ -16,6 +16,11 @@ export const SCHEDULE_LIMIT = 20
 export const NAME_MAX = 64
 export const TEMPLATE_SCHEDULE_PROMPT = 'Run your usual check and report what you find.'
 
+function countOf(body: unknown): number | null {
+  if (typeof body !== 'object' || body === null || !('count' in body)) return null
+  return typeof body.count === 'number' ? body.count : null
+}
+
 export function builderSchedulesApi(api: ApiClient) {
   const item = (slug: string, scheduleId: string) => ({ slug, schedule_id: scheduleId })
   return {
@@ -47,6 +52,10 @@ export function builderSchedulesApi(api: ApiClient) {
         api.GET('/api/v1/agents/{slug}/runs/{run_id}', {
           params: { path: { slug, run_id: runId } },
         }),
+      ),
+    attentionCount: async (): Promise<number | null> =>
+      countOf(
+        await unwrap(api.GET('/api/v1/agent-runs/attention', { params: { query: { limit: 1 } } })),
       ),
     skills: async (): Promise<SkillEntry[]> =>
       (await unwrap(api.GET('/api/v2/marketplace/skills'))).skills,

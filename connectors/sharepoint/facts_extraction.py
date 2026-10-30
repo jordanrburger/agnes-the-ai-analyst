@@ -690,6 +690,7 @@ def streamed_pass_suppressed_by_provider_limit() -> Optional[Dict[str, Any]]:
 #: known-bad-combination guardrail, not a closed allowlist, so an unlisted
 #: tier is never refused on a stale table.
 VERTEX_REGION_MODEL_MATRIX: Dict[str, Tuple[str, ...]] = {
+    "haiku-5": ("global", "us-east5", "europe-west1", "eu", "us"),
     "haiku": ("global", "us-east5", "europe-west1"),
     "sonnet": ("global",),
 }
@@ -2515,30 +2516,6 @@ def repair_verbatim_failures(
 # --------------------------------------------------------------------------
 
 
-def _vertex_model_id(model: str) -> str:
-    """``model`` translated for Vertex — ``to_vertex_model_id`` with one
-    extra substitution: this stage's own zero-config default
-    (``src.anonymization_ner.FALLBACK_MODEL``, ``"claude-haiku-4-5"``, no
-    dated snapshot) passes through ``to_vertex_model_id`` UNCHANGED, since
-    that function only rewrites an ALREADY-dated id's ``-YYYYMMDD`` suffix
-    to Vertex's ``@YYYYMMDD`` spelling — and an undated id is not a Vertex-
-    recognized model there (Vertex requires an explicit snapshot). The known-
-    good Vertex snapshot for the same Haiku tier is
-    ``connectors.llm.factory.MODEL_TIERS["haiku"]``
-    (``"claude-haiku-4-5-20251001"``) — substituted here, and ONLY here, so
-    every other caller of the shared bare default (the anonymization
-    detector, scan OCR) is unaffected: both run against the first-party
-    Anthropic API, where the undated alias is valid.
-    """
-    from connectors.llm.factory import MODEL_TIERS
-    from connectors.llm.vertex_provider import to_vertex_model_id
-
-    from src.anonymization_ner import FALLBACK_MODEL
-
-    resolved = MODEL_TIERS["haiku"] if model == FALLBACK_MODEL else model
-    return to_vertex_model_id(resolved)
-
-
 def _build_facts_client(
     provider: str, model: str, timeout_s: float, *, vertex_region: Optional[str] = None
 ) -> Tuple[Any, str]:
@@ -2571,7 +2548,11 @@ def _build_facts_client(
     """
     if provider == "vertex":
         from connectors.llm.factory import vertex_config_or_none
-        from connectors.llm.vertex_provider import create_vertex_client, vertex_region_for_model
+        from connectors.llm.vertex_provider import (
+            create_vertex_client,
+            to_vertex_model_id,
+            vertex_region_for_model,
+        )
 
         vertex = vertex_config_or_none()
         if vertex is None:
@@ -2585,7 +2566,7 @@ def _build_facts_client(
             region = vertex_region or vertex_region_for_model(model, default_region)
         except ValueError as exc:
             raise FactsExtractionUnavailable(str(exc)) from exc
-        return create_vertex_client(project_id=project_id, region=region, timeout=timeout_s), _vertex_model_id(model)
+        return create_vertex_client(project_id=project_id, region=region, timeout=timeout_s), to_vertex_model_id(model)
 
     from src.anonymization_ner import DetectionUnavailable, build_client
 
@@ -2738,6 +2719,7 @@ class _Extractor:
             response = client.messages.create(
                 model=model,
                 max_tokens=self.max_output_tokens,
+                thinking={"type": "disabled"},
                 # The rules + ontology ride the system channel behind a cache
                 # breakpoint: byte-identical for every document of the run.
                 #
@@ -4265,6 +4247,7 @@ def _estimate_request_bytes(*, system_prompt: str, user_message: str, max_output
         "params": {
             "model": "x" * 40,
             "max_tokens": max_output_tokens,
+            "thinking": {"type": "disabled"},
             "system": [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": user_message}],
         },
@@ -4326,6 +4309,7 @@ def _submit_batch(
             params=MessageCreateParamsNonStreaming(
                 model=model,
                 max_tokens=max_output_tokens,
+                thinking={"type": "disabled"},
                 system=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
                 messages=[{"role": "user", "content": messages_by_file[work.file_id]}],
             ),
@@ -5419,6 +5403,7 @@ def _run_batch_pass(
             response = client.messages.create(
                 model=resolved_model,
                 max_tokens=max_output_tokens,
+                thinking={"type": "disabled"},
                 system=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
                 messages=[{"role": "user", "content": message}],
             )

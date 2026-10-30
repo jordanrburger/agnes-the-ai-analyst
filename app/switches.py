@@ -982,6 +982,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_quiet_window",
+        purpose="rollout",
+        issue=5924,
+        introduced="2026-10-29",
+        config_keys=("session_analysis", "quiet_window_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets `session_analysis.quiet_minutes` lengthen how long a chat conversation must be quiet before "
+            "it is analysed, so a conversation that pauses and resumes is analysed once instead of once per "
+            "burst. Needs `session_analysis` on. Off: the setting is ignored and the existing 5-minute wait "
+            "applies."
+        ),
+    ),
+    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
@@ -1063,6 +1082,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_instruction_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-26",
+        config_keys=("features", "agent_instruction_proposals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent findings: the daily Topic Findings job also flags a named agent whose conversations succeed "
+            "well below the rest of the instance on the same Conversation Topics, and records whether the finding "
+            "qualifies for an Instruction Proposal (failures across Topics, at least three people with none above "
+            "a third, no open knowledge or skill proposal on the same conversations, instructions the loop can "
+            "edit). Admins see them on the Improvement page beside Topic Findings. A finding changes nothing by "
+            "itself; nothing is drafted yet. Needs `session_analysis_topic_findings` on. Postgres-only. Makes no "
+            "LLM calls. Off by default."
+        ),
+    ),
+    Switch(
         name="review_status_column",
         purpose="rollout",
         issue=5706,
@@ -1132,6 +1173,47 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="memory_check_early_stop",
+        purpose="rollout",
+        issue=5924,
+        introduced="2026-10-29",
+        config_keys=("corporate_memory_v2", "check_early_stop"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Stops a memory check as soon as the proposal can no longer be verified, for example when the "
+            "runs with the proposal have all failed, or the runs without it have already passed, so the "
+            "remaining runs and the neighbouring-item runs are not paid for. The proposal ends as unverified "
+            "with the reason no lift, and the rates shown cover only the runs that happened. Needs "
+            "`corporate_memory_v2` on. Off: every run of every check completes, as before."
+        ),
+    ),
+    Switch(
+        name="memory_settle_unproven",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-29",
+        config_keys=("corporate_memory_v2", "settle_unproven"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Settles memory proposals whose checks show no gain without a person, under `approval_policy: auto`. "
+            "A new item the assistant already answers right without it closes as already known (rejected, with "
+            "a system note and an audit row; the check evidence stays). When the answers fail with and without "
+            "it, the checks are drafted again once and re-run; if they still fail, the proposal waits for a "
+            "person as 'checks could not show this helps'. Off, or under `review`: every such proposal waits "
+            "for a person, as before."
         ),
     ),
     Switch(
@@ -3168,7 +3250,7 @@ SWITCHES: tuple[Switch, ...] = (
         name="llm_model_routing",
         purpose="rollout",
         issue=5973,
-        introduced="2026-10-29",
+        introduced="2026-10-30",
         config_keys=("features", "llm_model_routing_enabled"),
         env_var="",
         kind="bool",
@@ -3177,10 +3259,16 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Model routing: each server-side LLM call takes its model from `ai.routes` by workload and "
-            "purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` reruns a "
-            "failed structured answer once on a stronger model. Off: every call uses its feature's model "
-            "setting or `ai.model`, as before. Read on every call."
+            "Per-task model routing. On, each server-side LLM call takes its model from `ai.routes` by "
+            "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
+            "reruns a failed structured answer once on a stronger model. On, an agent run on the tools runtime "
+            "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
+            "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
+            "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
+            "and a judge model compares it with the real answer. The calls are in `llm_calls` under the "
+            "`agent_review` workload and each comparison is a row of `agent_run_shadows`; shadow runs need the "
+            "in-process LLM runtime. Off: every call uses its feature's model setting or `ai.model`, as before, "
+            "and no shadow run starts. Read on every call and every run."
         ),
     ),
     Switch(

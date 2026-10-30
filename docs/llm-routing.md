@@ -176,7 +176,7 @@ ai:
   vertex:
     project_id: "my-gcp-project"   # or env ANTHROPIC_VERTEX_PROJECT_ID
     region: "global"               # or a specific region; env CLOUD_ML_REGION
-  model: "claude-haiku-4-5-20251001"   # first-party ids accepted; dated ids
+  model: "claude-haiku-5-5"   # first-party ids accepted; dated ids
                                        # translate to the @-form automatically
 ```
 `structured_output` is ignored for vertex — like the anthropic provider it
@@ -192,7 +192,7 @@ ai:
   provider: "openai_compat"
   base_url: "https://litellm.example.com"
   api_key: "${LLM_API_KEY}"
-  model: "claude-haiku-4-5-20251001"
+  model: "claude-haiku-5-5"
 ```
 
 **Single-vendor deployment (direct Anthropic):**
@@ -200,7 +200,7 @@ ai:
 ai:
   provider: "anthropic"
   api_key: "${ANTHROPIC_API_KEY}"
-  model: "claude-haiku-4-5-20251001"
+  model: "claude-haiku-5-5"
 ```
 
 **Legacy (existing deployments, no changes needed):**
@@ -327,9 +327,8 @@ improvement agent and memory-check drafting build one client through
 
 Session facet extraction keeps `session_analysis.model`. On Vertex, Haiku 5.5
 is `claude-haiku-5-5` with no `@` date suffix, and it must be enabled in the
-project's Model Garden. An `ai.vertex.model_regions` entry keyed on
-`claude-haiku-4-5` does not apply to it; add one for `claude-haiku-5-5` if the
-configured region does not serve it.
+project's Model Garden. Add an `ai.vertex.model_regions` entry for
+`claude-haiku-5-5` if the configured region does not serve it.
 
 **Ops note before flipping a production instance to Vertex:** verify Claude
 model availability in the target region's Vertex AI Model Garden (not every

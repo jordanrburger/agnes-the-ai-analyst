@@ -3,7 +3,7 @@
 As soon as the first user message is delivered to the runner, the manager
 calls :func:`generate_title` with it (the first ``assistant_message`` of a
 session re-arms the same call as a backstop, e.g. after a restart cancelled
-the in-flight task). We ask Haiku 4.5 for a 2–6 word title and write it back
+the in-flight task). We ask Haiku for a 2–6 word title and write it back
 to ``chat_sessions.title``. The result is broadcast as a ``session_renamed``
 frame so the sidebar + thread header update live.
 
@@ -68,7 +68,7 @@ logger = logging.getLogger(__name__)
 # Haiku is the right tier for this — fast, cheap, and the task is
 # trivial. The model id matches the one used by other Haiku call-sites
 # in the codebase (Corporate Memory batch extraction).
-_TITLE_MODEL = "claude-haiku-4-5-20251001"
+_TITLE_MODEL = "claude-haiku-5-5"
 _TITLE_MAX_TOKENS = 24
 _MESSAGE_CLIP_CHARS = 600
 _TITLE_MAX_CHARS = 60

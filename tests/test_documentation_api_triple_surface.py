@@ -1588,6 +1588,10 @@ _EXEMPT: dict[str, str] = {
         "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
         "which is also why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
     ),
+    "/api/content-systems/{ref}/page": (
+        "the React content-system page's render model (worked example, showcase, links); a CLI or MCP caller "
+        "reads the same content system through `agnes content-system show` / `content_system_get`"
+    ),
     "/api/library/page": (
         "the React Library page's render model: interactive-session only (a token is refused) and made of "
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
@@ -1752,6 +1756,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/{artifact_id}/ask-context": (
+        "backs the React Ask refusal page only (web UI): the title and the ways back when Ask is off for the "
+        "caller; asking itself is the chat, and `artifact show` and `artifact_get` already return the artifact"
     ),
     "/api/artifacts/{artifact_id}/page-context": (
         "backs the React Artifact detail page only (web UI): the caller's level, owner label, reach card "
@@ -2494,6 +2502,7 @@ _EXEMPT: dict[str, str] = {
         "identity binding, session-only"
     ),
     "/api/me/home/day/brief": "the Home day panel's on-request brief, written for the person looking at their own meeting or issue - an agent or the CLI asks chat, which reads the same connections and writes its own brief",
+    "/api/me/home/day/tasks/{key}": "the Home issue panel's detail view (one of the caller's own Linear issues, trimmed for that panel) - the underlying data is already MCP-exposed as the get_issue and list_comments passthrough rows, which agents and CLI call directly",
     "/api/me/home/day/{kind}": "presentation feed for the Home Today and Tasks cards (filtered, sorted and capped for that layout, like the other Home endpoints) - the underlying data is already MCP-exposed as the list_events and list_issues passthrough rows, which agents and CLI query directly with their own filters",
     "/api/page-data/settings": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/memory-review": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
@@ -2557,6 +2566,11 @@ _EXEMPT: dict[str, str] = {
         "credential-provisioning writes' standing exemption in "
         "CONTRIBUTING.md (it validates the same credential-trust config the "
         "writes provision, against the live tenant)"
+    ),
+    "/api/admin/sso/test-result": (
+        "read-back of the browser-only SSO test sign-in (`/auth/sso/login?mode=test`), "
+        "kept in the admin's session cookie; a CLI or MCP caller never holds that "
+        "session, so there is nothing for them to read"
     ),
     "/api/admin/sso/identities": (
         "linked external identities list — CLI-reachable via `agnes admin "

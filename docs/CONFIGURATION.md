@@ -675,6 +675,7 @@ embedding above which naming waits. See
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 | Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
@@ -697,6 +698,15 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 `teaching_min_users` (default `3`, clamped `1`-`10000`). See
 [`session-analysis.md`](session-analysis.md#topic-findings).
 
+Agent findings (the `agent_instruction_proposals` switch, `features.agent_instruction_proposals`) reuse
+`window_days` and read their own keys under `session_analysis.findings.agent`, on each run:
+`gap_points` (default `15`, clamped `1`-`100`), `min_conversations` (default `20`, clamped `1`-`100000`),
+`min_users` (default `3`, clamped `3`-`10000`), `min_behavioral_share` (default `0.6`, clamped `0`-`1`),
+`min_topics` (default `2`, clamped `2`-`1000`), `min_failures_per_topic` (default `2`, clamped `1`-`100000`)
+and `max_person_share` (default `0.333`, clamped `0.05`-`0.333`). The floors on people, Topics and one person's
+share are privacy floors: a setting can make them stricter, never looser. See
+[`session-analysis.md`](session-analysis.md#agent-findings).
+
 ### Corporate memory
 
 | Knob | `instance.yaml` path | Default | Resolver |
@@ -712,6 +722,7 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 | How often each memory item's checks are re-run (`0` = only when requested) | `corporate_memory_v2.recheck_interval_days` | `14` (clamped `0`-`365`) | `get_memory_config()` |
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
+| Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is

@@ -67,13 +67,14 @@ def get_home(
         get_home_automode_visibility,
         get_home_status_frame_visibility,
         get_instance_brand_short,
-        get_mcp_connector_ui_enabled,
         get_instance_overview,
+        get_mcp_connector_ui_enabled,
         get_workspace_dir_name,
         get_workspace_launcher_word,
     )
     from app.web.agent_registry import AGENTS, build_example_prompts
-    from app.web.router import _macos_app_connect_url, _static_url
+    from app.web.router import _macos_app_connect_url
+    from app.web.static_assets import static_url
     from cli.profile import profile_name_from_server
     from src.repositories import users_repo
     from src.sanitize_news import sanitize
@@ -96,7 +97,7 @@ def get_home(
                 label=agent.label,
                 capability=agent.capability,
                 hint=agent.hint,
-                icon_url=_static_url(agent.icon) if agent.icon else None,
+                icon_url=static_url(agent.icon) if agent.icon else None,
                 connect_guide=agent.connect_guide,
             )
             for agent in AGENTS

@@ -553,6 +553,7 @@ auth:
 #   recheck_interval_days: 14     # re-run each item's checks this often; 0 = only when asked
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
+#   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
 
 # company_decisions:
 #   enabled: false
@@ -1025,7 +1026,7 @@ ai:
   # An entry with a port pins that port; a bare host accepts any. An IPv6
   # endpoint is written bracketed, `[2001:db8::1]:8443` (a bare `2001:db8::1`
   # is read as the whole address, never as a host plus port).
-  model: "claude-haiku-4-5-20251001"       # any model available on your provider
+  model: "claude-haiku-5-5"
   # --- Structured output quality control ---
   # AI models can return JSON in three ways, each with different reliability:
   #
@@ -1060,7 +1061,6 @@ ai:
 #   provider: "openai_compat"
 #   base_url: "https://litellm.example.com"
 #   api_key: "${LLM_API_KEY}"
-#   model: "claude-haiku-4-5-20251001"
 #   structured_output: "strict"
 #
 # --- OpenRouter ---
@@ -1075,8 +1075,6 @@ ai:
 # Credentials resolve via the standard google-auth chain:
 # GOOGLE_APPLICATION_CREDENTIALS (service-account JSON) -> gcloud user ADC
 # (`gcloud auth application-default login`) -> GCE/GKE attached service account.
-# First-party model ids are accepted; dated ids translate to the Vertex form
-# automatically ("claude-haiku-4-5-20251001" -> "claude-haiku-4-5@20251001").
 # structured_output is ignored (Vertex supports native json_schema, same as
 # provider: "anthropic"). Requires the anthropic[vertex] extra (bundled).
 # ai:
@@ -1084,7 +1082,6 @@ ai:
 #   vertex:
 #     project_id: "my-gcp-project"   # or env ANTHROPIC_VERTEX_PROJECT_ID
 #     region: "global"               # or "us-east5", "europe-west1", ...; env CLOUD_ML_REGION
-#   model: "claude-haiku-4-5-20251001"
 
 # --- Maintained digests (optional, K4) ---
 # Admin-defined digest documents (title + standing instructions + source
@@ -1114,7 +1111,6 @@ ai:
 #   # haiku  — ~$0.001/review, default, good enough for routine uploads
 #   # sonnet — ~$0.015/review, deeper reasoning, fewer false negatives
 #   # opus   — ~$0.075/review, only for high-stakes deployments
-#   # You can also pin a concrete model ID (e.g. "claude-haiku-4-5-20251001").
 #   review_model: "haiku"
 #
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
@@ -2539,7 +2535,6 @@ studio:
 #     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
 #   editor_assistant:
 #     # Both keys are also editable in /admin/server-config and read per call.
-#     # model: claude-haiku-4-5         # overrides the `ai:` block's model for the assistant only
 #     daily_limit_usd: 2.0            # per person per UTC day; a request is held at its worst-case cost until it settles
 #   status_bars:
 #     # The reader-host status bars (design 2026-09-25 §2). Both keys are

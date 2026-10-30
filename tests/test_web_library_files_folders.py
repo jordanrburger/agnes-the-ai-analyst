@@ -13,9 +13,10 @@ Drag-and-drop is `POST /api/collections/{src}/files/{fid}/move`.
 """
 
 from __future__ import annotations
-import pytest
 
 import io
+
+import pytest
 
 
 @pytest.fixture(autouse=True)
@@ -69,45 +70,6 @@ def _folder(seeded_app, name: str, token: str, names=("a.md", "b.md")) -> dict:
 # ---------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def test_nested_files_use_the_plain_row_with_a_connector(seeded_app):
-    """Nesting is carried by indentation + a connector rail, not a tinted band:
-    a child row is the same white row as any other, and the last child is marked
-    so its rail can stop at the elbow.
-
-    Child rows are never pre-rendered on the index (round 2 of the incident
-    fix) — they are fetched lazily from `/library/{slug}/peek` the first time
-    the reader expands the folder, so that is what this asserts against."""
-    import re
-
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Connector Folder", tok, names=("c1.md", "c2.md"))
-
-    text = seeded_app["client"].get(f"/library/{col['slug']}/peek", headers=_auth(tok)).text
-    kids = re.findall(r'<tr class="lib-row lib-row--file lib-row--child[^"]*"', text)
-    assert len(kids) >= 2
-    assert any("lib-row--lastchild" in k for k in kids), "last child not marked"
-    # Exactly one last-child per folder.
-    assert sum(1 for k in kids if "lib-row--lastchild" in k) == 1
-
-
 def test_sharing_vocabulary_has_one_source():
     """One set of words for who-can-see-this, owned by the server.
 
@@ -130,9 +92,6 @@ def test_sharing_vocabulary_has_one_source():
         # product calls that scope the organization everywhere it addresses a user.
         "workspace": "Everyone",
     }
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -165,23 +124,14 @@ def test_a_single_file_can_be_shared_without_its_folder(seeded_app):
     r = c.put(f"/api/sharing/corpus_file/{fid}", json={"group_ids": [everyone["id"]]}, headers=_auth(tok))
     assert r.status_code == 200, r.text
     assert r.json()["visibility"] == "workspace"
-    # The folder itself is untouched.
     assert c.get(f"/api/sharing/collection/{col['id']}", headers=_auth(tok)).json()["visibility"] == "private"
-    # And the Library shows the file's own state — on its peek row, fetched
-    # lazily on expand rather than pre-rendered on the index (round 2 of the
-    # incident fix: a folder's files are never listed at index-render time).
-    text = c.get(f"/library/{col['slug']}/peek", headers=_auth(tok)).text
-    assert 'data-share-type="corpus_file"' in text
 
 
-def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app, monkeypatch):
+def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app):
     """A badge that opens a dialog whose save would 404 is worse than a plain
     read-out, so the control is only rendered for a caller who owns the item.
     An admin-owned collection granted to the analyst's group is readable by
     them — and re-shareable by nobody but its owner."""
-    import re
-
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
     from src.db import get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
@@ -200,16 +150,10 @@ def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app, 
         group_id=grp["id"], resource_type="collection", resource_id=col["id"], assigned_by="admin1"
     )
 
-    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])).text
-    # A plain read-out (`<span>`), not the control (`<button>`) — matched on the
-    # markup, since the scaffold's stylesheet always carries the editable rule.
-    chip = re.search(r'<(span|button)[^>]*class="detail-vis[^"]*"', text)
-    assert chip, "the reader still learns who can see this"
-    assert chip.group(1) == "span"
-    assert "detail-vis--editable" not in chip.group(0)
-    assert "data-share-open" not in text
-    # Nothing to open, so the dialog is not shipped either.
-    assert "js/components/share_dialog.js" not in text
+    r = seeded_app["client"].get(f"/api/library/collections/{col['slug']}", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["visibility"], "the reader still learns who can see this"
+    assert r.json()["can_share"] is False
 
 
 def test_per_file_sharing_is_owner_scoped(seeded_app):
@@ -225,8 +169,6 @@ def test_per_file_sharing_is_owner_scoped(seeded_app):
 # ---------------------------------------------------------------------------
 # Drag-and-drop move
 # ---------------------------------------------------------------------------
-
-
 
 
 def test_move_between_folders_keeps_both(seeded_app):
@@ -285,11 +227,3 @@ def test_move_requires_access_to_the_target(seeded_app):
 # ---------------------------------------------------------------------------
 # Drop one file on another: propose a new collection
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-

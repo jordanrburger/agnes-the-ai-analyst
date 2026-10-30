@@ -569,10 +569,9 @@ write. From the command line: `agnes admin artifacts store-probe`.
 
 On an instance that runs its models on Google Vertex AI, **AI → vertex →
 model_regions** sends a named model to its own region. Vertex's EU and US
-multi-regions serve only Claude 4.7 and newer, so an instance whose region is
-`eu` needs `claude-haiku-4-5` mapped to `europe-west1`, or image
-transcription, scan OCR, auto-titles and the store's security review fail.
-A key matches every snapshot of the model, and the change applies to the next
+multi-regions serve only Claude 4.7 and newer, so a model older than that
+needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
+`eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
 If you host data apps, the files those apps let people upload (pictures,
@@ -601,10 +600,12 @@ prefix, endpoint and root cannot be changed, because the files would be left
 behind. The same section holds the per-app caps on file size, count and total
 size.
 
-Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
-instance unless **Corporate memory → Memory model** names another model, so
-enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
-memory runs on the session analysis model and the server log says so.
+Claude Haiku 5.5 (`claude-haiku-5-5`) is the built-in model for corporate
+memory, chat auto-titles, image transcription, scan OCR, anonymization, fact
+extraction, the store's security review and the AI key check, so enable Haiku
+5.5 in the project's Vertex Model Garden. Corporate memory uses it unless
+**Corporate memory → Memory model** names another model, and until it is
+enabled memory runs on the session analysis model and the server log says so.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
@@ -1296,7 +1297,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. An open knowledge question keeps its history when
+  merged until you choose to. With super admin mode on, all of this needs
+  Transcript access: an admin without it sees the Open questions tab only when
+  they curate a memory domain, and then reads that domain's questions without
+  their conversations and without these actions, as a curator does. An open
+  knowledge question keeps its history when
   {{ brand }} changes how it reads conversations and lists the Conversation
   Topics it keeps coming back in; `agnes admin memory questions show <id>`
   prints one question with its 200 most recent conversations and says when
@@ -1331,7 +1336,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   placed in Categories, the page shows **No Conversation Categories yet** with
   the reason (for example that **Group conversations into topics** is off under
   [Instance settings](/admin/server-config)). `agnes admin sessions list
-  --category` takes a Category's name or id.
+  --category` takes a Category's name or id. A chat conversation is analysed
+  once it has had no new message for 5 minutes. With **Use a longer wait after
+  the last message** on, **Wait after the last message** under Session analysis
+  in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
+  once instead of once per burst, and a fresh chat shows up in this page, and
+  yields memory signals, that much later.
 - [Issue reports](/admin/issues): problems people reported. If you turn on
   **failure_issues** under session analysis in
   [Instance settings](/admin/server-config), {{ brand }} also files a report
@@ -1369,6 +1379,14 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   findings list` lists them with sample conversations; its `--node` takes a
   shortened node id only while **Show the Conversation Taxonomy on the page**
   is turned on, and a full node id either way.
+  With **Flag agents that need attention** also turned on, the same tab lists
+  named agents whose conversations succeed much less often than everyone
+  else's on the same Topics, and says whether each one is ready for a change
+  to the agent's instructions: its failures span several Topics, come from at
+  least three people with no one person behind more than a third of them,
+  no knowledge or skill proposal on the same conversations is still waiting,
+  and its instructions can be edited. Private conversations are never
+  counted. Nothing is changed yet; `--level agent` lists only these.
 
 ### Hide weak search results
 

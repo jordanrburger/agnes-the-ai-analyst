@@ -11,7 +11,7 @@ import {
   PREVIEW_CHARS,
   prettyJson,
   previewOf,
-} from './approvalContent'
+} from './approvalModel'
 import { humanize, isObj, originText } from './present'
 import type { FieldOrigin } from './types'
 
@@ -135,12 +135,18 @@ export function DestinationView({ destination }: { destination: unknown }) {
   return <JsonValue value={destination} label="Where it goes" />
 }
 
-export function SentView({ content }: { content: Record<string, unknown> }) {
+export function SentView({
+  content,
+  label = 'Exactly what is sent',
+}: {
+  content: Record<string, unknown>
+  label?: string
+}) {
   const entries = envelopeInput(content.payload)
-  if (!entries) return <JsonValue value={content.payload} label="Exactly what is sent" />
+  if (!entries) return <JsonValue value={content.payload} label={label} />
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <ValueRows entries={entries} label="Exactly what is sent" />
+      <ValueRows entries={entries} label={label} />
       <Note
         tone="neutral"
         details={{

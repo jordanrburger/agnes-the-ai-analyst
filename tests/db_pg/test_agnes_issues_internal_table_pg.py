@@ -192,6 +192,7 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     for table, key in (
         ("issue_triage", "issue_id"),
         ("issue_responder_moves", "issue_id"),
+        ("issue_released_keys", "issue_id"),
         ("issue_triage_rubric", "id"),
     ):
         sql = f"SELECT i.number FROM {ISSUES_ID} i JOIN {table} t ON t.{key} = i.id"

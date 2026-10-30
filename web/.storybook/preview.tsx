@@ -1,3 +1,4 @@
+import { TooltipProvider } from '@keboola/design'
 import type { Decorator, Preview } from '@storybook/react-vite'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -65,7 +66,9 @@ const WithShell: Decorator = (Story, context) => {
         <main id="main-content">
           <div id="agnes-spa">
             <RouterContextProvider router={router}>
-              <Story />
+              <TooltipProvider>
+                <Story />
+              </TooltipProvider>
             </RouterContextProvider>
           </div>
         </main>

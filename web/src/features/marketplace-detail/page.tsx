@@ -308,7 +308,7 @@ export function useMarketplaceDetailPage({
 
   const viewer = query.data?.viewer ?? null
   const back = (from ? FROM_BACK[from] : undefined) ??
-    viewer?.back ??
+    (target.inner ? undefined : viewer?.back) ??
     detailBackFor(bootstrap, path) ?? { href: '/marketplace', label: 'Marketplace' }
 
   const remove = useMutation({
