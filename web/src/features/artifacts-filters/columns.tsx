@@ -653,9 +653,9 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             Copy link
           </DropdownMenu.Item>
         )}
-        {!trashed && !app && (
+        {!trashed && (!app || row.my_tags != null) && (
           <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit my labels…</a>
+            <a href={ctx.detailsHref(row, app ? 'labels' : 'pd-tags')}>Edit my labels…</a>
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true &&

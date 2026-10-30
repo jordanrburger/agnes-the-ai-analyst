@@ -58,6 +58,7 @@ import {
   filesCacheSecondsToSave,
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
@@ -1219,6 +1220,15 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
+  if (app.my_tags != null) {
+    sections.push({
+      id: 'labels',
+      title: 'My labels',
+      meta: `${app.my_tags.length} ${app.my_tags.length === 1 ? 'label' : 'labels'}`,
+      collapsible: 'open',
+      body: <LabelsSection api={ctx.api} app={app} />,
+    })
+  }
   if (app.kind === 'hosted' && ctx.canManage) {
     sections.push({
       id: 'access',
