@@ -9,8 +9,10 @@ import {
   executionSummary,
   loadFailure,
   loadFailureSummary,
+  runReviewHint,
   runtimeHint,
   type ExecForm,
+  type RunReview,
   type Runtime,
 } from './autonomyModel'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
@@ -19,6 +21,12 @@ import type { Autonomy } from './useAutonomy'
 const RUNTIMES: { value: Runtime; label: string }[] = [
   { value: 'sandbox', label: 'Sandbox (shell and files)' },
   { value: 'tools', label: 'Tools only (no sandbox)' },
+]
+
+const RUN_REVIEWS: { value: RunReview; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'background', label: 'Runs nobody waits for' },
+  { value: 'always', label: 'Every run' },
 ]
 
 const DEFAULT_TEMPLATE = '__default__'
@@ -76,13 +84,15 @@ export function ExecutionSection({
   chrome,
   autonomy,
   toolsRuntime,
+  modelRouting,
 }: {
   chrome: SectionChrome
   autonomy: Autonomy
   toolsRuntime: boolean
+  modelRouting: boolean
 }) {
   const execution = autonomy.execution
-  const ids = { runtime: useId(), template: useId() }
+  const ids = { runtime: useId(), review: useId(), template: useId() }
   const failure = execution.error ? loadFailure(execution.error) : null
   const data = execution.data
   const form = execution.form
@@ -91,6 +101,11 @@ export function ExecutionSection({
   const policy = data?.policy
   const diffs = data ? effectiveDiffs(data) : []
   const resettable = !!form && !!data && canResetExec(form, data)
+  const reviewed =
+    toolsRuntime &&
+    modelRouting &&
+    (form?.runtime ?? execution.runtime) === 'tools' &&
+    (form?.runReview ?? execution.runReview) !== 'off'
   return (
     <BuilderSection
       {...chrome}
@@ -108,12 +123,17 @@ export function ExecutionSection({
               form?.runtime ?? execution.runtime,
               toolsRuntime,
               execution.dirty,
+              reviewed,
             )
       }
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        {toolsRuntime ? 'Runtime, sandbox' : 'Sandbox'} image, extra network egress and per-run
-        limits — always inside the bounds your admin sets.
+        {toolsRuntime
+          ? modelRouting
+            ? 'Runtime, answer review, sandbox'
+            : 'Runtime, sandbox'
+          : 'Sandbox'}{' '}
+        image, extra network egress and per-run limits — always inside the bounds your admin sets.
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -142,6 +162,30 @@ export function ExecutionSection({
                 label="Runtime"
                 value="Sandbox"
                 hint="It is set to tools only, which is off on this instance, so its unattended runs use a sandbox."
+              />
+            )
+          )}
+          {toolsRuntime && modelRouting && form.runtime === 'tools' ? (
+            <FormGroup>
+              <Label id={ids.review}>Review answers before delivery</Label>
+              <Select
+                aria-labelledby={ids.review}
+                items={RUN_REVIEWS}
+                value={form.runReview}
+                disabled={execution.busy}
+                onValueChange={(value) => {
+                  const runReview = RUN_REVIEWS.find((option) => option.value === value)?.value
+                  if (runReview) set('runReview', runReview)
+                }}
+              />
+              <FormGroup.Help>{runReviewHint(form.runReview)}</FormGroup.Help>
+            </FormGroup>
+          ) : (
+            execution.runReview !== 'off' && (
+              <ReadOnlyField
+                label="Review answers before delivery"
+                value="Off"
+                hint="It is set to review answers, but that needs tools only and your admin's Route AI calls by task setting, so its answers are delivered unreviewed."
               />
             )
           )}

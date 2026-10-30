@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { test as setup } from '@playwright/test'
 import { OUTPUT_DIR } from './lib/manifest'
 import { ensureAgent } from './seed/agent-builder'
+import { ensureArtifact } from './seed/artifact'
 import { seed as seedDataPackage } from './seed/data-package'
 import { ensureConnection } from './seed/mcp-connection'
 import { seed as seedRecipe } from './seed/recipe'
@@ -31,6 +32,7 @@ setup('seed instance-wide state', async ({ page }) => {
   await seedStoreSubmission(page)
   await ensureSessionTranscript(page)
   await ensureAgent(page)
+  await ensureArtifact(page)
 })
 
 // The advisory pixel report is appended to by every worker (parity.spec.ts), so it is cleared here,

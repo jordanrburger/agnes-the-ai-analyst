@@ -95,6 +95,7 @@ class BuilderSwitches(BaseModel):
     artifact_reach: bool
     inbound_triggers: bool | None = None
     tools_runtime: bool
+    model_routing: bool = False
     agent_panel: bool = False
 
 
@@ -136,6 +137,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         standing_instructions_enabled,
         voice_page_state,
     )
+    from connectors.llm.routing import routing_enabled
 
     knowledge = knowledge_sources_for(user)
     chat_enabled = chat_is_available(app)
@@ -157,6 +159,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
             artifact_reach=agent_artifact_reach_enabled(),
             inbound_triggers=get_agent_inbound_triggers_enabled(),
             tools_runtime=tools_runtime_available(),
+            model_routing=routing_enabled(),
             agent_panel=agent_panel_nav_enabled(),
         ),
         wallet=WalletSpending.model_validate(w) if (w := wallet_spending(user["id"])) else None,

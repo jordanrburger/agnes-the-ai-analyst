@@ -461,6 +461,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
     },
     {
       id: 'headroom',
+      frame: false,
       title: 'Headroom',
       meta: 'How close the receiver is to the point where it starts refusing',
       body: <HeadroomBlock report={report} window={window} />,
@@ -468,6 +469,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
     },
     {
       id: 'freshness',
+      frame: false,
       title: 'Report freshness',
       meta: 'The state now, not the period: how far the usage reports are behind what was received',
       body: <KpiTiles label="Report freshness" tiles={freshnessTiles(report)} columns={4} />,
@@ -487,6 +489,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
     },
     {
       id: 'without-account',
+      frame: false,
       title: 'Sessions without an account',
       meta: 'Data that arrived but counts toward nobody',
       body: <WithoutAccountBlock report={report} />,
