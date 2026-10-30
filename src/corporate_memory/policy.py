@@ -6,7 +6,7 @@ from src.corporate_memory.check_scoring import got_worse
 from src.corporate_memory.scope import ALL, widens
 
 AUTO_ACTIONS = frozenset({"create", "update"})
-OWNER_ACTIONS = frozenset({"resolve_conflict"})
+OWNER_ACTIONS = frozenset({"resolve_conflict", "update"})
 SCOPE_KEEPING_ACTIONS = frozenset({"update", "resolve_conflict"})
 ORG_WIDE_HINT = "org-wide"
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
@@ -71,7 +71,7 @@ def policy_decision(
     config: dict[str, Any] | None,
     *,
     manifest_unknown: bool = False,
-    conflict_owner: str | None = None,
+    owner: str | None = None,
     target_scope: str | None = None,
 ) -> str:
     if (proposal.get("target_kind") or "memory") != "memory":
@@ -90,7 +90,10 @@ def policy_decision(
     if widened_scope(proposal, target_scope) is not None:
         return "review"
     if _contradicts(proposal, payload):
-        return "auto" if conflict_owner and _owner_resolves(proposal, payload, config) else "review"
+        resolves = proposal.get("action") == "resolve_conflict" and _owner_resolves(proposal, payload, config)
+        return "auto" if owner and resolves else "review"
+    if owner and _owner_resolves(proposal, payload, config):
+        return "auto"
     if _trusted_upstream(proposal, payload, config):
         return "auto"
     if config.get("approval_policy") != "auto":
