@@ -1,3 +1,4 @@
+import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
 import type { ArtifactDetail, ShareUser } from './api'
 
@@ -19,14 +20,14 @@ export function reachChoices(brand: string, publicLinks: boolean) {
       ? [
           {
             value: 'public' as const,
-            title: 'Public link',
+            title: SHARING_LABEL.public,
             description: 'Anyone with the link can open it, signed in or not.',
           },
         ]
       : []),
     {
       value: 'everyone' as const,
-      title: 'Everyone signed in',
+      title: SHARING_LABEL.everyone,
       description: `Everyone signed in to ${brand} can open it.`,
     },
     {
