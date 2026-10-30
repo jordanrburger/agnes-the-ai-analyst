@@ -46,9 +46,9 @@ def _switch(name: str) -> Resolver:
 
 
 def _chat(ctx: CapabilityContext) -> FeatureAvailability:
-    from app.web.router import _compute_can_chat
+    from app.web.chrome_state import compute_can_chat
 
-    return _flag(bool(_compute_can_chat(ctx.request, ctx.user)), FeatureAvailability.OFF_ADMIN)
+    return _flag(bool(compute_can_chat(ctx.request, ctx.user)), FeatureAvailability.OFF_ADMIN)
 
 
 def _chat_switch(name: str) -> Resolver:
