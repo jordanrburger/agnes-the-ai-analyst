@@ -44,6 +44,7 @@ export interface BuilderAgent extends WorkingCopy {
   slug: string | null
   is_default: boolean
   mine: boolean
+  manageable: boolean
   prompt_binding: { git_path: string } | null
   voice_enabled: boolean
   tools_health: ToolsHealth
@@ -73,6 +74,12 @@ const modes = (value: unknown): Record<string, string> => {
   return out
 }
 
+const editAllowed = (card: unknown): boolean =>
+  isRecord(card) &&
+  isRecord(card.management) &&
+  isRecord(card.management.edit) &&
+  card.management.edit.allowed === true
+
 const binding = (value: unknown): BuilderAgent['prompt_binding'] =>
   isRecord(value) && typeof value.git_path === 'string' ? { git_path: value.git_path } : null
 
@@ -83,6 +90,7 @@ export function parseAgent(raw: unknown): BuilderAgent {
     slug: text(row.slug) || null,
     is_default: row.is_default === true,
     mine: row.mine !== false,
+    manageable: row.mine !== false || editAllowed(row.card),
     prompt_binding: binding(row.prompt_binding),
     voice_enabled: row.voice_enabled === true,
     tools_health: parseToolsHealth(row),
@@ -106,6 +114,7 @@ export function newAgent(prefill?: TemplatePrefill['fields'] | null): BuilderAge
     slug: null,
     is_default: false,
     mine: true,
+    manageable: true,
     prompt_binding: null,
     voice_enabled: false,
     tools_health: parseToolsHealth(null),

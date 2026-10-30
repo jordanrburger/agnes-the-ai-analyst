@@ -73,6 +73,8 @@ export function exitAddress(
 const INDEX_KEY = ['agents-index'] as const
 const NOT_SHARED = "That agent isn't shared with you."
 
+const adminInventory = (agentId: string) => `/admin/agents#agent-${encodeURIComponent(agentId)}`
+
 function refusedName(context: PageContext | undefined) {
   return ({ id }: { id: string }) =>
     context?.knowledge.find((source) => source.id === id)?.name ?? ''
@@ -156,12 +158,19 @@ export function useAgentBuilder(
     const failure = loaded.error
     if (!openId || !(failure instanceof ApiError) || failure.status !== 404) return
     if (context.data?.viewer.is_admin) {
-      window.location.replace(`/admin/agents#agent-${encodeURIComponent(openId)}`)
+      window.location.replace(adminInventory(openId))
       return
     }
     flashToast(NOT_SHARED, 'info')
     window.location.replace('/agents')
   }, [openId, loaded.error, context.data])
+
+  const othersAgent =
+    !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
+  useEffect(() => {
+    if (!openId || !othersAgent || !context.data?.viewer.is_admin) return
+    window.location.replace(adminInventory(openId))
+  }, [openId, othersAgent, context.data])
 
   useEffect(() => {
     if (agent?.is_default) window.location.replace('/chat')
