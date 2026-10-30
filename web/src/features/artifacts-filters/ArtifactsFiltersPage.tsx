@@ -187,6 +187,17 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
   return canEdit && !trashed
 }
 
+function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number): string {
+  const labellable = rows.every((row) => !row.app || bulkEligible('tag', row))
+  if (appsChecked === rows.length)
+    return labellable
+      ? 'Apps can only be labelled together yet. Open one to change it.'
+      : "Apps can't be changed together yet. Open one to change it."
+  return labellable
+    ? `${plural(appsChecked, 'app')} selected: only adding a label changes apps, the other actions change pages only.`
+    : `${plural(appsChecked, 'app')} selected: these actions change pages only.`
+}
+
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
   const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
   const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
@@ -1626,9 +1637,7 @@ export function ArtifactsFiltersPage({
           </span>
           {appsChecked > 0 && (
             <span className="tw:text-sm" style={{ color: T.textSecondary }}>
-              {appsChecked === checkedRows.length
-                ? "Apps can't be changed together yet. Open one to change it."
-                : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+              {appsSelectionNote(checkedRows, appsChecked)}
             </span>
           )}
         </div>
@@ -1731,9 +1740,7 @@ export function ArtifactsFiltersPage({
         </span>
         {appsChecked > 0 && (
           <span className="tw:text-sm" style={{ color: T.textSecondary }}>
-            {appsChecked === checkedRows.length
-              ? "Apps can't be changed together yet. Open one to change it."
-              : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+            {appsSelectionNote(checkedRows, appsChecked)}
           </span>
         )}
       </div>
