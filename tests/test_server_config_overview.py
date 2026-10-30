@@ -44,8 +44,8 @@ def quiet(monkeypatch):
     monkeypatch.setattr("app.instance_config.get_allowed_domains", lambda: ["example.com"])
     monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
     monkeypatch.setattr("app.auth._common.smtp_configured", lambda: True)
-    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: False)
-    monkeypatch.setattr("app.web.router._bigquery_credentialed", lambda: False)
+    monkeypatch.setattr("app.web.source_state.keboola_credentialed", lambda: False)
+    monkeypatch.setattr("app.web.source_state.bigquery_credentialed", lambda: False)
     monkeypatch.setattr("app.api.server_config_overview._slack_connected", lambda: False)
     monkeypatch.delenv("AGNES_CHAT_ENABLED", raising=False)
 
@@ -263,10 +263,10 @@ def test_data_area_and_setup_step_follow_the_connection_probes(seeded_app, quiet
     body = _overview(seeded_app)
     assert body["areas"]["data"] == {"status": "off", "summary": "No data source connected"}
     assert {s["id"]: s["done"] for s in body["setup"]}["data_source"] is False
-    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: True)
+    monkeypatch.setattr("app.web.source_state.keboola_credentialed", lambda: True)
     body = _overview(seeded_app)
     assert body["areas"]["data"] == {"status": "ok", "summary": "Keboola set up"}
-    monkeypatch.setattr("app.web.router._bigquery_credentialed", lambda: True)
+    monkeypatch.setattr("app.web.source_state.bigquery_credentialed", lambda: True)
     assert _overview(seeded_app)["areas"]["data"]["summary"] == "Keboola and BigQuery set up"
 
 
@@ -281,7 +281,7 @@ def test_a_chosen_but_unconnected_source_needs_attention(seeded_app, quiet, monk
     assert item["severity"] == "warn"
     assert item["area"] == "data"
     assert item["target"] == "card:source-keboola"
-    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: True)
+    monkeypatch.setattr("app.web.source_state.keboola_credentialed", lambda: True)
     assert "data_not_connected" not in _attention(_overview(seeded_app))
 
 
@@ -292,7 +292,7 @@ def test_a_source_connected_on_the_data_sources_page_counts_as_connected(seeded_
         return "keboola" if path == ("data_source", "type") else real(*path, default=default)
 
     monkeypatch.setattr("app.instance_config.get_value", chosen)
-    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: False)
+    monkeypatch.setattr("app.web.source_state.keboola_credentialed", lambda: False)
     monkeypatch.setattr("app.api.server_config_overview._has_connection", lambda source_type: source_type == "keboola")
     assert "data_not_connected" not in _attention(_overview(seeded_app))
 

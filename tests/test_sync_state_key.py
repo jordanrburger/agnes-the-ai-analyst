@@ -82,9 +82,9 @@ def test_registry_and_table_delivery_agree_on_sync_status(seeded_app):
     assert reg_row["last_sync"] is not None
     assert reg_row["last_sync_status"] == "ok"
 
-    from app.web.router import _table_delivery
+    from app.web.source_state import table_delivery
 
-    delivery = _table_delivery()
+    delivery = table_delivery()
     assert delivery.get(table_id, {}).get("last_sync") is not None
 
 

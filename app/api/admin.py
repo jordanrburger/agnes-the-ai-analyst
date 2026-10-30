@@ -21215,9 +21215,9 @@ def get_data_sources_overview(
     """
     from app.secrets_vault import can_store_secrets
     from app.switches import switch_value
-    from app.web.router import _source_inventory
+    from app.web.source_state import source_inventory
 
-    inventory = _source_inventory(user=user)
+    inventory = source_inventory(user=user)
     pipelines = inventory["pipelines"]
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
@@ -21246,6 +21246,6 @@ def get_source_pipelines(
     SharePoint source's facts/edges counts); every other cell is
     caller-independent.
     """
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    return _source_pipelines(user=user)
+    return source_pipelines(user=user)
