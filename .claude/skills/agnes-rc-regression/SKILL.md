@@ -576,7 +576,7 @@ privately (or attach it) and link it from the regression comment.
 
 After every run, a pre-RC trial (the weekend before the release) or an RC (the
 release day), without waiting to be asked. The findings of the deterministic
-suite (step 7) and of the charters go to one parent issue,
+suite (precondition 7) and of the charters go to one parent issue,
 `Regression tests findings <YYYY-MM-DD>` with label `QA`, as self-contained
 child issues: Urgent for regressions and blockers,
 High for security, Medium for other majors, Low for the rest. Before filing,

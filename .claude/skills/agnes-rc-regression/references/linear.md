@@ -2,8 +2,9 @@
 
 After every QA run, without waiting to be asked: a pre-RC trial (typically the
 weekend before the release) and an RC (typically the release day, Monday) each
-get their own parent. The run's findings, from the deterministic suite
-(`rc-acceptance.yml`, `tests/remote`, step 7) and from the charters alike, go to
+file under the parent of the day they started, so they normally get one each;
+runs that start on the same day share it, one section each. The run's findings, from the deterministic suite
+(`rc-acceptance.yml`, `tests/remote`, precondition 7) and from the charters alike, go to
 that one Linear parent issue (a QA epic) on team TEAG, as self-contained child
 issues a coding agent can take without the run directory. The suite's failures
 reach the filing script only as findings: write each confirmed one to
