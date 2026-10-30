@@ -2322,6 +2322,37 @@ describe('AgentsPage conversation messages', () => {
     await waitFor(() => expect(scheduleCalls).toBe(1))
   })
 
+  it('keeps a conversation opened by slug in place until it paints', async () => {
+    let scheduleCalls = 0
+    window.history.replaceState(null, '', '/agents?open=partner')
+    onTestFinished(() => window.history.replaceState(null, '', '/'))
+    const { history } = mount(
+      {
+        'GET /api/v1/agent-schedules': () => {
+          scheduleCalls += 1
+          return json({
+            data: [],
+            attention_total: 0,
+            lapsed_connections: [],
+            runs_available: true,
+          })
+        },
+      },
+      '/agents?open=partner',
+      true,
+    )
+    const frame = (await screen.findByTitle(
+      'Conversation with Partner deal-desk',
+    )) as HTMLIFrameElement
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(scheduleCalls).toBe(0)
+    expect(history.location.search).toContain('open=partner')
+    expect(screen.getByTitle('Conversation with Partner deal-desk')).toBe(frame)
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: null })
+    await waitFor(() => expect(history.location.search).toContain('open=a4'))
+    await waitFor(() => expect(scheduleCalls).toBe(1))
+  })
+
   it('keeps the conversation the frame reports before the agents load', async () => {
     const { history } = mount({}, '/agents?open=a1&session=s-9', true)
     const frame = (await screen.findByTitle('Conversation')) as HTMLIFrameElement
