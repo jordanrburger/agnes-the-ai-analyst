@@ -1352,34 +1352,6 @@ class TestDetailPageTemplateIsShared:
     default instance — there is only this template now.)
     """
 
-    # (path-builder key, the type badge the header must print)
-    PAPER_PAGES = (("/marketplace/curated/agnes-builtin/agnes-analyst", "Plugin"),)
-
-    def test_every_detail_page_speaks_the_panels_language(self, web_client, admin_cookie, monkeypatch):
-        """`detail--panels` is the scaffold's shared default, not a per-page
-        opt-in — a default each page has to remember to ask for is a default
-        that drifts."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        path = "/marketplace/curated/agnes-builtin/agnes-analyst"
-        resp = web_client.get(path, cookies=admin_cookie)
-        assert resp.status_code == 200, path
-        assert "detail--panels" in resp.text, f"{path} is not on the shared container language"
-        assert "detail-cols" in resp.text, f"{path} is missing the two-column shell"
-        assert "detail-aside" in resp.text, f"{path} is missing the rail"
-
-    def test_the_marketplace_pages_render_through_the_shared_hero(self, web_client, admin_cookie, monkeypatch):
-        """They used to hand-write the header. The tell is the type badge and
-        the overflow menu, which only the shared hero emits."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        text = web_client.get("/marketplace/curated/agnes-builtin/agnes-analyst", cookies=admin_cookie).text
-        assert 'class="detail-type"' in text, "the plugin header must name the resource type"
-        assert ">Plugin<" in text
-        assert '<details class="detail-menu">' in text, "secondary actions belong in the overflow menu"
-        # The hydration hooks survived the move onto the shared hero.
-        assert 'id="hero-name"' in text
-        assert 'id="hero-icon"' in text
-        assert 'id="details-list"' in text
-
     def test_shared_concepts_use_one_component_each(self):
         """Sharing, versions, the admin ladder and 'what is inside this' are
         defined once in the scaffold. A page that re-specifies one of them
@@ -1388,21 +1360,8 @@ class TestDetailPageTemplateIsShared:
         for macro in (
             "macro visibility_chip(",
             "macro side_sharing(",
-            "macro version_timeline(",
-            "macro store_menu(",
-            "macro objects(",
         ):
             assert macro in scaffold, f"the shared scaffold is missing `{macro}`"
-
-        # The store-entity action ladder existed twice, byte-similar, on the
-        # plugin and the skill/agent pages. Neither may rebuild it.
-        for page in (
-            "app/web/templates/marketplace_plugin_detail.html",
-            "app/web/templates/marketplace_item_detail.html",
-        ):
-            assert "detail.store_menu(" in open(page).read(), (
-                f"{page} must reach the Edit/Archive/Hard-delete ladder through the shared macro"
-            )
 
 
 class TestRedesignedPageContracts:
@@ -1537,76 +1496,6 @@ class TestRedesignedPageContracts:
         resp = web_client.get("/me/ai-connector", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["location"] == "/home#connect"
-
-
-class TestDetailPageParity:
-    """The redesign restructured seven DETAIL templates in place (the
-    kind-coloured hero + columns anatomy from ``macros/_detail.html``).
-
-    The ``_detail_template()`` switch and the frozen ``<name>_legacy.html``
-    copies it served on a default (topnav) instance were removed in Wave 0
-    legacy retirement (2026-08) — every render site now serves the
-    redesigned template unconditionally. The unit test on the old switch and
-    the closed-set static sweep over the seven frozen copies went with them.
-    What remains: for the two cheaply-seedable pages (collection + catalog
-    table), a live-render check that the shared ``detail-page`` template is
-    what actually renders and the retired legacy layout does not leak back
-    in — no "topnav" branch to compare against any more, just the one
-    template every instance serves — and
-    ``test_the_live_detail_page_keeps_the_invariant`` below, which is NOT
-    legacy-chrome leftover: rail-only chrome means these live templates are
-    what every instance renders now, so the three prior production
-    regressions it guards (#1177, #1178, the per-file entry point) matter
-    more than before, not less.
-    """
-
-    #: Behaviours that must hold on the live (redesigned) detail templates —
-    #: each one a prior production regression, restated as the token that
-    #: implements the fix. Add a row whenever a fix has to reach one of these
-    #: pages, so a later edit can't silently drop it again.
-    FORKED_PAIR_INVARIANTS = (
-        (
-            "marketplace_plugin_detail",
-            "own_private",
-            "#1177 — the author's own Private row sits at 'hidden' and must stay deletable",
-        ),
-        ("marketplace_item_detail", "own_private", "#1177 — same gate on the skill/agent page"),
-        (
-            "marketplace_plugin_detail",
-            "d.installable !== true",
-            "#1178 — install is gated on the server-resolved flag, not on the status alone",
-        ),
-        ("marketplace_item_detail", "d.installable !== true", "#1178 — same gate on the skill/agent page"),
-        (
-            "library_detail",
-            "/f/",
-            "the per-file page's only entry point — without it, "
-            "`/library/<slug>/f/<id>` is reachable only by typing the URL",
-        ),
-        (
-            "data_app_detail",
-            "app.state_detail",
-            "a failed deploy records WHY in state_detail, and the page is where an operator "
-            "looks next — a bare `error` badge sent one investigation at a healthy sidecar",
-        ),
-    )
-
-    def _seed_collection(self, web_client, admin_cookie, name):
-        r = web_client.post("/api/collections", json={"name": name}, cookies=admin_cookie)
-        assert r.status_code == 201, r.text
-        return r.json()
-
-    def test_library_detail_renders_the_shared_detail_page(self, web_client, admin_cookie):
-        """No layout knob left to flip — rail is the only chrome (Wave 0,
-        2026-08 legacy retirement) — so every collection detail page renders
-        through the shared ``detail-page`` anatomy (``macros/_detail.html``),
-        never the retired ``lib-sec`` layout ``library_detail_legacy.html``
-        used to serve."""
-        col = self._seed_collection(web_client, admin_cookie, "Parity Files")
-        resp = web_client.get(f"/_legacy/library/{col['slug']}", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="detail-page"' in resp.text, "the shared detail template must render"
-        assert 'class="lib-sec"' not in resp.text, "the retired legacy collection layout must not leak back in"
 
 
 class TestSidebarShortcutsMenusAndCounts:

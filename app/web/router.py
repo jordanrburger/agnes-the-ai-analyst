@@ -37,7 +37,6 @@ from app.instance_config import (
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
-    get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
     get_hidden_login_features,
@@ -63,7 +62,6 @@ from app.instance_config import (
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
-    get_onboarding_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_rail_library_bands_enabled,
@@ -73,13 +71,7 @@ from app.instance_config import (
     get_workspace_dir_name,
     get_workspace_launcher_word,
 )
-from app.library_model import (
-    _AGENT_ADD_TOOLTIP,
-    _AGENT_HAS,
-    _AGENT_HAS_TOOLTIP,
-    _human_size,
-    _library_child_row,
-)
+from app.library_model import _human_size
 from app.library_page import (  # noqa: F401
     _ENTITY_FACET_LABELS,
     _LIBRARY_FACET_SEARCH_MAX,
@@ -99,6 +91,21 @@ from app.services.package_overview import (
 )
 from app.web import vocabulary
 from app.web.look import look_mode, look_next
+from app.web.nav_availability import (
+    agent_conversations_nav_enabled,
+    agent_topics_nav_enabled,
+    artifacts_nav_enabled,
+    chat_channels_nav_enabled,
+    chat_user_memory_nav_enabled,
+    company_decisions_available,
+    issue_reporting_available,
+    notifications_nav_enabled,
+    onboarding_enabled,
+    personal_agent_conversation_agent_id,
+    personal_agent_nav_enabled,
+    workflows_available,
+)
+from app.web.static_assets import static_url
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -106,7 +113,6 @@ from src.repositories import (
     corpus_files_repo,
     data_packages_repo,
     file_corpora_repo,
-    memory_domains_repo,
     metric_repo,
     resource_grants_repo,
     semantic_model_repo,
@@ -115,10 +121,8 @@ from src.repositories import (
     store_submissions_repo,
     sync_state_repo,
     table_registry_repo,
-    usage_repo,
     user_group_members_repo,
     user_groups_repo,
-    user_stack_subscriptions_repo,
     users_repo,
 )
 from src.request_memo import memoized
@@ -130,25 +134,6 @@ from src.sync_state_key import sync_state_row_for_registry_row
 def _resolved_home_route() -> str:
     """Lazy wrapper so tests/monkeypatch on env vars are honoured per-request."""
     return get_home_route()
-
-
-_STATIC_DIR = Path(__file__).resolve().parent / "static"
-
-
-def _static_url(path: str) -> str:
-    """Build /static/<path> with a cache-buster query string.
-
-    Appends ``?v=<file_mtime_int>`` so a redeploy that changes a CSS/JS file
-    invalidates browser + proxy caches without operator intervention.
-    Missing files return the bare URL — FastAPI's StaticFiles will surface
-    the 404 normally. Cheap (one ``os.stat`` per template variable use).
-    """
-    full = _STATIC_DIR / path
-    try:
-        v = int(full.stat().st_mtime)
-        return f"/static/{path}?v={v}"
-    except OSError:
-        return f"/static/{path}"
 
 
 logger = logging.getLogger(__name__)
@@ -254,17 +239,6 @@ def _humanbytes(value, precision: int = 2) -> str:
 
 
 templates.env.filters["humanbytes"] = _humanbytes
-
-# Knowledge-graph names and type labels, said the same way on the collection
-# page's Facts section and a file's graph card (TEAG-237): `client:northwind`
-# reads "Northwind", a `person` type counted twice reads "2 people".
-from app.web.file_graph_view import humanize_key as _graph_key_label
-from app.web.file_graph_view import humanize_slug as _graph_name
-from app.web.file_graph_view import plural_label as _graph_type_label
-
-templates.env.filters["graph_name"] = _graph_name
-templates.env.filters["graph_type_label"] = _graph_type_label
-templates.env.filters["graph_key_label"] = _graph_key_label
 
 
 def _expiry_date_input(value: object) -> str:
@@ -458,7 +432,7 @@ templates.env.globals["ds_button_reject_owned_attrs"] = _ds_button_reject_owned_
 # Stateless asset helper — register as a global so EVERY template resolves CSS/JS
 # URLs even on routes that build a minimal context (e.g. the studio pages).
 # Without this, base_ds.html emits <link href=""> and the page renders unstyled.
-templates.env.globals["static_url"] = _static_url
+templates.env.globals["static_url"] = static_url
 
 
 def _agent_attention_count(user: dict | None) -> int:
@@ -482,151 +456,15 @@ def _agent_attention_count(user: dict | None) -> int:
     return agent_attention_count(user["id"])
 
 
-def _notifications_nav_enabled(user: dict | None) -> bool:
-    if not user:
-        return False
-    from src.repositories import use_pg
-
-    return use_pg()
-
-
 def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     from app.notifications import admin_signal_count, bell_counts, bell_label, with_agents
 
-    if not user or not _notifications_nav_enabled(user):
+    if not user or not notifications_nav_enabled(user):
         return {"label": bell_label({})}
     counts = bell_counts(user["id"])
     if agents is not None:
         counts = with_agents(counts, agents, admin_signal_count(user, wait=False))
     return {**counts, "label": bell_label(counts)}
-
-
-def _data_apps_nav_enabled() -> bool:
-    """Whether the "Apps" primary-nav entry should render. Registered as a
-    Jinja global (like `static_url` above) rather than threaded through
-    per-route context, so `_app_rail.html` — shared by both `base.html`
-    (built via `_build_context`) and `base_ds.html`/`base_page.html` (built
-    via `_chrome_ctx`) — gates consistently regardless of which context
-    builder the current page uses. Re-read on every call (not cached at
-    import time) so an admin flipping `data_apps.enabled` via
-    /admin/server-config takes effect without a process restart."""
-    try:
-        return feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
-    except Exception:
-        return False
-
-
-def _personal_agent_nav_enabled(user: dict | None) -> bool:
-    from src.personal_agent.audience import personal_agent_eligible
-    from src.repositories import use_pg
-
-    if not isinstance(user, dict) or not (_artifacts_nav_enabled() and use_pg()):
-        return False
-    try:
-        return personal_agent_eligible(str(user["id"]))
-    except Exception:
-        logger.warning("personal agent nav visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _agent_conversations_nav_enabled(user: dict | None) -> bool:
-    from app.chat.agent_conversations import conversations_enabled
-    from app.instance_config import get_agent_profiles_enabled
-    from src.repositories import use_pg
-
-    if not isinstance(user, dict) or not (get_agent_profiles_enabled() and use_pg()):
-        return False
-    try:
-        return conversations_enabled()
-    except Exception:
-        logger.warning("agent conversations visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _agent_topics_nav_enabled(user: dict | None) -> bool:
-    from app.chat.agent_conversations import topics_enabled
-
-    if not _agent_conversations_nav_enabled(user):
-        return False
-    try:
-        return topics_enabled()
-    except Exception:
-        logger.warning("agent topics visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _chat_channels_nav_enabled(user: dict | None) -> bool:
-    from src.chat_channels.config import channels_enabled
-
-    if not _agent_conversations_nav_enabled(user):
-        return False
-    try:
-        return channels_enabled()
-    except Exception:
-        logger.warning("chat channels visibility could not be resolved", exc_info=True)
-        return False
-
-
-def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
-    from src.repositories import personal_agents_repo
-
-    if not _agent_conversations_nav_enabled(user) or not _personal_agent_nav_enabled(user):
-        return None
-    try:
-        binding = personal_agents_repo().get(str(user["id"]))
-    except Exception:
-        logger.warning("personal agent conversation target could not be resolved", exc_info=True)
-        return None
-    if binding is None or binding.get("state") != "active":
-        return None
-    return str(binding["agent_id"])
-
-
-def _artifacts_nav_enabled() -> bool:
-    """Whether the "Artifacts" rail entry should render (plan Task 11).
-
-    Same read-live-not-cached rule as `_data_apps_nav_enabled` above: an
-    admin flipping `artifacts.enabled` via /admin/server-config or the
-    env var takes effect without a process restart, and the three
-    `/artifacts*` page routes redirect to `/` on the same condition —
-    this only decides whether the ENTRY POINT is drawn.
-    """
-    try:
-        from app.instance_config import artifacts_config
-
-        return bool(artifacts_config().get("enabled"))
-    except Exception:
-        return False
-
-
-def _chat_user_memory_nav_enabled(user: dict | None) -> bool:
-    from app.chat.user_memory import user_memory_page_visible
-
-    return user_memory_page_visible(user, resync=False)
-
-
-def _issue_reporting_available() -> bool:
-    """Whether the "Report a problem" rail/user-menu entry and dialog should
-    render.
-
-    Off by default (TCRD-396): the feature shipped ahead of an agreed support
-    channel and was never finished, so it went out to every instance with no
-    way to withhold it. `issue_reports` (the switch, `app/switches.py`)
-    follows the same shape as `news` /
-    `store_moderation` / the other admin-cleanup switches: OFF everywhere
-    until an admin opts an instance in via `/admin/server-config`, live, no
-    restart. Issue reports (``issue_reports``/``issue_comments``, the TABLES)
-    remain a Postgres-only pair (A3 PG-first ratchet) underneath — both
-    conditions must hold, so a DuckDB-backed instance still shows no button
-    even if it opts in."""
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    try:
-        pg = bool(use_pg())
-    except Exception:
-        pg = False
-    return bool(switch_value("issue_reports")) and pg
 
 
 def _cant_answer_reports_available() -> bool:
@@ -636,37 +474,6 @@ def _cant_answer_reports_available() -> bool:
         return available()
     except Exception:
         return False
-
-
-def _company_decisions_available() -> bool:
-    from src.repositories import use_pg
-
-    try:
-        pg = bool(use_pg())
-    except Exception:
-        pg = False
-    return get_company_decisions_enabled() and pg
-
-
-def _workflows_available() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
-
-    return get_agent_workflows_enabled() and _artifacts_enabled() and _app_state_is_pg()
-
-
-def _app_state_is_pg() -> bool:
-    from src.repositories import use_pg
-
-    try:
-        return bool(use_pg())
-    except Exception:
-        return False
-
-
-def _artifacts_enabled() -> bool:
-    from app.instance_config import artifacts_config
-
-    return bool(artifacts_config().get("enabled"))
 
 
 def _support_tracker_categorizes() -> bool:
@@ -688,8 +495,7 @@ def _support_tracker_categorizes() -> bool:
     already stored. An operator who retires the tracker turns the push off,
     and every category it wrote stays on its rows — hiding the column then
     would take real, still-true data off the page. So: a tracker can still
-    push, OR something already has one. Read live, same reasoning as
-    ``_issue_reporting_available``.
+    push, OR something already has one.
     """
     try:
         from app import support_config
@@ -830,43 +636,7 @@ def _look_next_global(ctx) -> bool:
 templates.env.globals["look_next"] = _look_next_global
 
 
-def _onboarding_enabled() -> bool:
-    """Whether the unattended onboarding layer renders at all
-    (``features.onboarding_enabled``, the ``onboarding`` switch).
-
-    A Jinja global for the same reason `data_apps_enabled` above is: the three
-    surfaces it gates live in `_app_rail.html` and `_app_scripts.html`, shared
-    by both context builders (`_build_context` for `base.html`, `_chrome_ctx`
-    for `base_ds.html`/`base_page.html`), so threading it per-route would gate
-    one layout and miss the other.
-
-    Off hides the checklist card, its popover, the profile menu's "Start over
-    onboarding" entry, and stamps `window._agOnboardingEnabled = false` — which
-    is what stops `tour.js` launching or resuming a tour and
-    `chat_onboarding.js` painting the checklist. Nothing server-side is
-    disabled: `/api/chat/journey` keeps recording steps, so flipping the switch
-    back on resumes each user where they were.
-
-    Delegates to `instance_config.get_onboarding_enabled` rather than reading
-    the switch itself: `/api/admin/config-surface` resolves the same knob
-    through that function, and a second read path here is how the pages and
-    the operator-facing inventory come to disagree.
-
-    Re-read per call (not cached at import) so an admin flipping it in
-    /admin/server-config takes effect without a process restart — and so the
-    env-var override the tests set applies immediately.
-
-    True on any failure: onboarding is the pre-switch behaviour, and a config
-    read that throws must not silently retire a surface every instance has.
-    """
-    try:
-        return get_onboarding_enabled()
-    except Exception:
-        logger.warning("rail: onboarding switch unreadable — leaving onboarding on", exc_info=True)
-        return True
-
-
-templates.env.globals["onboarding_enabled"] = _onboarding_enabled
+templates.env.globals["onboarding_enabled"] = onboarding_enabled
 
 
 def _is_paper_theme() -> bool:
@@ -1199,7 +969,7 @@ def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None =
     context so every detail template resolves it the same way, including the
     ones rendered from a minimal context.
     """
-    if kind == "data_app" and _artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
+    if kind == "data_app" and artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
         return {"href": "/artifacts?kind=App", "label": "Artifacts"}
     rail = _RAIL_DETAIL_BACK.get(kind) if get_plugins_destination_enabled() else _RAIL_DETAIL_BACK_LIBRARY.get(kind)
     rail = rail or _RAIL_DETAIL_BACK.get(kind)
@@ -1615,7 +1385,7 @@ def _build_context(
 
     ctx = {
         **_chrome_ctx(request, user),
-        "static_url": _static_url,
+        "static_url": static_url,
         "setup_instructions_lines": setup_instructions_lines,
         "server_url": ctx_server_url,
     }
@@ -2555,23 +2325,9 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
         # the endpoint itself (`POST /api/collections/{id}/files/{fid}/
         # publish`) re-checks read access, this only decides whether the
         # button is worth drawing.
-        artifacts_enabled=_artifacts_nav_enabled(),
+        artifacts_enabled=artifacts_nav_enabled(),
         artifact_public_links=_artifact_public_links_enabled(),
     )
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}/f/{{file_id}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
-async def library_file_detail(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    state = file_page_state(slug, file_id, user, conn)
-    ctx = _build_context(request, user=user, conn=conn, **state)
-    return templates.TemplateResponse(request, "library_file_detail.html", ctx)
 
 
 def file_graph_state(
@@ -2592,52 +2348,6 @@ def file_graph_state(
     if status is None:
         return None
     return build_view(summary, status=status)
-
-
-@router.get("/library/{slug}/f/{file_id}/facts", response_class=HTMLResponse)
-def library_file_graph_section(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The file page's "Knowledge graph" card (what the graph learned from
-    this file), fetched after paint (TEAG-237). The file-scoped twin of
-    `library_graph_section`, with the same contract: an EMPTY body when the
-    graph is off, the backend is DuckDB, the read fails, or there is nothing
-    to say about this file (an uploaded file the graph never looks at), so
-    the client removes the placeholder and no empty shell is left behind.
-
-    Same gate as the page (`_resolve_library_file`). A caller who reached the
-    file through its own share rather than its collection is told so to the
-    repository, which then reads this file's evidence (and only this file's)
-    for them — the decision recorded on TEAG-237.
-
-    Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
-    (`tests/test_event_loop_offload_guard.py`).
-    """
-    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
-    graph = file_graph_state(col, file_id, scope, is_admin=is_admin, can_parent=can_parent)
-    if graph is None:
-        return HTMLResponse("")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_admin,
-        collection=col,
-        file=row,
-        graph=graph,
-    )
-    template = (
-        "library_file_graph_section.html"
-        if request.headers.get("X-Requested-With") == "fetch"
-        else "library_file_graph_standalone.html"
-    )
-    return templates.TemplateResponse(request, template, ctx)
 
 
 # Facts section page size (spec §13.2 "Collection detail" — a paged per-fact
@@ -2763,148 +2473,6 @@ _FILES_SECTION_PAGE_SIZE = 25
 # in the order the status filter offers them — the order a file is most
 # likely to actually be in, not alphabetical.
 _CORPUS_FILE_STATUSES = ("indexed", "processing", "pending", "needs_review", "rejected")
-
-
-def _library_child_rows_response(request: Request, user: dict, conn, col: dict, files: list) -> HTMLResponse:
-    """``files`` (raw ``corpus_files`` rows) -> the rendered child-row
-    fragment, through the SAME ``library_row`` macro and ``_library_child_row``
-    dict the full page uses — one source for a file row's markup and sharing
-    vocabulary, never a second copy. Shared tail of both child-row fragment
-    routes below."""
-    uid = user["id"]
-    ctx_facts = _library_child_row_context(col, uid)
-    rows = [
-        _library_child_row(
-            f,
-            col,
-            origin=col.get("origin") or "uploaded",
-            owner_label=ctx_facts["owner_label"],
-            ownership=ctx_facts["ownership"],
-            owner_key="me" if ctx_facts["owned"] else (col.get("created_by") or ""),
-            visibility=ctx_facts["visibility"](f["id"]),
-            stack_state="in_stack" if ctx_facts["in_stack"] else "available",
-            stack_title=_AGENT_HAS_TOOLTIP if ctx_facts["in_stack"] else _AGENT_ADD_TOOLTIP,
-            stack_pill=_AGENT_HAS,
-        )
-        for f in files
-    ]
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(uid, conn),
-        rows=rows,
-        # The page-level values `library_row` reads off the context. Empty
-        # here on purpose: the entity facets are a MENU the fragment has no
-        # part in, and a row carrying facet attributes the live menu never
-        # offered would be filtered out by a category it cannot satisfy.
-        library_entity_cats=[],
-        library_active_tab="knowledge",
-    )
-    return templates.TemplateResponse(request, "library_matching_file_rows.html", ctx)
-
-
-@router.get("/library/{slug}/peek", response_class=HTMLResponse)
-def library_folder_peek_rows(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The first ``_LIBRARY_FOLDER_PEEK`` files of one collection, as Library
-    child rows — fetched lazily the first time the Library expands a folder
-    row.
-
-    Round 2 of the incident fix (2026-09-03): the index used to render this
-    same peek inline, hidden, for every folder at or under a size cap — which
-    bounded what RENDERED but not what the index FETCHED (a `list_for_corpus`
-    call per non-empty collection, however small) or embedded into the
-    folder's own row (a `data-search` value built from every one of those
-    filenames). On a live instance (~392 collections, active crawls) that
-    alone cost 19.6 MB of HTML whose live DOM, after the browser discarded
-    the markup's indentation, was 1.09 MB. The index card is now the
-    count/name/description alone (`library_page`); this route is the ONLY
-    place a folder's own files are read, and only on demand.
-
-    Same shape as `library_matching_file_rows` (renders through the same
-    macro and dict, same RBAC, same 404-for-missing-and-no-access contract)
-    — the two share `_library_child_row_context` and
-    `_library_child_rows_response` rather than a third copy of either.
-
-    Plain ``def``, not ``async def``: the body is purely blocking
-    ``file_corpora_repo``/`corpus_files_repo`` DB work with zero ``await``s,
-    so FastAPI dispatches it to the thread pool instead of running it on the
-    single event loop (Tier-1 convention, `tests/test_event_loop_offload_
-    guard.py`; Devin Review on #2173).
-    """
-    from app.auth.access import can_user_access_collection
-
-    _refuse_restricted_principal(user, "collection_not_found")
-    col = file_corpora_repo().get_by_slug(slug)
-    if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_unrestricted_admin(user, conn)
-    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
-        raise HTTPException(status_code=404, detail="collection_not_found")
-
-    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
-    if not files:
-        return HTMLResponse("")
-    return _library_child_rows_response(request, user, conn, col, files)
-
-
-@router.get("/library/{slug}/matching-files", response_class=HTMLResponse)
-async def library_matching_file_rows(
-    slug: str,
-    request: Request,
-    q: str = "",
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The file rows of one collection that match ``q`` — as Library child rows.
-
-    Why this exists: the Library expands a folder to a PEEK of its files
-    (``_LIBRARY_FOLDER_PEEK``, fetched by `library_folder_peek_rows` above),
-    and its search box is live and client-side. A capped folder's peek is not
-    its whole contents, so a search naming a file outside the peek would
-    otherwise find the folder (its name/description matched, or an earlier
-    peek fetch is already in the DOM) and show nothing for it — the reader
-    had named a file and was handed a folder with no sign of it (#2141 item 2,
-    review). This route asks the SERVER for the matching rows instead, so the
-    match is the answer rather than a signpost to it.
-
-    RBAC: collection access, admins exempt — the same gate as
-    ``/library/{slug}``, because that is what this lists. Deliberately NOT the
-    wider per-file rule ``library_file_detail`` uses: a caller holding a grant
-    on one file inside a folder may open that file, and must not be able to
-    enumerate its siblings. 404 for missing AND for no-access, matching the
-    collection contract.
-
-    An empty ``q`` returns nothing: this route answers a search, and a blank
-    search is what the peek endpoint already answers.
-    """
-    from app.auth.access import can_user_access_collection
-
-    _refuse_restricted_principal(user, "collection_not_found")
-    q_norm = (q or "").strip()
-    if not q_norm:
-        return HTMLResponse("")
-
-    col = file_corpora_repo().get_by_slug(slug)
-    if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_unrestricted_admin(user, conn)
-    if (not is_admin and not can_user_access_collection(user, col["id"], conn)) or not scope.can_read_corpus(col["id"]):
-        raise HTTPException(status_code=404, detail="collection_not_found")
-
-    files = corpus_files_repo().list_for_corpus(
-        col["id"], limit=_LIBRARY_MATCH_LIMIT, q=q_norm, order="newest", scope=scope
-    )
-    if not files:
-        return HTMLResponse("")
-    return _library_child_rows_response(request, user, conn, col, files)
 
 
 def readable_collection_by_slug(
@@ -3131,26 +2699,6 @@ def collection_page_state(
     )
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/library/{slug}", response_class=HTMLResponse)
-def library_detail(
-    slug: str,
-    request: Request,
-    facts_page: int = 1,
-    files_page: int = 1,
-    q: str | None = None,
-    status: str | None = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    state = collection_page_state(
-        slug, user, conn, scope, facts_page=facts_page, files_page=files_page, q=q, status=status
-    )
-    ctx = _build_context(request, user=user, conn=conn, **state)
-    return templates.TemplateResponse(request, "library_detail.html", ctx)
-
-
 def collection_facts_state(col: dict, user: dict, scope: ReadScope, facts_page: int) -> tuple[dict, int] | None:
     facts_repo_ = _facts_repo_if_available()
     if facts_repo_ is None:
@@ -3184,77 +2732,6 @@ def collection_facts_state(col: dict, user: dict, scope: ReadScope, facts_page: 
     return summary, facts_page_clamped
 
 
-@router.get("/library/{slug}/facts", response_class=HTMLResponse)
-def library_graph_section(
-    slug: str,
-    request: Request,
-    facts_page: int = 1,
-    files_page: int = 1,
-    q: str | None = None,
-    status: str | None = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """The Facts section of one collection's detail page, on its own.
-
-    Split out of `library_detail` because deriving it was 4.9s of that
-    route's 6.2s render on a 292k-file / 805k-fact collection (production
-    measurement, 2026-09-08, caught mid-render in `pg_stat_activity`) — the
-    page now paints without it and this fills it in, the same lazy shape
-    `/library/{slug}/peek` uses for a folder's file rows.
-
-    Returns an EMPTY body — never a heading with nothing under it — when the
-    facts flag is off, the backend is DuckDB, the caller can read no facts
-    here, or the read fails. The client removes the placeholder in that
-    case, so the resulting DOM matches what the inline version rendered:
-    no section at all.
-
-    `files_page`/`q`/`status` are carried only so the Facts pager this
-    renders links back to the page as the reader left it; they select
-    nothing here.
-
-    Same 404-for-missing-and-for-forbidden contract as `library_detail`, so
-    this route cannot be used to probe which collections exist.
-
-    Plain `def` for the same reason as `library_detail` and
-    `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
-    in the thread pool rather than on the single event loop.
-    """
-    col, is_admin = readable_collection_by_slug(slug, user, conn, scope)
-    facts = collection_facts_state(col, user, scope, facts_page)
-    if facts is None:
-        return HTMLResponse("")
-    summary, facts_page_clamped = facts
-    q_norm = (q or "").strip() or None
-    status_norm = (status or "").strip() or None
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_admin,
-        collection=col,
-        facts_summary={**summary, "page": facts_page_clamped, "page_size": _FACTS_SECTION_PAGE_SIZE},
-        pager_qs={
-            "q": q_norm,
-            "status": status_norm,
-            "files_page": max(1, files_page),
-            "facts_page": facts_page_clamped,
-        },
-    )
-    # `library_graph_section.js` asks with `X-Requested-With: fetch`; anything
-    # else is a top-level navigation — the detail page's `<noscript>` link.
-    # That reader gets the same fragment inside the page shell rather than a
-    # styleless partial with no way back (Devin Review on #2433).
-    template = (
-        "library_graph_section.html"
-        if request.headers.get("X-Requested-With") == "fetch"
-        else "library_graph_standalone.html"
-    )
-    return templates.TemplateResponse(request, template, ctx)
-
-
 @router.get("/corporate-memory", response_class=HTMLResponse)
 async def corporate_memory(user: dict = Depends(get_current_user)):
     """Retired per-domain Memory browse: 302 to `/memory` when named browse
@@ -3262,57 +2739,6 @@ async def corporate_memory(user: dict = Depends(get_current_user)):
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/memory/d/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/memory/d/{slug}", response_class=HTMLResponse)
-def memory_domain_detail(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-domain drill-down: header, stack membership and the active memory
-    items in the domain that the caller receives."""
-    from app.api.stack_views import domain_detail_payload
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-
-    domain = memory_domains_repo().get_by_slug(slug)
-    if not domain:
-        raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
-        raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{slug}")
-
-    source_hint = request.query_params.get("source", "direct")
-    try:
-        usage_repo().emit_server_event(
-            event_type="memory_domain.view",
-            user_id=user["id"],
-            username=user.get("email") or user["id"],
-            props={"slug": slug, "source": source_hint},
-        )
-    except Exception:
-        logger.warning("usage_events emit failed for memory_domain.view")
-
-    resolver = StackResolver(conn)
-    effective_required = resolver.is_required(user["id"], ResourceType.MEMORY_DOMAIN, domain["id"])
-    in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
-        user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"]
-    )
-    payload = domain_detail_payload(domain["id"], user, conn) or {"items": []}
-
-    ctx = _build_context(
-        request,
-        user=user,
-        domain=domain,
-        items=payload["items"],
-        effective_requirement="required" if effective_required else "available",
-        in_stack=in_stack,
-        source=source_hint,
-    )
-    return templates.TemplateResponse(request, "memory_domain_detail.html", ctx)
 
 
 #: The three audiences the local-dev switch can render as. `None` is the
@@ -3482,14 +2908,14 @@ def _agent_panel_nav_enabled() -> bool:
 def rail_capabilities(user: dict | None) -> dict[str, bool]:
     return {
         "can_agent_panel": _agent_panel_nav_enabled(),
-        "can_agent_conversations": bool(_agent_conversations_nav_enabled(user)),
-        "can_agent_topics": bool(_agent_topics_nav_enabled(user)),
-        "can_chat_channels": bool(_chat_channels_nav_enabled(user)),
-        "can_notifications": bool(_notifications_nav_enabled(user)),
-        "can_personal_agent": bool(_personal_agent_nav_enabled(user)),
-        "can_artifacts": bool(_artifacts_nav_enabled()),
+        "can_agent_conversations": bool(agent_conversations_nav_enabled(user)),
+        "can_agent_topics": bool(agent_topics_nav_enabled(user)),
+        "can_chat_channels": bool(chat_channels_nav_enabled(user)),
+        "can_notifications": bool(notifications_nav_enabled(user)),
+        "can_personal_agent": bool(personal_agent_nav_enabled(user)),
+        "can_artifacts": bool(artifacts_nav_enabled()),
         "can_wallet": bool(_wallet_nav_enabled(user)),
-        "can_user_memory": bool(_chat_user_memory_nav_enabled(user)),
+        "can_user_memory": bool(chat_user_memory_nav_enabled(user)),
         "can_review_memory": _memory_review_nav_enabled(user),
     }
 
@@ -3592,11 +3018,11 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_data_apps": _data_apps_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
-        "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
+        "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
-        "can_report_issue": _issue_reporting_available(),
+        "can_report_issue": issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
         "can_cant_answer_reports": _cant_answer_reports_available(),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
@@ -3618,8 +3044,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
         "can_metric_governance": get_metric_governance_enabled(),
-        "can_company_decisions": _company_decisions_available(),
-        "can_workflows": _workflows_available(),
+        "can_company_decisions": company_decisions_available(),
+        "can_workflows": workflows_available(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -3666,7 +3092,7 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
-    if not _artifacts_nav_enabled():
+    if not artifacts_nav_enabled():
         return _feature_off_page(request, user, "artifacts") or RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
@@ -4170,383 +3596,6 @@ async def store_edit(
 # detail surface, and /store/new (the upload wizard) survives as the
 # only /store/* page route. Stale external bookmarks to the deleted
 # pages 404 — accepted in dev-mode cleanup.
-
-
-# ---------------------------------------------------------------------------
-# Marketplace — unified browse + detail pages.
-# ---------------------------------------------------------------------------
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}", response_class=HTMLResponse, include_in_schema=False
-)
-@router.get("/marketplace/flea/{entity_id}", response_class=HTMLResponse)
-def marketplace_flea_detail(
-    request: Request,
-    entity_id: str,
-    from_source: str | None = Query(None, alias="from"),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Pick the right detail template based on the entity type:
-    plugins reuse the unified plugin layout; skills / agents render the
-    item-detail layout (matches curated nested skill / agent).
-
-    Visibility (v32+): non-owner non-admin gets 404 on any non-approved
-    entity. Owner + admin see the page with a quarantine banner + the
-    owner-actions strip (Edit / Delete with locked variants).
-    """
-    from app.api.store import _enforce_visibility
-    from app.auth.access import is_user_admin
-
-    repo = store_entities_repo()
-    # Owner/admin get a version-status decorated entity so the versions
-    # card can gate the Restore button on past-version approval state
-    # (#316). Plain viewers don't see the versions card at all, so the
-    # cheaper plain get() suffices.
-    base_entity = repo.get(entity_id)
-    if not base_entity:
-        raise HTTPException(status_code=404, detail="Entity not found")
-
-    # Refuse early — same gate as the API + the asset endpoints. 404
-    # (not 403) so the entity's existence isn't leaked.
-    _enforce_visibility(base_entity, user, conn)
-
-    is_owner = base_entity.get("owner_user_id") == user.get("id")
-    is_admin = is_user_admin(user["id"], conn)
-
-    entity = repo.get_with_version_approvals(entity_id) if (is_owner or is_admin) else base_entity
-
-    # Pull the latest submission so the quarantine banner can render
-    # the most recent verdict (inline_checks + llm_findings). v37:
-    # always load for owner/admin, even when the entity itself is
-    # approved at a prior version — under deferred promotion, a v2+
-    # edit can leave the latest submission in `review_error` /
-    # `blocked_llm` while the entity row stays approved. The banner
-    # partial's gates (in `_quarantine_banner.html`) decide whether to
-    # render; the handler just has to supply the data. Gating the
-    # fetch on `visibility_status != 'approved'` silently hid the
-    # failure from the owner — that was the regression #316 fixed.
-    quarantine_sub = None
-    if is_owner or is_admin:
-        quarantine_sub = store_submissions_repo().latest_for_entity(entity_id)
-
-    # v37: the Edit button locks while a submission is under review.
-    edit_in_flight = bool(quarantine_sub and quarantine_sub.get("status") in ("pending_inline", "pending_llm"))
-
-    # #1177: `hidden` means either "the author chose Private" or "guardrails
-    # quarantined this", and only the submission history separates them. The
-    # owner-actions strip used to read `hidden` as quarantine and lock Archive
-    # — permanently, because a Private row never promotes off `hidden`. Resolve
-    # it with the same predicate the API gate uses so the button and the
-    # endpoint can never disagree.
-    from app.api.store import is_own_unflagged_private
-
-    own_private = is_own_unflagged_private(entity, user.get("id") or "")
-
-    # The same verdict the DELETE endpoint reaches: an owner may withdraw an
-    # upload that review has not objected to (`pending`, `review_error`).
-    # Leaving the button disabled while the API allows the call is the same
-    # bug one layer up — and the button is the only surface the author sees.
-    # (Devin Review on #1263.)
-    from app.api.store import entity_has_adverse_verdict
-
-    owner_may_withdraw = (
-        bool(entity.get("owner_user_id") and entity.get("owner_user_id") == (user.get("id") or ""))
-        and entity.get("visibility_status") not in ("approved", "archived")
-        and not entity_has_adverse_verdict(entity.get("id") or "")
-    )
-
-    # Hero cover, server-side — same helper the page's own detail XHR
-    # (``flea_detail`` in app/api/marketplace.py) resolves its cover URL
-    # through, so the browser's preload scanner sees the LCP image in the
-    # initial HTML instead of waiting on that follow-up request.
-    from app.api.store import entity_cover_url
-
-    cover_image_url = entity_cover_url(entity)
-
-    # v104 trust strip. `entity_owner_label` resolves the byline the same way
-    # the card does (display name → email → username) so the detail page never
-    # shows a kebab-case username where the grid showed a real name.
-    from app.api.store import _resolve_owner_display
-    from app.instance_config import get_store_verification_enabled
-
-    entity_owner_label = _resolve_owner_display(entity["owner_user_id"]) or entity.get("owner_username") or "Someone"
-
-    # Which Marketplace trust tab lists this entity — the same split
-    # `_render_library` draws (organization publisher or verified → Verified,
-    # everything else → Community), so the back link returns to that tab.
-    marketplace_tab = (
-        "verified"
-        if (entity.get("publisher_kind") or "user") == "organization"
-        or (entity.get("verification_state") or "none") == "verified"
-        else "community"
-    )
-
-    common = dict(
-        source="flea",
-        marketplace_tab=marketplace_tab,
-        entity=entity,
-        entity_id=entity_id,
-        is_owner=is_owner,
-        is_admin=is_admin,
-        entity_owner_label=entity_owner_label,
-        store_verification_enabled=get_store_verification_enabled(),
-        # v113: the same flag /library resolves, so this entity's detail page and
-        # its Library row agree about whether the Community marker shows. They
-        # previously could not: the detail page rendered only the two positive
-        # claims and had no notion of the third.
-        library_show_unverified_trust=feature_enabled(
-            "library",
-            "show_unverified_trust",
-            env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
-            default=_LIBRARY_TRUST_DEFAULT,
-        ),
-        quarantine_sub=quarantine_sub,
-        edit_in_flight=edit_in_flight,
-        own_private=own_private,
-        owner_may_withdraw=owner_may_withdraw,
-        # Where the visitor came from, so the detail page's back link can point
-        # home to the right surface (e.g. ?from=skills → the Skill builder).
-        from_source=from_source,
-        cover_image_url=cover_image_url,
-    )
-
-    if entity["type"] == "plugin":
-        ctx = _build_context(
-            request,
-            user=user,
-            plugin_name=entity["name"],
-            **common,
-        )
-        return templates.TemplateResponse(
-            request,
-            "marketplace_plugin_detail.html",
-            ctx,
-        )
-
-    ctx = _build_context(
-        request,
-        user=user,
-        kind=entity["type"],
-        item_name=entity["name"],
-        **common,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_item_detail.html",
-        ctx,
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get(
-    "/marketplace/curated/{marketplace_id}/{plugin_name}",
-    response_class=HTMLResponse,
-)
-async def marketplace_curated_detail(
-    request: Request,
-    marketplace_id: str,
-    plugin_name: str,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Server-renders only the shell — the page hydrates via
-    ``GET /api/marketplace/curated/{slug}/{plugin}`` which carries the
-    real RBAC guard. Direct URL access for users without the grant lands on
-    a shell that 403s on the first XHR; UX-level the page renders an empty
-    state and a back link."""
-    ctx = _build_context(
-        request,
-        user=user,
-        source="curated",
-        marketplace_id=marketplace_id,
-        plugin_name=plugin_name,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_plugin_detail.html",
-        ctx,
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/skill/{{skill_name}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get(
-    "/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}",
-    response_class=HTMLResponse,
-)
-async def marketplace_curated_skill_detail(
-    request: Request,
-    marketplace_id: str,
-    plugin_name: str,
-    skill_name: str,
-    user: dict = Depends(get_current_user),
-):
-    ctx = _build_context(
-        request,
-        user=user,
-        source="curated",
-        kind="skill",
-        marketplace_id=marketplace_id,
-        plugin_name=plugin_name,
-        inner_name=skill_name,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_item_detail.html",
-        ctx,
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/agent/{{agent_name}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get(
-    "/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}",
-    response_class=HTMLResponse,
-)
-async def marketplace_curated_agent_detail(
-    request: Request,
-    marketplace_id: str,
-    plugin_name: str,
-    agent_name: str,
-    user: dict = Depends(get_current_user),
-):
-    ctx = _build_context(
-        request,
-        user=user,
-        source="curated",
-        kind="agent",
-        marketplace_id=marketplace_id,
-        plugin_name=plugin_name,
-        inner_name=agent_name,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_item_detail.html",
-        ctx,
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/skill/{{skill_name}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get(
-    "/marketplace/flea/{entity_id}/skill/{skill_name}",
-    response_class=HTMLResponse,
-)
-def marketplace_flea_skill_detail(
-    request: Request,
-    entity_id: str,
-    skill_name: str,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Inner skill detail page for a skill nested inside a flea plugin.
-
-    Mirrors ``marketplace_curated_skill_detail`` but uses the standalone
-    flea visibility gate (``_enforce_visibility``) — owner / admin see
-    quarantined entities, everyone else gets 404 (entity existence not
-    leaked).
-    """
-    from app.api.store import _enforce_visibility
-    from app.auth.access import is_user_admin
-
-    entity = store_entities_repo().get(entity_id)
-    if not entity:
-        raise HTTPException(status_code=404, detail="Entity not found")
-    _enforce_visibility(entity, user, conn)
-    is_owner = entity.get("owner_user_id") == user.get("id")
-    is_admin = is_user_admin(user["id"], conn)
-
-    from app.api.store import entity_cover_url
-
-    cover_image_url = entity_cover_url(entity)
-
-    ctx = _build_context(
-        request,
-        user=user,
-        source="flea",
-        kind="skill",
-        entity_id=entity_id,
-        plugin_name=entity["name"],
-        inner_name=skill_name,
-        entity=entity,
-        is_owner=is_owner,
-        is_admin=is_admin,
-        cover_image_url=cover_image_url,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_item_detail.html",
-        ctx,
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/agent/{{agent_name}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get(
-    "/marketplace/flea/{entity_id}/agent/{agent_name}",
-    response_class=HTMLResponse,
-)
-def marketplace_flea_agent_detail(
-    request: Request,
-    entity_id: str,
-    agent_name: str,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Inner agent detail page for an agent nested inside a flea plugin.
-
-    Mirrors ``marketplace_flea_skill_detail``; kind="agent".
-    """
-    from app.api.store import _enforce_visibility
-    from app.auth.access import is_user_admin
-
-    entity = store_entities_repo().get(entity_id)
-    if not entity:
-        raise HTTPException(status_code=404, detail="Entity not found")
-    _enforce_visibility(entity, user, conn)
-    is_owner = entity.get("owner_user_id") == user.get("id")
-    is_admin = is_user_admin(user["id"], conn)
-
-    from app.api.store import entity_cover_url
-
-    cover_image_url = entity_cover_url(entity)
-
-    ctx = _build_context(
-        request,
-        user=user,
-        source="flea",
-        kind="agent",
-        entity_id=entity_id,
-        plugin_name=entity["name"],
-        inner_name=agent_name,
-        entity=entity,
-        is_owner=is_owner,
-        is_admin=is_admin,
-        cover_image_url=cover_image_url,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_item_detail.html",
-        ctx,
-    )
 
 
 @router.get("/admin/linked-apps/new")
@@ -9397,6 +8446,56 @@ def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
     return "/chat?" + urlencode([*params.multi_items(), ("ask", "1")])
 
 
+def artifact_ask_target(artifact_id: str, user: dict, v: str | None) -> tuple[dict, int | None]:
+    from app.api.artifacts import _service
+    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+
+    pub = resolve_agent_artifact(artifact_id)
+    level = agent_read_level(user, pub, artifact_id) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    number: int | None = None
+    if v is not None:
+        try:
+            number = int(v)
+        except ValueError:
+            number = None
+        live = {int(row["number"]) for row in _service().repo.list_versions(pub["id"])}
+        if number is None or not 1 <= number <= ARTIFACT_VERSION_MAX or number not in live:
+            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
+    return pub, number
+
+
+def artifact_ask_redirect(request: Request, user: dict, artifact_id: str, pub: dict, number: int | None) -> str | None:
+    if pub.get("head_version") is None or not _artifact_askable(request, user, pub):
+        return None
+    if _bound_artifact_chat_supported():
+        return _bound_artifact_chat_url(artifact_id, number)
+    return f"/chat?artifact={quote(str(artifact_id), safe='')}"
+
+
+def artifact_ask_refusal(request: Request, user: dict, pub: dict) -> dict:
+    from app.api.artifacts import _service
+    from app.api.chat import user_may_start_chat
+    from app.artifacts.access import effective_level
+
+    decorated = _service()._decorated(pub)
+    back_url = (
+        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
+    )
+    may_chat = user_may_start_chat(request.app, user)
+    return {
+        "title": str(pub.get("title") or ""),
+        "back_url": back_url,
+        "discuss_url": (
+            f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
+        ),
+    }
+
+
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/artifacts/{{artifact_id}}/ask", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)
 async def artifact_ask_page(
     artifact_id: str,
@@ -9426,58 +8525,16 @@ async def artifact_ask_page(
     """
     from app.instance_config import artifacts_config
 
-    cfg = artifacts_config()
-    if not cfg.get("enabled"):
+    if not artifacts_config().get("enabled"):
         return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.api.chat import user_may_start_chat
-    from app.artifacts.access import agent_read_level, at_least, effective_level, resolve_agent_artifact
-
-    pub = resolve_agent_artifact(artifact_id)
-    level = agent_read_level(user, pub, artifact_id) if pub else None
-    if pub is None or level is None or not at_least(level, "read"):
-        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    svc = _service()
-
-    head = pub.get("head_version")
-    # `?v=N` must name a PUBLISHED version the reader can read; anything
-    # else — an unpublished number, a deleted one, garbage — is the same 404
-    # an unknown artifact gets. No `v` is the head.
-    number: int | None = None
-    if v is not None:
-        try:
-            number = int(v)
-        except ValueError:
-            number = None
-        live = {int(row["number"]) for row in svc.repo.list_versions(pub["id"])}
-        if number is None or not 1 <= number <= ARTIFACT_VERSION_MAX or number not in live:
-            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
-
-    if head is not None and _artifact_askable(request, user, pub):
-        if _bound_artifact_chat_supported():
-            return RedirectResponse(url=_bound_artifact_chat_url(artifact_id, number), status_code=302)
-        return RedirectResponse(url=f"/chat?artifact={quote(str(artifact_id), safe='')}", status_code=302)
-
-    decorated = svc._decorated(pub)
-    # The way back. A reader admitted only through the public link (no
-    # level of their own — `effective_level` is None) gets 404 from
-    # `/artifacts/{id}`, so their back links point at the reader host.
-    back_url = (
-        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
-    )
-    may_chat = user_may_start_chat(request.app, user)
+    pub, number = artifact_ask_target(artifact_id, user, v)
+    target = artifact_ask_redirect(request, user, artifact_id, pub, number)
+    if target is not None:
+        return RedirectResponse(url=target, status_code=302)
     return templates.TemplateResponse(
         request,
         "artifact_ask.html",
-        {
-            **_chrome_ctx(request, user),
-            "title": str(pub.get("title") or ""),
-            "back_url": back_url,
-            "discuss_url": (
-                f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
-            ),
-        },
+        {**_chrome_ctx(request, user), **artifact_ask_refusal(request, user, pub)},
     )
 
 

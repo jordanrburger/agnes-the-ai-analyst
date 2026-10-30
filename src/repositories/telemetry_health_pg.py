@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 HISTOGRAM_BUCKETS = 8
 PROCESSING_OUTCOMES = ("processed", "processing_undecodable", "processing_failed")
 PROJECTION_KIND = "client-session-projection"
+REPROJECTION_KIND = "client-session-reprojection"
 
 _WAIT_HISTOGRAM = tuple(f"wait_h{i}" for i in range(HISTOGRAM_BUCKETS))
 _INGEST_HISTOGRAM = tuple(f"ingest_h{i}" for i in range(HISTOGRAM_BUCKETS))
@@ -218,9 +219,14 @@ class TelemetryHealthPgRepository:
                 ),
                 {"kind": PROJECTION_KIND, "since": since, "until": until},
             ).scalar_one()
+            reprojecting = conn.execute(
+                sa.text("select exists(select 1 from jobs where kind = :kind and status in ('queued', 'running'))"),
+                {"kind": REPROJECTION_KIND},
+            ).scalar_one()
         return {
             "queued": int(waiting["queued"]),
             "running": int(waiting["running"]),
             "oldest_due_at": waiting["oldest_due"],
             "failed_in_period": int(failed),
+            "reprojecting": reprojecting,
         }

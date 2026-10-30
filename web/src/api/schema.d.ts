@@ -14199,6 +14199,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/ask-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Ask Context
+         * @description What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is.
+         */
+        get: operations["get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -34544,200 +34564,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/library/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Library Detail */
-        get: operations["library_detail_library__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/f/{file_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Library File Detail */
-        get: operations["library_file_detail_library__slug__f__file_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/f/{file_id}/facts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library File Graph Section
-         * @description The file page's "Knowledge graph" card (what the graph learned from
-         *     this file), fetched after paint (TEAG-237). The file-scoped twin of
-         *     `library_graph_section`, with the same contract: an EMPTY body when the
-         *     graph is off, the backend is DuckDB, the read fails, or there is nothing
-         *     to say about this file (an uploaded file the graph never looks at), so
-         *     the client removes the placeholder and no empty shell is left behind.
-         *
-         *     Same gate as the page (`_resolve_library_file`). A caller who reached the
-         *     file through its own share rather than its collection is told so to the
-         *     repository, which then reads this file's evidence (and only this file's)
-         *     for them — the decision recorded on TEAG-237.
-         *
-         *     Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
-         *     (`tests/test_event_loop_offload_guard.py`).
-         */
-        get: operations["library_file_graph_section_library__slug__f__file_id__facts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/facts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library Graph Section
-         * @description The Facts section of one collection's detail page, on its own.
-         *
-         *     Split out of `library_detail` because deriving it was 4.9s of that
-         *     route's 6.2s render on a 292k-file / 805k-fact collection (production
-         *     measurement, 2026-09-08, caught mid-render in `pg_stat_activity`) — the
-         *     page now paints without it and this fills it in, the same lazy shape
-         *     `/library/{slug}/peek` uses for a folder's file rows.
-         *
-         *     Returns an EMPTY body — never a heading with nothing under it — when the
-         *     facts flag is off, the backend is DuckDB, the caller can read no facts
-         *     here, or the read fails. The client removes the placeholder in that
-         *     case, so the resulting DOM matches what the inline version rendered:
-         *     no section at all.
-         *
-         *     `files_page`/`q`/`status` are carried only so the Facts pager this
-         *     renders links back to the page as the reader left it; they select
-         *     nothing here.
-         *
-         *     Same 404-for-missing-and-for-forbidden contract as `library_detail`, so
-         *     this route cannot be used to probe which collections exist.
-         *
-         *     Plain `def` for the same reason as `library_detail` and
-         *     `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
-         *     in the thread pool rather than on the single event loop.
-         */
-        get: operations["library_graph_section_library__slug__facts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/matching-files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library Matching File Rows
-         * @description The file rows of one collection that match ``q`` — as Library child rows.
-         *
-         *     Why this exists: the Library expands a folder to a PEEK of its files
-         *     (``_LIBRARY_FOLDER_PEEK``, fetched by `library_folder_peek_rows` above),
-         *     and its search box is live and client-side. A capped folder's peek is not
-         *     its whole contents, so a search naming a file outside the peek would
-         *     otherwise find the folder (its name/description matched, or an earlier
-         *     peek fetch is already in the DOM) and show nothing for it — the reader
-         *     had named a file and was handed a folder with no sign of it (#2141 item 2,
-         *     review). This route asks the SERVER for the matching rows instead, so the
-         *     match is the answer rather than a signpost to it.
-         *
-         *     RBAC: collection access, admins exempt — the same gate as
-         *     ``/library/{slug}``, because that is what this lists. Deliberately NOT the
-         *     wider per-file rule ``library_file_detail`` uses: a caller holding a grant
-         *     on one file inside a folder may open that file, and must not be able to
-         *     enumerate its siblings. 404 for missing AND for no-access, matching the
-         *     collection contract.
-         *
-         *     An empty ``q`` returns nothing: this route answers a search, and a blank
-         *     search is what the peek endpoint already answers.
-         */
-        get: operations["library_matching_file_rows_library__slug__matching_files_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{slug}/peek": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library Folder Peek Rows
-         * @description The first ``_LIBRARY_FOLDER_PEEK`` files of one collection, as Library
-         *     child rows — fetched lazily the first time the Library expands a folder
-         *     row.
-         *
-         *     Round 2 of the incident fix (2026-09-03): the index used to render this
-         *     same peek inline, hidden, for every folder at or under a size cap — which
-         *     bounded what RENDERED but not what the index FETCHED (a `list_for_corpus`
-         *     call per non-empty collection, however small) or embedded into the
-         *     folder's own row (a `data-search` value built from every one of those
-         *     filenames). On a live instance (~392 collections, active crawls) that
-         *     alone cost 19.6 MB of HTML whose live DOM, after the browser discarded
-         *     the markup's indentation, was 1.09 MB. The index card is now the
-         *     count/name/description alone (`library_page`); this route is the ONLY
-         *     place a folder's own files are read, and only on demand.
-         *
-         *     Same shape as `library_matching_file_rows` (renders through the same
-         *     macro and dict, same RBAC, same 404-for-missing-and-no-access contract)
-         *     — the two share `_library_child_row_context` and
-         *     `_library_child_rows_response` rather than a third copy of either.
-         *
-         *     Plain ``def``, not ``async def``: the body is purely blocking
-         *     ``file_corpora_repo``/`corpus_files_repo`` DB work with zero ``await``s,
-         *     so FastAPI dispatches it to the thread pool instead of running it on the
-         *     single event loop (Tier-1 convention, `tests/test_event_loop_offload_
-         *     guard.py`; Devin Review on #2173).
-         */
-        get: operations["library_folder_peek_rows_library__slug__peek_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/llms.txt": {
         parameters: {
             query?: never;
@@ -34820,112 +34646,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/marketplace/curated/{marketplace_id}/{plugin_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Curated Detail
-         * @description Server-renders only the shell — the page hydrates via
-         *     ``GET /api/marketplace/curated/{slug}/{plugin}`` which carries the
-         *     real RBAC guard. Direct URL access for users without the grant lands on
-         *     a shell that 403s on the first XHR; UX-level the page renders an empty
-         *     state and a back link.
-         */
-        get: operations["marketplace_curated_detail_marketplace_curated__marketplace_id___plugin_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Marketplace Curated Agent Detail */
-        get: operations["marketplace_curated_agent_detail_marketplace_curated__marketplace_id___plugin_name__agent__agent_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Marketplace Curated Skill Detail */
-        get: operations["marketplace_curated_skill_detail_marketplace_curated__marketplace_id___plugin_name__skill__skill_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Flea Detail
-         * @description Pick the right detail template based on the entity type:
-         *     plugins reuse the unified plugin layout; skills / agents render the
-         *     item-detail layout (matches curated nested skill / agent).
-         *
-         *     Visibility (v32+): non-owner non-admin gets 404 on any non-approved
-         *     entity. Owner + admin see the page with a quarantine banner + the
-         *     owner-actions strip (Edit / Delete with locked variants).
-         */
-        get: operations["marketplace_flea_detail_marketplace_flea__entity_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}/agent/{agent_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Flea Agent Detail
-         * @description Inner agent detail page for an agent nested inside a flea plugin.
-         *
-         *     Mirrors ``marketplace_flea_skill_detail``; kind="agent".
-         */
-        get: operations["marketplace_flea_agent_detail_marketplace_flea__entity_id__agent__agent_name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/marketplace/flea/{entity_id}/edit": {
         parameters: {
             query?: never;
@@ -34945,31 +34665,6 @@ export interface paths {
          *     server-side).
          */
         get: operations["store_edit_marketplace_flea__entity_id__edit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/flea/{entity_id}/skill/{skill_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Flea Skill Detail
-         * @description Inner skill detail page for a skill nested inside a flea plugin.
-         *
-         *     Mirrors ``marketplace_curated_skill_detail`` but uses the standalone
-         *     flea visibility gate (``_enforce_visibility``) — owner / admin see
-         *     quarantined entities, everyone else gets 404 (entity existence not
-         *     leaked).
-         */
-        get: operations["marketplace_flea_skill_detail_marketplace_flea__entity_id__skill__skill_name__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35132,27 +34827,6 @@ export interface paths {
          * @description Legacy redirect — ``/me/stats`` → ``/me/activity``.
          */
         get: operations["me_stats_redirect_me_stats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/memory/d/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Memory Domain Detail
-         * @description Per-domain drill-down: header, stack membership and the active memory
-         *     items in the domain that the caller receives.
-         */
-        get: operations["memory_domain_detail_memory_d__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -38741,6 +38415,21 @@ export interface components {
             status: "ok" | "warn" | "bad" | "off";
             /** Summary */
             summary: string;
+        };
+        /** ArtifactAskContext */
+        ArtifactAskContext: {
+            /**
+             * Back Url
+             * @description The artifact page, or its reader link for a caller admitted only by the public link.
+             */
+            back_url: string;
+            /**
+             * Discuss Url
+             * @description The artifact's Discuss conversation; null when the caller may not start a chat.
+             */
+            discuss_url?: string | null;
+            /** Title */
+            title: string;
         };
         /**
          * ArtifactAudienceRequest
@@ -103772,6 +103461,56 @@ export interface operations {
             };
         };
     };
+    get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get: {
+        parameters: {
+            query?: {
+                /** @description A published version to ask about (default: the head). */
+                v?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactAskContext"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_code_review_api_artifacts__artifact_id__code_review_get: {
         parameters: {
             query?: {
@@ -148049,218 +147788,6 @@ export interface operations {
             };
         };
     };
-    library_detail_library__slug__get: {
-        parameters: {
-            query?: {
-                facts_page?: number;
-                files_page?: number;
-                q?: string | null;
-                status?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_file_detail_library__slug__f__file_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-                file_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_file_graph_section_library__slug__f__file_id__facts_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-                file_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_graph_section_library__slug__facts_get: {
-        parameters: {
-            query?: {
-                facts_page?: number;
-                files_page?: number;
-                q?: string | null;
-                status?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_matching_file_rows_library__slug__matching_files_get: {
-        parameters: {
-            query?: {
-                q?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_folder_peek_rows_library__slug__peek_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     llms_txt_llms_txt_get: {
         parameters: {
             query?: never;
@@ -148407,179 +147934,6 @@ export interface operations {
             };
         };
     };
-    marketplace_curated_detail_marketplace_curated__marketplace_id___plugin_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                marketplace_id: string;
-                plugin_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_curated_agent_detail_marketplace_curated__marketplace_id___plugin_name__agent__agent_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                marketplace_id: string;
-                plugin_name: string;
-                agent_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_curated_skill_detail_marketplace_curated__marketplace_id___plugin_name__skill__skill_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                marketplace_id: string;
-                plugin_name: string;
-                skill_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_flea_detail_marketplace_flea__entity_id__get: {
-        parameters: {
-            query?: {
-                from?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_flea_agent_detail_marketplace_flea__entity_id__agent__agent_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-                agent_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     store_edit_marketplace_flea__entity_id__edit_get: {
         parameters: {
             query?: never;
@@ -148588,40 +147942,6 @@ export interface operations {
             };
             path: {
                 entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_flea_skill_detail_marketplace_flea__entity_id__skill__skill_name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                entity_id: string;
-                skill_name: string;
             };
             cookie?: never;
         };
@@ -148827,39 +148147,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    memory_domain_detail_memory_d__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

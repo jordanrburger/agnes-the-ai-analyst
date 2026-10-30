@@ -1757,6 +1757,10 @@ _EXEMPT: dict[str, str] = {
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
     ),
+    "/api/artifacts/{artifact_id}/ask-context": (
+        "backs the React Ask refusal page only (web UI): the title and the ways back when Ask is off for the "
+        "caller; asking itself is the chat, and `artifact show` and `artifact_get` already return the artifact"
+    ),
     "/api/artifacts/{artifact_id}/page-context": (
         "backs the React Artifact detail page only (web UI): the caller's level, owner label, reach card "
         "and edit entry; `artifact show` and `artifact_get` already return the artifact itself"

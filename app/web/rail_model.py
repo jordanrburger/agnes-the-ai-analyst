@@ -14,19 +14,19 @@ from app.instance_config import (
     get_plugins_destination_enabled,
     get_privacy_policy_url,
 )
+from app.library_page import data_apps_nav_enabled
 from app.switches import switch_value
 from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, ADMIN_NAV_SECTIONS, visible_sections
 from app.web.look import look_next
+from app.web.nav_availability import onboarding_enabled
 from app.web.router import (
     _admin_nav_attention,
     _admin_nav_attention_hints,
     _admin_nav_holder_entries,
     _admin_setup_rail,
-    _data_apps_nav_enabled,
     _journey_rail,
-    _onboarding_enabled,
-    _static_url,
 )
+from app.web.static_assets import static_url
 
 CAPABILITIES: tuple[str, ...] = (
     "can_chat",
@@ -133,7 +133,7 @@ def _setup(admin: bool) -> dict[str, Any] | None:
 
 
 def _journey(ctx: Mapping[str, Any], user: Mapping[str, Any]) -> dict[str, Any] | None:
-    if not ctx.get("can_chat") or not _onboarding_enabled():
+    if not ctx.get("can_chat") or not onboarding_enabled():
         return None
     from app.services.journey import JOURNEY_STEP_KEYS
 
@@ -157,7 +157,7 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             "instance": instance,
             "logo": _svg_data_uri(logo),
             "logo_mark": _svg_data_uri(get_instance_logo_mark_svg()) if logo else None,
-            "orb": _static_url("img/agnes-orb.webp"),
+            "orb": static_url("img/agnes-orb.webp"),
         },
         "user": {
             "name": user.get("name") or "",
@@ -168,8 +168,8 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
         },
         "can": {
             **{key: bool(ctx.get(key)) for key in CAPABILITIES},
-            "data_apps": _data_apps_nav_enabled(),
-            "onboarding": _onboarding_enabled(),
+            "data_apps": data_apps_nav_enabled(),
+            "onboarding": onboarding_enabled(),
             "home_dashboard": bool(get_home_dashboard_enabled()),
             "plugins_destination": bool(get_plugins_destination_enabled()),
             "apps_in_artifacts": bool(get_artifacts_apps_merged_enabled()),

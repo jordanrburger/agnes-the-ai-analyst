@@ -148,7 +148,7 @@ def test_artifacts_page_opens_only_where_artifacts_can_run(
 ) -> None:
     import src.repositories
 
-    monkeypatch.setattr(spa, "_artifacts_enabled", lambda: True)
+    monkeypatch.setattr(spa, "artifacts_enabled", lambda: True)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
     monkeypatch.setattr(src.repositories, "use_pg", lambda: pg)
     monkeypatch.setattr(spa, "_artifact_settings", dict)
@@ -780,7 +780,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
+            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa.static_url("css/icon_btn.css")]},
             {"path": "/admin/gated", "spa": True, "guard": "always_off"},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},

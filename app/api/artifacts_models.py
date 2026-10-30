@@ -1288,6 +1288,16 @@ class ArtifactDataPanel(_Out):
     cadence_choices: list[ArtifactCadenceChoice] = Field(default_factory=list)
 
 
+class ArtifactAskContext(_Out):
+    title: str
+    back_url: str = Field(
+        description="The artifact page, or its reader link for a caller admitted only by the public link."
+    )
+    discuss_url: str | None = Field(
+        default=None, description="The artifact's Discuss conversation; null when the caller may not start a chat."
+    )
+
+
 class ArtifactPageContext(_Out):
     level: Literal["read", "contribute", "manage", "owner", "admin"]
     is_owner: bool

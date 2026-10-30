@@ -41,6 +41,16 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     get: (api, p) =>
       api.GET('/api/artifacts/{artifact_id}', path({ artifact_id: p.artifact_id ?? '' })),
   },
+  artifact_ask: {
+    get: (api, p, search) =>
+      api.GET('/api/artifacts/{artifact_id}/ask-context', {
+        params: {
+          path: { artifact_id: p.artifact_id ?? '' },
+          query: { v: search.get('v') ?? undefined },
+        },
+      }),
+    searchKeys: ['v'],
+  },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
   },
@@ -93,6 +103,21 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   },
   data_package_by_slug: {
     get: (api, p) => api.GET('/api/data-packages/{slug}/detail', path({ slug: p.slug ?? '' })),
+  },
+  store_entity: {
+    get: (api, p) =>
+      api.GET('/api/marketplace/flea/{entity_id}/viewer', path({ entity_id: p.entity_id ?? '' })),
+  },
+  store_entity_inner: {
+    get: (api, p) =>
+      api.GET('/api/marketplace/flea/{entity_id}/viewer', path({ entity_id: p.entity_id ?? '' })),
+  },
+  curated_plugin: {
+    get: (api, p) =>
+      api.GET(
+        '/api/marketplace/curated/{marketplace_id}/{plugin_name}',
+        path({ marketplace_id: p.marketplace_id ?? '', plugin_name: p.plugin_name ?? '' }),
+      ),
   },
   store_submission: {
     get: (api, p) =>

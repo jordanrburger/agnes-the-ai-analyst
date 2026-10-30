@@ -1204,13 +1204,15 @@ def _iter_chat_conversations(
     up by a later tick once the watermark advances past this one.
     """
     from app.worker.kinds_conversation_export import _repo_bundle
+    from app.instance_config import session_analysis_quiet_minutes
     from src.conversation_export import SETTLE_WINDOW, ConversationExportRepoBundle, iter_conversations
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
+    quiet = max(SETTLE_WINDOW, timedelta(minutes=session_analysis_quiet_minutes()))
     records, _next_cursor, keys = iter_conversations(
         bundle,
         since=since or _EPOCH,
-        until=datetime.now(UTC) - SETTLE_WINDOW,
+        until=datetime.now(UTC) - quiet,
         limit=limit,
         cursor=cursor,
     )
