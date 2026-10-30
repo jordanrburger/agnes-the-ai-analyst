@@ -323,7 +323,7 @@ export function ChatFootHover({
         collisionPadding={16}
         role="dialog"
         aria-label={title}
-        className="tw:w-96 tw:max-w-[calc(100vw-32px)] tw:p-3"
+        className="tw:p-3"
       >
         <div className="chat-foot-hover">{children(close)}</div>
       </HoverCard.Content>

@@ -728,6 +728,8 @@ button.chat-agent-chip:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  box-sizing: border-box;
+  width: min(376px, calc(100vw - 48px));
   max-height: min(420px, 60vh);
   margin: 0 -8px;
   padding: 0 8px;
