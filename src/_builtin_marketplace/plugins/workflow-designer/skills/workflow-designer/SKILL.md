@@ -209,7 +209,7 @@ page and chooses "Activate version N" (next to the designer panel the button is 
 ## Do not
 
 - Do not save or update without the user's yes.
-- Do not tell the person who can read an artifact from its `visibility`: `instance` only means it is not a public link. Use its `instance_audience` (everyone or shared) and its sharing (`artifact_share_get`).
+- Do not tell the person that everyone on the instance can read an artifact because its `visibility` is `instance`: that only means it is not a public link (`public` adds one). Use its `instance_audience` from `artifact_get` (everyone or shared) and its sharing from `artifact_share_get`, which only its owner or an admin can read; if you cannot read it, say so.
 - Do not put a URL, a definition or SQL into a shell command. Keep the definition in your reply or write it with the file tools, read an artifact with the artifact tools, and check and save with `workflow_validate`, `workflow_create` and `workflow_update`. The sandbox refuses any shell command that contains a URL outside its allowlist, and the person sees that refusal in the chat.
 - Do not choose `approval: none` for a write to other people without asking.
 - Do not invent actions, bindings or agents that the contract list or the user
