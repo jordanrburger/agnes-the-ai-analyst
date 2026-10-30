@@ -19,7 +19,7 @@ def incident(name: str, week: str, *files: str, flaky: bool = False) -> dict[str
         "requeue_of": "",
         "flaky_reasons": {},
         "failing_tests": [f"{path}::test_it" for path in files],
-        "full_suite_only": None,
+        "full_suite_only": True,
     }
 
 
@@ -78,3 +78,17 @@ def test_recall_is_measured_on_a_week_the_set_was_not_built_from(tmp_path: Path)
         ("w3", 0, 2),
     ]
     assert report["recall"] == pytest.approx(0.5)
+
+
+def test_a_sweep_without_a_recorded_duration_is_priced_at_the_median_and_still_forced(tmp_path: Path) -> None:
+    existing = repo_with(
+        tmp_path,
+        {"tests/a.py": "", "tests/b.py": "", "tests/c.py": "", "tests/test_new_guard.py": "for r in app.routes: pass"},
+    )
+    durations = {"tests/a.py::t": 1.0, "tests/b.py::t": 2.0, "tests/c.py::t": 3.0, "tests/gone.py::t": 1000.0}
+
+    chosen = build([], durations, existing, RULES, 0.5, tmp_path)
+
+    assert chosen["forced"] == ["tests/test_new_guard.py"]
+    assert chosen["seconds"] == pytest.approx(2.0)
+    assert chosen["share"] == pytest.approx(0.25)

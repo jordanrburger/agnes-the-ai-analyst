@@ -13,7 +13,9 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
+from scripts.ci.ci_scope import MAIN_SUITE, PG_SUITE
 from scripts.ci.coverage_select import read_durations
+from scripts.ci.shard_files import discover, file_weights
 
 RULES_FILE = Path(__file__).resolve().parent / "canary_rules.json"
 CANARY_FILE = Path(__file__).resolve().parent / "canary_set.json"
@@ -21,13 +23,6 @@ DEFAULT_BUDGET = 0.05
 MIN_FILE_SECONDS = 0.01
 
 Targets = list[tuple[str, set[str]]]
-
-
-def file_seconds(durations: dict[str, float]) -> dict[str, float]:
-    seconds: dict[str, float] = defaultdict(float)
-    for node, value in durations.items():
-        seconds[node.split("::", 1)[0]] += value
-    return dict(seconds)
 
 
 def sweep_files(root: Path, files: list[str], rules: dict[str, Any]) -> list[str]:
@@ -45,7 +40,7 @@ def sweep_files(root: Path, files: list[str], rules: dict[str, Any]) -> list[str
 
 def missed(item: dict[str, Any], missed_by: str) -> bool:
     if not missed_by:
-        return item.get("full_suite_only") is not False
+        return item.get("full_suite_only") is True
     verdict = item.get("pr_lane", {}).get(missed_by)
     return verdict is not None and not verdict["caught"]
 
@@ -100,8 +95,8 @@ def build(
     root: Path,
     missed_by: str = "",
 ) -> dict[str, Any]:
-    total = sum(file_seconds(durations).values())
-    cost = {path: seconds for path, seconds in file_seconds(durations).items() if path in existing}
+    cost = file_weights(sorted(existing), durations)
+    total = sum(cost.values())
     forced = sweep_files(root, sorted(cost), rules)
     forced_seconds = sum(cost[path] for path in forced)
     if forced_seconds > budget * total:
@@ -188,8 +183,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     incidents = json.loads(args.incidents.read_text(encoding="utf-8"))["incidents"]
     rules = json.loads(RULES_FILE.read_text(encoding="utf-8"))
+    if not args.missed_by and not any(item.get("full_suite_only") is not None for item in incidents):
+        parser.error("the incidents carry no PR-lane verdict; build them with mq_incidents.py --replay")
     durations = read_durations(args.repo)
-    existing = {path for path in file_seconds(durations) if (args.repo / path).is_file()}
+    existing = {*discover(*MAIN_SUITE, args.repo), *discover(*PG_SUITE, args.repo)}
     if args.validate:
         print(
             json.dumps(
