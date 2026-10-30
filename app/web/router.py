@@ -1265,12 +1265,6 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # already carries — `_chrome_ctx` deliberately does not compute
         # `is_admin` (see the docstring above: an uncached lookup on every
         # page nobody asked for), and the partial gets the answer for free.
-        #
-        # This used to read `_preview is not None or dev_preview_enabled()`,
-        # whose first clause cannot be true without the second —
-        # `resolve_dev_preview` returns None unless dev mode is on — so it
-        # was dead, and it made the expression look like it had a second way
-        # to become available.
         "dev_preview_available": dev_preview_enabled(),
         "now": datetime.now,
         "get_flashed_messages": lambda **kw: [],
