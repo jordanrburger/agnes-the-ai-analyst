@@ -26,6 +26,7 @@ INSTANCE_TABLES = (
     "memory_impact_nodes",
     "change_events_daily",
     "change_events_recent",
+    "export_status",
 )
 
 

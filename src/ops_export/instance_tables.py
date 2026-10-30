@@ -78,6 +78,24 @@ def _impact_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]
     return _listed(nodes)
 
 
+def _export_status() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.repositories import ops_export_repo
+
+    tables = ops_export_repo().state().get("tables") or {}
+    return _listed(
+        [
+            {
+                "table_name": name,
+                "status": outcome.get("status"),
+                "rows": outcome.get("rows"),
+                "last_success_at": outcome.get("last_success_at"),
+            }
+            for name, outcome in sorted(tables.items())
+            if name != "export_status"
+        ]
+    )
+
+
 def read_instance_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from app.api.health import health_summary, version_payload
 
@@ -89,4 +107,6 @@ def read_instance_table(table: str) -> tuple[list[dict[str, str]], list[dict[str
         return _impact_table(table)
     if table in change_events.TABLES:
         return _listed(change_events.read_rows(table))
+    if table == "export_status":
+        return _export_status()
     raise ValueError("not an instance table")
