@@ -126,14 +126,26 @@ def drafted_skill(proposal: Mapping) -> tuple[str, str, str]:
     return name, str(skill.get("description") or ""), str(skill.get("body") or "")
 
 
+def _update_target(proposal: Mapping) -> dict | None:
+    target = (proposal.get("payload") or {}).get("target") or {}
+    return target if target.get("kind") == "update" else None
+
+
+def arms_carrying_skill(proposal: Mapping) -> frozenset[str]:
+    if proposal.get("target_kind") != TARGET_KIND_SKILL or _update_target(proposal) is None:
+        return frozenset({ARM_CANDIDATE})
+    return frozenset({ARM_BASELINE, ARM_CANDIDATE})
+
+
 def arm_skill(proposal: Mapping, arm: str) -> ArmSkill | None:
-    name, description, body = drafted_skill(proposal)
+    drafted, description, body = drafted_skill(proposal)
+    target = _update_target(proposal)
+    name = (slug(target.get("name")) if target else "") or drafted
     if not name:
         return None
     if arm == ARM_CANDIDATE:
         return ArmSkill(name=name, text=skill_markdown(name, description, body))
-    target = (proposal.get("payload") or {}).get("target") or {}
-    if target.get("kind") != "update":
+    if target is None:
         return None
     from src.skill_catalog import current_skill_text
 

@@ -1403,7 +1403,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   - a new skill is published to the Store as an organisation skill once the
     Store's safety review passes. Anyone can find it there, and it is
     installed for the groups you pick;
-  - an update to a Store skill becomes a new version under review;
+  - an update to a Store skill becomes a new version under review, once the
+    Store's safety review passes;
   - an update to a skill in a curated marketplace is shown with its file path,
     for that marketplace's maintainers to apply.
 

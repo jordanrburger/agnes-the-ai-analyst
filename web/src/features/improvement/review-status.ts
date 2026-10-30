@@ -1,5 +1,5 @@
 import type { StatusTone } from '../../patterns'
-import { checkState, checkText, isPending } from './check-state'
+import { checkState, checkText, isPending, skillChecked } from './check-state'
 import { nextStep } from './format'
 import { queueOrder } from './proposalList'
 import type { Domain, ProposalSummary } from './types'
@@ -44,7 +44,7 @@ const needsReviewer = (proposal: StatusSubject): boolean =>
   (proposal.shared_with.kind === 'admins_only' &&
     proposal.shared_with.unshared_domains.length > 0) ||
   proposal.directive_findings.length > 0 ||
-  proposal.target_kind !== 'memory'
+  (proposal.target_kind !== 'memory' && !skillChecked(proposal))
 
 const deciderGroup = (proposal: StatusSubject): StatusGroup => {
   if (needsReviewer(proposal)) return 'input'
@@ -58,8 +58,9 @@ export const statusGroup = (proposal: StatusSubject): StatusGroup =>
   proposal.can_decide ? deciderGroup(proposal) : 'others'
 
 const checkNote = (proposal: StatusSubject): { note: string; detail?: string } => {
-  if (proposal.target_kind === 'skill') return { note: SKILL_CHECK_NOTE }
-  if (proposal.target_kind !== 'memory') return { note: SEMANTIC_CHECK_NOTE }
+  if (proposal.target_kind === 'skill' && !skillChecked(proposal)) return { note: SKILL_CHECK_NOTE }
+  if (proposal.target_kind !== 'memory' && proposal.target_kind !== 'skill')
+    return { note: SEMANTIC_CHECK_NOTE }
   const check = checkState(proposal)
   return { note: checkText(check), detail: check.detail }
 }

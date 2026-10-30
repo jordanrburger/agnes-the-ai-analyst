@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -53,7 +53,12 @@ from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_
 from src.repositories.improvement_proposals_pg import CHECKABLE_TARGET_KINDS, STATUS_EVALUATING
 from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL
 from src.repository_errors import RequiresPostgresBackend
-from src.session_analysis.skill_checks import checked_target_kinds, draft_skill_checks
+from src.session_analysis.skill_checks import (
+    arm_skill,
+    arms_carrying_skill,
+    checked_target_kinds,
+    draft_skill_checks,
+)
 from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
@@ -485,12 +490,12 @@ def _gate(evaluation: Mapping, proposal_id: str, config: Mapping, deadline: floa
     return None
 
 
-def _attempt_problem(outcome, attempt: Mapping) -> str | None:
+def _attempt_problem(outcome, attempt: Mapping, carrying: Collection[str] = (ARM_CANDIDATE,)) -> str | None:
     if outcome.error:
         return str(outcome.error)
     if not attempt.get("rules_fingerprint"):
         return "rules_not_materialised"
-    if attempt["arm"] == ARM_CANDIDATE and not attempt.get("overlay_fingerprint"):
+    if attempt["arm"] in carrying and not attempt.get("overlay_fingerprint"):
         return "overlay_not_applied"
     if (attempt.get("detail") or {}).get(REMATERIALISED_MISMATCH):
         return REMATERIALISED_MISMATCH
@@ -539,7 +544,8 @@ def _run_attempt(
     attempt = repo.attempt_for_session(outcome.session_id, reader=MemoryReader.organisation()) if outcome.session_id else None
     if attempt is None:
         return _UNRECORDED
-    problem = _attempt_problem(outcome, attempt)
+    subject = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) if proposal_id else None
+    problem = _attempt_problem(outcome, attempt, arms_carrying_skill(subject or {}))
     if problem is not None:
         cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": problem}, cost_usd=cost)
@@ -870,6 +876,9 @@ def evaluate_proposal(
     payload = proposal.get("payload") or {}
     if check_audience(payload, domain_ids=runner_domain_ids()) is None:
         return _finish(evaluation, proposal_id, not_checkable_reason(payload))
+    if ARM_BASELINE in arms_carrying_skill(current) and arm_skill(current, ARM_BASELINE) is None:
+        logger.warning("memory checks: the skill %s updates could not be read; not checked", proposal_id)
+        return _retry_after_error(evaluation, proposal_id)
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
     try:

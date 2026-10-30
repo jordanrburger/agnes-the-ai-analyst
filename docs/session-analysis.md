@@ -1714,10 +1714,14 @@ spec §3.6 and §9 (SA2-14).
   - the baseline arm gets the target skill's current text for an update, and
     nothing for a new skill.
 
-  The skill is written into that session's own `.claude/skills` (the
-  draft-skill preview path, so both chat engines carry it). Its fingerprint is
-  stamped as the attempt's `overlay_fingerprint`, and a candidate attempt
-  without it is discarded. Memory rules are the same in both arms.
+  For an update both arms use the target skill's own name, so the draft is
+  tried where it would be installed. The skill is written into that session's
+  own `.claude/skills` (the draft-skill preview path, so both chat engines
+  carry it). Its fingerprint is stamped as the attempt's
+  `overlay_fingerprint`, and an attempt without it is discarded: a candidate
+  attempt always, and a baseline attempt for an update. An update whose target
+  text cannot be read is not checked at all; its evaluation ends as `error`, so
+  it can be re-run but not approved. Memory rules are the same in both arms.
 - **The queue.** Skill proposals join the memory check queue only while the
   switch is on (`checked_target_kinds()`). They share the daily check budget,
   and memory proposals are claimed first.
@@ -1761,9 +1765,11 @@ spec §3.6 and §9 (SA2-14).
     - A grant that fails after publishing is listed in `applied.groups_failed`
       for an admin to add on the Access page. The proposal still closes, so a
       retry never publishes a second copy.
-  - **An update to a Store skill** becomes a pending Store version. Installers
-    keep the approved version until the Store's review promotes it, and a
-    version already under review is `409 skill_target_pending`.
+  - **An update to a Store skill** passes the same safety dry run first (a
+    refusal is `409 skill_store_blocked` and the proposal stays open), then
+    becomes a pending Store version. Installers keep the approved version
+    until the Store's review promotes it, and a version already under review
+    is `409 skill_target_pending`.
   - **An update to a curated-marketplace skill** is not written anywhere.
     Agnes has no write access to marketplace repositories. Approval records
     the decision, and the page shows the finished skill with its repository

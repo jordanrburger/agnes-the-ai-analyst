@@ -197,13 +197,34 @@ async def _revise(
     background_tasks: BackgroundTasks,
     conn: Any,
 ) -> Any:
-    from app.api.store import UpdateFromMarkdownBody, update_entity_from_markdown
+    from app.api.store import (
+        CreateFromMarkdownBody,
+        UpdateFromMarkdownBody,
+        create_entity_from_markdown,
+        update_entity_from_markdown,
+    )
     from src.repositories import store_entities_repo
 
     entity = store_entities_repo().get(entity_id)
     if entity is None or entity.get("type") != "skill":
         raise SkillApplyError("skill_target_missing", 409)
     try:
+        _precheck(
+            await create_entity_from_markdown(
+                CreateFromMarkdownBody(
+                    type="skill",
+                    name=str(entity["name"]),
+                    description=description,
+                    skill_md=text,
+                    dry_run=True,
+                    include_llm=True,
+                ),
+                background_tasks,
+                request,
+                user=user,
+                conn=conn,
+            )
+        )
         return await update_entity_from_markdown(
             entity_id,
             UpdateFromMarkdownBody(

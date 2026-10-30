@@ -95,12 +95,17 @@ def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
     from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
+    from src.session_analysis.skill_checks import checked_target_kinds
 
     proposals = improvement_proposals_repo()
+    kinds = checked_target_kinds()
     waiting = [
         row["id"]
         for row in proposals.check_queue(
-            waiting_reason=AUDIENCE_REASON, max_evaluations=max_evaluations, reader=MemoryReader.organisation()
+            waiting_reason=AUDIENCE_REASON,
+            max_evaluations=max_evaluations,
+            reader=MemoryReader.organisation(),
+            target_kinds=kinds,
         )
         if row["status"] == STATUS_UNVERIFIED
     ]
@@ -115,7 +120,7 @@ def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
         if (
             proposal is not None
             and check_audience(proposal.get("payload") or {}, domain_ids=domain_ids) is not None
-            and proposals.requeue_for_evaluation(proposal_id, statuses=(STATUS_UNVERIFIED,))
+            and proposals.requeue_for_evaluation(proposal_id, statuses=(STATUS_UNVERIFIED,), target_kinds=kinds)
         ):
             logger.info("memory checks: %s can now be checked; requeued", proposal_id)
             requeued.append(proposal_id)

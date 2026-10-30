@@ -9671,8 +9671,9 @@ an admin's approval applies it:
   grant, written through the Access grant path) for the request's `groups`.
   `everyone` is allowed, and no group is `422 skill_groups_required`. A grant
   that fails is listed in `skill.applied.groups_failed`;
-- an update to a Store skill becomes a pending Store version (`409
-  skill_target_pending` while one is under review);
+- an update to a Store skill passes the Store's safety review first, then
+  becomes a pending Store version (`409 skill_target_pending` while one is
+  under review);
 - an update to a curated-marketplace skill is recorded for its maintainers.
 
 Approval is also refused with `409 skill_checks_running`, `409

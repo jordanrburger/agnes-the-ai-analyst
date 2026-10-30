@@ -1,7 +1,7 @@
 import { Badge } from '@keboola/design'
 import { InfoTip, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
-import { checkState } from './check-state'
+import { checkState, skillChecked } from './check-state'
 import { CheckMark } from './CheckMark'
 import { ACTION_LABELS, domainLabel, label, proposalChange, TARGET_LABELS, whyText } from './format'
 import { NextStepCell } from './NextStepCell'
@@ -141,7 +141,8 @@ export function proposalColumns(
     {
       id: 'check',
       header: 'Check',
-      cell: (row) => (row.skill ? '–' : <CheckMark proposal={row} withReason />),
+      cell: (row) =>
+        row.skill && !skillChecked(row) ? '–' : <CheckMark proposal={row} withReason />,
     },
     {
       id: 'next',
