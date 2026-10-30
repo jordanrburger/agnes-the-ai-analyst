@@ -1251,6 +1251,12 @@ def get_artifacts_apps_merged_enabled() -> bool:
     return bool(switch_value("artifacts_apps_merged"))
 
 
+def get_data_app_labels_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_labels"))
+
+
 def get_data_app_discuss_chat_enabled() -> bool:
     from app.switches import switch_value
 

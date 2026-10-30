@@ -315,6 +315,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_collaborators",
         "data_app_collaborator_add",
         "data_app_collaborator_remove",
+        "data_app_tag",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).

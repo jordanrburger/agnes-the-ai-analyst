@@ -143,6 +143,22 @@ viewers. {{ brand }} therefore asks the owner to confirm before adding a
 collaborator to such an app. Switch the app to viewer identity first if you
 do not want that. Removing a collaborator takes effect immediately.
 
+## Your labels on apps
+
+**My labels** work on apps the way they do on [artifacts](/documentation/artifacts): a
+private word you put on an app to keep your own list in order. Nobody else
+sees your labels, the app's owner included, and anyone who can open the app
+can label it. A label is trimmed and lower-cased, 1 to 40 characters, and an
+app takes at most 20 of yours.
+
+In the Artifacts list, tick apps and use **Add my label** on the bar, just as
+for pages. A label on an app and the same label on a page are one folder: the
+**My labels** filter and its counts include both. From a terminal use
+`agnes app tag`, and from an agent the `data_app_tag` tool.
+
+While your administrator has this switched off, apps cannot be labelled and
+the filter lists only pages.
+
 ## Managing an app from its page
 
 Everything above can also be done from the app's own page, so
@@ -414,6 +430,9 @@ them. Reading again later keeps the apps you turned off turned off.
 ```bash
 agnes app list                                  # apps you can see
 agnes app list sales dashboard                  # find apps by name or description
+agnes app list --tag q3                         # apps you labelled "q3"
+agnes app tag <slug> --add q3 --remove old      # your private labels on an app (--clear empties them)
+agnes app tags                                  # every label you use, with how many apps carry it
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)

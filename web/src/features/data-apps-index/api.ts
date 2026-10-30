@@ -18,5 +18,7 @@ export function dataAppsApi(api: ApiClient) {
         throw e
       }
     },
+    setTags: (slug: string, body: { add?: string[]; remove?: string[] }) =>
+      unwrap(api.PUT('/api/data-apps/{slug}/tags', { params: { path: { slug } }, body })),
   }
 }

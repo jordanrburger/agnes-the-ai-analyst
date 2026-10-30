@@ -3,6 +3,7 @@ import { plainDescription } from '../data-apps-index/columns'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
+import type { TagCount } from './TagsField'
 
 export const PAGE = 'Page'
 export const APP = 'App'
@@ -84,6 +85,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
     access_label: app.visibility ? ACCESS[app.visibility] : null,
+    my_tags: app.my_tags ?? null,
     capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
     app,
   }
@@ -139,4 +141,20 @@ export function mergeRows(
         ? (a: ArtifactRowData, b: ArtifactRowData) => (b.opens_total ?? -1) - (a.opens_total ?? -1)
         : (a: ArtifactRowData, b: ArtifactRowData) => time(b) - time(a)
   return [...pages, ...apps].sort(by)
+}
+
+export function mergeTagCounts(
+  pageTags: readonly TagCount[],
+  apps: readonly Pick<DataAppRow, 'my_tags'>[],
+): TagCount[] {
+  const counts = new Map<string, number>(pageTags.map((t) => [t.tag, t.count]))
+  for (const app of apps)
+    for (const tag of app.my_tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  return [...counts]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => a.tag.localeCompare(b.tag))
+}
+
+export function appLabelsOn(apps: readonly Pick<DataAppRow, 'my_tags'>[]): boolean {
+  return apps.some((app) => app.my_tags != null)
 }

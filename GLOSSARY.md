@@ -432,7 +432,7 @@ A public word on an Artifact that everyone who can read it sees and can filter t
 _Avoid_: Topic (the earlier name), Label or My label (private to one person), keyword (as the name shown to users), Conversation Topic (what a conversation is about, found by session analysis)
 
 **My label**:
-A private word a person puts on an Artifact they can read, to keep their own list in order. Nobody else sees it, the owner included, and it is separate from the Artifact's Tags.
+A private word a person puts on an Artifact or an App they can open, to keep their own list in order. The same word on a page and on an App is one folder. Nobody else sees it, the owner included, and it is separate from the Artifact's Tags.
 _Avoid_: Tag (public), private tag, folder
 
 **Made by my agents**:

@@ -92,9 +92,11 @@ import {
   PAGE,
   appDetailsHref,
   appInPlace,
+  appLabelsOn,
   appMatches,
   appToRow,
   mergeRows,
+  mergeTagCounts,
 } from './appRows'
 import { findSystem, SystemsList, systemSel } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
@@ -175,7 +177,7 @@ const APP_BULK_WORDS: Record<BulkAction, string> = {
 }
 
 export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean {
-  if (row.app) return false
+  if (row.app) return action === 'tag' && row.my_tags != null
   const trashed = row.status === 'trashed'
   const canEdit = row.capabilities?.edit === true
   if (action === 'watch') return !row.i_watch && !trashed
@@ -400,7 +402,6 @@ export function ArtifactsFiltersPage({
   }, [])
 
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
-  const tags: TagCount[] = allPlace.data?.my_labels ?? []
 
   const query = listQuery(search)
   const isLibrary = place === 'systems'
@@ -432,6 +433,14 @@ export function ArtifactsFiltersPage({
     staleTime: 30_000,
     enabled: appsMerged,
   })
+  const tags: TagCount[] = useMemo(
+    () => mergeTagCounts(allPlace.data?.my_labels ?? [], apps.data?.apps ?? []),
+    [allPlace.data, apps.data],
+  )
+  const labelledApps = appLabelsOn(apps.data?.apps ?? [])
+  const pageOnlyFacets = labelledApps
+    ? new Set([...PAGE_ONLY_FACETS].filter((key) => key !== 'tags'))
+    : PAGE_ONLY_FACETS
   const appRows = useMemo(
     () =>
       appsPlace
@@ -663,13 +672,13 @@ export function ArtifactsFiltersPage({
           : (ofTotal ?? total)
 
   const pageOnlyActive = facets.filter(
-    (f) => PAGE_ONLY_FACETS.has(f.key) && (selection[f.key]?.length ?? 0) > 0,
+    (f) => pageOnlyFacets.has(f.key) && (selection[f.key]?.length ?? 0) > 0,
   )
   const appsHiddenBy =
     pageOnlyActive.length > 0 &&
     applyFacets(
       appRows,
-      facets.filter((f) => !PAGE_ONLY_FACETS.has(f.key)),
+      facets.filter((f) => !pageOnlyFacets.has(f.key)),
       selection,
     ).length > 0
       ? pageOnlyActive.map((f) => f.label)
@@ -919,6 +928,8 @@ export function ArtifactsFiltersPage({
       const run = (row: ArtifactRowData): Promise<unknown> => {
         if (action === 'final' || action === 'draft') return api.patch(row.id, { status: action })
         if (action === 'watch') return api.watch(row.id)
+        if (action === 'tag' && row.app)
+          return appsClient.setTags(row.app.slug, { add: [tag ?? ''] })
         if (action === 'tag') return api.setTags(row.id, { add: [tag ?? ''] })
         if (action === 'restore') return api.restore(row.id)
         return api.trash(row.id)
@@ -937,7 +948,7 @@ export function ArtifactsFiltersPage({
       }
     },
     onSuccess: ({ done, noChannel, skipped, failed }, { action, tag, targets }) => {
-      const appsSkipped = targets.filter((row) => row.app).length
+      const appsSkipped = targets.filter((row) => row.app && !bulkEligible(action, row)).length
       const pagesSkipped = skipped - appsSkipped
       const [first, ...rest] = noChannel
       if (first) {
@@ -965,37 +976,41 @@ export function ArtifactsFiltersPage({
       ].filter(Boolean)
       if (action === 'trash' && done.length > 0)
         notes.push('Restoring them later makes them drafts again')
-      toast.success(`${what}: ${plural(done.length, itemNoun)}`, {
-        description: notes.join('. ') || undefined,
-        action:
-          action === 'trash' && done.length > 0
-            ? {
-                label: 'Undo',
-                onClick: () => {
-                  Promise.allSettled(done.map((row) => api.restore(row.id)))
-                    .then((results) => {
-                      const back = results.filter((r) => r.status === 'fulfilled').length
-                      const lost = results.length - back
-                      if (back > 0)
-                        toast.success(
-                          `${back === 1 ? 'Restored as a draft' : 'Restored as drafts'}: ${plural(back, 'artifact')}`,
-                          {
-                            description:
-                              lost > 0
-                                ? `${plural(lost, 'artifact')} could not be restored`
-                                : undefined,
-                          },
-                        )
-                      else toast.error('Nothing could be restored. Try again from the trash.')
-                    })
-                    .then(refresh)
-                },
-              }
-            : undefined,
-      })
+      toast.success(
+        `${what}: ${plural(done.length, done.some((row) => row.app) ? 'item' : itemNoun)}`,
+        {
+          description: notes.join('. ') || undefined,
+          action:
+            action === 'trash' && done.length > 0
+              ? {
+                  label: 'Undo',
+                  onClick: () => {
+                    Promise.allSettled(done.map((row) => api.restore(row.id)))
+                      .then((results) => {
+                        const back = results.filter((r) => r.status === 'fulfilled').length
+                        const lost = results.length - back
+                        if (back > 0)
+                          toast.success(
+                            `${back === 1 ? 'Restored as a draft' : 'Restored as drafts'}: ${plural(back, 'artifact')}`,
+                            {
+                              description:
+                                lost > 0
+                                  ? `${plural(lost, 'artifact')} could not be restored`
+                                  : undefined,
+                            },
+                          )
+                        else toast.error('Nothing could be restored. Try again from the trash.')
+                      })
+                      .then(refresh)
+                  },
+                }
+              : undefined,
+        },
+      )
       const doneIds = new Set(done.map((row) => row.id))
       if (done.length > 0)
         setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
+      if (action === 'tag') void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
       return refresh()
     },
     onError: fail,

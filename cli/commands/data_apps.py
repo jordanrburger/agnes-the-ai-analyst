@@ -509,6 +509,7 @@ def list_apps(
     view: str = typer.Option(
         "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
     ),
+    tag: str = typer.Option("", "--tag", help="Only apps carrying this one of your private labels"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List the apps you can see; an admin sees every app, marked as such.
@@ -522,6 +523,7 @@ def list_apps(
         **({"kind": "linked"} if linked else {}),
         **({"q": search} if search else {}),
         **({"view": view} if view != "all" else {}),
+        **({"tag": tag} if tag else {}),
     } or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
@@ -549,6 +551,53 @@ def list_apps(
             f"{a.get('kind', ''):8s} {_state_word(a):13s} "
             f"{'Visible as admin' if a.get('visible_as_admin') else '':16s} {a.get('url', '')}"
         )
+
+
+@data_apps_app.command("tags", rich_help_panel=_SECTION_APPS)
+def my_tags(json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """List YOUR private labels (My labels) on apps, with how many apps carry each."""
+    resp = api_get("/api/data-apps/tags")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json().get("data") or []
+    if json:
+        typer.echo(json_lib.dumps(rows, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No labels yet. Add one with: agnes app tag <slug> --add <label>")
+        return
+    for r in rows:
+        typer.echo(f"{r.get('count', 0):>4}  {r.get('tag')}")
+
+
+@data_apps_app.command("tag", rich_help_panel=_SECTION_APPS)
+def tag_app(
+    slug: str = typer.Argument(..., help="The app's slug"),
+    add: list[str] = typer.Option([], "--add", help="Label to add (repeatable)"),
+    remove: list[str] = typer.Option([], "--remove", help="Label to remove (repeatable)"),
+    clear: bool = typer.Option(False, "--clear", help="Remove all your labels first"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Set YOUR private labels (My labels) on an app — only you see them.
+
+    Anyone who can view the app can label it. Trimmed and lower-cased, 1-40
+    characters, at most 20 per app.
+    """
+    if not (add or remove or clear):
+        typer.echo("Error: pass --add, --remove or --clear", err=True)
+        raise typer.Exit(2)
+    payload: dict = {"add": list(add), "remove": list(remove)}
+    if clear:
+        payload["tags"] = []
+    resp = api_put(f"/api/data-apps/{quote(slug, safe='')}/tags", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    tags = body.get("tags") or []
+    typer.echo(f"labels: {', '.join(tags)}" if tags else "labels: (none)")
 
 
 @data_apps_app.command("set-description", rich_help_panel=_SECTION_APPS)

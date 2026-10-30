@@ -1250,6 +1250,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_labels",
+        purpose="rollout",
+        issue=5322,
+        introduced="2026-10-30",
+        config_keys=("features", "data_app_labels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
+            "list, over REST, the CLI and MCP. Off by default: staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="data_apps_allow_same_origin",
         purpose="config",
         config_keys=("data_apps", "allow_same_origin"),

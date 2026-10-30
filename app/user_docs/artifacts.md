@@ -885,7 +885,8 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **My labels** (your own, private),
+lists the things you can filter by: **My labels** (your own, private; they
+can be put on apps too, see [data apps](/documentation/data-apps)),
 **Kind** (page, report or app; report only when your instance has metric
 governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike

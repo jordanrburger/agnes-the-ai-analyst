@@ -18284,6 +18284,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My App Tags */
+        get: operations["list_my_app_tags_api_data_apps_tags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}": {
         parameters: {
             query?: never;
@@ -18898,6 +18915,23 @@ export interface paths {
         put?: never;
         /** Append Data App Table Rows */
         post: operations["append_data_app_table_rows_api_data_apps__slug__tables__table__rows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set My App Tags */
+        put: operations["set_my_app_tags_api_data_apps__slug__tags_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -46687,6 +46721,8 @@ export interface components {
              * @enum {string}
              */
             my_role: "owner" | "admin" | "collaborator" | "viewer";
+            /** My Tags */
+            my_tags?: string[] | null;
             /** Name */
             name: string;
             /** Opens Total */
@@ -46931,6 +46967,8 @@ export interface components {
              * @enum {string}
              */
             my_role: "owner" | "admin" | "collaborator" | "viewer";
+            /** My Tags */
+            my_tags?: string[] | null;
             /** Name */
             name: string;
             /** Opens Total */
@@ -47230,6 +47268,34 @@ export interface components {
              * @enum {string}
              */
             state: "created" | "stopped";
+        };
+        /** DataAppTagCount */
+        DataAppTagCount: {
+            /** Count */
+            count: number;
+            /** Tag */
+            tag: string;
+        };
+        /** DataAppTagsOut */
+        DataAppTagsOut: {
+            /** Data */
+            data: components["schemas"]["DataAppTagCount"][];
+        };
+        /** DataAppTagsUpdate */
+        DataAppTagsUpdate: {
+            /** Add */
+            add?: string[];
+            /** Remove */
+            remove?: string[];
+            /** Tags */
+            tags?: string[] | null;
+        };
+        /** DataAppTagsUpdateOut */
+        DataAppTagsUpdateOut: {
+            /** Slug */
+            slug: string;
+            /** Tags */
+            tags: string[];
         };
         /** DataAppUsageDay */
         DataAppUsageDay: {
@@ -111645,6 +111711,7 @@ export interface operations {
                 source?: string | null;
                 q?: string | null;
                 view?: string | null;
+                tag?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -111895,6 +111962,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_app_tags_api_data_apps_tags_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppTagsOut"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -113462,6 +113574,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_my_app_tags_api_data_apps__slug__tags_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppTagsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppTagsUpdateOut"];
                 };
             };
             /** @description Not authenticated */

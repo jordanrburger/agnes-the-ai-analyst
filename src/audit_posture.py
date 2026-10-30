@@ -664,6 +664,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
     "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
+    "PUT /api/data-apps/{slug}/tags": "exempt:self",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
     "PUT /api/data-apps/{slug}/secrets/{name}": "data_app.secret_set",
     "DELETE /api/data-apps/{slug}/secrets/{name}": "data_app.secret_unset",
@@ -1926,6 +1927,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data/{table_id}/download": "data.download",
     # -- app.api.data_apps --
     "GET /api/data-apps": "exempt:ui_support",
+    "GET /api/data-apps/tags": "exempt:self",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
@@ -3411,6 +3413,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_file_delete": "data_app.file_delete",
     "data_app_set_settings": "data_app.settings_update",
     "data_app_collaborators": "exempt:ui_support",
+    "data_app_tag": "exempt:self",
     "data_app_collaborator_add": "data_app.collaborator_add",
     "data_app_collaborator_remove": "data_app.collaborator_remove",
     "data_app_secrets_list": "data_app.secrets_list",

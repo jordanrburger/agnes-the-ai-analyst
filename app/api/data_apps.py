@@ -63,11 +63,12 @@ from typing import Any, Literal
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
 from app.api.tokens import MAX_PAT_TTL_DAYS
+from app.artifacts.access import require_person
 from app.auth.access import (
     access_denied_detail,
     has_resource_access,
@@ -118,10 +119,12 @@ from src.repositories import (
     access_token_repo,
     audit_repo,
     data_app_files_repo,
+    data_app_user_tags_repo,
     data_apps_repo,
     use_pg,
     users_repo,
 )
+from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
 
 logger = logging.getLogger(__name__)
 
@@ -2182,6 +2185,27 @@ class DataAppOut(DataAppSerialized):
     opens_unique: int | None = None
     my_role: Literal["owner", "admin", "collaborator", "viewer"]
     can_edit: bool
+    my_tags: list[str] | None = None
+
+
+class DataAppTagsUpdate(BaseModel):
+    tags: list[str] | None = Field(default=None, max_length=100)
+    add: list[str] = Field(default_factory=list, max_length=100)
+    remove: list[str] = Field(default_factory=list, max_length=100)
+
+
+class DataAppTagCount(BaseModel):
+    tag: str
+    count: int
+
+
+class DataAppTagsOut(BaseModel):
+    data: list[DataAppTagCount]
+
+
+class DataAppTagsUpdateOut(BaseModel):
+    slug: str
+    tags: list[str]
 
 
 class DataAppDraftOut(BaseModel):
@@ -2292,6 +2316,24 @@ def _matches_query(app: dict, terms: list[str]) -> bool:
     return all(term in haystack for term in terms)
 
 
+def _labels_enabled() -> bool:
+    from app.instance_config import get_data_app_labels_enabled
+
+    return get_data_app_labels_enabled()
+
+
+def _labels_gate() -> None:
+    if not _labels_enabled():
+        raise HTTPException(status_code=404, detail="data_app_labels_disabled")
+
+
+def _person_id(user: Any) -> str | None:
+    try:
+        return require_person(user)
+    except HTTPException:
+        return None
+
+
 @router.get("", response_model=list[DataAppOut])
 async def list_data_apps(
     user: dict = Depends(get_current_user),
@@ -2299,8 +2341,16 @@ async def list_data_apps(
     source: str | None = None,
     q: str | None = None,
     view: str | None = None,
+    tag: str | None = None,
 ):
     _feature_gate()
+    wanted_tag: str | None = None
+    if tag:
+        _labels_gate()
+        try:
+            wanted_tag = normalize_tag(tag)
+        except InvalidTag as exc:
+            raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
     if view not in (None, "", "mine", "shared", "all", "instance"):
@@ -2380,11 +2430,29 @@ async def list_data_apps(
         )
     terms = _fold_text(q).split() if q else []
     result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
+    person_id = _person_id(user) if _labels_enabled() else None
+    if person_id:
+        app_ids = [a["id"] for a in result]
+        mine_tags = await run_in_threadpool(lambda: data_app_user_tags_repo().tags_for(person_id, app_ids))
+        for app in result:
+            app["my_tags"] = mine_tags.get(app["id"], [])
+        if wanted_tag:
+            result = [app for app in result if wanted_tag in app["my_tags"]]
+    elif wanted_tag:
+        result = []
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
     for app in result:
         app["cover_url"] = _cover_url(app["slug"], covers.get(app["id"]), cfg)
     usage.attach_totals(result, user["id"], caller_is_admin)
     return result
+
+
+@router.get("/tags", response_model=DataAppTagsOut)
+async def list_my_app_tags(user: dict = Depends(get_current_user)):
+    _feature_gate()
+    _labels_gate()
+    person_id = require_person(user)
+    return {"data": await run_in_threadpool(lambda: data_app_user_tags_repo().list_tags(person_id))}
 
 
 async def _redeploy_for_data_identity_locked(row: dict) -> dict:
@@ -3014,6 +3082,25 @@ def _feature_enabled_for_library() -> bool:
     return True
 
 
+@router.put("/{slug}/tags", response_model=DataAppTagsUpdateOut)
+async def set_my_app_tags(slug: str, body: DataAppTagsUpdate, user: dict = Depends(get_current_user)):
+    _feature_gate()
+    _labels_gate()
+    person_id = require_person(user)
+    row = _get_row_or_404(slug)
+    if not _can_view(user, row):
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    try:
+        tags = await run_in_threadpool(
+            lambda: data_app_user_tags_repo().update_tags(
+                person_id, row["id"], replace=body.tags, add=body.add, remove=body.remove
+            )
+        )
+    except InvalidTag as exc:
+        raise HTTPException(status_code=400, detail={"error": "invalid_tag", "message": str(exc)}) from exc
+    return {"slug": slug, "tags": tags}
+
+
 @router.get("/{slug}", response_model=DataAppDetailOut, response_model_exclude_unset=True)
 async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     from app.services.library_sharing import visibility_for
@@ -3028,6 +3115,10 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
+    person_id = _person_id(user) if _labels_enabled() else None
+    if person_id:
+        mine_tags = await run_in_threadpool(lambda: data_app_user_tags_repo().tags_for(person_id, [row["id"]]))
+        out["my_tags"] = mine_tags.get(row["id"], [])
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
@@ -3251,7 +3342,7 @@ async def _deploy_locked(
                     limits=tables_service.TableLimits.from_config(_effective_config()),
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
-            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
+            except Exception as exc:
                 logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
                 tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
 
