@@ -159,9 +159,10 @@ def digest(messages: Sequence[ModelMessage], *, max_chars: int = DIGEST_MAX_CHAR
         omitted += 1
     work = "\n\n".join(texts)
     if len(work) > max_chars:
-        half = max_chars // 2
-        marker = OMITTED_MIDDLE.format(chars=len(work) - 2 * half)
-        work = f"{work[:half]}\n\n{marker}\n\n{work[-half:]}"
+        keep = max(max_chars - len(f"\n\n{OMITTED_MIDDLE.format(chars=len(work))}\n\n"), 0)
+        head = keep // 2
+        marker = OMITTED_MIDDLE.format(chars=len(work) - keep)
+        work = f"{work[:head]}\n\n{marker}\n\n{work[len(work) - (keep - head) :]}"[:max_chars]
         omitted += 1
     return Digest(task=task, work=work, omitted=omitted)
 

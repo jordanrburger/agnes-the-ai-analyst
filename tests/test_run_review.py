@@ -35,6 +35,10 @@ def test_digest_keeps_every_result_whole_and_leaves_out_failed_then_oldest_never
     assert cut.omitted >= 2
     assert cut.chars <= 4_000
 
+    over = digest(_run([("y" * 3_990, "success")]), max_chars=4_000)
+    assert over.omitted == 1
+    assert over.chars <= 4_000
+
 
 def test_a_revised_answer_gets_one_more_review_and_never_a_second_revision():
     answers = iter(["The total is 41.", "The total is 42.", "unreachable"])

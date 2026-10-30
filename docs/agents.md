@@ -221,8 +221,8 @@ own model and no review is skipped. A shadow run:
   limits and Agnes MCP tools under the run session's credential, so the server
   applies the same principal, action policy and `mcp.tool_call` audit, but
   refuses every tool that is not read-only without asking for an approval;
-- starts after the real run has ended, on a background pool of two per
-  process, and a sample is skipped while both are busy;
+- starts once the real run's answer is recorded, on a background pool of two
+  per process, and a sample is skipped while both are busy;
 - is never delivered: it writes no chat message, run frame or event, adds
   nothing to the agent's monthly budget, the run budget or the person's daily
   spend, and its `llm_calls` rows carry no session or turn, only `agent_id`
@@ -237,7 +237,13 @@ own model and no review is skipped. A shadow run:
   or the conversation was deleted, which also leaves no row.
 
 A row of a conversation that became private meanwhile is stored without its
-texts. Deleting a conversation, or purging the account, deletes its rows.
+texts. When a conversation becomes private later (a passthrough source or a
+Personal Knowledge Repository read), the claim removes the texts (answer,
+review and judge reasons) from the rows of the conversation and of its
+delegated parent and children (`src/source_access/session_audience.py`); a
+shadow run re-reads the conversation after storing its row, so a claim that
+lands in between is caught too. Deleting a conversation, or purging the
+account, deletes its rows.
 
 The judge (`agent_review.shadow.judge_model`, default `claude-opus-5-5`)
 first sees only the task and both answers, in random order, and decides
@@ -245,7 +251,9 @@ whether they give the same result (`same`). Only when they differ does it
 get what both runs did and decide which answer its own evidence supports:
 `real_better`, `shadow_better`, `neither`, or `both_supported` when each is
 right for the results its own run got and they differ only because data
-changed between the runs (a live table such as the audit log).
+changed between the runs (a live table such as the audit log). A judge that
+cannot run (its model is not available, the budget is used up) leaves the row
+with its answer and costs and no verdict.
 
 | `llm_calls.purpose` (workload `agent_review`) | Call |
 |---|---|

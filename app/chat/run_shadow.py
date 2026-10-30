@@ -166,9 +166,10 @@ def eligible(outcome: TurnOutcome) -> bool:
     )
 
 
-def offer(turn: ToolTurn, *, instructions: str, limits: TurnLimits, outcome: TurnOutcome, duration_ms: int) -> bool:
+def offer(turn: ToolTurn, outcome: TurnOutcome) -> bool:
+    limits = outcome.limits
     try:
-        if not eligible(outcome):
+        if limits is None or not eligible(outcome):
             return False
         config = shadow_config()
         if config is None or random.random() >= config.sample_rate:
@@ -179,7 +180,13 @@ def offer(turn: ToolTurn, *, instructions: str, limits: TurnLimits, outcome: Tur
     if not _slots.acquire(blocking=False):
         logger.info("run shadow: every shadow slot is busy, turn %s is not sampled", turn.turn_id)
         return False
-    real = RealRun(turn=turn, instructions=instructions, limits=limits, outcome=outcome, duration_ms=duration_ms)
+    real = RealRun(
+        turn=turn,
+        instructions=outcome.instructions,
+        limits=limits,
+        outcome=outcome,
+        duration_ms=outcome.duration_ms,
+    )
     try:
         _pool.submit(_compare_released, real, config)
     except Exception:
@@ -242,9 +249,25 @@ def _without_text(row: dict[str, Any]) -> dict[str, Any]:
     return {**row, "answer": None, "judge_reasons": None, "review_verdicts": verdicts}
 
 
+def _store(row: dict[str, Any], session_id: str) -> bool:
+    from src.repositories import agent_run_shadows_repo
+
+    state = _session_state(session_id)
+    if state == "gone":
+        return False
+    repo = agent_run_shadows_repo()
+    repo.insert(_without_text(row) if state == "private" else row)
+    state = _session_state(session_id)
+    if state == "gone":
+        repo.delete_for_sessions([session_id])
+        return False
+    if state == "private":
+        repo.scrub_private([session_id])
+    return True
+
+
 def compare(real: RealRun, config: ShadowConfig) -> None:
     from app.chat.tool_runtime_turn import model_for
-    from src.repositories import agent_run_shadows_repo
 
     if _session_state(real.turn.session_id) != "open":
         return
@@ -260,10 +283,8 @@ def compare(real: RealRun, config: ShadowConfig) -> None:
             return
         row = run_arm(real, arm, config, comparison_id=comparison_id)
         row.update(origin=origin, real_cost_usd=real_cost)
-        state = _session_state(real.turn.session_id)
-        if state == "gone":
+        if not _store(row, real.turn.session_id):
             return
-        agent_run_shadows_repo().insert(_without_text(row) if state == "private" else row)
         logger.info(
             "run shadow: turn %s arm %s ended %s, judged %s",
             real.turn.turn_id,
@@ -451,12 +472,11 @@ def run_arm(real: RealRun, arm: Arm, config: ShadowConfig, *, comparison_id: str
         logger.warning("run shadow: arm %s of turn %s failed", arm.label, turn.turn_id, exc_info=True)
         status, stop_reason = "failed", type(exc).__name__
     duration_ms = int((time.monotonic() - started) * 1000)
-    verdict, reasons, judge_model = None, None, None
+    verdict, reasons = None, None
     if status == "completed" and answer.strip():
-        judge_model = config.judge_model
-        meter = Meter(runtime_spec(judge_model), purpose=SHADOW_JUDGE, labels=labels, before=state.check)
-        state.meters.append(meter)
         try:
+            meter = Meter(runtime_spec(config.judge_model), purpose=SHADOW_JUDGE, labels=labels, before=state.check)
+            state.meters.append(meter)
             verdict, reasons = run_coroutine(lambda: judge_answers(real, answer, messages, meter))
         except ShadowStopped as stopped:
             logger.info(
@@ -505,7 +525,7 @@ def run_arm(real: RealRun, arm: Arm, config: ShadowConfig, *, comparison_id: str
         "review_verdicts": [
             {**review.as_record(), "reasons": review.reasons[:REASONS_MAX_CHARS]} for review in reviews
         ],
-        "judge_model": judge_model if verdict is not None else None,
+        "judge_model": config.judge_model if verdict is not None else None,
         "judge_verdict": verdict,
         "judge_reasons": reasons[:REASONS_MAX_CHARS] if reasons else None,
         "answer": answer[:ANSWER_MAX_CHARS] or None,

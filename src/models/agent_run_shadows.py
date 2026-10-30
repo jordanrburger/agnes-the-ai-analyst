@@ -78,4 +78,5 @@ class AgentRunShadow(Base):
         Index("idx_agent_run_shadows_created", "created_at"),
         Index("idx_agent_run_shadows_agent_created", "agent_id", "created_at"),
         Index("idx_agent_run_shadows_turn", "turn_id"),
+        Index("idx_agent_run_shadows_session", "session_id"),
     )

@@ -56,6 +56,19 @@ _INSERT = sa.text(
 )
 
 
+_SCRUB_PRIVATE = sa.text(
+    "UPDATE agent_run_shadows s SET answer = NULL, judge_reasons = NULL, review_verdicts = COALESCE("
+    '(SELECT jsonb_agg(v || CAST(\'{"reasons": ""}\' AS JSONB) ORDER BY n) '
+    "FROM jsonb_array_elements(s.review_verdicts) WITH ORDINALITY AS e(v, n)), CAST('[]' AS JSONB)) "
+    "FROM chat_sessions cs WHERE cs.id = s.session_id "
+    "AND (cs.private_since IS NOT NULL OR cs.knowledge_repository_touched_at IS NOT NULL) "
+    "AND (cs.id = ANY(:ids) OR cs.delegated_from = ANY(:ids) "
+    "OR cs.id IN (SELECT ch.delegated_from FROM chat_sessions ch WHERE ch.id = ANY(:ids))) "
+    "AND (s.answer IS NOT NULL OR s.judge_reasons IS NOT NULL OR EXISTS "
+    "(SELECT 1 FROM jsonb_array_elements(s.review_verdicts) r WHERE COALESCE(r->>'reasons', '') <> ''))"
+)
+
+
 class AgentRunShadowsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -74,6 +87,13 @@ class AgentRunShadowsPgRepository:
                 sa.text("DELETE FROM agent_run_shadows WHERE session_id = ANY(:ids)"), {"ids": list(session_ids)}
             )
         return deleted.rowcount or 0
+
+    def scrub_private(self, session_ids: list[str]) -> int:
+        if not session_ids:
+            return 0
+        with self._engine.begin() as conn:
+            scrubbed = conn.execute(_SCRUB_PRIVATE, {"ids": list(session_ids)})
+        return scrubbed.rowcount or 0
 
     def list_for_turn(self, turn_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

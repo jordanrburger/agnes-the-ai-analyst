@@ -82,9 +82,11 @@ def upgrade() -> None:
     op.create_index("idx_agent_run_shadows_created", "agent_run_shadows", ["created_at"])
     op.create_index("idx_agent_run_shadows_agent_created", "agent_run_shadows", ["agent_id", "created_at"])
     op.create_index("idx_agent_run_shadows_turn", "agent_run_shadows", ["turn_id"])
+    op.create_index("idx_agent_run_shadows_session", "agent_run_shadows", ["session_id"])
 
 
 def downgrade() -> None:
+    op.drop_index("idx_agent_run_shadows_session", table_name="agent_run_shadows")
     op.drop_index("idx_agent_run_shadows_turn", table_name="agent_run_shadows")
     op.drop_index("idx_agent_run_shadows_agent_created", table_name="agent_run_shadows")
     op.drop_index("idx_agent_run_shadows_created", table_name="agent_run_shadows")

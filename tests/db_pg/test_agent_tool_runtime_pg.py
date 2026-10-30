@@ -268,6 +268,13 @@ def test_a_read_only_run_is_repeated_on_the_shadow_arm_reviewed_judged_and_never
         )
         assert spent > 0, purpose
 
+    from src.source_access.session_audience import mark_repository_touched
+
+    mark_repository_touched([session])
+    (private,) = agent_run_shadows_repo().list_for_turn(messages[-1].turn_id)
+    assert private["answer"] is None
+    assert [(v["verdict"], v["reasons"]) for v in private["review_verdicts"]] == [("revise", ""), ("approve", "")]
+
 
 def test_a_run_that_tried_a_write_is_never_repeated(env, monkeypatch):
     from src.repositories import agent_run_shadows_repo, chat_message_repo

@@ -762,7 +762,10 @@ tools only, the ones that only read, are then repeated in the background on
 other models after the real answer is delivered, and a model compares the two
 answers. A shadow run can only read: it changes nothing, is never delivered or
 shown to you, and does not count toward your daily spend or the agent's
-budgets. Admins can see its answer and the comparison.
+budgets. Admins can see its answer and the comparison. A private
+conversation, or one that read your Personal Knowledge Repository, is never
+repeated, and when a conversation becomes private later, the answers kept
+from its shadow runs are removed.
 
 ## For technical users: CLI and API
 

@@ -75,6 +75,9 @@ class TurnOutcome:
     messages: list[Any] = field(default_factory=list)
     tool_calls: int = 0
     write_attempts: int = 0
+    instructions: str = ""
+    limits: TurnLimits | None = None
+    duration_ms: int = 0
 
 
 class TurnStopped(Exception):
@@ -317,6 +320,8 @@ class TurnState:
     write_attempts: int = 0
     final_text: str = ""
     messages: list[Any] = field(default_factory=list)
+    instructions: str = ""
+    started: float = field(default_factory=time.monotonic)
 
     @property
     def agent_id(self) -> str:
@@ -565,6 +570,9 @@ def _outcome(state: TurnState, model: str, **extra: Any) -> TurnOutcome:
         messages=state.messages,
         tool_calls=state.tool_calls,
         write_attempts=state.write_attempts,
+        instructions=state.instructions,
+        limits=state.limits,
+        duration_ms=int((time.monotonic() - state.started) * 1000),
         **extra,
     )
 
@@ -597,7 +605,9 @@ def run_turn(turn: ToolTurn, *, limits: TurnLimits, instructions: str) -> TurnOu
     from src.personal_agent.model_client import runtime_spec
 
     model = model_for(turn.agent)
-    state = TurnState(turn=turn, limits=limits, deadline=time.monotonic() + limits.deadline_s)
+    state = TurnState(
+        turn=turn, limits=limits, deadline=time.monotonic() + limits.deadline_s, instructions=instructions
+    )
     if not model.strip().lower().startswith("claude"):
         return _outcome(
             state,
