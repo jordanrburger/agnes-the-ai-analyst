@@ -1379,6 +1379,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/effective-access": "exempt:self",
     "GET /api/me/super-admins": "exempt:ui_support",
     "GET /api/me/home/day/{kind}": "exempt:self",
+    "GET /api/me/home/day/tasks/{key}": "exempt:self",
     "GET /api/me/home/layout": "exempt:self",
     "GET /api/page-data/settings": "exempt:ui_support",
     "GET /api/page-data/memory-review": "exempt:ui_support",
@@ -2333,7 +2334,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
-    "GET /_legacy/me/artifact-watches": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -2434,7 +2434,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /agents/build": "exempt:ui_support",
     "GET /_legacy/artifacts/{artifact_id}": "exempt:ui_support",
     "GET /_legacy/artifacts/{artifact_id}/ask": "exempt:ui_support",
-    "GET /_legacy/admin/studio/{domain}": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
@@ -2652,6 +2651,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifact-starters/{kind}": "exempt:ui_support",
     "GET /api/content-systems": "exempt:ui_support",
     "GET /api/content-systems/{ref:path}": "content_system.read",
+    "GET /api/content-systems/{ref:path}/page": "content_system.read",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
@@ -2737,7 +2737,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/edit/{working_copy_id}": "exempt:ui_support",
-    "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
+    "GET /artifacts/content-systems/{_splat:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",

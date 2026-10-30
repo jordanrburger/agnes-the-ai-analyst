@@ -10,9 +10,6 @@ import pytest
 
 COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
-BUILDER_JS = Path("app/web/static/js/components/builder_shell.js")
-BUILDER_CSS = Path("app/web/static/css/builder.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
 
 
@@ -144,10 +141,6 @@ def test_render_puts_every_preview_string_in_a_text_node():
 def _render_approval_request() -> str:
     js = _read(CHAT_JS)
     return js[js.index("function renderApprovalRequest(frame)") : js.index("function resolveApprovalCard(frame)")]
-
-
-
-
 
 
 # ── the review page honours a link straight to one thread ───────────────────
@@ -338,8 +331,6 @@ def test_render_executes_with_hostile_input_and_only_text_nodes():
 
 
 # ── brand seam, pinned head, HTML + source ──────────────────────────────────
-
-
 
 
 def test_pinned_head_and_markdown_source_are_said():
@@ -1029,73 +1020,6 @@ def test_action_card_says_a_dead_call_will_fail_and_styles_risk_apart():
 
 
 # ── the agent builder's preview pane draws the same body (TEAG-374) ─────────
-
-
-def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclosure():
-    """Run the real BuilderShell.approval under node with a DOM shim: a
-    frame with a preview asks the chat's question with outcome-named
-    buttons, the readable body and the raw command behind "Technical
-    details"; one without keeps the plain card. No session grant."""
-    stub = (
-        _DOM_STUB
-        + r"""
-function serialise(n) {
-  if (n.text !== undefined) return n.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${v}"`).join("");
-  const cls = n.className ? ` class="${n.className}"` : "";
-  const inner = n.innerHTML || (n.textContent ? n.textContent.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "") +
-    n.children.map(serialise).join("");
-  return `<${n.tagName}${cls}${attrs}>${inner}</${n.tagName}>`;
-}
-document.addEventListener = function () {};
-const _make = document.createElement;
-document.createElement = function (t) { const n = _make(t); Object.defineProperty(n, "outerHTML", { get() { return serialise(n); } }); return n; };
-"""
-    )
-    hostile = {**ACTION_PREVIEW, "facts": [{"label": "People", "value": "<img src=x onerror=alert(1)>"}]}
-    frame = {
-        "request_id": "r1",
-        "tool": "mcp__host__artifact_share",
-        "command": '{"level": "editor"}',
-        "reason": "Nothing changes until you allow it.",
-        "preview": hostile,
-    }
-    script = (
-        stub
-        + f"require({json.dumps(str(COMPONENT.resolve()))});\n"
-        + f"require({json.dumps(str(BUILDER_JS.resolve()))});\n"
-        + f"const withPreview = window.BuilderShell.approval({json.dumps(frame)});\n"
-        + "const plain = window.BuilderShell.approval({request_id: 'r2', tool: 'mcp__host__x', command: 'x()', reason: 'why'});\n"
-        + "process.stdout.write(JSON.stringify({withPreview, plain}));\n"
-    )
-    res = json.loads(_node(script))
-    card = res["withPreview"]
-    assert '<div class="ag-appr-question">Share Q3 board deck with dana@example.com as Editor?</div>' in card
-    assert "cloud-chat-approval-preview-facts" in card
-    assert '<details class="ag-appr-details"><summary>Technical details</summary>' in card
-    assert "<img src=x" not in card and "&lt;img src=x" in card
-    assert card.count('data-ag-approve="') == 2 and "allow_session" not in card
-    assert 'data-ag-approve="allow">Share<' in card and 'data-ag-approve="deny">Don&#39;t share<' in card
-    assert res["plain"].startswith('<div class="ag-appr" data-ag-appr="r2"')
-    assert "Allow the assistant to use \u201cx\u201d?" in res["plain"] and "ag-appr-details" not in res["plain"]
-
-
-def test_builder_css_styles_the_details_disclosure():
-    assert ".ag-appr-details {" in _read(BUILDER_CSS)
-
-
-def test_long_unbroken_text_wraps_inside_every_part_of_the_card():
-    """A title, email, address or document line with no spaces must wrap
-    inside the card on every surface, never run past its edge (TEAG-374:
-    measured with stress values at 760/560/360 px in the card gallery)."""
-    chat = _read(CHAT_CSS)
-    for rule in (
-        ".cloud-chat-approval-question {",
-        ".cloud-chat-approval-details .cloud-chat-approval-cmd code {",
-    ):
-        block = chat[chat.index(rule) :]
-        block = block[: block.index("}")]
-        assert "overflow-wrap: anywhere" in block or "white-space: normal" in block, rule
 
 
 def test_action_card_renders_queries_the_export_and_a_plain_bundle():

@@ -250,6 +250,15 @@ def execute(turn: ToolTurn) -> TurnOutcome:
     return run_turn(turn, limits=turn_limits(turn.agent), instructions=instructions)
 
 
+def offer_shadow(turn: ToolTurn, outcome: TurnOutcome) -> None:
+    try:
+        from app.chat.run_shadow import offer
+
+        offer(turn, outcome)
+    except Exception:
+        logger.warning("tool runtime: turn %s could not be offered for a shadow run", turn.turn_id, exc_info=True)
+
+
 def message_fields(outcome: TurnOutcome) -> dict[str, Any]:
     from app.chat.manager import TURN_FAILED_REASON
     from app.chat.message_parts import parts_to_tool_calls
@@ -325,6 +334,7 @@ def _run_and_record(turn: ToolTurn) -> TurnOutcome:
         logger.warning("tool runtime: agent %s turn %s crashed", turn.agent.get("id"), turn.turn_id, exc_info=True)
         outcome = crashed_outcome(turn, exc)
     record_answer(turn, outcome)
+    offer_shadow(turn, outcome)
     return outcome
 
 
@@ -561,6 +571,8 @@ def _run_bound(turn: ToolTurn, generation: int, owner: str, release: Callable[[]
             )
         record_end(turn, outcome)
         agent_jobs.settle_from_outcome(job_id, generation, completion_verified=True)
+        if written is not None:
+            offer_shadow(turn, outcome)
     except Exception:
         logger.warning("tool runtime: agent_run %s could not be settled; the sweep resolves it", job_id, exc_info=True)
     finally:

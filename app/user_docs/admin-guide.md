@@ -1261,7 +1261,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. An open knowledge question keeps its history when
+  merged until you choose to. With super admin mode on, all of this needs
+  Transcript access: an admin without it sees the Open questions tab only when
+  they curate a memory domain, and then reads that domain's questions without
+  their conversations and without these actions, as a curator does. An open
+  knowledge question keeps its history when
   {{ brand }} changes how it reads conversations and lists the Conversation
   Topics it keeps coming back in; `agnes admin memory questions show <id>`
   prints one question with its 200 most recent conversations and says when

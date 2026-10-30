@@ -106,7 +106,6 @@ from app.web.nav_availability import (
     workflows_available,
 )
 from app.web.static_assets import static_url
-from app.web.studio import get_domain as get_studio_domain
 from app.web.tls_trust import read_agnes_ca_pem
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -2943,59 +2942,6 @@ def _feature_off_page(request: Request, user: dict | None, guard: str) -> Respon
     return render_state_shell(request, user, str(payload["name"]), chrome=chrome, off_page=payload)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/me/artifact-watches", response_class=HTMLResponse)
-async def me_artifact_watches_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """A reader's artifact watches: their channels (Test, Pause, Remove),
-    every artifact they watch, and a form for a new channel. A static shell —
-    js/artifact_watch.js fetches everything from
-    ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
-    if not artifacts_nav_enabled():
-        return _feature_off_page(request, user, "artifacts") or RedirectResponse(url="/", status_code=302)
-    return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/studio/{{domain}}", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/studio/{domain}", response_class=HTMLResponse)
-async def studio(
-    domain: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Authoring-agent studio — available to all signed-in users while the
-    instance-level Studio toggle is on (off → redirect home).
-
-    A generic form-based builder with an embedded assistant panel. The domain
-    config (``app/web/studio.py``) drives the fields, the chat profile, and the
-    create endpoint, so all five authoring agents share one surface. Most
-    domains: admins create directly, non-admins submit a suggestion to the
-    moderation queue (the page renders the right action via ``is_admin``).
-    Domains with ``submit_directly=True`` (e.g. the Skill Builder) skip the
-    queue entirely — everyone posts straight to ``endpoint``, which runs its
-    own guardrail/review pipeline instead.
-    """
-    if not get_studio_enabled():
-        return _feature_off_page(request, user, "studio") or RedirectResponse("/", status_code=302)
-    spec = get_studio_domain(domain)
-    if spec is None:
-        raise HTTPException(status_code=404, detail="unknown studio domain")
-    return templates.TemplateResponse(
-        request,
-        "admin_studio.html",
-        {
-            **_chrome_ctx(request, user),
-            "domain": spec,
-            "profile_slug": spec.profile,
-            # Not a chrome key (see _chrome_ctx's docstring) — this page's own
-            # template is the one place that needs it, so it's set here.
-            "is_admin": is_user_admin(user["id"]),
-        },
-    )
-
-
 def _simulate_preview_ctx(request: Request) -> dict | None:
     """Who the admin came here to fix, when they arrived from the person lens.
 
@@ -3359,32 +3305,6 @@ async def admin_linked_apps_builder(
     more — publishing apps is picking a connected server and reading its list
     — so this lands on the page that does it."""
     return RedirectResponse("/admin/linked-apps", status_code=302)
-
-
-@router.get("/admin/mcp-sources/{source_id}/edit", response_class=HTMLResponse)
-async def admin_mcp_builder_edit(
-    source_id: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """The same builder, opened on a source that already exists.
-
-    Registering used to be a builder and revising was a different surface —
-    the detail page's own form — so the connection, the tool curation and the
-    grants were entered in one vocabulary and changed in another. The detail
-    page stays what it is (the operations console: secrets, per-user
-    connections, OAuth registration, classification, materialize); what moved
-    here is the part the builder created, so it is edited where it was made.
-    """
-    from app.api.mcp_policy import refuse_purchased_access_source
-    from src.repositories import mcp_sources_repo
-
-    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_builder_edit")
-    if mcp_sources_repo().get(source_id) is None:
-        raise HTTPException(status_code=404, detail="mcp_source_not_found")
-    ctx = _build_context(request, user=user)
-    ctx["edit_source_id"] = source_id
-    return templates.TemplateResponse(request, "admin_mcp_builder.html", ctx)
 
 
 # ── Plain language for `query_mode`, shared by every Data surface ──────────
@@ -5293,29 +5213,6 @@ def profile_session_download(
         raise HTTPException(status_code=404, detail="Not found")
     payload = "".join(_json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))
     return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
-
-
-@router.get("/_debug/error-surfaces", response_class=HTMLResponse, include_in_schema=False)
-async def _debug_error_surfaces(request: Request, user: dict = Depends(get_current_user)):
-    """Dev helper — the error surfaces that are NOT the error page.
-
-    Only mounted when DEBUG=1 (gated below), the same as the throw routes it
-    sits beside. Those cover the page side; a transcript note, an upload
-    dialog's error slot and a toast only appear when something upstream
-    actually fails, so they were the hardest surfaces to review and the
-    easiest to ship broken — a 429 during an upload rendered "[object
-    Object]" for as long as those dialogs existed.
-
-    The page renders by importing the shipped ``chat_errors.js`` and calling
-    it, so it cannot drift from what chat actually says.
-    """
-    if not _is_debug():
-        raise HTTPException(status_code=404, detail="Not found")
-    return templates.TemplateResponse(
-        request,
-        "debug_error_surfaces.html",
-        _build_context(request, user=user),
-    )
 
 
 @router.get("/_debug/throw/http/{code:int}", response_class=HTMLResponse, include_in_schema=False)
@@ -7678,63 +7575,6 @@ def _head_design_system(ref: str | None, state: str | None) -> Markup | None:
     key = row.get("slug") or row["id"]
     label = f"{row.get('name') or key} v{number}"
     return _system_link(label, "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}))
-
-
-@router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
-async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
-    from app.instance_config import artifacts_config
-
-    if not artifacts_config().get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from src.content_systems import render, resolve, starters
-
-    viewer = _content_system_viewer(user)
-    builtin_slug = None
-    try:
-        if "@" not in ref:
-            latest = next((s for s in starters.latest_versions() if s.slug == ref), None)
-            if latest is None:
-                raise resolve.ContentSystemNotFound(ref)
-            found = resolve.resolve(latest.ref, viewer)
-        else:
-            found = resolve.resolve(ref, viewer)
-    except resolve.ContentSystemError as exc:
-        raise HTTPException(status_code=404, detail="Content system not found") from exc
-    latest_ref = None
-    if found.kind == "starter":
-        builtin_slug = found.ref.split("/", 1)[1].split("@", 1)[0]
-        latest_ref = next((s.ref for s in starters.latest_versions() if s.slug == builtin_slug), None)
-    is_style = found.content_kind == "style"
-    show_example = builtin_slug is not None and latest_ref == found.ref and not is_style
-    from app.api.content_system_examples import example_link_for
-
-    example_url = example_link_for(builtin_slug, user) if show_example else None
-    showcase_url = example_link_for("showcase", user) if is_style and builtin_slug else None
-    showcase = starters.showcase_renditions().get(builtin_slug) if is_style and builtin_slug else None
-    return templates.TemplateResponse(
-        request,
-        "artifacts_content_system_detail.html",
-        {
-            **_chrome_ctx(request, user),
-            "cs": found.payload,
-            "is_style": is_style,
-            "showcase": showcase,
-            "precedence_rules": render.PRECEDENCE_RULES,
-            "ref": found.ref,
-            "title": found.title,
-            "builtin": found.kind == "starter",
-            "publisher": found.header.publisher,
-            "provenance": found.header.provenance,
-            "example": starters.example_markdown(builtin_slug) if show_example else None,
-            "example_url": example_url,
-            "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
-            "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
-            "latest_link": builtin_slug,
-            "back_href": "/artifacts?"
-            + urlencode({"view": "content-systems", "sel": builtin_slug or found.ref.split("@", 1)[0]}),
-        },
-    )
 
 
 def _summary_ai_available() -> bool:

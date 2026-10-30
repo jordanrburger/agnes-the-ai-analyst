@@ -303,6 +303,7 @@ deletes the template.
 - [x] `?new=1` blank draft; `?template=<id>` draft from template; `?from_template=1` list + picker — `routeFromQuery`
 - [x] `?from_template=1` with no templates: toast "No agent templates are available to you yet." — `routeFromQuery` (decided: list-side behaviour, owned by React `/agents`, `routes/agents/index.tsx:402-406`, once line 303 forwards the param)
 - [x] Unknown `open` id: admin redirected to `/admin/agents#agent-<id>`; others get info toast "That agent isn't shared with you." — `routeFromQuery`, `IS_ADMIN`
+- [x] `open` id of another person's agent that is neither yours nor shared with you (admin reaches it, may not change it): admin redirected to `/admin/agents#agent-<id>`; an admin-manageable system agent stays in the builder — `routeFromQuery`, `IS_ADMIN`
 - [x] All intent params stripped with `history.replaceState` (one-shot) — `routeFromQuery` (decided: the React URL is the view state; `?open` stays so reloads re-open the same agent, and `new`/`template` are replaced by `?open=<id>` after create)
 - [x] No intent → list (on /agents/build reached via the builder-only path's own handling) — `boot`, `routeFromQuery`
 

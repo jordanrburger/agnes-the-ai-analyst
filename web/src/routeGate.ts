@@ -18,6 +18,7 @@ type Answer = Promise<{ response: Response; data?: unknown }>
 interface EntityCheck {
   get: (api: ApiClient, p: Params, search: URLSearchParams) => Answer
   exists?: (data: unknown, p: Params) => boolean
+  allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
   searchKeys?: string[]
 }
@@ -60,6 +61,22 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   admin_mcp_source: {
     get: (api, p) =>
       api.GET('/api/admin/mcp-sources/{source_id}', path({ source_id: p.source_id ?? '' })),
+  },
+  admin_mcp_source_editable: {
+    get: (api, p) =>
+      api.GET('/api/admin/mcp-sources/{source_id}', path({ source_id: p.source_id ?? '' })),
+    allowed: (data) =>
+      !(data as { purchased_access_id?: string | null } | undefined)?.purchased_access_id,
+  },
+  content_system: {
+    get: (api, p) => {
+      const ref = p._splat ?? ''
+      return api.GET('/api/content-systems/{ref}/page', {
+        params: { path: { ref } },
+        pathSerializer: (pathname) =>
+          pathname.replace('{ref}', ref.split('/').map(encodeURIComponent).join('/')),
+      })
+    },
   },
   mcp_tool: {
     get: (api, p) => api.GET('/api/admin/mcp-tools/{tool_id}', path({ tool_id: p.tool_id ?? '' })),
@@ -361,6 +378,7 @@ export async function entityGate(
   try {
     const { response, data } = await check.get(api, params, search)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
+    if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
     return gateForStatus(
       response.status,
       check,

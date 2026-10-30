@@ -432,7 +432,6 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/data_apps_tables.py": 3,
     "app/api/design_systems.py": 1,
     "app/api/home.py": 1,
-    "app/api/home_day.py": 1,
     "app/api/issues.py": 1,
     "app/api/marketplace.py": 6,
     "app/api/mcp/tools_generator.py": 1,

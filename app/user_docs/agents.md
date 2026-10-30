@@ -756,6 +756,17 @@ sandbox again until it is turned back on. The same setting is
 `agnes agent update <slug> --runtime tools` (or `--runtime sandbox`), and
 `runtime` in the agent API; `agnes agent show <slug>` prints it.
 
+Your admin can also turn on **shadow runs**, which measure whether a cheaper
+model would answer as well as the one your agent uses. Some runs of agents on
+tools only, the ones that only read, are then repeated in the background on
+other models after the real answer is delivered, and a model compares the two
+answers. A shadow run can only read: it changes nothing, is never delivered or
+shown to you, and does not count toward your daily spend or the agent's
+budgets. Admins can see its answer and the comparison. A private
+conversation, or one that read your Personal Knowledge Repository, is never
+repeated, and when a conversation becomes private later, the answers kept
+from its shadow runs are removed.
+
 ## For technical users: CLI and API
 
 These commands use the {{ brand }} CLI (see
