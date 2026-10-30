@@ -262,7 +262,6 @@ STUB_DATABASE_URL = "postgresql+psycopg://gates@127.0.0.1:5432/"
 
 
 def with_stub_python(binder: Path) -> Path:
-    """`start` runs its Postgres steps with the venv's own `python`; this one answers each with a URL."""
     python = binder / "python"
     python.write_text(
         '#!/bin/sh\n[ "$1" = "-" ] || exit 0\ncat >/dev/null\necho "%s${3:-postgres}"\n' % STUB_DATABASE_URL

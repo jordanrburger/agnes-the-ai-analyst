@@ -366,16 +366,18 @@ YAML
 
 GATES_DB="agnes_gates_$PORT"
 
-PG_DATA="$DATA.pg"
+PG_DATA="$OUT/pg-$PORT"
 
 start_pgserver() {
-  mkdir -p "$PG_DATA"
   "$PYTHON" - "$PG_DATA" <<'PY'
 import sys
+from pathlib import Path
 
 import pixeltable_pgserver as pgserver
 
-print(pgserver.get_server(sys.argv[1], cleanup_mode=None).get_uri())
+pgdata = Path(sys.argv[1])
+pgdata.mkdir(parents=True, exist_ok=True)
+print(pgserver.get_server(pgdata, cleanup_mode=None).get_uri())
 PY
 }
 
