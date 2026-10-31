@@ -14,7 +14,7 @@ have not made before.
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F` | `POST /api/artifacts` | any signed-in user |
-| `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors |
+| `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
 | `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
@@ -37,7 +37,89 @@ Fields on both create and update: `html` or `markdown` (exactly one),
 array of queries; CLI: a `queries.json` file). Update only: `base_version`
 (required), `note`, `require_head` (default true: a base that is no longer
 the latest version is refused with `409 base_not_head`; false, CLI
-`--no-require-head`, publishes from an older version on purpose).
+`--no-require-head`, is an Editor-only override for deliberately publishing
+from an older version). Keep the default and re-read/reapply on conflicts.
+Content-grant agents must never use the override.
+
+## Published collection curation and effective index
+
+These additions require `artifact_collection_reader` under
+`artifact_knowledge_spaces`, Postgres and Artifacts enabled. Existing
+collection operations below retain their existing gate. Curation is server
+app-state; it does not change authored versions or independent sharing.
+
+| MCP tool and required arguments | CLI (`agnes artifact …`) | REST relative to `/api/artifacts/{id}` | Who |
+|---|---|---|---|
+| `artifact_collection_curation(artifact_id=ID)` | `collection curation ID --json` | `GET /collection-curation` | readers |
+| `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS)` | `collection curate ID --file curation.json [--json]` | `PUT /collection-curation` | Editors/manage; new members independently readable |
+| `artifact_collection_index(artifact_id=ID, representation="json", limit=50, offset=0)` | `collection index ID [--markdown] [--limit N] [--offset N] [--json]` | `GET /collection-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
+
+Curation GET returns `{home_mode, index_layout, revision, incarnation,
+members: [{id, group_label}], partial}`. PUT JSON is
+`{base_revision, base_incarnation, home_mode, index_layout, members}`.
+Copy both returned tokens unchanged. `home_mode` is `authored` or `index`;
+`index_layout` is `cards` or `list`. The complete member-array order defines
+global order; `group_label` is null or at most 200 characters. Maximum 1000
+members. Never submit replacement from `partial=true`; stale tokens or
+unavailable existing members return `409 collection_curation_conflict`.
+Re-read and reapply, without dropping unseen members.
+
+Index `representation` is `json` or `markdown`, `limit` is 1–100 (default 50),
+and visible `offset` is 0–100000 (default 0). Start at zero; follow returned
+`next_offset` only as needed. The response is
+`{artifact_id, title, home_mode, index_layout, revision,
+groups: [{label, items: [{id, title, url, summary, cover_url, group_label}]}],
+partial, next_offset, markdown}`; `markdown` is populated for the Markdown
+representation. Filtering precedes grouping and no hidden identities/counts/
+positions are exposed. More than 1000 source memberships returns
+`409 collection_index_too_large` rather than silent truncation. These reads
+are separate from immutable ordinary `artifact_read`/source/version/export
+semantics. Reader-host effective Markdown applies its own reader authority;
+see `reader-host.md`. Existing MCP write approval still applies.
+
+## Pages, collections and agent content editing grants
+
+All require `artifact_knowledge_spaces` and Postgres; use only available
+tools. These are server app-state, never local pulled files. See
+`knowledge-spaces.md` for authority boundaries and conflict handling.
+`ID` is an artifact reference; `PAGE` is its stable page ID. All page tools
+take `artifact_id`; those targeting a page also require `page_id`.
+
+| MCP tool and additional arguments | CLI (`agnes artifact …`) | REST relative to `/api/artifacts/{id}` |
+|---|---|---|
+| `artifact_page_list(include_trashed=False)` | `page list ID [--include-trashed] [--json]` | `GET /pages?include_trashed=false` |
+| `artifact_page_get(page_id=PAGE)` | `page show ID PAGE [--json]` | `GET /pages/{page_id}` |
+| `artifact_page_read(page_id=PAGE, version=N, offset=0, limit=40000)` | `page read ID PAGE [--version N] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/content?version=N&offset=0&limit=40000` |
+| `artifact_page_create(title=TITLE, markdown=TEXT)` | `page create ID --title TITLE --markdown FILE [--json]` | `POST /pages`, body `{title, markdown}` |
+| `artifact_page_publish(page_id=PAGE, markdown=TEXT, base_version=N, title=TITLE, note=NOTE)` | `page update ID PAGE --markdown FILE --base-version N [--title TITLE] [--note NOTE] [--json]` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` |
+| `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
+| `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
+| `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |
+| `artifact_collection_set(enabled=True)` | `collection enable ID` / `collection disable ID` | `PUT /collection`, body `{enabled}` |
+| `artifact_collection_members()` | `collection members ID [--json]` | `GET /collection-members` |
+| `artifact_collection_member_add(member_id=MEMBER, position=N)` | `collection add ID MEMBER [--position N]` | `PUT /collection-members/{member_id}`, body `{position}` |
+| `artifact_collection_member_remove(member_id=MEMBER)` | `collection remove ID MEMBER` | `DELETE /collection-members/{member_id}` |
+| `artifact_collections()` | `collection parents ID [--json]` | `GET /collections` |
+| `artifact_agent_content_grants()` | `agent-access list ID [--json]` | `GET /agent-content-grants` |
+| `artifact_agent_content_grant(agent_id=AGENT_ID)` | `agent-access grant ID AGENT_ID` | `PUT /agent-content-grants/{agent_id}` |
+| `artifact_agent_content_revoke(agent_id=AGENT_ID)` | `agent-access revoke ID AGENT_ID` | `DELETE /agent-content-grants/{agent_id}` |
+
+All collection and grant tools also take `artifact_id`. MCP `member_id`
+accepts an artifact ID, share ID or reader link; REST uses resolved IDs.
+`position` is optional (nonnegative); omit it to append a new member or keep
+an existing member's position. Page read `version` is optional; `limit`
+accepts 1–200000 characters, with `next_offset` to continue. Page publish
+requires `base_version`; `title` and `note` default to null. There is no
+page conflict override. The `version`, `title`, `note` and `position` values shown are examples of
+optional arguments. Other arguments without shown defaults are required.
+
+Readers can read Pages and readable collection memberships. Editors and
+agents with an explicit content grant plus independent current read can
+perform permitted page content operations, including recoverable trash.
+Collection changes require Editor rights on the collection; adding requires
+read access to the member too. Listing/granting/revoking content grants
+requires the human Artifact owner: agents and agent PATs are refused.
+No grant or membership bypasses existing MCP write approval policy.
 
 ## Access and settings
 
@@ -109,10 +191,10 @@ link scrolls to and highlights it). A link grants no access.
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_decisions` | `agnes artifact decision list ID` | `GET /api/artifacts/{id}/decisions` | readers |
-| `artifact_decision_add` | `agnes artifact decision add ID TITLE [--statement ...]` | `POST /api/artifacts/{id}/decisions` | Editors |
-| `artifact_decision_update` | `agnes artifact decision update ID DECISION_ID ...` | `PATCH /api/artifacts/{id}/decisions/{did}` | Editors |
-| `artifact_decision_delete` | `agnes artifact decision delete ID DECISION_ID` | `DELETE /api/artifacts/{id}/decisions/{did}` | Editors |
-| `artifact_decision_suggest` | `agnes artifact decision suggest ID [--version N]` | `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` | Editors |
+| `artifact_decision_add` | `agnes artifact decision add ID TITLE [--statement ...]` | `POST /api/artifacts/{id}/decisions` | Editors, or permitted agent content grant plus current read |
+| `artifact_decision_update` | `agnes artifact decision update ID DECISION_ID ...` | `PATCH /api/artifacts/{id}/decisions/{did}` | Editors, or permitted agent content grant plus current read |
+| `artifact_decision_delete` | `agnes artifact decision delete ID DECISION_ID` | `DELETE /api/artifacts/{id}/decisions/{did}` | Editors, or permitted agent content grant plus current read |
+| `artifact_decision_suggest` | `agnes artifact decision suggest ID [--version N]` | `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` | Editors, or permitted agent content grant plus current read |
 
 A decision: `title`, `statement`, `rationale`, `outcome` (`accepted`
 default, `rejected`, `deferred`), `decided_by_name` / `decided_by_user_id`,
