@@ -102,19 +102,25 @@ export function WhoBuildsApps({
   overview,
   client,
   term,
+  withMember,
   refresh,
   onClose,
 }: {
   overview: AccessOverview
   client: AccessApi
   term: string
+  withMember: ReadonlySet<string>
   refresh: () => Promise<unknown>
   onClose: () => void
 }) {
   const { busy, toggle, holds } = useBuildAppsToggle(overview, client, refresh)
   const all = orderedGroups(overview.groups).filter((g) => !g.is_system && !g.is_everyone)
   const groups = term.trim()
-    ? all.filter((g) => matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()))
+    ? all.filter(
+        (g) =>
+          withMember.has(g.id) ||
+          matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()),
+      )
     : all
   return (
     <Note tone="neutral" heading="Who can build apps" onDismiss={onClose} dismissLabel="Close">

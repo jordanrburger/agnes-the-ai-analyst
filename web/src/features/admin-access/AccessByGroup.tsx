@@ -99,20 +99,18 @@ export function AccessByGroup({
   const accountTotal = overview.data?.account_total ?? 0
   const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
 
+  const memberMatches = new Set([
+    ...(withMember.data?.ids ?? []),
+    ...(withMember.data?.people ? ordered.filter((g) => g.is_everyone).map((g) => g.id) : []),
+  ])
+
   const list = (
     <>
       {tabs}
       <GroupList
         groups={groups}
         accountTotal={accountTotal}
-        withMember={
-          new Set([
-            ...(withMember.data?.ids ?? []),
-            ...(withMember.data?.people
-              ? ordered.filter((g) => g.is_everyone).map((g) => g.id)
-              : []),
-          ])
-        }
+        withMember={memberMatches}
         grants={(group) => (overview.data ? grantCount(overview.data, group) : 0)}
         waiting={(id) =>
           waiting.forGroup({
@@ -134,6 +132,7 @@ export function AccessByGroup({
               overview={overview.data}
               client={client}
               term={term}
+              withMember={memberMatches}
               refresh={refresh}
               onClose={() => onSearch({ capability: undefined })}
             />
