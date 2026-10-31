@@ -101,6 +101,26 @@ describe('clientGate', () => {
     expect(await gate(boot({ routes, flags: allowed }), '/admin/users/u1')).toEqual(OPEN)
   })
 
+  it('refuses a non-admin an admin route before its feature switch', async () => {
+    answer(200, {})
+    const routes = [
+      {
+        path: '/admin/knowledge-digests',
+        spa: true,
+        guard: 'knowledge_digests',
+        requires: 'admin',
+      },
+    ]
+    const refused = { ...boot().flags!, requires: { admin: false } }
+    expect(await gate(boot({ routes, flags: refused }), '/admin/knowledge-digests')).toEqual({
+      state: 'forbidden',
+    })
+    const allowed = { ...refused, requires: { admin: true } }
+    expect(
+      (await gate(boot({ routes, flags: allowed }, true), '/admin/knowledge-digests')).state,
+    ).toBe('off')
+  })
+
   it('maps the detail GET to not-found, forbidden or login', async () => {
     answer(404)
     expect(await gate(boot(), '/admin/improvement/items/x')).toEqual({ state: 'not_found' })
