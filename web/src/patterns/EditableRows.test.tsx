@@ -423,4 +423,18 @@ describe('EditableRows filtered drafts', () => {
       })),
     )
   })
+  it('keeps independent row actions available when editable cells are disabled', async () => {
+    const manage = vi.fn()
+    const { user } = renderRows({
+      disabled: true,
+      rowActions: {
+        label: (row) => `Actions for ${row.name}`,
+        menu: (row) => [{ label: `Manage ${row.name}`, onSelect: () => manage(row.name) }],
+      },
+    })
+    expect(screen.getByRole('textbox', { name: 'Exposed name for list_orders' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Actions for list_orders' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Manage list_orders' }))
+    expect(manage).toHaveBeenCalledWith('list_orders')
+  })
 })

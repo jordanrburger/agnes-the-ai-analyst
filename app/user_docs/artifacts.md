@@ -335,7 +335,9 @@ This capability must be enabled on your instance.
 When enabled on your instance, an artifact can have additional Markdown pages.
 Each page has its own versions and belongs to that artifact. Everyone who can
 read the artifact can read its pages; Editors can create, update, move pages
-to the bin and restore them. Pages have no separate sharing controls.
+to the bin and restore them. Pages have no separate sharing controls. They are additional text pages inside
+one artifact, not the independent documents linked by an Artifact Collection.
+An empty Pages section is secondary to the collection organization.
 
 Publishing checks that your edit starts from the current page version, so it
 cannot overwrite someone else's newer edit. Moving a page to the bin keeps
@@ -382,12 +384,22 @@ opens its full document with a return link to that collection. A copied
 contextual link keeps the return path; the document's ordinary direct link
 opens it independently. Ordinary artifact links in an authored homepage gain
 this context automatically. Custom JavaScript navigation is separate from
-ordinary links.
+ordinary links. The reader navigation and document menu identify the current
+collection. **Copy link**, **Copy for an AI assistant** and **Manage document**
+retain the validated collection context. They do not copy unsent form answers
+from the URL. The management header distinguishes opening a collection
+homepage from managing its settings.
 
 The automatic overview reflects current membership, rather than a frozen
 document version. Numbered document versions and source exports keep their
 authored content. Agents can read the effective collection overview as
 Markdown without changing those source versions.
+
+Use the single member list to open, manage, remove and organize documents.
+The add picker searches accessible artifacts on the server and offers
+continuation instead of silently stopping at the first page of results.
+Save or discard pending organization changes before adding or removing a
+member; the picker must not discard your unsaved groups or order.
 
 Save the mode, groups and order together. If someone changes the collection
 before you save, reload its current organization and reconcile the changes.

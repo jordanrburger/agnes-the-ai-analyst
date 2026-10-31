@@ -25,6 +25,7 @@ import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
 import { PagesSection } from './PagesSection'
 import { CollectionSection } from './CollectionSection'
+import { CollectionContext } from './CollectionContext'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import { atLeast, listHref, metaLine, plural, reachLabel, shareLinks } from './model'
@@ -47,6 +48,7 @@ export interface ArtifactDetailSearch {
   return?: string
   edit?: boolean
   page?: string
+  collection?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -326,6 +328,18 @@ export function useArtifactDetailPage(
         menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
       }
     },
+    notes: ({ artifact, context }) =>
+      context.knowledge_spaces_enabled &&
+      context.collection_reader_enabled &&
+      !abilities(artifact, context).trashed ? (
+        <CollectionContext
+          client={client}
+          artifactId={artifactId}
+          collectionShareId={search.collection}
+          isCollection={context.is_collection}
+          readerUrl={artifact.url}
+        />
+      ) : null,
     aside: ({ artifact, context }) => {
       const systems = headSystemFacts(context)
       return [
@@ -367,9 +381,26 @@ export function useArtifactDetailPage(
         ...(context.knowledge_spaces_enabled && !can.trashed
           ? [
               {
+                id: 'pd-collection',
+                title: 'Artifact Collections',
+                collapsible: 'open' as const,
+                body: (
+                  <CollectionSection
+                    client={client}
+                    artifactId={artifactId}
+                    enabled={context.is_collection}
+                    collectionShareId={artifact.share_id}
+                    readerEnabled={context.collection_reader_enabled}
+                    readerUrl={artifact.url}
+                    canEdit={can.manage}
+                  />
+                ),
+              },
+              {
                 id: 'pd-pages',
                 title: 'Pages',
-                collapsible: 'open' as const,
+                collapsible:
+                  context.has_pages || search.page ? ('open' as const) : ('closed' as const),
                 body: (
                   <PagesSection
                     client={client}
@@ -383,21 +414,6 @@ export function useArtifactDetailPage(
                         hash: 'pd-pages',
                       })
                     }}
-                  />
-                ),
-              },
-              {
-                id: 'pd-collection',
-                title: 'Artifact Collections',
-                collapsible: 'open' as const,
-                body: (
-                  <CollectionSection
-                    client={client}
-                    artifactId={artifactId}
-                    enabled={context.is_collection}
-                    readerEnabled={context.collection_reader_enabled}
-                    readerUrl={artifact.url}
-                    canEdit={can.manage}
                   />
                 ),
               },

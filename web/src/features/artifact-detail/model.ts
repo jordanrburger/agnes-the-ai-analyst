@@ -57,6 +57,40 @@ export const shareLinks = (artifact: ArtifactDetail): ShareLink[] =>
       ]
     : []
 
+const hasCollectionShareId = (value: string | null | undefined): value is string =>
+  Boolean(value && value.length <= 200)
+
+export const collectionManageHref = (artifactId: string, collectionShareId?: string | null) => {
+  const canonical = `/artifacts/${encodeURIComponent(artifactId)}`
+  return hasCollectionShareId(collectionShareId)
+    ? `${canonical}?collection=${encodeURIComponent(collectionShareId)}`
+    : canonical
+}
+
+export const collectionReaderHref = (
+  memberUrl: string | null | undefined,
+  collectionUrl: string | null | undefined,
+  collectionShareId?: string | null,
+): string | null => {
+  if (!memberUrl) return null
+  if (!collectionUrl || !hasCollectionShareId(collectionShareId)) return memberUrl
+  try {
+    const homepage = new URL(collectionUrl)
+    const member = new URL(memberUrl, homepage)
+    if (
+      !['https:', 'http:'].includes(homepage.protocol) ||
+      member.origin !== homepage.origin ||
+      !/^\/p\/[^/]+(?:\/v\/[1-9]\d*)?\/?$/.test(member.pathname)
+    )
+      return memberUrl
+    member.searchParams.set('collection', collectionShareId)
+    member.hash = ''
+    return member.href
+  } catch {
+    return memberUrl
+  }
+}
+
 export const isTrashed = (artifact: ArtifactDetail) => artifact.status === 'trashed'
 
 export const VERSIONS_SHOWN = 10

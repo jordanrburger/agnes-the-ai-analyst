@@ -1,11 +1,12 @@
 import { Button, FormGroup, Label, Select } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import { AppLink, ConfirmAction, EditableRows, Note, StateView, TitleCell } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
+import { collectionManageHref, collectionReaderHref } from './model'
 
 type Curation = Awaited<ReturnType<ArtifactDetailApi['collectionCuration']>>
 type Members = Awaited<ReturnType<ArtifactDetailApi['collectionMembers']>>
@@ -14,12 +15,22 @@ export function CollectionCuration({
   client,
   artifactId,
   readerUrl,
+  collectionShareId,
   members,
+  onRemove,
+  onDirtyChange,
+  membershipBusy,
+  errorFallback,
 }: {
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
+  collectionShareId?: string | null
   members: Members | undefined
+  onRemove: (member: { id: string; title: string }) => void
+  onDirtyChange: (dirty: boolean) => void
+  membershipBusy: boolean
+  errorFallback: ReactNode
 }) {
   const curation = useQuery({
     queryKey: ['artifact-detail', artifactId, 'collection-curation'],
@@ -28,14 +39,18 @@ export function CollectionCuration({
   if (curation.isPending) return <StateView state="loading" message="Loading collection settings" />
   if (curation.error && !curation.data)
     return (
-      <Note
-        tone="neutral"
-        icon="danger"
-        details={{ summary: 'Technical details', body: curation.error.message }}
-        actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
-      >
-        Could not load collection settings. Retry to continue.
-      </Note>
+      <>
+        <Note
+          tone="neutral"
+          icon="danger"
+          details={{ summary: 'Technical details', body: curation.error.message }}
+          actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
+        >
+          Could not load collection settings. You can still open, manage or remove accessible
+          members below, then retry.
+        </Note>
+        {errorFallback}
+      </>
     )
   if (!curation.data) return null
   return (
@@ -44,7 +59,11 @@ export function CollectionCuration({
       client={client}
       artifactId={artifactId}
       readerUrl={readerUrl}
+      collectionShareId={collectionShareId}
       members={members}
+      onRemove={onRemove}
+      onDirtyChange={onDirtyChange}
+      membershipBusy={membershipBusy}
       reload={async () => {
         const result = await curation.refetch()
         if (result.error) throw result.error
@@ -59,15 +78,23 @@ function CurationDraft({
   client,
   artifactId,
   readerUrl,
+  collectionShareId,
   members,
   reload,
+  onRemove,
+  onDirtyChange,
+  membershipBusy,
 }: {
   latest: Curation
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
+  collectionShareId?: string | null
   members: Members | undefined
   reload: () => Promise<Curation>
+  onRemove: (member: { id: string; title: string }) => void
+  onDirtyChange: (dirty: boolean) => void
+  membershipBusy: boolean
 }) {
   const id = useId()
   const cache = useQueryClient()
@@ -83,6 +110,10 @@ function CurationDraft({
     rowDirty ||
     draft.home_mode !== baseline.home_mode ||
     draft.index_layout !== baseline.index_layout
+  useEffect(() => {
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
   const stale =
     conflict || latest.revision !== baseline.revision || latest.incarnation !== baseline.incarnation
   const partial =
@@ -128,7 +159,7 @@ function CurationDraft({
       }
     },
   })
-  const busy = save.isPending || refresh.isPending
+  const busy = save.isPending || refresh.isPending || membershipBusy
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <LeaveGuard dirty={dirty} />
@@ -192,7 +223,8 @@ function CurationDraft({
       {partial && (
         <Note tone="neutral">
           Some members are unavailable. Group, order and Home Page settings cannot be saved until
-          you can access every member. Individual membership actions remain available below.
+          you can access every member. You can still open, manage or remove accessible members from
+          the rows below.
         </Note>
       )}
       <EditableRows
@@ -210,11 +242,32 @@ function CurationDraft({
             return member ? (
               <TitleCell
                 title={member.title}
-                href={member.url ?? `/artifacts/${encodeURIComponent(row.id)}`}
+                href={
+                  collectionReaderHref(member.url, readerUrl, collectionShareId) ??
+                  collectionManageHref(row.id, collectionShareId)
+                }
               />
             ) : (
               'Unavailable artifact'
             )
+          },
+        }}
+        rowActions={{
+          label: (row) =>
+            `Actions for ${members?.data.find((item) => item.id === row.id)?.title ?? 'artifact'}`,
+          menu: (row) => {
+            const member = members?.data.find((item) => item.id === row.id)
+            return member
+              ? [
+                  { label: 'Manage', href: collectionManageHref(member.id, collectionShareId) },
+                  {
+                    label: 'Remove',
+                    danger: true,
+                    disabled: busy || dirty,
+                    onSelect: () => onRemove({ id: member.id, title: member.title }),
+                  },
+                ]
+              : []
           },
         }}
         columns={[
@@ -270,8 +323,13 @@ function CurationDraft({
           }))
         }}
         disabled={busy || partial}
-        empty="No artifacts added yet. Add an artifact below, then assign a group or change its order."
+        empty="No artifacts added yet. Use Add documents, then assign a group or change the order."
       />
+      {dirty && (
+        <Note tone="neutral">
+          Save or discard your changes before adding or removing documents.
+        </Note>
+      )}
       {(save.error || refresh.error) && (
         <Note
           tone="neutral"
