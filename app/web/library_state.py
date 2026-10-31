@@ -7,7 +7,7 @@ from urllib.parse import quote, urlencode
 import duckdb
 from fastapi import HTTPException
 
-from app.auth.access import is_user_admin, unrestricted_admin_reaches
+from app.auth.access import is_unrestricted_admin, unrestricted_admin_reaches
 from app.auth.super_admin import admin_reaches_item
 from app.library_model import _human_size
 from app.library_page import facts_repo_if_available
@@ -44,7 +44,7 @@ def resolve_library_file(
     if not row or row.get("corpus_id") != col["id"]:
         raise HTTPException(status_code=404, detail="file_not_found")
 
-    is_admin = is_user_admin(user["id"], conn)
+    is_admin = is_unrestricted_admin(user, conn)
     can_parent = unrestricted_admin_reaches(user, col.get("created_by"), conn) or can_user_access_collection(
         user, col["id"], conn
     )
@@ -192,7 +192,7 @@ def readable_collection_by_slug(
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_user_admin(user["id"], conn)
+    is_admin = is_unrestricted_admin(user, conn)
     if (
         not unrestricted_admin_reaches(user, col.get("created_by"), conn)
         and not can_user_access_collection(user, col["id"], conn)

@@ -418,7 +418,8 @@ asking for `edit` answers the typed `501`.
 Collections are private to their creator by default — without a grant, only
 the owner (and admins on a full-surface credential, via god-mode; a
 narrowed `surface='stack'` admin credential reaches collections like any
-analyst) can see an upload, in every surface at
+analyst, so the Library offers it no Share or Manage control and the
+web-chat sandbox prompt does not name the collection) can see an upload, in every surface at
 once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
