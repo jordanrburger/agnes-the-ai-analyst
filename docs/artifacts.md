@@ -5290,6 +5290,32 @@ not recursively expand members or assign a permanent parent. Existing
 Artifact Pages keep their identity and editing lifecycle; their published
 reader navigation is a separate extension.
 
+The curation contract is `GET`/`PUT /api/artifacts/{id}/collection-curation`.
+Read `revision` and `incarnation`, then supply `base_revision` and
+`base_incarnation` with the complete ordered member array when saving.
+The incarnation distinguishes a newly enabled collection from a previously
+disabled one, even when its numeric revision starts again. Curation and the
+effective index support at most 1,000 source memberships. Oversized curation
+writes are rejected; reading an oversized index receives an explicit
+`collection_index_too_large` conflict rather than a silently truncated
+overview. Legacy membership operations retain their existing contract.
+
+`GET /api/artifacts/{id}/collection-index` returns the caller's effective
+index as JSON or with `representation=markdown`. Visible pagination uses
+`limit` from 1 to 100 and `offset`, with `next_offset` when more remain.
+The CLI exposes `artifact collection curation`, `curate` and `index`; MCP
+exposes `artifact_collection_curation`, `artifact_collection_curate` and
+`artifact_collection_index`. The knowledge bundle advertises the effective
+index read separately from continuation.
+
+On the reader host, an index-mode homepage also supports
+`/p/{share_id}?representation=markdown`, under the same reader authentication
+and member checks as its HTML. This is separate from the main-origin API's
+caller policy. An authored homepage does not expose that effective-index
+representation. Normal source and export routes retain authored content.
+Contextual member links can carry bounded collection position and pagination
+hints; they control only the verified return location, never authorization.
+
 ### Knowledge bundle
 
 Behind the rollout switch `artifact_knowledge_spaces` (off by default; the
