@@ -96,6 +96,10 @@ def _server_error() -> Response:
     )
 
 
+def _hosts_repository(app_row: dict) -> bool:
+    return app_row.get("repo_mode") == "internal" and not app_row.get("is_draft")
+
+
 def _can_author(user: dict) -> bool:
     """The authoring capability. One definition, in ``app.auth.access`` — this
     router used to carry its own copy, and a second copy of an authorization
@@ -192,6 +196,8 @@ async def _data_apps_git(slug: str, path: str, request: Request):
         return _not_found()
     if not allowed:
         return _forbidden()
+    if not _hosts_repository(app_row):
+        return _not_found()
 
     try:
         repo_dir = repo_path(slug)
