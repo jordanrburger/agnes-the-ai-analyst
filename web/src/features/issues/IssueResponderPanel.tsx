@@ -133,6 +133,7 @@ function WithdrawalState({ withdrawal }: { withdrawal: Withdrawal }) {
         tone="neutral"
         icon="danger"
         id="iss-withdrawal"
+        role="status"
         heading="Support refused the withdrawal"
         details={
           withdrawal.error ? { summary: 'Technical details', body: withdrawal.error } : undefined
