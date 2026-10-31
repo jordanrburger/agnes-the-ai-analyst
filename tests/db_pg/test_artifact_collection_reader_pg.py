@@ -19,7 +19,7 @@ def collection(pg_engine_with_schema, monkeypatch):
         conn.execute(
             sa.text("INSERT INTO users (id, email, created_at) VALUES ('curator', 'curator@example.com', now())")
         )
-        for aid in ("collection", "visible", "hidden"):
+        for aid in ("collection", "visible", "hidden", "new-hidden"):
             conn.execute(
                 sa.insert(Artifact).values(
                     id=aid,
@@ -77,19 +77,28 @@ def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(collec
     assert svc.curation(user=principal, artifact_id="collection")["revision"] == changed["revision"] + 1
 
 
-def test_partial_curation_never_deletes_an_unreadable_existing_member(collection):
+@pytest.mark.parametrize("unavailable", ["revoked", "trashed"])
+def test_partial_curation_never_deletes_an_unreadable_existing_member(collection, unavailable):
     svc, principal = collection
     full = replace(principal, intersection={"artifact": frozenset({"collection", "visible", "hidden"})})
     svc.put_member(user=full, artifact_id="collection", member_artifact_id="hidden")
+    complete = svc.curation(user=full, artifact_id="collection")
+    complete_members = [{"id": "hidden", "group_label": "Methods"}]
+    assert complete["members"] == [{"id": "hidden", "group_label": None}]
+    if unavailable == "trashed":
+        with svc.repo.engine.begin() as conn:
+            conn.execute(sa.update(Artifact).where(Artifact.id == "hidden").values(status="trashed"))
     state = svc.curation(user=principal, artifact_id="collection")
     assert state["partial"] and state["members"] == []
-    with pytest.raises(ArtifactError) as refusal:
-        _change(svc, principal, state, [])
-    assert (refusal.value.status, refusal.value.code) == (409, "collection_curation_conflict")
+    for members in ([], complete_members):
+        with pytest.raises(ArtifactError) as refusal:
+            _change(svc, principal, complete, members)
+        assert (refusal.value.status, refusal.value.code) == (409, "collection_curation_conflict")
     assert svc.repo.has_member("collection", "hidden")
-    with pytest.raises(ArtifactError) as new_member:
-        _change(svc, principal, state, [{"id": "hidden", "group_label": None}])
-    assert new_member.value.status == 404
+    for new_id in ("new-hidden", "not-a-real-artifact"):
+        with pytest.raises(ArtifactError) as new_member:
+            _change(svc, principal, complete, [{"id": new_id, "group_label": None}])
+        assert (new_member.value.status, new_member.value.code) == (404, "not_found")
 
 
 def test_disable_reenable_invalidates_revision_zero_even_in_one_transaction(collection):

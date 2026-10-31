@@ -74,6 +74,7 @@ class Collections:
         member_id: str | None = None,
         *,
         member_ids: list[str] | None = None,
+        curation_base: tuple[int, str] | None = None,
     ) -> Iterator[tuple[Connection, dict, Any]]:
         from app.artifacts.access import at_least, effective_level
         from app.auth.elevation import admin_reach
@@ -86,12 +87,31 @@ class Collections:
                 for key in sorted({artifact_id, *(member_ids or []), *([member_id] if member_id is not None else [])})
             }
             fresh = user if isinstance(user, PRINCIPAL_TYPES) else {**user, "is_admin": admin_reach(user, conn)}
+            parent = artifacts[artifact_id]
+            parent_level = effective_level(fresh, parent) if parent is not None else None
+            if parent is None or parent.get("status") == "trashed" or parent_level is None:
+                raise NotFound("no such artifact")
+            if not at_least(parent_level, "manage"):
+                raise InsufficientLevel("an Editor is required to change an Artifact Collection")
+            existing_ids = set()
+            if curation_base is not None:
+                current = self.repo.get(artifact_id, conn=conn, for_update=True)
+                if current is None:
+                    raise NotFound("no such Artifact Collection")
+                if (current["revision"], incarnation(current)) != curation_base:
+                    raise curation_conflict()
+                existing = self.repo.list_index_members(artifact_id, conn=conn)
+                if len(existing) > 1000:
+                    raise curation_conflict()
+                existing_ids = {row["member_artifact_id"] for row in existing}
             for key, artifact in artifacts.items():
+                if key == artifact_id:
+                    continue
                 level = effective_level(fresh, artifact) if artifact is not None else None
                 if artifact is None or artifact.get("status") == "trashed" or level is None:
+                    if key in existing_ids:
+                        raise curation_conflict()
                     raise NotFound("no such artifact")
-                if key == artifact_id and not at_least(level, "manage"):
-                    raise InsufficientLevel("an Editor is required to change an Artifact Collection")
             yield conn, artifacts[member_id] if member_id is not None else artifacts[artifact_id], fresh
 
     def enable(self, *, user: Any, artifact_id: str) -> dict:
@@ -236,12 +256,9 @@ class Collections:
         if len(ids) != len(set(ids)) or artifact_id in ids:
             raise InvalidContent("Members must be unique artifacts other than the collection itself")
         self._require(user, artifact_id, editor=True)
-        with self._mutation(user, artifact_id, member_ids=ids) as (conn, _, fresh):
-            current = self.repo.get(artifact_id, conn=conn, for_update=True)
-            if current is None:
-                raise NotFound("no such Artifact Collection")
-            if current["revision"] != base_revision or incarnation(current) != base_incarnation:
-                raise curation_conflict()
+        with self._mutation(
+            user, artifact_id, member_ids=ids, curation_base=(base_revision, base_incarnation)
+        ) as (conn, _, fresh):
             existing = self.repo.list_index_members(artifact_id, conn=conn)
             if len(existing) > 1000:
                 raise curation_conflict()
