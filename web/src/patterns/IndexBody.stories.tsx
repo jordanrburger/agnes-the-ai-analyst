@@ -2,7 +2,7 @@ import { Badge, Button } from '@keboola/design'
 import { Pin } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
-import { IndexBody, IndexResults, selectColumn, type CardContext, type Column } from './IndexBody'
+import { IndexBody, IndexResults, QuietActions, selectColumn, type CardContext, type Column } from './IndexBody'
 import { ResourceName } from './ResourceName'
 import { DATASETS, formatRows, type Dataset } from './fixtures/catalog'
 
@@ -86,6 +86,32 @@ export const QuietRowActions: Story = {
       ],
     },
   },
+}
+
+export const SharedQuietActions: Story = {
+  render: () => (
+    <>
+      {DATASETS.slice(0, 1).map((dataset) => (
+        <QuietActions
+          key={dataset.id}
+          row={dataset}
+          view="table"
+          spec={{
+            label: (row) => `Actions for ${row.name}`,
+            quick: (row) => (
+              <Button variant="invisible" size="small" aria-label={`Preview ${row.name}`}>
+                Preview
+              </Button>
+            ),
+            menu: (row) => [
+              { label: `Manage ${row.name}`, onSelect: fn() },
+              { label: `Remove ${row.name}`, onSelect: fn(), danger: true },
+            ],
+          }}
+        />
+      ))}
+    </>
+  ),
 }
 
 export const QuietRowActionsInCards: Story = {
