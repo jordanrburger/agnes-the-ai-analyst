@@ -350,6 +350,22 @@ def _reader_url(artifact: dict) -> str | None:
         return None
 
 
+def _base_version_refusals(artifact: dict | None, base_version: int | None) -> list[str]:
+    if not artifact or base_version is None:
+        return []
+    from src.artifacts.errors import ArtifactError
+
+    try:
+        from src.artifacts.service import service
+
+        service()._check_base_version(str(artifact["id"]), base_version)
+    except ArtifactError as exc:
+        return [_plain_refusal(exc.message)]
+    except Exception:
+        logger.debug("artifact approval preview: base version lookup failed", exc_info=True)
+    return []
+
+
 def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
     """The CURRENT version's registry row — one lookup, shared by the size
     and the live-data comparison. ``None`` when there is none or it fails."""
@@ -1091,12 +1107,14 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # `require_head` is checked against the service's own newest
         # live-or-in-flight number (deleted numbers do not count); the write
         # re-checks inside its transaction.
+        base_refusals = _base_version_refusals(artifact, preview["base_version"])
         checked, preview["refusals"] = _version_dry_run(
             full,
             remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False,
-            latest_version=_latest_version(artifact) if preview["require_head"] else None,
+            latest_version=_latest_version(artifact) if preview["require_head"] and not base_refusals else None,
             viewer=_viewer(user),
         )
+        preview["refusals"] = list(dict.fromkeys(base_refusals + preview["refusals"]))
         head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
         explicit_title = args.get("title") if isinstance(args.get("title"), str) and args["title"].strip() else None
         if checked is not None:
