@@ -6,6 +6,8 @@ import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   ConfirmAction,
+  FactList,
+  type Fact,
   StateView,
   type DetailPageProps,
   type OverflowMenuItem,
@@ -325,6 +327,7 @@ export function useArtifactDetailPage(
       }
     },
     aside: ({ artifact, context }) => {
+      const systems = headSystemFacts(context)
       return [
         {
           id: 'pd-reach',
@@ -342,6 +345,15 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        ...(systems.length > 0
+          ? [
+              {
+                id: 'pd-systems',
+                title: 'Systems',
+                body: <FactList facts={systems} layout="columns" />,
+              },
+            ]
+          : []),
       ]
     },
     sections: ({ artifact, context }) => {
@@ -700,4 +712,19 @@ export function useArtifactDetailPage(
       </>
     ) : null,
   }
+}
+
+type HeadSystem = NonNullable<PageContext['head_content_system']>
+
+function headSystemValue(system: HeadSystem) {
+  return system.href ? <AppLink href={system.href}>{system.label}</AppLink> : system.label
+}
+
+function headSystemFacts(context: PageContext): Fact[] {
+  const facts: Fact[] = []
+  if (context.head_content_system)
+    facts.push({ label: 'Content system', value: headSystemValue(context.head_content_system) })
+  if (context.head_design_system)
+    facts.push({ label: 'Design system', value: headSystemValue(context.head_design_system) })
+  return facts
 }
