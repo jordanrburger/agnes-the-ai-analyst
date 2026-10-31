@@ -796,6 +796,7 @@ def install_passthrough(
                 caller_graph_disabled_fn,
                 caller_may_search_fn,
                 caller_may_read_repository_fn,
+                caller_has_interactive_session_fn,
             )
 
         if isinstance(result, ListToolsResult):
