@@ -154,8 +154,8 @@ def _taxonomy_findings_aggregate(listing: dict) -> dict:
     return {
         "counts": listing.get("counts") or {},
         "available": bool((listing.get("availability") or {}).get("available")),
-        "open": [{k: f.get(k) for k in _TAXONOMY_FINDING_FIELDS} for f in rows],
-        "truncated": len(rows) >= _TAXONOMY_FINDINGS_LIMIT,
+        "open": [{k: f.get(k) for k in _TAXONOMY_FINDING_FIELDS} for f in rows[:_TAXONOMY_FINDINGS_LIMIT]],
+        "truncated": len(rows) > _TAXONOMY_FINDINGS_LIMIT,
     }
 
 
@@ -6669,7 +6669,7 @@ def register_foundation_tools(
                 _raise_for_status_with_detail(e)
                 result["events"] = [_taxonomy_event_aggregate(ev) for ev in e.json().get("events", [])]
             if findings:
-                finding_params: dict = {"status": ["open", "acted"], "limit": _TAXONOMY_FINDINGS_LIMIT}
+                finding_params: dict = {"status": ["open", "acted"], "limit": _TAXONOMY_FINDINGS_LIMIT + 1}
                 if node_id:
                     finding_params["node_id"] = node_id
                 elif level in ("topic", "category"):
