@@ -3,9 +3,11 @@ import {
   createRouter,
   ErrorComponent,
   RouterProvider,
+  useRouteContext,
   useRouter,
 } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { routeLinkClick } from '../../clientLinks'
 import { ApiError } from '../../api/errors'
 
 import { PaneSkeleton } from './skeletons'
@@ -123,6 +125,7 @@ export function NativePage({
   useStylesheets(stylesheets)
   useKeepTitle()
   const main = useRouter()
+  const { bootstrap } = useRouteContext({ from: '__root__' })
   const unavailableRef = useRef(onUnavailable)
   useEffect(() => {
     unavailableRef.current = onUnavailable
@@ -153,7 +156,10 @@ export function NativePage({
   if (access === 'pending') return <PaneSkeleton />
   if (access === 'denied') return <Unavailable report={report} />
   return (
-    <div className="tw:contents" data-router-pane="">
+    <div
+      className="tw:contents"
+      onClick={(event) => routeLinkClick(event.nativeEvent, bootstrap, pane.history, true)}
+    >
       <RouterProvider key={href} router={pane} />
     </div>
   )

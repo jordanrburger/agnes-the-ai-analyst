@@ -31,7 +31,6 @@ describe('clientHref', () => {
       anchor('/artifacts', {}, { contenteditable: 'false' }),
       '/artifacts',
     ],
-    ['inside a page preview', anchor('/artifacts', {}, { 'data-router-pane': '' }), null],
   ])('%s', (_name, link, expected) => {
     expect(clientHref(link, HERE)).toBe(expected)
   })
