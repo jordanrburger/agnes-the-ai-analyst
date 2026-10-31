@@ -534,7 +534,7 @@ export function useArtifactDetailPage(
                 reachLabel(artifact, context.public_links),
                 plural((context.shared_groups ?? []).length, 'group'),
               ].join(' · '),
-          collapsible: inlineSharing ? undefined : ('open' as const),
+          collapsible: 'open' as const,
           body: inlineSharing ? (
             <SharingEditor
               sharing={sharing}
