@@ -1,7 +1,14 @@
 import type { StatusTone } from '../../patterns/statusWords'
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
+import {
+  checkState,
+  checkText,
+  checkWaitText,
+  isPending,
+  skillChecked,
+  type CheckSubject,
+} from './check-state'
 import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
@@ -197,6 +204,45 @@ export interface NextStep {
 export const SKILL_NOT_APPLIED =
   'A skill proposal cannot be approved yet: checking and applying skills comes in a later release. Reject a draft that would not help; keep one that would.'
 
+const skillStep = (proposal: CheckSubject): NextStep => {
+  if (!skillChecked(proposal))
+    return {
+      label: 'Read the draft',
+      detail: SKILL_NOT_APPLIED,
+      action: { kind: 'reject', label: 'Reject' },
+    }
+  const check = checkState(proposal)
+  if (isPending(check))
+    return {
+      label: 'Wait for the checks',
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : 'The checks have not finished yet.',
+    }
+  if (check.kind === 'failed')
+    return {
+      label: 'Reject it',
+      detail: 'A check got worse with this skill, so it cannot be published.',
+      action: { kind: 'reject', label: 'Reject' },
+    }
+  if (check.kind === 'could_not_check')
+    return {
+      label: 'Run the checks again',
+      detail: `${checkText(check)}. A skill is published only after its checks finish.`,
+      action: { kind: 'requeue', label: 'Re-run checks' },
+    }
+  if (check.kind === 'no_gain')
+    return {
+      label: 'Decide: publish or reject',
+      detail:
+        'The checks showed no clear gain. Read the draft, then approve it to publish it to the Store or reject it.',
+    }
+  return {
+    label: 'Ready to approve',
+    detail: 'The checks passed. Read the draft and approve it to publish it to the Store.',
+  }
+}
+
 export function nextStep(
   proposal: Pick<
     ProposalSummary,
@@ -213,12 +259,7 @@ export function nextStep(
   canOpenAccess = true,
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
-  if (proposal.target_kind === 'skill')
-    return {
-      label: 'Read the draft',
-      detail: SKILL_NOT_APPLIED,
-      action: { kind: 'reject', label: 'Reject' },
-    }
+  if (proposal.target_kind === 'skill') return skillStep(proposal)
   const shared = proposal.shared_with
   if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
     const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))

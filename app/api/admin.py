@@ -6204,6 +6204,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": _flag_default_path(("session_analysis", "skill_proposals", "enabled"), False),
                     "hint": "Off by default. Drafting runs after each Topic Findings run.",
                 },
+                "apply": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "skill_proposals", "apply"), False),
+                    "hint": (
+                        "Off by default. Checks each drafted skill on the default agent with and without it, and "
+                        "lets an admin publish an approved one to the Store for the groups they pick."
+                    ),
+                },
             },
         },
     },

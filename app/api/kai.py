@@ -2122,6 +2122,10 @@ def _build_workspace_archive_once(
                     paths[rel.as_posix()] = path
     except Exception:
         logger.exception("kai workspace: preview skill overlay failed")
+        from app.auth.system_users import is_check_runner
+
+        if is_check_runner(getattr(session, "user_email", None)):
+            raise
 
     # Synthesized members: the agent overlay (persona CLAUDE.md, identity
     # skill, memories), the rendered prompt, plus the two config files a

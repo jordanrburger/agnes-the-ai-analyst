@@ -69,6 +69,9 @@ const VIEW_STATUS: Record<ProposalView, 'open' | 'applied' | 'rejected'> = {
   rejected: 'rejected',
 }
 
+const SKILL_BULK_REASON =
+  'Approve a skill proposal from its own page, where you choose the groups that get it.'
+
 const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
 
@@ -297,7 +300,11 @@ function ReviewRoute() {
             {
               label: 'Approve',
               disabled: hasSemanticTarget(chosen) || hasSkillTarget(chosen),
-              disabledReason: hasSkillTarget(chosen) ? SKILL_NOT_APPLIED : SEMANTIC_BULK_REASON,
+              disabledReason: hasSkillTarget(chosen)
+                ? roles.skillApply
+                  ? SKILL_BULK_REASON
+                  : SKILL_NOT_APPLIED
+                : SEMANTIC_BULK_REASON,
               onClick: () => setDialog({ kind: 'approve-many', proposals: chosen }),
             },
             {

@@ -9605,7 +9605,8 @@ it, and anyone else gets `403 widening_needs_admin` and may approve it with
 
 Every proposal summary also carries `evaluation`, the latest memory-check
 evaluation in short (`{status, reason, baseline_rate, candidate_rate,
-finished_at}`, `null` when never evaluated), and `retargeted_from`, the id of
+finished_at}`, `null` when never evaluated, and `null` for a skill proposal
+while `session_analysis_skill_apply` is off), and `retargeted_from`, the id of
 the semantic-layer proposal it was moved over from (`null` otherwise). An
 approval records on the proposal's payload `edited_fields`, the sorted list of
 `title`, `statement`, `entities`, `scope` and `domain_ids` whose approved
@@ -9622,7 +9623,8 @@ was never evaluated. `POST /api/memory/proposals/{proposal_id}/evaluations`
 (no body) puts an `unverified` or `verified` proposal back in the queue and
 answers `202 {proposal_id, status: "drafted"}`; the next check tick (within
 ten minutes) evaluates it again, past the limit the automatic retries keep.
-Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
+A skill proposal can be put back only while `session_analysis_skill_apply` is
+on. Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
 `404 proposal_not_found`, and a curator outside the proposal's domains
 `403 not_a_curator`. The request is audited as
 `memory_check.evaluation_requested`.
@@ -9717,9 +9719,30 @@ only through a renderer that escapes raw HTML) and `target` is `{"kind":
 "new"}` or `{"kind": "update", "source": "marketplace" | "store", "name",
 "marketplace_id", "plugin", "path", "entity_id"}`. A skill proposal has no
 evidence rows and `support_distinct_users` is 0; the conversations behind it
-stay on its finding. It is never checked or auto-applied. A PATCH may reject
-it; an approval answers `409 skill_apply_unavailable` until skill checks and
-apply land. While `session_analysis_skill_proposals` is off the list answers
+stay on its finding. It is never auto-applied. While
+`session_analysis_skill_apply` is off it is not checked, and an approval
+answers `409 skill_apply_unavailable`. With it on, it is checked like a memory
+proposal (rubric checks on the default agent with and without the skill), and
+an admin's approval applies it:
+- a new skill is published to the Store as an organisation skill, listed for
+  everyone once the Store's review approves it, and installed (`required`
+  grant, written through the Access grant path) for the request's `groups`.
+  `everyone` is allowed, and no group is `422 skill_groups_required`. A grant
+  that fails is listed in `skill.applied.groups_failed`;
+- an update to a Store skill passes the Store's safety review first, then
+  becomes a pending Store version (`409 skill_target_pending` while one is
+  under review);
+- an update to a curated-marketplace skill is recorded for its maintainers.
+
+Approval is also refused with `409 skill_checks_running`, `409
+skill_not_checked` (it was never checked; re-run its checks), `409
+skill_check_incomplete` (its last check run did not finish; re-run it), `409
+skill_check_failed`, or `409 skill_store_blocked` (the Store's safety review
+refused it; nothing is created). `groups` on any other approval is `422
+groups_not_applicable`. `skill.applied` then carries `{destination:
+"store" | "marketplace_manual", entity_id, version, groups, groups_failed,
+marketplace_id, plugin, path, store_review}`, with `store_review` read live from the Store.
+While `session_analysis_skill_proposals` is off the list answers
 `404 skill_proposals_disabled` and a skill proposal's `GET` and `PATCH`
 answer `404 proposal_not_found`.
 

@@ -67,8 +67,10 @@ answer count toward procedural only when they ask how to do something.
 
 When the failures are procedural, write one skill:
 - name: lowercase words joined by hyphens, at most 64 characters;
-- description: one or two sentences saying when the assistant should use it;
-- body: the procedure in Markdown, as numbered steps with the checks that matter.
+- description: one or two sentences, at least 60 characters, saying when the assistant
+  should use it and what it does;
+- body: the procedure in Markdown, at least 200 characters, as numbered steps with the
+  checks that matter.
 
 The skill must be general. Never include a person's name, an email address, a phone
 number, a customer's or company's name, an identifier of a conversation, or text
@@ -295,7 +297,9 @@ def unusable_output() -> Routing:
     return Routing(route=ROUTE_HELD, reason=PROCEDURAL_UNKNOWN_REASON, decided_by=BY_MODEL, problem=PROBLEM_UNUSABLE)
 
 
-def parse_draft(payload: Any, inputs: DraftInputs) -> Routing | None:
+def parse_draft(
+    payload: Any, inputs: DraftInputs, *, min_description: int = 1, min_body: int = MIN_BODY
+) -> Routing | None:
     if not isinstance(payload, dict) or not isinstance(payload.get("procedural"), bool):
         return None
     sources = conversation_text(inputs)
@@ -312,7 +316,7 @@ def parse_draft(payload: Any, inputs: DraftInputs) -> Routing | None:
     description = redact_contact_details(_clean(payload.get("description"), MAX_DESCRIPTION))
     body = redact_contact_details(str(payload.get("body") or "").strip())[:MAX_BODY]
     reason = reason or PROCEDURAL_REASON
-    if not name or not description or len(body) < MIN_BODY:
+    if not name or len(description) < max(1, min_description) or len(body) < max(MIN_BODY, min_body):
         return Routing(route=ROUTE_HELD, reason=reason, decided_by=BY_MODEL, problem=PROBLEM_INCOMPLETE)
     if copies(f"{description}\n{body}", sources):
         return Routing(route=ROUTE_HELD, reason=reason, decided_by=BY_MODEL, problem=PROBLEM_COPIES)

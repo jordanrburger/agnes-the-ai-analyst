@@ -84,3 +84,40 @@ def existing_skills() -> tuple[list[ExistingSkill], bool]:
         out += skills
         complete = complete and listed
     return out, complete
+
+
+MAX_SKILL_TEXT = 40_000
+
+
+def _read_contained(path: Path, root: Path) -> str | None:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
+        return None
+    return resolved.read_text(encoding="utf-8", errors="replace")[:MAX_SKILL_TEXT]
+
+
+def current_skill_text(target: dict) -> str | None:
+    try:
+        if target.get("source") == "marketplace":
+            from app.utils import get_marketplaces_dir
+
+            base = get_marketplaces_dir()
+            root = base / str(target.get("marketplace_id") or "")
+            path = str(target.get("path") or "")
+            if not path or not root.resolve().is_relative_to(base.resolve()) or root.resolve() == base.resolve():
+                return None
+            return _read_contained(root / path, root)
+        if target.get("source") == "store":
+            from app.api.store import _find_skill_md, _plugin_dir
+            from app.utils import get_store_dir
+
+            entity_id = str(target.get("entity_id") or "")
+            store = get_store_dir().resolve()
+            plugin = _plugin_dir(entity_id)
+            if not entity_id or plugin.resolve().parent.parent != store:
+                return None
+            found = _find_skill_md(plugin) if plugin.is_dir() else None
+            return _read_contained(found, plugin) if found else None
+    except Exception:
+        logger.warning("skill catalog: reading the current text of %s failed", target.get("ref"), exc_info=True)
+    return None

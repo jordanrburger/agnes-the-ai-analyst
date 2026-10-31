@@ -958,7 +958,7 @@ An Improvement Proposal whose target is one agent's own instructions: a small ed
 _Avoid_: Prompt proposal, system prompt change
 
 **Skill Proposal**:
-An Improvement Proposal whose target is a skill (`target_kind='skill'`): a candidate skill, or an update to an existing marketplace or Store skill, drafted from a low-success Topic Finding whose failures are procedural, meaning how to do the work rather than what is true. An admin reviews it on the Improvement page. It is never applied automatically, and until skill checks exist it can only be rejected or left open.
+An Improvement Proposal whose target is a skill (`target_kind='skill'`): a candidate skill, or an update to an existing marketplace or Store skill, drafted from a low-success Topic Finding whose failures are procedural, meaning how to do the work rather than what is true. An admin reviews it on the Improvement page. It is never applied automatically. Where skill checks are on, it is first tried on the default agent with and without the skill. Approving a new skill then publishes it to the Store for the groups the admin picks, after the Store's safety review. Approving an update changes a Store skill as a new version under review, or hands a curated-marketplace skill to its maintainers.
 _Avoid_: Skill suggestion, suggested skill, skill draft (the draft is its content, not the proposal)
 
 ## Home

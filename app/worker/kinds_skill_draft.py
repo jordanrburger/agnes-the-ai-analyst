@@ -16,7 +16,9 @@ from src.repositories import (
     memory_items_repo,
     session_topic_findings_repo,
 )
+from src.repositories.improvement_proposals_pg import STATUS_DRAFTED
 from src.session_analysis.llm_model import extractor_model
+from src.session_analysis.skill_checks import skill_apply_enabled
 from src.session_analysis.skill_proposals import (
     DRAFT_MAX_TOKENS,
     DRAFT_SCHEMA,
@@ -158,6 +160,12 @@ class _Drafter:
         return extractor_model(current) if current is not None else ""
 
 
+def store_floors() -> dict[str, int]:
+    from app.instance_config import get_guardrails_min_body_chars, get_guardrails_min_description_chars
+
+    return {"min_description": get_guardrails_min_description_chars(), "min_body": get_guardrails_min_body_chars()}
+
+
 def _decide(drafter: _Drafter, finding: dict[str, Any], catalog: list[ExistingSkill]) -> Routing | None:
     failed = [_facet(r) for r in session_topic_findings_repo().facets_for(list(finding.get("evidence") or []))]
     gated = failure_gate([f.failure_type for f in failed])
@@ -185,7 +193,7 @@ def _decide(drafter: _Drafter, finding: dict[str, Any], catalog: list[ExistingSk
     except LLMError as exc:
         logger.warning("skill-draft: drafting call for finding %s failed: %s", finding["id"], exc)
         return None
-    return parse_draft(payload, inputs) or unusable_output()
+    return parse_draft(payload, inputs, **store_floors()) or unusable_output()
 
 
 def _record(finding: dict[str, Any], routing: Routing, *, model: str, catalog_complete: bool, now: datetime) -> bool:
@@ -205,6 +213,7 @@ def _record(finding: dict[str, Any], routing: Routing, *, model: str, catalog_co
                     payload=payload,
                     target_id=target_ref(routing.draft.target),
                     target_kind=TARGET_KIND_SKILL,
+                    status=STATUS_DRAFTED if skill_apply_enabled() else None,
                     conn=conn,
                 )
                 proposal_id = proposal["id"]

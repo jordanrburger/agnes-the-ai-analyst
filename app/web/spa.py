@@ -2024,6 +2024,8 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
     roles["topic_findings"] = True
     if switch_value("session_analysis_skill_proposals"):
         roles["skill_proposals"] = True
+        if switch_value("session_analysis_skill_apply"):
+            roles["skill_apply"] = True
     return roles
 
 
