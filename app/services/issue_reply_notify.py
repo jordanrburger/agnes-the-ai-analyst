@@ -103,7 +103,8 @@ def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
 
 
 def notify_participants_joined(joined: list[tuple[str, str]]) -> None:
-    for issue_id, user_id in joined:
-        report = issue_reports_repo().get(issue_id)
-        if report:
+    repo = issue_reports_repo()
+    for issue_id, user_id in dict.fromkeys(joined):
+        report = repo.get(issue_id)
+        if report and repo.is_participant(issue_id, user_id):
             notify_participant_added(report, user_id)

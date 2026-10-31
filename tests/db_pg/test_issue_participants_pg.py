@@ -222,6 +222,11 @@ def test_the_tickets_participants_join_and_leave_and_strangers_are_named_back(wi
     thread = _get(wired, f"/api/issues/{rid}", wired["colleague"]).json()["comments"]
     assert [(c["author_kind"], c["author_display_name"]) for c in thread] == [("participant", "Dana Elsewhere")]
 
+    from app.services.issue_reply_notify import notify_participants_joined
+
+    notify_participants_joined([(rid, "stranger1")])
+    stranger_inbox = wired["client"].get("/api/notifications", headers=auth(wired["stranger"])).json()["items"]
+    assert stranger_inbox == []
     stale = _push(wired, rid, "2026-10-31T08:00:00Z", participants=listed[:1])
     assert stale["stale"] == 1 and stale["skipped_participants"][0]["reason"] == "not_a_user"
     _push(wired, rid, "2026-10-31T10:00:00Z", participants=listed[:1])
