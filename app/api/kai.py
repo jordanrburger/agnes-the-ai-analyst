@@ -1534,6 +1534,9 @@ def _data_overview_members(
         user = _overview_user(user_email, conn)
         if user is None:
             return {}
+        from app.chat.workspace_prompt import sandbox_reader
+
+        user = sandbox_reader(user)
         inputs = _gather_overview_inputs(user, conn, as_of=started_at)
         if inputs is None:
             return {}
