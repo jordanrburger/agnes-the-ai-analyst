@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -13,12 +13,14 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { AccessSection } from './AccessSection'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
+import { CommentRules } from './CommentRules'
 import { CompareDialog } from './CompareDialog'
 import { DataSection } from './DataSection'
 import { dataMeta, isDataMode } from './data'
@@ -29,6 +31,9 @@ import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import { atLeast, listHref, metaLine, plural, reachLabel, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
+import { SharingEditor } from './SharingEditor'
+import { SharingSummary } from './SharingSummary'
+import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
 import { SettingsPanel } from './SettingsPanel'
 import { settingsSectionForHash } from './settings'
@@ -68,6 +73,13 @@ const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly un
   hooks.length + watching.length > 0 ? plural(hooks.length + watching.length, 'webhook') : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
+
+const sharingViewport = () => window.matchMedia?.('(max-width: 980px)')
+const subscribeSharingViewport = (changed: () => void) => {
+  const media = sharingViewport()
+  media?.addEventListener('change', changed)
+  return () => media?.removeEventListener('change', changed)
+}
 
 export function useArtifactDetailPage(
   api: ApiClient,
@@ -125,17 +137,30 @@ export function useArtifactDetailPage(
     enabled: page.data !== undefined,
   })
   const redesigned = Boolean(page.data?.context.settings_redesign_enabled)
+  const sharingNarrow = useSyncExternalStore(
+    subscribeSharingViewport,
+    () => sharingViewport()?.matches ?? false,
+    () => false,
+  )
+  const inlineSharing = redesigned && owner && page.data?.artifact.status !== 'trashed'
+  const sharing = useArtifactSharing({
+    client,
+    brand: instanceName,
+    artifact: page.data?.artifact,
+    context: page.data?.context,
+    enabled: inlineSharing,
+  })
   const settings = useSettingsSections(client, artifactId, redesigned)
   const [settingsSection, setSettingsSection] = useState<string | null>(null)
   const [settingsNavigation, setSettingsNavigation] = useState<{
     section: string | null
     after?: () => void
   } | null>(null)
-  const [shareOpen, setShareOpen] = useState(false)
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
+  const [commentRulesDirty, setCommentRulesDirty] = useState(false)
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
 
   const changeSettings = (section: string | null, after?: () => void) => {
@@ -157,7 +182,7 @@ export function useArtifactDetailPage(
       const section = settingsSectionForHash(window.location.hash, chatAvailable)
       if (settingsAvailable && section) settingsNavigationRef.current(section)
       else if (shareAvailable && window.location.hash === '#pd-access')
-        settingsNavigationRef.current(null, () => setShareOpen(true))
+        settingsNavigationRef.current(null)
       else settingsNavigationRef.current(null)
     }
     openAnchor()
@@ -177,6 +202,17 @@ export function useArtifactDetailPage(
     void queryClient.invalidateQueries({ queryKey: KEYS.versions(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.decisions(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.graph(artifactId) })
+  }
+  const copyArtifactLink = async (url: string) => {
+    if (!inlineSharing) return copy(url)
+    try {
+      await navigator.clipboard.writeText(url)
+      toast.success(
+        `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
+      )
+    } catch {
+      toast('Could not copy — select and copy manually', 'error')
+    }
   }
 
   const run = useMutation({
@@ -306,16 +342,10 @@ export function useArtifactDetailPage(
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
           label: `Copy ${link.label} link`,
-          onSelect: () => void copy(link.url),
+          onSelect: () => void copyArtifactLink(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
-        ...(can.owner && !can.trashed
-          ? [
-              context.settings_redesign_enabled
-                ? { label: 'Share…', onSelect: () => setShareOpen(true) }
-                : { label: 'Share…', href: '#pd-access' },
-            ]
-          : []),
+        ...(can.owner && !can.trashed ? [{ label: 'Share…', href: '#pd-access' }] : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
           ? [{ label: 'Settings…', onSelect: () => changeSettings('lifecycle') }]
           : []),
@@ -375,7 +405,7 @@ export function useArtifactDetailPage(
         secondaryAction:
           editAction ??
           (artifact.url ? (
-            <Button variant="secondary" onClick={() => void copy(artifact.url ?? '')}>
+            <Button variant="secondary" onClick={() => void copyArtifactLink(artifact.url ?? '')}>
               Copy link
             </Button>
           ) : undefined),
@@ -412,17 +442,20 @@ export function useArtifactDetailPage(
           id: 'pd-reach',
           title: 'Who sees what',
           body: (
-            <ReachCard
-              reach={context.reach}
-              isPageAdmin={context.is_page_admin}
-              canShare={atLeast(context.level, 'owner') && artifact.status !== 'trashed'}
-              onShare={context.settings_redesign_enabled ? () => setShareOpen(true) : undefined}
-              canChangeData={
-                atLeast(context.level, 'manage') &&
-                artifact.status !== 'trashed' &&
-                Boolean(context.data_panel)
-              }
-            />
+            <div className="tw:flex tw:flex-col tw:gap-6">
+              {inlineSharing && !sharingNarrow && <SharingSummary sharing={sharing} />}
+              <ReachCard
+                reach={context.reach}
+                isPageAdmin={context.is_page_admin}
+                canShare={atLeast(context.level, 'owner') && artifact.status !== 'trashed'}
+                hideAudience={inlineSharing}
+                canChangeData={
+                  atLeast(context.level, 'manage') &&
+                  artifact.status !== 'trashed' &&
+                  Boolean(context.data_panel)
+                }
+              />
+            </div>
           ),
         },
         ...(systems.length > 0
@@ -494,13 +527,22 @@ export function useArtifactDetailPage(
           : []),
         {
           id: 'pd-access',
-          title: 'People & access',
-          meta: [
-            reachLabel(artifact, context.public_links),
-            plural((context.shared_groups ?? []).length, 'group'),
-          ].join(' · '),
-          collapsible: 'open' as const,
-          body: (
+          title: inlineSharing ? 'Sharing' : 'People & access',
+          meta: inlineSharing
+            ? undefined
+            : [
+                reachLabel(artifact, context.public_links),
+                plural((context.shared_groups ?? []).length, 'group'),
+              ].join(' · '),
+          collapsible: inlineSharing ? undefined : ('open' as const),
+          body: inlineSharing ? (
+            <SharingEditor
+              sharing={sharing}
+              ownerLabel={context.owner_label}
+              brand={instanceName}
+              summaryInEditor={sharingNarrow}
+            />
+          ) : (
             <AccessSection
               api={api}
               showPeopleSummary={Boolean(context.settings_redesign_enabled)}
@@ -512,9 +554,6 @@ export function useArtifactDetailPage(
               publicLinks={context.public_links}
               canShare={can.owner && !can.trashed}
               canEditRules={can.manage && !can.trashed}
-              {...(context.settings_redesign_enabled
-                ? { open: shareOpen, onOpenChange: setShareOpen }
-                : {})}
             />
           ),
         },
@@ -627,6 +666,23 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        ...(inlineSharing
+          ? [
+              {
+                id: 'pd-comment-settings',
+                title: 'Comment settings',
+                collapsible: 'closed' as const,
+                body: (
+                  <CommentRules
+                    key={artifact.id}
+                    client={client}
+                    artifact={artifact}
+                    onDirtyChange={setCommentRulesDirty}
+                  />
+                ),
+              },
+            ]
+          : []),
         {
           id: 'pd-connections-section',
           title: 'Knowledge map',
@@ -763,7 +819,14 @@ export function useArtifactDetailPage(
     },
     children: page.data ? (
       <>
-        {settings.guard}
+        {redesigned ? (
+          <LeaveGuard
+            dirty={settings.dirty || sharing.dirty || sharing.busy || commentRulesDirty}
+            tabParam="page"
+          />
+        ) : (
+          settings.guard
+        )}
         {settingsAvailable && (
           <SettingsPanel
             section={settingsSection}

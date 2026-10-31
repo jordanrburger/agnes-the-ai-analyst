@@ -261,6 +261,13 @@ export const artifactDetailApi = (api: ApiClient) => ({
       }),
     ),
   shareGroups: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
+  setSharing: (id: string, body: components['schemas']['SetSharesRequest']) =>
+    unwrap(
+      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+        params: { path: { resource_type: 'artifact', resource_id: id } },
+        body,
+      }),
+    ),
   setPeople: (id: string, users: ShareUser[]) =>
     unwrap(
       api.PUT('/api/sharing/{resource_type}/{resource_id}', {

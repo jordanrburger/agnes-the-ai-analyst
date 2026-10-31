@@ -14,6 +14,7 @@ and its content can be read back.
 - `artifact-collections` organizes independent artifacts without changing source access.
 - `artifact-agent-content` explicitly delegates content editing while preserving ordinary read access and owner-only sharing.
 - `artifact-settings` configures reader tools in a focused panel, preserves unsaved changes and keeps Final artifacts editable.
+- `artifact-sharing` stages audience, people and group roles inline, preserves existing access when adding a recipient, and distinguishes saved access from proposed changes.
 
 ## How to get to it (user POV)
 
@@ -58,6 +59,8 @@ Preconditions:
   `.../artifacts/<id>/v1/source.md`.
 
 Knowledge spaces preconditions:
+
+- **Sharing draft.** Enable `features.artifact_settings_redesign` in the isolated instance configuration. Open the artifact detail and its Sharing section. Add an existing test account, check that the selected audience stays unchanged, then choose Save sharing. Read back `GET /api/sharing/artifact/<id>` and `GET /api/artifacts/<id>` independently: the new direct role exists, other grants and the audience are unchanged. Stage another role or audience change, then Cancel: the saved summary remains the same and Save sharing is disabled. Check that copying a link during pending edits reports the saved audience. Explicitly switch the audience and verify both the form and a second read-only view after saving. Run the permission check as a non-owner: the sharing editor is unavailable and the sharing write endpoint refuses the mutation.
 
 - Enable `features.artifact_knowledge_spaces` through the server-config UI
   or `POST /api/admin/server-config` with
