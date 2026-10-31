@@ -484,6 +484,13 @@ html[data-ui-layout="rail"] .rail-i.on .agnes-icon-body {
     fill-opacity: 0.16;
 }
 
+/* The Inbox row uses the design-system inbox icon, which has no body path;
+   tint its tray the same way. */
+html[data-ui-layout="rail"] .rail-i.on .lucide-inbox path {
+    fill: currentColor;
+    fill-opacity: 0.16;
+}
+
 html[data-ui-layout="rail"] .rail-i:hover {
     background: var(--rail-hover-bg);
     color: var(--ds-text-primary);
