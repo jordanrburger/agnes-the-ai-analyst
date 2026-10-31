@@ -655,6 +655,7 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
     import sqlalchemy as sa
 
     import src.db_pg
+    from app.instance_config import artifacts_config
     from src.repositories import agents_repo, chat_session_repo, design_systems_repo, ticket_repo, users_repo
     from tests.artifacts.fakes import FakeObjectStore
 
@@ -663,6 +664,7 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr("app.api.artifacts.artifacts_config", artifacts_config)
     monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
     monkeypatch.setattr("src.agent_scope_intersection._artifact_reach_enabled", lambda: True)
     store = FakeObjectStore()
