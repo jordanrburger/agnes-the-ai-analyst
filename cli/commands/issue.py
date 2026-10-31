@@ -393,9 +393,10 @@ def mark_duplicate(
     version: int = typer.Option(..., "--version", help="The duplicate's triage version, from: agnes issue show --json"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Mark an issue report a duplicate of another: it is resolved and its people join the original.
+    """Mark an issue report a duplicate of another report.
 
-    A duplicate the support tracker holds is withdrawn from it: the ticket is closed as withdrawn.
+    The duplicate is resolved and its reporter and participants join the original. A duplicate the support
+    tracker holds is withdrawn from it: the ticket is closed as withdrawn.
     """
     resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/duplicate", json={"of": of, "reason": reason, "version": version})
     if resp.status_code != 200:

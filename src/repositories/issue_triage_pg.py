@@ -739,7 +739,8 @@ class IssueTriagePgRepository:
                 sa.text(
                     f"""SELECT {_WITHDRAW_COLUMNS}, r.number AS issue_number,
                                CASE WHEN m.move = :duplicate AND o.number IS NOT NULL
-                                    THEN 'Duplicate of #' || o.number || ': ' || COALESCE(m.reason, '')
+                                    THEN 'Duplicate of #' || o.number || COALESCE(' (' || o.external_key || ')', '')
+                                         || ': ' || COALESCE(m.reason, '')
                                     ELSE m.reason END AS reason,
                                u.name AS actor_name
                           FROM issue_released_keys k

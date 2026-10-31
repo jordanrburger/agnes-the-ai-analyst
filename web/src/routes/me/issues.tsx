@@ -170,7 +170,14 @@ function MyIssuesRoute() {
           ' a duplicate of #' +
           done.duplicate_of.number +
           '.' +
-          (left > 0 ? ' ' + left + (left === 1 ? ' person was' : ' people were') + ' left out.' : ''),
+          (left > 0
+            ? ' ' +
+              left +
+              (left === 1 ? ' person' : ' people') +
+              ' could not join #' +
+              done.duplicate_of.number +
+              '.'
+            : ''),
         'success',
       )
       return refresh()

@@ -59,7 +59,12 @@ from app.services.issue_file_links import (
 )
 from app.utils import get_data_dir
 from src import url_safety
-from src.issue_duplicates import REFUSED_ORIGINAL_IS_DUPLICATE, REFUSED_SAME_REPORT
+from src.issue_duplicates import (
+    REFUSED_HAS_DUPLICATES,
+    REFUSED_ORIGINAL_IS_DUPLICATE,
+    REFUSED_ORIGINAL_RESOLVED,
+    REFUSED_SAME_REPORT,
+)
 from src.issue_participants import MAX_PARTICIPANTS, may_see, participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
@@ -286,6 +291,12 @@ class IssueReportRef(BaseModel):
     number: int
 
 
+class IssueDuplicateOf(BaseModel):
+    id: str | None = Field(default=None, description="The original's id; left out when the caller cannot open it.")
+    number: int
+    can_open: bool = Field(default=True, description="The caller can open the original.")
+
+
 class IssueDuplicateLeftOut(BaseModel):
     user_id: str
     email: str | None = None
@@ -324,7 +335,7 @@ class IssueResponderMoveView(BaseModel):
     )
     related_number: int | None = Field(
         default=None,
-        description="The other report a `duplicate` move names (the original) or a `duplicate_merged` move names "
+        description="The other report a `duplicate` move names (the original) or a `duplicate_received` move names "
         "(the duplicate).",
     )
     created_at: datetime
@@ -521,7 +532,7 @@ class IssueDetail(IssueQueueRow):
     triage: IssueTriageView | None = None
     participants: IssueParticipantsView | None = None
     participant_history: list[IssueParticipantEventView] | None = None
-    duplicate_of: IssueReportRef | None = Field(
+    duplicate_of: IssueDuplicateOf | None = Field(
         default=None, description="The original report, when this one was marked its duplicate: tracked there."
     )
 
@@ -592,21 +603,24 @@ def _replies_open(row: dict) -> bool:
     )
 
 
+def _marked_duplicate(n: int) -> HTTPException:
+    return _err(
+        409,
+        "marked_duplicate",
+        f"This report is a duplicate of #{n}, where it is tracked. Reply there.",
+        hint=f"agnes issue comment {n} '<text>'",
+    )
+
+
 def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
     from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
         return repo.add_comment(issue_id, replies_on_closed=_follow_up_on(), **fields)
+    except IssueMarkedDuplicate as duplicate:
+        raise _marked_duplicate(duplicate.original_number) from None
     except IssueRepliesClosed:
         raise _replies_closed() from None
-    except IssueMarkedDuplicate as duplicate:
-        n = duplicate.original_number
-        raise _err(
-            409,
-            "marked_duplicate",
-            f"This report is a duplicate of #{n} and is tracked there. Reply on #{n}.",
-            hint=f"agnes issue comment {n} '<text>'",
-        ) from None
 
 
 def _create_upload(repo: Any, **fields: Any) -> dict | None:
@@ -855,6 +869,14 @@ def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     ):
         raise _not_found(issue_ref)
     return row
+
+
+def _sees(repo: Any, issue_ref: str, user: Any) -> bool:
+    try:
+        _owned_or_admin(repo, issue_ref, user)
+    except HTTPException:
+        return False
+    return True
 
 
 def _queues_off() -> HTTPException:
@@ -1616,6 +1638,9 @@ async def post_comment_upload(
     row = _owned_or_admin(repo, issue_id, user)
     if not _replies_open(row):
         raise _replies_closed()
+    original = repo.duplicate_of(row["id"])
+    if original is not None:
+        raise _marked_duplicate(int(original["number"]))
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
@@ -2069,6 +2094,8 @@ async def get_issue(
     triage = staff_view(row, user, is_admin=admin)
     participants, history = _participants_view(repo, row, user, staff=admin or triage is not None)
     duplicate_of = repo.duplicate_of(row["id"])
+    if duplicate_of is not None and not _sees(repo, duplicate_of["id"], user):
+        duplicate_of = {"id": None, "number": duplicate_of["number"], "can_open": False}
     return {
         **row,
         "comments": comments,
@@ -2587,12 +2614,20 @@ _DUPLICATE_REFUSALS: dict[str, tuple[str, str | None]] = {
         "#{o} is itself a duplicate of #{root}.",
         "Mark #{n} a duplicate of #{root} instead.",
     ),
+    REFUSED_HAS_DUPLICATES: (
+        "#{n} has duplicates of its own, so it stays the report they are tracked in.",
+        "Mark #{o} a duplicate of #{n} instead.",
+    ),
+    REFUSED_ORIGINAL_RESOLVED: (
+        "#{o} is resolved, so #{n} cannot be tracked there.",
+        "Reassign or resolve #{n} instead, or mark it a duplicate of an open report.",
+    ),
     REFUSED_WITHDRAW: (
         (
-            "#{n} is with the support tracker on a ticket, so marking it a duplicate withdraws it there, which this "
-            "instance cannot do: withdraw is off."
+            "#{n} is with the support tracker on a ticket, so marking it a duplicate withdraws it there, which "
+            "cannot be done for this report here."
         ),
-        "Ask support to close the ticket, or turn issue withdraw on.",
+        "Ask support to close the ticket. Withdrawing needs issue withdraw on and the report with the support tracker.",
     ),
     REFUSED_RELINK_PENDING: (_REASSIGN_REFUSALS[REFUSED_RELINK_PENDING][0], None),
     REFUSED_CHANGED: _REASSIGN_REFUSALS[REFUSED_CHANGED],
@@ -2619,9 +2654,12 @@ async def mark_duplicate(
     participant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):
     the ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.
     The mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,
-    `404 issue_not_found` (either report), `409 same_report`, `409 original_is_duplicate` (mark it a duplicate of
-    that report's original instead), `409 withdraw_not_available` (the support tracker holds it and withdraw is
-    off), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
+    `403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its
+    responders and admins can), `404 issue_not_found` (either report), `409 same_report`,
+    `409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other
+    reports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,
+    `409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not
+    with the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
     duplicates on (`404 not_found`).
     """
     from src.issue_duplicates import DuplicateRefused, duplicates_on
@@ -2633,6 +2671,13 @@ async def mark_duplicate(
     if not reason:
         raise _err(400, "missing_reason", "reason is required: it is what the responder history records")
     original = await run_in_threadpool(_owned_or_admin, repo, body.of.strip(), user)
+    if not await run_in_threadpool(_manages_participants, original, user):
+        raise _err(
+            403,
+            "cannot_add_participants",
+            f"Marking #{row['number']} a duplicate adds its people to #{original['number']}, and only that report's "
+            "reporter, its responders and admins add people to it.",
+        )
     rubric = active_rubric()
     if rubric is None:
         raise _queues_off()
@@ -2654,8 +2699,11 @@ async def mark_duplicate(
     except DuplicateRefused as refused:
         message, hint = _DUPLICATE_REFUSALS[refused.code]
         names = {"n": row["number"], "o": original["number"], "root": refused.original_number}
-        if refused.original_number == row["number"]:
-            hint = None
+        if refused.code == REFUSED_ORIGINAL_IS_DUPLICATE and (
+            refused.original_number == row["number"]
+            or not await run_in_threadpool(_sees, repo, str(refused.original_number), user)
+        ):
+            message, hint = "#{o} is itself a duplicate of another report.", None
         raise _err(409, refused.code, message.format(**names), hint=hint.format(**names) if hint else None) from refused
 
     from src.audit_helpers import log_safe

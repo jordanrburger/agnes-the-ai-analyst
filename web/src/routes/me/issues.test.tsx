@@ -1298,7 +1298,7 @@ describe('Assigned to my teams', () => {
             ...DETAIL,
             status: 'resolved',
             replies_open: false,
-            duplicate_of: { id: 'i7', number: 7 },
+            duplicate_of: { id: 'i7', number: 7, can_open: true },
             triage: { ...TRIAGE, version: 4, marks_duplicate: false },
           }
           return json({
@@ -1320,8 +1320,8 @@ describe('Assigned to my teams', () => {
     await userEvent.type(within(panel).getAllByLabelText('Reason')[1], 'same table')
     await userEvent.click(button)
     await waitFor(() => expect(posted).toEqual({ of: '7', reason: 'same table', version: 3 }))
-    await toastShown('Marked #42 a duplicate of #7. 1 person was left out.')
-    await within(panel).findByText(/duplicate of #7 and is tracked there/)
+    await toastShown('Marked #42 a duplicate of #7. 1 person could not join #7.')
+    await within(panel).findByText(/duplicate of #7, where it is tracked/)
     expect(within(panel).getByRole('button', { name: 'Open #7' })).toBeInTheDocument()
   })
 

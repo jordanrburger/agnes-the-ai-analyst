@@ -24,8 +24,10 @@ from sqlalchemy.engine import Engine
 
 from src.issue_duplicates import (
     MOVE_DUPLICATE,
-    MOVE_DUPLICATE_MERGED,
+    MOVE_DUPLICATE_RECEIVED,
+    REFUSED_HAS_DUPLICATES,
     REFUSED_ORIGINAL_IS_DUPLICATE,
+    REFUSED_ORIGINAL_RESOLVED,
     REFUSED_SAME_REPORT,
     SKIPPED_LIMIT,
     SKIPPED_NO_ACCESS,
@@ -249,7 +251,7 @@ class IssueParticipantIsReporter(Exception):
     pass
 
 
-class IssueMarkedDuplicate(Exception):
+class IssueMarkedDuplicate(IssueRepliesClosed):
     def __init__(self, original_number: int):
         super().__init__(original_number)
         self.original_number = original_number
@@ -556,9 +558,11 @@ class IssueReportsPgRepository:
                                      AS passed_on,
                                    count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :decline)
                                      AS declined,
-                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :withdraw)
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND (m.move = :withdraw
+                                     OR (m.move = :duplicate AND m.from_responder_id IS DISTINCT FROM m.to_responder_id)))
                                      AS withdrawn,
-                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND m.move = ANY(:resolved))
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND (m.move = ANY(:resolved)
+                                     OR (m.move = :duplicate AND m.from_responder_id = m.to_responder_id)))
                                      AS resolved
                               {_HISTORY_FROM}
                              CROSS JOIN LATERAL (
@@ -573,6 +577,7 @@ class IssueReportsPgRepository:
                         "passed": list(PASSED_ON_MOVES),
                         "decline": MOVE_DECLINE,
                         "withdraw": MOVE_WITHDRAW,
+                        "duplicate": MOVE_DUPLICATE,
                         "resolved": list(RESOLVED_MOVES),
                     },
                 )
@@ -696,6 +701,12 @@ class IssueReportsPgRepository:
             ).scalar()
             if root is not None:
                 raise DuplicateRefused(REFUSED_ORIGINAL_IS_DUPLICATE, original_number=int(root))
+            if original["status"] == "resolved":
+                raise DuplicateRefused(REFUSED_ORIGINAL_RESOLVED)
+            if conn.execute(
+                sa.text("SELECT 1 FROM issue_duplicates WHERE original_id = :id LIMIT 1"), {"id": issue_id}
+            ).first():
+                raise DuplicateRefused(REFUSED_HAS_DUPLICATES)
             relinking = conn.execute(
                 sa.text(
                     "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL AND error IS NULL "
@@ -751,7 +762,9 @@ class IssueReportsPgRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO issue_duplicates (issue_id, original_id, move_id, marked_at) "
-                    "VALUES (:id, :original, :move_id, current_timestamp)"
+                    "VALUES (:id, :original, :move_id, current_timestamp) "
+                    "ON CONFLICT (issue_id) DO UPDATE SET original_id = EXCLUDED.original_id, "
+                    "move_id = EXCLUDED.move_id, marked_at = EXCLUDED.marked_at"
                 ),
                 {"id": issue_id, "original": original_id, "move_id": move_id},
             )
@@ -760,7 +773,7 @@ class IssueReportsPgRepository:
                 insert_move(
                     conn,
                     original_id,
-                    move=MOVE_DUPLICATE_MERGED,
+                    move=MOVE_DUPLICATE_RECEIVED,
                     from_responder_id=None,
                     to_id=merged_into["responder_id"],
                     to_kind=merged_into["responder_kind"],

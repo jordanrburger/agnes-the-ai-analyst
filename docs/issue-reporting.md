@@ -925,18 +925,25 @@ responder queues (`issue_triage`, `issue_responders` and the rubric) and
 (`POST /api/issues/{id}/duplicate`, the Mark as duplicate form on the responder
 panel in `/me/issues`, `agnes issue duplicate <report> --of <original>
 --reason ... --version N`, MCP `issue_mark_duplicate`). The reporter cannot mark
-their own report. The caller must also see the original; the two must differ,
-the duplicate must be open and triaged, and the original must not itself be a
-duplicate (`409 original_is_duplicate` names its original to use instead, so a
-chain never forms). `version` is the duplicate's `triage.version`, checked like
-a reassign.
+their own report. The caller must also see the original and be allowed to add
+people to it (its reporter, a responder of it, or an admin;
+`403 cannot_add_participants` otherwise), since the mark adds people there. The
+two must differ, the duplicate must be open and triaged, and the original must be
+open (`409 original_resolved`). No chain forms: an original that is itself a
+duplicate answers `409 original_is_duplicate` (naming its original when the
+caller can see it), and a report other duplicates are tracked in cannot become a
+duplicate itself (`409 has_duplicates`: mark the other report a duplicate of it
+instead). `version` is the duplicate's `triage.version`, checked like a
+reassign.
 
 **What happens, in one transaction.**
 - The duplicate is resolved here with the note "Tracked in #N". Its reporter
   sees that note and a "tracked there" notice with a button to open the
-  original instead of the reply box. Every later reply on it, by anyone,
-  answers `409 marked_duplicate` naming the original, so a reply never reopens
-  it silently. There is no unmark: a wrong mark is fixed by replying on the
+  original instead of the reply box (`duplicate_of` on `GET /api/issues/{id}`;
+  for a viewer who cannot open the original, only its number with
+  `can_open: false`, and the notice says they were not added). Every later reply
+  or file on it, by anyone, answers `409 marked_duplicate` naming the original,
+  so a reply never reopens it silently. There is no unmark: a wrong mark is fixed by replying on the
   original or filing a new report, as after any resolve.
 - Its reporter, then its participants in the order they were added, join the
   original as participants, as if the marker had added them, and reach the
@@ -948,11 +955,12 @@ a reassign.
   usual "You were added" notification.
 - The duplicate's responder history gets a `duplicate` move naming the
   original, with the reason and actor; the original's gets a
-  `duplicate_merged` move naming the duplicate. Both are staff-only, like
+  `duplicate_received` move naming the duplicate. Both are staff-only, like
   every move.
 - A duplicate the support tracker holds on a ticket is withdrawn through the
   withdraw path: its key is released at once, the move's release row queues
-  `op: "withdraw"` with the reason "Duplicate of #N: <reason>", and the
+  `op: "withdraw"` with the reason "Duplicate of #N (KEY): <reason>" (the
+  original's own ticket key, when it has one), and the
   report moves to the coordinators. Nothing else is sent for that key. This
   needs `issue_withdraw` on; with it off the mark answers
   `409 withdraw_not_available` and changes nothing. A duplicate with the

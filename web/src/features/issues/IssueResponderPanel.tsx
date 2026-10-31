@@ -36,14 +36,14 @@ export const MOVE_KIND_LABELS: Record<string, string> = {
   decline: 'Support declined it',
   withdraw: 'Withdrawn from support',
   duplicate: 'Marked a duplicate',
-  duplicate_merged: 'A duplicate merged in',
+  duplicate_received: 'A duplicate tracked here',
   ...STATUS_LABELS,
 }
 
 function duplicateText(m: Pick<Move, 'move' | 'related_number'>): string | undefined {
   const n = m.related_number == null ? '' : ' #' + m.related_number
   if (m.move === 'duplicate') return 'Marked a duplicate of' + n
-  if (m.move === 'duplicate_merged') return 'Duplicate' + n + ' merged in'
+  if (m.move === 'duplicate_received') return 'Duplicate' + n + ' tracked here'
   return undefined
 }
 

@@ -5283,15 +5283,17 @@ version, duplicate_of, withdrawn_key, added, left_out}`. In one transaction the
 duplicate is resolved (`resolution_note` "Tracked in #N"), its reporter and
 participants join the original as participants up to 20 (`left_out` names the
 rest with `limit` or `no_access`), a `duplicate` move goes in its responder
-history and a `duplicate_merged` move in the original's (`related_number` names
+history and a `duplicate_received` move in the original's (`related_number` names
 the other report), and a duplicate the support tracker holds is withdrawn from it
 (`withdrawn_key`). Refusals: `400 missing_reason`, `404 issue_not_found`,
-`409 same_report`, `409 original_is_duplicate`, `409 withdraw_not_available`
+`403 cannot_add_participants` (the caller may not add people to the original),
+`409 same_report`, `409 original_is_duplicate`, `409 has_duplicates`,
+`409 original_resolved`, `409 withdraw_not_available`
 (the tracker holds it and `issue_withdraw` is off), `409 relink_pending`,
 `409 changed_meanwhile`, `409 not_triaged`, `409 report_resolved`. `GET
-/api/issues/{issue_id}` carries `duplicate_of` (`id`, `number`) for a marked
-report, `replies_open: false`, and `triage.marks_duplicate` for staff; a comment
-on a marked report answers `409 marked_duplicate`. Audited
+/api/issues/{issue_id}` carries `duplicate_of` (`id`, `number`, `can_open`; no
+`id` for a viewer who cannot open the original) for a marked report, `replies_open: false`, and `triage.marks_duplicate` for staff; a comment or
+file on a marked report answers `409 marked_duplicate`. Audited
 `issue.marked_duplicate`. CLI: `agnes issue duplicate`. MCP (HTTP server only):
 `issue_mark_duplicate`, hidden from `tools/list` while the switch or responder
 queues are off. See `docs/issue-reporting.md` (Duplicates).

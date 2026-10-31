@@ -358,16 +358,16 @@ function TrackedElsewhere({
 }) {
   return (
     <Alert>
-      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3" id="iss-duplicate-of">
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3" id="iss-tracked-in">
         <p>
           {'This report is a duplicate of #' +
             original.number +
-            ' and is tracked there. Follow it and reply on #' +
-            original.number +
-            '.'}
+            (original.can_open
+              ? ', where it is tracked. Reply there.'
+              : ', where it is tracked. You were not added to it: report a new problem if you still need help.')}
         </p>
-        {onOpenReport && (
-          <Button type="button" variant="secondary" onClick={() => onOpenReport(original.id)}>
+        {onOpenReport && original.can_open && original.id && (
+          <Button type="button" variant="secondary" onClick={() => onOpenReport(original.id!)}>
             {'Open #' + original.number}
           </Button>
         )}

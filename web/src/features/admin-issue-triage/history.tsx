@@ -51,7 +51,7 @@ const MOVE_KINDS: readonly MoveKind[] = [
   'support_reopen',
   'support_follow_up',
   'duplicate',
-  'duplicate_merged',
+  'duplicate_received',
 ]
 
 const PERIOD_PRESETS = [

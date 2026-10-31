@@ -4,10 +4,12 @@ from dataclasses import dataclass, field
 
 SWITCH = "issue_duplicates"
 MOVE_DUPLICATE = "duplicate"
-MOVE_DUPLICATE_MERGED = "duplicate_merged"
+MOVE_DUPLICATE_RECEIVED = "duplicate_received"
 
 REFUSED_SAME_REPORT = "same_report"
 REFUSED_ORIGINAL_IS_DUPLICATE = "original_is_duplicate"
+REFUSED_ORIGINAL_RESOLVED = "original_resolved"
+REFUSED_HAS_DUPLICATES = "has_duplicates"
 SKIPPED_LIMIT = "limit"
 SKIPPED_NO_ACCESS = "no_access"
 

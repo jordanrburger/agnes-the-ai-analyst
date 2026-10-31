@@ -368,7 +368,8 @@ with a button to open the other report, and it takes no more replies. Its
 reporter and the people on it join the other report, up to its 20 people; the
 answer says who was left out. If a support team had the duplicate, its ticket
 is closed as withdrawn. The reporter does not see the reason. From the command
-line: `agnes issue duplicate <report> --of <other report> --reason "..."`.
+line: `agnes issue duplicate <report> --of <other report> --reason "..." --version <N>`,
+with the version from `agnes issue show <report> --json`.
 
 In a chat, you can also ask {{ brand }} to report the problem for you. A
 screenshot or file you added to that conversation, or a chart it made there,
