@@ -8,7 +8,7 @@ import { FORBIDDEN } from '../features/error-page/forbidden'
 import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
 import { StateView } from '../patterns/StateView'
-import type { Bootstrap } from '../bootstrap'
+import type { Bootstrap, PageError } from '../bootstrap'
 import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
 import {
@@ -169,5 +169,14 @@ function LegacyHandoff() {
 }
 
 function PageNotFound() {
-  return <ErrorPage error={NOT_FOUND} />
+  return <ErrorState error={NOT_FOUND} />
+}
+
+function ErrorState({ error }: { error: PageError }) {
+  const { bootstrap } = Route.useRouteContext()
+  const instance = bootstrap.instance.name
+  useEffect(() => {
+    document.title = `Error ${error.code} — ${instance}`
+  }, [error.code, instance])
+  return <ErrorPage error={error} />
 }
