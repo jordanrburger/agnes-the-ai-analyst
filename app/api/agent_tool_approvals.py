@@ -124,9 +124,13 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     runtime (see ``tool_approvals.approvable_agnes_tool_names``), not
     admin-only (an agent never holds the admin short-circuit), not hidden on
     this instance."""
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
+    from app.api.mcp.foundation_tools import (
+        ADMIN_TOOL_NAMES,
+        INTERACTIVE_SESSION_ONLY_TOOL_NAMES,
+        feature_hidden_tool_names,
+    )
 
-    hidden = feature_hidden_tool_names()
+    hidden = feature_hidden_tool_names() | INTERACTIVE_SESSION_ONLY_TOOL_NAMES
     names = ta.approvable_agnes_tool_names(engine)
     if not engine and ta.native_foundation_approvals_available():
         names = names | ta.approvable_native_foundation_tool_names()

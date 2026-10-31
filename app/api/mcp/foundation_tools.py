@@ -1702,6 +1702,15 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
 }
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
+INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "agent_save_template",
+        "agent_template_edit",
+        "agent_template_update_from_agent",
+        "agent_template_delete",
+    }
+)
+
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
