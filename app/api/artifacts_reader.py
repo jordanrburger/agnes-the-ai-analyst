@@ -2306,7 +2306,7 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
     from src.artifacts.errors import InvalidContent
     from src.repositories import artifact_collections_repo
 
-    collection = artifact_collections_repo().get(ctx.artifact_id)
+    collection, memberships = artifact_collections_repo().index_state(ctx.artifact_id)
     representations = request.query_params.getlist("representation")
     representation = representations[0] if representations else "html"
     if len(representations) > 1 or representation not in {"html", "markdown"}:
@@ -2323,7 +2323,9 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
         if len(supplied) > 1 or not re.fullmatch(r"[0-9]{1,6}", value):
             raise InvalidContent("Use a bounded numeric limit and offset")
         values[name] = int(value)
-    projection = project_reader_index(request, ctx, collection, limit=values["limit"], offset=values["offset"])
+    projection = project_reader_index(
+        request, ctx, collection, memberships, limit=values["limit"], offset=values["offset"]
+    )
     parent = resolve_collection_context(request, ctx)
 
     def url(offset: int, mode: str = representation) -> str:

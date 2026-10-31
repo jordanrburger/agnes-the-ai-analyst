@@ -8,10 +8,12 @@ from app.artifacts.reader_auth import ReaderChallenge, ReaderContext, resolve_re
 from src.artifacts.errors import ArtifactError
 
 
-def project_reader_index(request: Request, ctx: ReaderContext, collection: dict, *, limit: int, offset: int) -> dict:
+def project_reader_index(
+    request: Request, ctx: ReaderContext, collection: dict, memberships: list[dict], *, limit: int, offset: int
+) -> dict:
     from src.artifacts.collection_index import project_index
     from src.artifacts.covers import cover_extension
-    from src.repositories import artifact_collections_repo, artifacts_repo
+    from src.repositories import artifacts_repo
 
     artifacts = artifacts_repo()
     share = str(ctx.artifact["share_id"])
@@ -40,7 +42,7 @@ def project_reader_index(request: Request, ctx: ReaderContext, collection: dict,
     return project_index(
         collection,
         ctx.artifact,
-        artifact_collections_repo().list_index_members(ctx.artifact_id),
+        memberships,
         resolve,
         member_url,
         limit=limit,
