@@ -1369,7 +1369,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   report it is unsure of, or cannot read, goes to the coordinators. The
   model and how sure it must be are **issue_triage** settings in Instance
   settings. Reports filed before you switched the
-  rubric on are sent as before.
+  rubric on are sent as before. A report sent to the support team also
+  tells them which responder triage picked and, when one of your people
+  reassigned it there, that person's name, when they did, and when the
+  report was filed; never a reason or an email address.
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

@@ -663,6 +663,22 @@ yet. The filing write itself checks the hold, so a report moved away while it
 was being filed is not linked to the ticket the tracker created; the sender
 logs that ticket as one to check.
 
+**What the filing tells the tracker.** While `issue_triage` is on, a report
+filed to the support tracker carries up to four lines in its `context`, worked
+out from the moves when it is sent (both send paths) and never stored on the
+report: `triage_responder`, the name of the responder triage first picked
+(for an unsure or failed decision, the default responder's; the responder id
+when it has left the rubric, as in the history); and, when a person's reassign
+sent it to the tracker, `passed_on_by` (their name; when it is empty or looks
+like an email address, this line and the next two are left out),
+`passed_on_at` (that reassign, ISO 8601 UTC) and `reported_at` (the report's
+creation, ISO 8601 UTC). Never a triage reason or confidence, a reassign
+reason, or an email address. The same keys in the reporter's captured context
+are dropped before sending, so a reporter cannot put words in triage's mouth.
+The lines are best effort: if they cannot be worked out (a database or
+rubric error), the report is filed without them and the sender logs a
+warning.
+
 **Who sees the history.** The report's `triage` block (current responder,
 version, moves with their reasons and actors, and the responders it can move
 to: never one whose group is gone, nor the support tracker when it would be
