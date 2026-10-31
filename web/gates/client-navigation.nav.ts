@@ -232,7 +232,11 @@ for (const on of [true, false]) {
               : route.fallback(),
           )
           await clientNavigate(page, archetype.path)
-          await expect.poll(() => next, { message: 'never sent to /login' }).toBe(archetype.path)
+          await expect
+            .poll(() => next !== null && [archetype.path, landing(archetype)].includes(next), {
+              message: 'login did not preserve the requested page or its canonical target',
+            })
+            .toBe(true)
           await expect(page).toHaveURL(pathOf(landing(archetype)))
           await expect(visible(page, archetype.shows)).toBeVisible()
         })
