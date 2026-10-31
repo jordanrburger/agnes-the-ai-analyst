@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
   KnowledgeMap,
@@ -66,11 +66,18 @@ describe('KnowledgeMap bare', () => {
   })
 
   it('leaves a type with no nodes out of the legend, so hiding types cannot empty the map', () => {
+    const nodes = NODES.filter((node) => node.group !== 'artifact')
     const groups = [GROUPS[0]!, { ...GROUPS[1]!, count: 0 }, GROUPS[2]!]
     render(
-      <KnowledgeMap bare legend label="Knowledge map" nodes={NODES} links={[]} groups={groups} />,
+      <KnowledgeMap bare legend label="Knowledge map" nodes={nodes} links={[]} groups={groups} />,
     )
     const legend = screen.getByRole('list', { name: 'Show or hide a type on the map' })
     expect(within(legend).queryByRole('button', { name: /Artifacts/ })).toBeNull()
+    const centre = within(legend).getByRole('button', { name: /This artifact/ })
+    const decisions = within(legend).getByRole('button', { name: /Decisions/ })
+    fireEvent.click(centre)
+    fireEvent.click(decisions)
+    expect(centre).toHaveAttribute('aria-pressed', 'false')
+    expect(decisions).toHaveAttribute('aria-pressed', 'true')
   })
 })
