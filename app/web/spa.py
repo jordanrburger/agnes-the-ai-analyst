@@ -2257,10 +2257,15 @@ def entity_refusal(
 
 
 def _requires_refusal(route: SpaRoute, user: dict[str, Any]) -> HTTPException | None:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+
     if not route.admin:
         return None
     try:
-        REQUIRES[route.requires](user, None)
+        with contextmanager(_get_db)() as conn:
+            REQUIRES[route.requires](user, conn)
     except HTTPException as exc:
         return exc
     return None
