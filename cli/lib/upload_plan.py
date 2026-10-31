@@ -73,11 +73,11 @@ def other_client_candidates(
     return found, skips
 
 
-def _default_workspace_private() -> set[str]:
+def private_session_ids(workspace: Path) -> set[str]:
     from cli.config import get_workspace_root
 
     root = get_workspace_root()
-    return read_workspace_private(Path(root)) if root else set()
+    return read_all_private(workspace) | (read_workspace_private(Path(root)) if root else set())
 
 
 def plan_sessions(workspace: Path, clients: list[str], transcript: Path | None = None) -> SessionPlan:
@@ -93,7 +93,7 @@ def plan_sessions(workspace: Path, clients: list[str], transcript: Path | None =
     other, client_skips = other_client_candidates(workspace, clients, transcript)
     candidates.extend(other)
     uploaded = read_uploaded(workspace)
-    private_ids = read_all_private(workspace) | _default_workspace_private()
+    private_ids = private_session_ids(workspace)
     failed_ids = read_failed_sessions(workspace)
 
     plan = SessionPlan(client_skips=client_skips)

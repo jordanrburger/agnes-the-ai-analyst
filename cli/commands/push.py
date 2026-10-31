@@ -71,7 +71,7 @@ from cli.lib.client_session import is_session_id
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
 from cli.lib.memory_manifest import manifest_for_session
-from cli.lib.private_list import add_private, fold_into_user_list, read_all_private
+from cli.lib.private_list import add_private, fold_into_user_list
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.removal_outcome import FAILED, TIMEOUT, UNSUPPORTED, Outcome, unsupported
 from cli.lib.session_retract import (
@@ -212,7 +212,11 @@ def _private_answer(resp) -> str | None:
 def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
     from cli.lib.telemetry_private import pending_private
 
-    copies = [(sid, key) for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+    copies = [
+        (sid, key)
+        for sid in sorted(upload_plan.private_session_ids(workspace))
+        for key in pending_keys_for(workspace, sid)
+    ]
     return copies, pending_private(workspace)
 
 
