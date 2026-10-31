@@ -33,7 +33,9 @@ scoutctl kb unshare knowledge-base/projects/agnes --with michal@example.com
 - Agnes can **stop** a share too, never widen one. On Jordan's repository page, "stop sharing `projects/agnes` with Michal" takes effect at once, and Agnes writes the change back into the vault for the laptop to pick up (Jordan, 31 Oct).
 - A single note can also be shared, or kept out of a shared folder, in its own frontmatter.
 - **Private always wins.** A note marked private, anything under `personal/`, and anything kept on the laptop is never shared, whatever folder it sits in.
-- Only some kinds of folders can be shared at all: projects, topics, the entity notes of the ontology, and the research queue. People notes, meeting transcripts, the daily action items and the session logs mix work and personal detail in the same paragraph. They cannot be shared by folder (Scout #486 §12.3).
+- Only some kinds of folders can be shared at all: projects, topics, the entity notes of the ontology, and the research queue.
+- **Meeting notes and Slack threads** under `sources/` can be shared too, but only with named people, never the whole company. A share of `projects/agnes --with-sources` offers the meetings and threads its notes link to, as a list to confirm. Emails and outside documents stay closed (Jordan, 31 Oct).
+- People notes, the daily action items and the session logs mix work and personal detail in the same paragraph. They can never be shared, not even one note at a time (Scout #486 §12.3).
 
 ## What Max sees
 
@@ -95,11 +97,16 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
    - Agnes writes the narrowing back into the vault's `privacy:` overlay as a server-made commit under the Repository Writer Lease, as it already does for Local-Only Paths (Scout in Agnes §4.2), and tells the owner's Scout to pull (§5.6).
    - Widening, a new folder or a new person, stays the `scoutctl kb share` command, with its note preview, ceiling check and copy warning.
 
+6. **Folder ceilings stand, except for meetings and threads** (amends the #486 §12.3 starting list). Jordan: *"if [you mean] meeting transcripts, I will definitely want those to be able to be shared. Otherwise, I agree."*
+   - People notes, the daily action items, session logs, the review queue and the mistake audit can never be shared. The ceiling caps a note's own `federation_scope` too, so no single note under them can be opened.
+   - Under `knowledge-base/sources/**`, notes with `kind: meeting` or `kind: thread` get the new ceiling `people`: named people only, never `org`. Every other source kind (email, doc, pr, other) stays `none`.
+   - Transcripts are chosen note by note, or offered by `scoutctl kb share <folder> --with-sources` from the links of the folder's notes and confirmed as an explicit list. Sharing never follows links on its own.
+
 **Rulings this design keeps:**
 
 - Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **no admin, paused admin or view-as session reads another person's repository, shared or not.** Sharing names people; it never names a role.
 - #486 D9: sharing is the owner's own opt-in, per vault. An instance can forbid it; it cannot turn it on for anyone.
-- #486 §12.3: sharing is opt-in by folder **and** capped by a folder ceiling. Jordan accepted the starting ceiling list.
+- #486 §12.3: sharing is opt-in by folder **and** capped by a folder ceiling. Jordan accepted the starting ceiling list, amended by ruling 6.
 
 **Project rules** (root `CLAUDE.md`): on-prem parity, no comments in code, runtime-resolved configuration, Postgres-only app state, every rollout behind a default-off switch, REST × CLI × MCP coverage, glossary terms in the same PR, tests only as the named exceptions.
 
@@ -154,11 +161,14 @@ federation_ceilings:
   - {glob: "knowledge-base/projects/**",          ceiling: org}
   - {glob: "knowledge-base/ontology/entities/**", ceiling: org}
   - {glob: "knowledge-base/research-queue/**",    ceiling: org}
+  - {glob: "knowledge-base/sources/**", kinds: [meeting, thread], ceiling: people}
 federation_defaults:
   - {glob: "knowledge-base/projects/agnes/**", scope: ["person:max@example.com", "person:michal@example.com"]}
 ```
 
-- The ceilings above are the engine default (#486 §12.3). The overlay may narrow a ceiling, never widen one past the engine default.
+- The ceilings above are the engine default (#486 §12.3, amended by ruling 6). The overlay may narrow a ceiling, never widen one past the engine default.
+- **Ceiling levels** are ordered `none` < `people` < `org`. `people` admits a list of `person:` principals and nothing wider: a declared `org` or `group:` entry under a `people` ceiling is dropped, and a scope left empty is `none`, with a lint warning.
+- **`kinds`** matches the note's frontmatter `kind`. An entry with `kinds` applies only to those kinds; a note under the glob with another kind, or with no `kind`, falls to the next entry and so to `none`. The rule stays a pure function of path, frontmatter and policy (#486 §5.3).
 - **Effective scope** (#486 §12.3): the declared frontmatter scope, else the first matching `federation_defaults` entry, else `none`; capped by the ceiling; forced to `none` by `visibility: private` or a local-only path; and `none` everywhere while `federation.enabled` is false.
 - The label gains `ceiling`, and `federation_source` takes `frontmatter`, `default`, `ceiling` or `disabled` in place of `reserved`.
 - `.scout-state/privacy-policy.json` carries the new keys, so the Agnes indexer reads the policy that was in force for that commit.
@@ -167,14 +177,14 @@ federation_defaults:
 
 | Command | Does |
 |---|---|
-| `scoutctl kb share <folder> --with <email>…` | Adds or extends a `federation_defaults` entry, sets `federation.enabled: true`, validates each email against the linked Agnes (`GET /api/v1/colleagues` once #5753 lands; before that it warns that the email is checked only at read time), refuses a folder above its ceiling, prints the notes it would newly share and the copy warning, asks to confirm |
+| `scoutctl kb share <folder or note> --with <email>… [--with-sources]` | `--with-sources` lists the meeting and thread notes that the folder's notes link to and adds the ones the owner confirms as exact paths in `federation_defaults`; later links are not followed. Otherwise: adds or extends a `federation_defaults` entry, sets `federation.enabled: true`, validates each email against the linked Agnes (`GET /api/v1/colleagues` once #5753 lands; before that it warns that the email is checked only at read time), refuses a folder above its ceiling, prints the notes it would newly share and the copy warning, asks to confirm |
 | `scoutctl kb unshare <folder> [--with <email>…]` | Narrows or removes the entry |
 | `scoutctl kb shares [--json]` | Effective shares: folder, people, number of notes, notes excluded as private |
 
 - An email that does not resolve to an Agnes user is refused at share time. Agnes also resolves it again at every read (§5), so a removed account admits nobody.
 - Only `person:` principals are in scope for this design. `group:` and `org` stay parsed and stored, and Agnes treats them as admitting nobody until a later design (§10).
 - Lint: a note with an effective share is a shared file (#486 §8.2), so a link or mention of a private note in it is blocked.
-- The conformance corpus (`plugin/engine/tests/fixtures/contract/privacy-corpus.json`) gains Stage 2 cases: default, ceiling cap, private override, local-only override, disabled switch, unresolvable principal.
+- The conformance corpus (`plugin/engine/tests/fixtures/contract/privacy-corpus.json`) gains Stage 2 cases: default, ceiling cap, private override, local-only override, disabled switch, unresolvable principal, a `people` ceiling dropping `org` and `group:`, and a source note of another kind under the `sources/**` glob staying `none`.
 
 ## 5. Agnes: reading what is shared with you (slice A8)
 
@@ -319,7 +329,7 @@ S1 and Step 0 can start at once. A8 waits for both. A9 waits for #5753 and A8. A
 These are the author's calls within Jordan's rulings, recorded so a reader can change them:
 
 1. **People only.** `group:` and `org` principals stay stored but admit nobody in this design. Groups need a design for leaving a group and for paused members; nobody asked for them yet.
-2. **The ceilings stand.** The engine's default ceilings (#486 §12.3) cap what a folder can share. An owner can narrow a ceiling, not widen it, so people notes and meeting transcripts are never shared by folder.
+2. **The ceilings stand, amended by ruling 6.** The engine's default ceilings cap what a folder, and any single note in it, can share. An owner can narrow a ceiling, not widen it. People notes are never shared; meeting and thread notes only with named people.
 3. **Reading needs a private session.** Shared notes are read only in the reader's own private conversations or on their own credential. That is the same boundary the owner's own reads have.
 4. ~~**No owner screen to change shares.**~~ Replaced by ruling 5: Agnes may stop a share, and writes it back to the vault; widening stays in the vault.
 5. **Sharing implies consent to questions about the shared area.** It does not open the owner's agent to other questions.
