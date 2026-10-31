@@ -279,6 +279,17 @@ so it renders in React at its own URL with no extra step. To preview a page whos
 entry is still `spa: false`, flip it in your working copy and restart uvicorn;
 the `route` records are read once at import.
 
+### Links under client navigation
+
+With `spa_client_navigation` on, a click on any same-origin `<a>` to a route the
+shell serves moves through the client router (`web/src/clientLinks.ts`, one
+`click` listener on `window`), so a plain `<a>` in a pattern or a feature does
+not reload the document. It leaves alone a click a handler already took
+(`defaultPrevented`), a modified or middle click, `download`, a `target` other
+than `_self`, another origin, a hash on the current page and any path
+`leavesShell` hands to the server (`/api`, `/static`, `/apps/`, the server-only
+routes). `AppLink` still does the same for a link a component renders itself.
+
 ### Client-navigation smoke
 
 `web/gates/client-navigation.nav.ts` proves `spa_client_navigation` once per

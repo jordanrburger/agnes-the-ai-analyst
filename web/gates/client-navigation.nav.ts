@@ -297,6 +297,35 @@ for (const on of [true, false]) {
         await expect(statePage(page)).toContainText('You paused admin mode')
       })
     })
+
+    test.describe('plain in-app links in shared patterns', () => {
+      const LINKS = [
+        {
+          from: '/catalog/p/gates-detail-package',
+          link: 'a.page-header__back',
+          lands: '/data-packages',
+        },
+        {
+          from: '/admin/users',
+          link: 'a.tab-strip__item[href="/admin/tokens"]',
+          lands: '/admin/tokens',
+        },
+        {
+          from: '/metric-catalog',
+          link: 'a[href="/metric-catalog/requests"]',
+          lands: '/metric-catalog/requests',
+        },
+      ]
+      for (const { from, link, lands } of LINKS) {
+        test(`${link} on ${from}`, async ({ page }) => {
+          await openPage(page, from)
+          await page.locator(`#agnes-spa ${link}:visible`).first().click()
+          await expect(page).toHaveURL(pathOf(lands))
+          await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
+          expect(await sameDocument(page), 'the link reloaded the document').toBe(on)
+        })
+      }
+    })
   })
 }
 
