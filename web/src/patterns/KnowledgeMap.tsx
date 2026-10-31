@@ -592,12 +592,7 @@ function MapCanvas({
         const w = ctx.measureText(text).width
         const x = node.x ?? 0
         const y = (node.y ?? 0) + radius(node) + pad
-        const box: Box = [
-          x - w / 2 - pad,
-          y - pad,
-          w + 2 * pad,
-          fontSize + 2 * pad,
-        ]
+        const box: Box = [x - w / 2 - pad, y - pad, w + 2 * pad, fontSize + 2 * pad]
         const clash =
           placed.some((other) => boxesOverlap(box, other)) ||
           (rings &&
