@@ -15,7 +15,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put
 from cli.lib.user_input import read_user_text
 
 design_system_app = typer.Typer(help="Manage design systems (DTCG token bundles)", no_args_is_help=True)
@@ -152,8 +152,11 @@ def import_examples(as_json: bool = typer.Option(False, "--json")):
 
 
 def _discard_unversioned(ds: dict) -> None:
-    resp = api_delete(f"{_BASE}/{ds['id']}")
-    if resp.status_code == 204:
+    try:
+        removed = api_delete(f"{_BASE}/{ds['id']}").status_code == 204
+    except AgnesTransportError:
+        removed = False
+    if removed:
         typer.echo(f"Nothing registered: removed {ds['id']} (slug={ds['slug']}) again.", err=True)
     else:
         typer.echo(
@@ -181,7 +184,11 @@ def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help=
     if resp.status_code != 201:
         _fail(resp)
     ds = resp.json()
-    resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
+    try:
+        resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
+    except AgnesTransportError:
+        _discard_unversioned(ds)
+        raise
     if resp.status_code != 201:
         _discard_unversioned(ds)
         _fail(resp)
