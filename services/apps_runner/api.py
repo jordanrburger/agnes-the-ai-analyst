@@ -152,18 +152,6 @@ def _reusable_cache_volume(client, spec: dict):
 
 
 def _create_cache_volume(client, spec: dict) -> None:
-    """Create the per-app cache volume and chown it to the runtime image's
-    non-root ``app`` user.
-
-    A fresh Docker named volume is created empty and root-owned. Nothing is
-    baked into the image at ``/home/app/.cache`` for Docker to inherit
-    ownership from on first mount (there's no directory there at all), and
-    the upstream entrypoint never runs as root — so on a brand-new volume
-    `uv sync` (and any other cache-writing setup step) fails with
-    `Permission denied`. Fixed up once, at creation, via a throwaway
-    container using the *same* allowlisted runtime image (no new image
-    dependency, no change to the app container's own non-root ``user``).
-    """
     name = spec["cache_volume"]
     owner = (spec.get("labels") or {}).get(_APP_ID_LABEL)
     client.volumes.create(name, labels={_APP_ID_LABEL: owner} if owner else None)

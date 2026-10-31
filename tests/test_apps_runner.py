@@ -77,8 +77,6 @@ class FakeDocker:
         self.run_calls.append((image, kw))
         name = kw.get("name")
         if name is None:
-            # Anonymous, synchronous fixup container (e.g. the cache-volume
-            # chown in `_create_cache_volume`) — nothing to track by name.
             return None
         c = FakeContainer(name)
         self.by_name[name] = c
