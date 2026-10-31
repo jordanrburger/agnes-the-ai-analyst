@@ -138,16 +138,6 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
 
 
 def _resolve_group_id(group_name: str) -> str | None:
-    """Resolve an admin-chosen group NAME to its id.
-
-    Every other grant-issuing call site (``POST /api/admin/grants`` and
-    everything that wraps ``ensure_grant``) already receives a ``group_id``
-    and never re-resolves a name at write time. Contributing a skill is the
-    one place an admin picks a group by its human-readable name (the web
-    form's ``<select>`` and the CLI both send ``grant_group`` as a name, and
-    that boundary is worth keeping — a name is what a person types/reads),
-    so the name->id translation has to happen somewhere.
-    """
     from src.repositories import user_groups_repo
 
     group = user_groups_repo().get_by_name(group_name)
