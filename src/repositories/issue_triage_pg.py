@@ -86,7 +86,13 @@ def tracker_triage(conn: Connection, issue_id: str) -> tuple[bool, str | None]:
 
 
 def record_status_move(
-    conn: Connection, issue_id: str, *, move: str, actor_id: str | None = None, version: int | None = None
+    conn: Connection,
+    issue_id: str,
+    *,
+    move: str,
+    actor_id: str | None = None,
+    version: int | None = None,
+    reason: str | None = None,
 ) -> bool:
     current = _lock_triage(conn, issue_id)
     if current is None:
@@ -102,7 +108,7 @@ def record_status_move(
             to_id=current["responder_id"],
             to_kind=current["responder_kind"],
             confidence=None,
-            reason=None,
+            reason=reason,
             actor_id=actor_id,
         )
     return True

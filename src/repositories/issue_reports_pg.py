@@ -22,7 +22,13 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.issue_responders import ResponderScope
-from src.issue_triage import MOVE_RESOLVE, MOVE_SUPPORT_REOPEN, MOVE_SUPPORT_RESOLVE, Decline
+from src.issue_triage import (
+    MOVE_RESOLVE,
+    MOVE_SUPPORT_FOLLOW_UP,
+    MOVE_SUPPORT_REOPEN,
+    MOVE_SUPPORT_RESOLVE,
+    Decline,
+)
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
@@ -2445,13 +2451,15 @@ class IssueReportsPgRepository:
             ).rowcount
             if not moved:
                 return False
-            conn.execute(
+            reopened = conn.execute(
                 sa.text(
                     "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
                     "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
                 ),
                 params,
-            )
+            ).rowcount
+            if reopened:
+                record_status_move(conn, issue_id, move=MOVE_SUPPORT_FOLLOW_UP, reason=f"follow-up ticket {to_key}")
             conn.execute(
                 sa.text(
                     "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "

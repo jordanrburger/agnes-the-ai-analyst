@@ -694,7 +694,10 @@ The history also records each resolve and reopen, in `issue_responder_moves`
 next to the assignments, so one ordered list answers who had the report and
 what happened to it: `resolve` (resolved here, by an admin or a responder, with
 the actor), `support_resolve` and `support_reopen` (the support tracker's push
-moved the report into or out of resolved; the push names nobody, so no actor).
+moved the report into or out of resolved; the push names nobody, so no actor),
+and `support_follow_up` (a reply on a closed ticket moved a resolved report to
+a follow-up ticket and reopened it; the reason names the new ticket). Admins
+see the same history in the `/admin/issues` drawer.
 These rows name the report's current responder and do not bump the version.
 A move whose actor is not an Agnes user (a decline carries the name of the
 person who declined in the support tracker) shows that name with

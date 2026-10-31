@@ -405,11 +405,16 @@ def test_a_resolve_is_refused_once_the_report_moved_and_every_resolve_and_reopen
     linked = _triaged(env)
     key = repo().get(linked["id"])["external_key"]
     now = datetime.now(UTC)
-    for status, at in (("resolved", now), ("open", now + timedelta(seconds=1))):
+    for status, at in (
+        ("resolved", now),
+        ("open", now + timedelta(seconds=1)),
+        ("resolved", now + timedelta(seconds=2)),
+    ):
         applied = repo().apply_external_change(
             linked["id"], status=status, external_category=None, external_updated_at=at, comments=[], external_key=key
         )
         assert applied["applied"], applied
+    assert repo().rebind_external_key(linked["id"], from_key=key, to_key="SUP-99")
 
     moves = {
         r["id"]: _get(env, f"/api/issues/{r['id']}", env["admin_token"]).json()["triage"]["moves"]
@@ -419,9 +424,11 @@ def test_a_resolve_is_refused_once_the_report_moved_and_every_resolve_and_reopen
         ("reassign", "member@test.com"),
         ("resolve", "coord@test.com"),
     ]
-    assert [(m["move"], m["to_name"], m["actor"], m["from_support"]) for m in moves[linked["id"]][-2:]] == [
-        ("support_resolve", "Support", None, True),
-        ("support_reopen", "Support", None, True),
+    assert [(m["move"], m["reason"], m["from_support"]) for m in moves[linked["id"]][-4:]] == [
+        ("support_resolve", None, True),
+        ("support_reopen", None, True),
+        ("support_resolve", None, True),
+        ("support_follow_up", "follow-up ticket SUP-99", True),
     ]
 
 

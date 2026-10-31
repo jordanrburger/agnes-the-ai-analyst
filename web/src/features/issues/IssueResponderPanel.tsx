@@ -22,6 +22,7 @@ const STATUS_LABELS: Record<string, string> = {
   resolve: 'Resolved',
   support_resolve: 'Resolved in the support tracker',
   support_reopen: 'Reopened in the support tracker',
+  support_follow_up: 'Reopened on a follow-up support ticket',
 }
 
 type Move = Triage['moves'][number]
@@ -108,6 +109,17 @@ function History({ triage }: { triage: Triage }) {
         </li>
       ))}
     </ol>
+  )
+}
+
+export function ResponderHistory({ triage }: { triage: Triage }) {
+  return (
+    <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
+      <h3 className="tw:text-sm tw:font-semibold">
+        {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
+      </h3>
+      <History triage={triage} />
+    </section>
   )
 }
 
