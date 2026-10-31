@@ -221,9 +221,7 @@ class LlmCallsPgRepository:
 
         A call made for a person's own memory (``PERSONAL_PURPOSES``) is
         listed only to that person (``viewer_user_id``); every aggregate
-        still counts it. A call in ``OWNER_ONLY_PURPOSES`` is listed to that
-        person and, when ``viewer_reads_transcripts``, to a viewer who may
-        read the conversation it ran in.
+        still counts it.
 
         ``before`` is the pagination cursor: pass the previous page's last
         ``created_at`` (a ``datetime``, not the ISO string this method

@@ -1275,10 +1275,6 @@ def build_filter_clause(
 
     ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
     marks out of an unscoped read.
-
-    ``conversation_rows`` marks rows an unscoped reader sees only when they
-    are their own, or when ``reads_transcripts`` and the row's conversation
-    passes ``conversation_readable``. A view-as read never sees them.
     """
     if table.filter_kind == "aggregate":
         return ""
@@ -1709,7 +1705,7 @@ def execute_internal_query(
     ``unscoped_tables`` names the tables read without the row filter; left out,
     that is every table for an admin and none otherwise. A statement that names
     any other table runs with the non-admin guards. ``withhold_transcript_derived``
-    and ``reads_transcripts`` are passed on to :func:`build_filter_clause`.
+    is passed on to :func:`build_filter_clause`.
 
     ``timeout_s`` arms the same wall-clock deadline the analytics path uses
     (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
