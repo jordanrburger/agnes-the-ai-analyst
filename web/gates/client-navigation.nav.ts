@@ -222,7 +222,7 @@ for (const on of [true, false]) {
               expired = false
             }
           })
-          await page.route('**/api/**', (route) =>
+          await page.route('**/api/page-data/**', (route) =>
             expired
               ? route.fulfill({
                   status: 401,
