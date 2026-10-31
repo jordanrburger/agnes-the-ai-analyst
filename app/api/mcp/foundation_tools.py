@@ -13013,7 +13013,7 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         return _collection_index_result(await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-curation"))
 
-    @tool(read_only=False, title="Curate Artifact Collection")
+    @tool(read_only=False, title="Update Artifact Collection Organization")
     async def artifact_collection_curate(
         artifact_id: str, base_revision: int, base_incarnation: str,
         home_mode: str, index_layout: str, members: list[dict],

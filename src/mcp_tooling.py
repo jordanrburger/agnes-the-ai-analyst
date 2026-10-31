@@ -964,6 +964,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "artifact_collection_curate": "Update Artifact Collection Organization",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
