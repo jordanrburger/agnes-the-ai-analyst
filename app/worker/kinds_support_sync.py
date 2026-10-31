@@ -161,7 +161,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
             break
         if deliver_withdraw(str(pending["issue_id"]), pending):
             summary["withdrawals_answered"] += 1
-    relink_deadline = time.monotonic() + budget * _RELINK_SHARE
+    relink_deadline = started + budget * (_WITHDRAW_SHARE + _RELINK_SHARE)
     for pending in issue_triage_repo().list_pending_relinks(limit=_RELINK_BATCH):
         if time.monotonic() >= relink_deadline:
             summary["relinks_deferred"] = True
