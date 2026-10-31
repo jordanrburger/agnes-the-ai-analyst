@@ -309,15 +309,16 @@ export function useAgentBuilder(
     return `${lead}This can't be undone.`
   })()
 
-  const load: BuilderLoad =
-    context.error || loaded.error
-      ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent &&
-          context.data &&
-          !toAdminInventory &&
-          (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
-        ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
-        : { kind: 'loading' }
+  const leaving = toAdminInventory || bounce || !!agent?.is_default
+  const failure = context.error ?? loaded.error ?? (openId ? row.error : null)
+  const load: BuilderLoad = failure
+    ? { kind: 'failed', message: failText(failure) }
+    : agent &&
+        context.data &&
+        !leaving &&
+        (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
+      ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
+      : { kind: 'loading' }
 
   return {
     load,
