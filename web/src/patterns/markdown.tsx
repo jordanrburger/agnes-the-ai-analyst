@@ -11,10 +11,12 @@ export const LINKED_IMAGE = 'data-linked'
 
 const IMAGE_TYPES = new Set(['image', 'imageReference'])
 
+const ANCHORED_TYPES = new Set(['link', 'linkReference', 'heading'])
+
 export function remarkLinkedImages() {
   return (tree: MdNode) => {
     visit(tree, (link) => {
-      if (link.type !== 'link' && link.type !== 'linkReference') return
+      if (!ANCHORED_TYPES.has(link.type)) return
       visit(link, (node) => {
         if (!IMAGE_TYPES.has(node.type)) return
         node.data = { ...node.data, hProperties: { ...node.data?.hProperties, [LINKED_IMAGE]: '' } }
