@@ -168,7 +168,16 @@ _CORPUS = {
 
 def test_the_bypass_corpus_is_stripped():
     out = _node(
-        f"console.log(JSON.stringify(Object.fromEntries(Object.entries({json.dumps(_CORPUS)}).map(([k, v]) => [k, AgnesMarkdown.render(v)]))));"
+        r"""
+const offOrigin = {
+  md: AgnesMarkdown.render('![p](https://evil.example.com/px.png?leak=1)'),
+  relative: AgnesMarkdown.render('![q](//evil.example.com/px.png)'),
+  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/><rect fill="url(https://evil.example.com/p.svg#g)" filter="url( https://evil.example.com/f.svg#f)"/><rect fill="\\75rl(https://evil.example.com/e.svg#e)"/><g xml:base="https://evil.example.com/"><image href="pixel.png"/></g><path clip-path="url(#c1)"/><path clip-path="url(\'#c2\')"/><path mask="url( #c3)"/></svg><span style="background:\\75rl(https://evil.example.com/s.png)">s</span><span style="background-image:image-set(&quot;https://evil.example.com/i1.png&quot; 1x)">i</span><span style="background-image:-webkit-image-set(&quot;https://evil.example.com/i2.png&quot; 1x)">j</span><span style="color: rgb(1, 2, 3)">k</span>'),
+  ping: AgnesMarkdown.render('<a href="/safe" ping="https://evil.example.com/collect">x</a><img src="/favicon.ico" attributionsrc="https://evil.example.com/collect">'),
+  own: AgnesMarkdown.render('![c](/api/files/c.png) ![d](https://agnes.test/d.png) [l](https://example.com/x)'),
+};
+"""
+        f"console.log(JSON.stringify({{...offOrigin, ...Object.fromEntries(Object.entries({json.dumps(_CORPUS)}).map(([k, v]) => [k, AgnesMarkdown.render(v)]))}}));"
     )
     assert "onerror" not in out["onerror"] and "<img" in out["onerror"], out["onerror"]
     assert "javascript:" not in out["javascript_href"] and "<a>x</a>" in out["javascript_href"]
@@ -178,6 +187,15 @@ def test_the_bypass_corpus_is_stripped():
     assert "foreignobject" not in out["foreign_object"].lower() and "script" not in out["foreign_object"]
     assert "style" not in out["style_url"] and "<span>x</span>" in out["style_url"]
     assert "javascript:" not in out["markdown_js_link"]
+    assert "evil.example.com" not in out["md"] and 'alt="p"' in out["md"], out["md"]
+    assert "evil.example.com" not in out["relative"], out["relative"]
+    assert "evil.example.com" not in out["raw"], out["raw"]
+    assert 'clip-path="url(#c1)"' in out["raw"], "a chart's same-document reference must stay"
+    assert "clip-path=\"url('#c2')\"" in out["raw"] and 'mask="url( #c3)"' in out["raw"]
+    assert 'style="color: rgb(1, 2, 3)"' in out["raw"], "a style that loads nothing must stay"
+    assert '<a href="/safe">x</a>' in out["ping"] and "evil.example.com" not in out["ping"], out["ping"]
+    assert 'src="/api/files/c.png"' in out["own"] and 'src="https://agnes.test/d.png"' in out["own"]
+    assert 'href="https://example.com/x"' in out["own"], "a link to another host stays a link"
 
 
 def test_ordinary_markdown_and_a_chart_svg_come_through():
@@ -229,29 +247,6 @@ console.log(JSON.stringify({ html }));
     assert "<svg" in out["html"] and "<path" in out["html"], "the options' output must still render"
     assert "onload" not in out["html"], "an event handler the options emit must be stripped"
     assert "<set" not in out["html"], "SMIL the options emit must be stripped"
-
-
-def test_an_image_from_another_host_is_not_loaded():
-    out = _node(
-        r"""
-console.log(JSON.stringify({
-  md: AgnesMarkdown.render('![p](https://evil.example.com/px.png?leak=1)'),
-  relative: AgnesMarkdown.render('![q](//evil.example.com/px.png)'),
-  raw: AgnesMarkdown.render('<video poster="https://evil.example.com/v.png" src="https://evil.example.com/v.mp4"></video><table background="https://evil.example.com/t.png"></table><svg><image href="https://evil.example.com/i.png"/><rect fill="url(https://evil.example.com/p.svg#g)" filter="url( https://evil.example.com/f.svg#f)"/><rect fill="\\75rl(https://evil.example.com/e.svg#e)"/><g xml:base="https://evil.example.com/"><image href="pixel.png"/></g><path clip-path="url(#c1)"/><path clip-path="url(\'#c2\')"/><path mask="url( #c3)"/></svg><span style="background:\\75rl(https://evil.example.com/s.png)">s</span><span style="background-image:image-set(&quot;https://evil.example.com/i1.png&quot; 1x)">i</span><span style="background-image:-webkit-image-set(&quot;https://evil.example.com/i2.png&quot; 1x)">j</span><span style="color: rgb(1, 2, 3)">k</span>'),
-  ping: AgnesMarkdown.render('<a href="/safe" ping="https://evil.example.com/collect">x</a><img src="/favicon.ico" attributionsrc="https://evil.example.com/collect">'),
-  own: AgnesMarkdown.render('![c](/api/files/c.png) ![d](https://agnes.test/d.png) [l](https://example.com/x)'),
-}));
-"""
-    )
-    assert "evil.example.com" not in out["md"] and 'alt="p"' in out["md"], out["md"]
-    assert "evil.example.com" not in out["relative"], out["relative"]
-    assert "evil.example.com" not in out["raw"], out["raw"]
-    assert 'clip-path="url(#c1)"' in out["raw"], "a chart's same-document reference must stay"
-    assert "clip-path=\"url('#c2')\"" in out["raw"] and 'mask="url( #c3)"' in out["raw"]
-    assert 'style="color: rgb(1, 2, 3)"' in out["raw"], "a style that loads nothing must stay"
-    assert '<a href="/safe">x</a>' in out["ping"] and "evil.example.com" not in out["ping"], out["ping"]
-    assert 'src="/api/files/c.png"' in out["own"] and 'src="https://agnes.test/d.png"' in out["own"]
-    assert 'href="https://example.com/x"' in out["own"], "a link to another host stays a link"
 
 
 def test_is_safe_url_is_the_same_allowlist():
