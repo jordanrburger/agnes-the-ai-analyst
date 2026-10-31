@@ -97,7 +97,7 @@ export function holderIn(row: ResourceRow, group: OverviewGroup): Holder | undef
   )
 }
 
-function isEveryoneScoped(grant: OverviewGrant): boolean {
+export function isEveryoneScoped(grant: OverviewGrant): boolean {
   return grant.audience === 'everyone' || grant.scope === 'everyone'
 }
 

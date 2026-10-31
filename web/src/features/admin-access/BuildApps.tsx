@@ -1,19 +1,34 @@
 import { Switch } from '@keboola/design'
 import { useState } from 'react'
-import { Note, TagChip } from '../../patterns'
+import { AppLink, Note, TagChip } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGrant, OverviewGroup } from './api'
-import { orderedGroups } from './groups'
-import { groupName } from './model'
+import { isEveryoneScoped, orderedGroups } from './groups'
+import { groupHref, groupName } from './model'
 
 export const BUILD_APPS = 'data_app_authoring'
+
+const DESCRIPTION = 'Create, push and deploy data apps. Opening an app is granted per app.'
 
 export function offersBuildApps(overview: AccessOverview): boolean {
   return overview.resources.some((resource) => resource.type_key === BUILD_APPS)
 }
 
+function everyoneGroup(overview: AccessOverview): OverviewGroup | undefined {
+  return overview.groups.find((g) => g.is_everyone)
+}
+
+function everyoneBuildsApps(overview: AccessOverview): boolean {
+  const everyoneId = everyoneGroup(overview)?.id
+  return overview.grants.some(
+    (g) => g.resource_type === BUILD_APPS && (isEveryoneScoped(g) || g.group_id === everyoneId),
+  )
+}
+
 function buildAppsGrant(overview: AccessOverview, groupId: string): OverviewGrant | undefined {
-  return overview.grants.find((g) => g.group_id === groupId && g.resource_type === BUILD_APPS)
+  return overview.grants.find(
+    (g) => g.group_id === groupId && g.resource_type === BUILD_APPS && !isEveryoneScoped(g),
+  )
 }
 
 function errorText(error: unknown) {
@@ -47,6 +62,17 @@ function useBuildAppsToggle(
   return { busy, toggle, holds: (id: string) => Boolean(buildAppsGrant(overview, id)) }
 }
 
+function EveryoneBuilds({ overview }: { overview: AccessOverview }) {
+  const everyone = everyoneGroup(overview)
+  return (
+    <>
+      Every account can build apps through{' '}
+      {everyone ? <AppLink href={groupHref(everyone.id)}>Everyone</AppLink> : 'Everyone'}. Revoke
+      Build apps there to choose groups instead.
+    </>
+  )
+}
+
 export function BuildAppsSwitch({
   group,
   overview,
@@ -59,12 +85,13 @@ export function BuildAppsSwitch({
   refresh: () => Promise<unknown>
 }) {
   const { busy, toggle, holds } = useBuildAppsToggle(overview, client, refresh)
+  const inherited = everyoneBuildsApps(overview)
   return (
     <Switch
-      checked={holds(group.id)}
-      disabled={busy !== null}
+      checked={inherited || holds(group.id)}
+      disabled={inherited || busy !== null}
       onCheckedChange={() => void toggle(group)}
-      description="Create, push and deploy data apps. Opening an app is granted per app."
+      description={inherited ? <EveryoneBuilds overview={overview} /> : DESCRIPTION}
     >
       Can build apps
     </Switch>
@@ -86,7 +113,9 @@ export function WhoBuildsApps({
   const groups = orderedGroups(overview.groups).filter((g) => !g.is_system && !g.is_everyone)
   return (
     <Note tone="neutral" heading="Who can build apps" onDismiss={onClose} dismissLabel="Close">
-      {groups.length === 0 ? (
+      {everyoneBuildsApps(overview) ? (
+        <EveryoneBuilds overview={overview} />
+      ) : groups.length === 0 ? (
         'No groups yet. Create a group, then let it build apps.'
       ) : (
         <>
