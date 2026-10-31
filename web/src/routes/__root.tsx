@@ -7,7 +7,6 @@ import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FORBIDDEN } from '../features/error-page/forbidden'
 import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
-import { StateView } from '../patterns/StateView'
 import type { Bootstrap, PageError } from '../bootstrap'
 import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
@@ -82,7 +81,7 @@ function ServerGate() {
 function GatedPage() {
   const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
-  if (bootstrap.error && pathname === bootstrap.route) return <ErrorPage error={bootstrap.error} />
+  if (bootstrap.error && pathname === bootstrap.route) return <ErrorState error={bootstrap.error} />
   const off = bootstrap.feature_off
   const offHere = off && matchesTemplate(bootstrap.route, pathname)
   if (!offHere && !servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
@@ -118,7 +117,7 @@ function GateState({ gate }: { gate: Gate }) {
       />
     )
   if (gate.state === 'not_found') return <PageNotFound />
-  if (gate.state === 'forbidden') return <ErrorPage error={gate.error ?? FORBIDDEN} />
+  if (gate.state === 'forbidden') return <ErrorState error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }
 

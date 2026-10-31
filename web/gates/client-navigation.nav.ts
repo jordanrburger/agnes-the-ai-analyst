@@ -304,9 +304,11 @@ async function expectServedRefusal(page: Page, target: string, on: boolean): Pro
   await page.goto(target)
   await expect(page.getByRole('heading', { name: REFUSED }).first()).toBeVisible()
   const served = (await statePage(page).textContent()) ?? ''
+  const servedTitle = await page.title()
   await openPage(page, '/home')
   await clientNavigate(page, target)
   await expect(statePage(page)).toHaveText(served)
+  await expect(page).toHaveTitle(servedTitle)
   expect(await sameDocument(page), 'the refusal reloaded the document').toBe(on)
 }
 
