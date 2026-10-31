@@ -202,14 +202,15 @@ class TestApplyDryRun:
             "instance": {"name": "Old Name", "brand": "Kept", "subtitle": "Removed"},
             "theme": {"primary": "#111111"},
         }
+        stored = {**current, "instance": {**current["instance"], "footer": "eyJhbGciOi.hidden"}}
         f = tmp_path / "overlay.yaml"
-        f.write_text(yaml.dump({"instance": {"name": "New Name", "subtitle": None, "copyright": None}}))
+        f.write_text(yaml.dump({"instance": {"name": "New Name", "subtitle": None, "copyright": None, "footer": None}}))
 
         def get_side_effect(path, **kwargs):
             if path == "/api/admin/server-config":
                 return _resp(200, _SERVER_CONFIG_META)
             if path == "/api/admin/server-config/overlay":
-                return _resp(200, {"sections": current})
+                return _resp(200, {"sections": current, "omitted_keys": ["instance.footer"]})
             raise AssertionError(f"unexpected GET {path}")
 
         with (
@@ -224,12 +225,13 @@ class TestApplyDryRun:
         assert dry.exit_code == 0, dry.output
         assert applied.exit_code == 0, applied.output
         assert json.loads(dry.output) == [
+            {"path": "instance.footer", "before": "<not exported>", "after": None},
             {"path": "instance.name", "before": "Old Name", "after": "New Name"},
             {"path": "instance.subtitle", "before": "Removed", "after": None},
         ]
 
         overlay_file = tmp_path / "instance.yaml"
-        overlay_file.write_text(yaml.dump(current))
+        overlay_file.write_text(yaml.dump(stored))
         write_overlay_sections(overlay_file, post.call_args.kwargs["json"]["sections"])
         assert yaml.safe_load(overlay_file.read_text()) == {
             "instance": {"name": "New Name", "brand": "Kept"},

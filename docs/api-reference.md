@@ -899,8 +899,9 @@ a comment header + stderr note listing anything `omitted_keys` reported),
 review/edit it, commit it, and `apply` it to a new or existing instance
 through the exact same validated path an admin's form save would use. A
 partial file changes only what it names: a key left out keeps its current
-value, a key set to `null` is removed, and `apply --dry-run` shows exactly
-that result. This
+value and a key set to `null` is removed (a secret-named key is never sent,
+`null` included). `apply --dry-run` previews that merge on the exported
+overlay, showing a stored value the export leaves out as `<not exported>`. This
 is the "onboard a new client via a reviewed PR" building block — REST+CLI
 only, never MCP-exposed (same reasoning as the sections above: it is a
 one-call dump of the instance's editable config surface).

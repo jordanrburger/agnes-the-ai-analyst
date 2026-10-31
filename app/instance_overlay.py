@@ -8,7 +8,7 @@ from typing import Any, Self
 
 from fastapi import HTTPException
 
-from src.overlay_merge import merge_overlay_sections
+from src.overlay_merge import deep_merge
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ def write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]
                 detail=f"refusing to overwrite corrupt overlay at {config_path} ({e}); "
                 "back up and remove the file, or fix it by hand",
             ) from e
-    overlay_payload = merge_overlay_sections(overlay_payload, sections)
+    overlay_payload = deep_merge(overlay_payload, sections)
 
     tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
     tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
