@@ -43,7 +43,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import (
@@ -569,7 +569,8 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
         path = request.scope.get("agnes_artifacts_original_path", request.url.path)
         candidate = (
             getattr(request.state, "artifact_unlock_next", None) or request.query_params.get("next")
-            if path.endswith("/unlock") else path
+            if path.endswith("/unlock")
+            else path
         )
         if candidate == path and request.url.query:
             candidate += "?" + request.url.query

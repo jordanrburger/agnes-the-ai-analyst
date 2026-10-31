@@ -396,12 +396,16 @@ class ArtifactsPgRepository:
                     "h.cover_key AS index_head_cover_key FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
                     "WHERE a.id = ANY(:ids)"
-                ), {"ids": artifact_ids},
+                ),
+                {"ids": artifact_ids},
             ).mappings()
             return {row["id"]: _row(row) for row in rows}
 
     def levels_for_artifacts(
-        self, artifact_ids: list[str], user_id: str, group_ids: list[str],
+        self,
+        artifact_ids: list[str],
+        user_id: str,
+        group_ids: list[str],
     ) -> dict[str, str]:
         if not artifact_ids:
             return {}
@@ -417,7 +421,8 @@ class ArtifactsPgRepository:
                     "WHERE artifact_id = ANY(:ids) AND group_id = ANY(:groups) "
                     "UNION ALL SELECT artifact_id, level FROM artifact_user_grants "
                     "WHERE artifact_id = ANY(:ids) AND user_id = :uid"
-                ), {"ids": artifact_ids, "groups": group_ids, "uid": user_id},
+                ),
+                {"ids": artifact_ids, "groups": group_ids, "uid": user_id},
             ).mappings()
             levels: dict[str, str] = {}
             for row in rows:

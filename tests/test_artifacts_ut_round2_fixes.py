@@ -90,7 +90,6 @@ def test_a_reader_with_comments_closed_is_not(reader, reader_state, monkeypatch)
     assert 'data-may-comment="0"' in page
 
 
-
 def test_a_view_as_session_is_not(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, reader_menu=True, comments_open=True)
     page = _session(reader, ANALYST, view_as=True, viewer=ADMIN).get(f"/p/{SHARE}", headers=HTML).text
@@ -136,13 +135,23 @@ def _sign_in_through_handoff(shared_app, seeded_app, reader: TestClient, path: s
     return _mint_and_redeem(shared_app, seeded_app, reader)
 
 
-@pytest.mark.parametrize("suffix", [
-    "/review?v=2&t=abc",
-    "/v/1?" + urlencode({
-        "collection": "parent-share", "q": "漢" * 200, "collection_q": "🌍" * 200,
-        "collection_offset": 100000, "collection_limit": 100, "collection_position": 10000000,
-    }),
-])
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "/review?v=2&t=abc",
+        "/v/1?"
+        + urlencode(
+            {
+                "collection": "parent-share",
+                "q": "漢" * 200,
+                "collection_q": "🌍" * 200,
+                "collection_offset": 100000,
+                "collection_limit": 100,
+                "collection_position": 10000000,
+            }
+        ),
+    ],
+)
 def test_sign_in_returns_to_the_review_page_with_its_query(shared_app, seeded_app, reader, reader_state, suffix):
     reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
     destination = f"/p/{SHARE}{suffix}"
@@ -150,12 +159,15 @@ def test_sign_in_returns_to_the_review_page_with_its_query(shared_app, seeded_ap
     assert location == destination
 
 
-@pytest.mark.parametrize("payload", [
-    b"/p/otherShare/review",
-    b"https://untrusted.invalid/",
-    b"x" * 100000,
-    b"\xff",
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"/p/otherShare/review",
+        b"https://untrusted.invalid/",
+        b"x" * 100000,
+        b"\xff",
+    ],
+)
 def test_long_handoff_continuation_invalid_cookie_stays_on_its_artifact(
     shared_app, seeded_app, reader, reader_state, payload, monkeypatch
 ):
@@ -164,7 +176,9 @@ def test_long_handoff_continuation_invalid_cookie_stays_on_its_artifact(
     reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
     path = f"/p/{SHARE}/v/1?" + urlencode({"collection_q": "🌍" * 200})
     with monkeypatch.context() as guard:
-        guard.setattr(coordination(), "kv_set", lambda *args, **kwargs: pytest.fail("a sign-in challenge wrote KV state"))
+        guard.setattr(
+            coordination(), "kv_set", lambda *args, **kwargs: pytest.fail("a sign-in challenge wrote KV state")
+        )
         challenge = reader.get(path, headers=HTML)
     assert challenge.status_code == 401
     assert all(len(header) < 4096 for header in challenge.headers.get_list("set-cookie"))
@@ -176,15 +190,20 @@ def test_long_handoff_continuation_invalid_cookie_stays_on_its_artifact(
 def test_compressed_continuation_is_bounded_and_rejects_malformed_streams():
     from app.artifacts.reader_auth import decode_return_cookie, encode_return_cookie
 
-    query = urlencode({"q": "".join(chr(0x10000 + i) for i in range(200)),
-                       "collection_q": "".join(chr(0x1F300 + i) for i in range(200))})
+    query = urlencode(
+        {
+            "q": "".join(chr(0x10000 + i) for i in range(200)),
+            "collection_q": "".join(chr(0x1F300 + i) for i in range(200)),
+        }
+    )
     destination = f"/p/{SHARE}/v/1?collection=parent-share&{query}"
     encoded = encode_return_cookie(destination, SHARE)
     assert encoded is not None and len(encoded) <= 3500
     assert decode_return_cookie(encoded, SHARE) == destination
     stream = zlib.compress(destination.encode("ascii"))
     for malformed in (
-        "z.!", "z." + "A" * 3500,
+        "z.!",
+        "z." + "A" * 3500,
         "z." + base64.urlsafe_b64encode(stream[:-1]).decode("ascii"),
         "z." + base64.urlsafe_b64encode(stream + b"trailing").decode("ascii"),
     ):

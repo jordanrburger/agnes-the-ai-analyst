@@ -165,7 +165,12 @@ def decode_return_cookie(value: str, share_id: str) -> str | None:
         compressed = base64.b64decode(payload + "=" * (-len(payload) % 4), altchars=b"-_", validate=True)
         inflater = zlib.decompressobj()
         decoded = inflater.decompress(compressed, RETURN_PATH_MAX_LENGTH + 1)
-        if len(decoded) > RETURN_PATH_MAX_LENGTH or not inflater.eof or inflater.unconsumed_tail or inflater.unused_data:
+        if (
+            len(decoded) > RETURN_PATH_MAX_LENGTH
+            or not inflater.eof
+            or inflater.unconsumed_tail
+            or inflater.unused_data
+        ):
             return None
         return safe_return_path(decoded.decode("ascii"), share_id)
     except (binascii.Error, ValueError, UnicodeError, zlib.error):
@@ -946,8 +951,13 @@ def _handoff_location(share_id: str, nonce: str) -> str:
 
 
 def resolve_reader_context(
-    request: Request, share_id: str, *, need: str = "read", allow_password_header: bool = True,
-    prefetched_artifact: dict | None = None, prefetched_credentials: _Credentials | None = None,
+    request: Request,
+    share_id: str,
+    *,
+    need: str = "read",
+    allow_password_header: bool = True,
+    prefetched_artifact: dict | None = None,
+    prefetched_credentials: _Credentials | None = None,
 ) -> ReaderContext:
     """The caller's standing on one artifact, or a challenge/404.
 
@@ -1020,7 +1030,11 @@ def resolve_reader_context(
 
 
 def resolve_collection_members(
-    request: Request, parent: ReaderContext, artifacts: dict[str, dict], *, repo: Any,
+    request: Request,
+    parent: ReaderContext,
+    artifacts: dict[str, dict],
+    *,
+    repo: Any,
 ) -> dict[str, ReaderContext]:
     from app.artifacts.access import effective_levels, human_id
     from app.instance_config import artifacts_config
@@ -1039,12 +1053,18 @@ def resolve_collection_members(
                 continue
         credentials = _Credentials(
             actor={"id": human_id(user), "level": level} if user is not None else None,
-            level=level, user=user, read_only=parent.read_only, binding=parent.binding,
+            level=level,
+            user=user,
+            read_only=parent.read_only,
+            binding=parent.binding,
         )
         try:
             resolved[key] = resolve_reader_context(
-                request, str(artifact["share_id"]), allow_password_header=False,
-                prefetched_artifact=artifact, prefetched_credentials=credentials,
+                request,
+                str(artifact["share_id"]),
+                allow_password_header=False,
+                prefetched_artifact=artifact,
+                prefetched_credentials=credentials,
             )
         except (ReaderChallenge, ArtifactError):
             continue

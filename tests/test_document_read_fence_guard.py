@@ -155,7 +155,9 @@ def _stdio_server() -> MCPServer:
 def test_every_document_read_tool_fences_document_text(planted_server, surface):
     tools = _read_tools(surface())
     unclassified = sorted(set(tools) - set(FENCED_TOOLS) - set(NO_DOCUMENT_TEXT) - set(KNOWN_UNFENCED))
-    assert not unclassified, f"classify each new read tool in FENCED_TOOLS, NO_DOCUMENT_TEXT or KNOWN_UNFENCED: {unclassified}"
+    assert not unclassified, (
+        f"classify each new read tool in FENCED_TOOLS, NO_DOCUMENT_TEXT or KNOWN_UNFENCED: {unclassified}"
+    )
     called = []
     for name in sorted(set(tools) & set(FENCED_TOOLS)):
         fn = tools[name]

@@ -78,7 +78,9 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
     )
     pub = {"id": "abc", "title": "T" * 500, "head_version": 40, "data_mode": "none"}
     space = {
-        "pages": [{"id": str(n), "title": "p" * 500, "head_version": 1, "mcp": "read", "cli": "read"} for n in range(80)],
+        "pages": [
+            {"id": str(n), "title": "p" * 500, "head_version": 1, "mcp": "read", "cli": "read"} for n in range(80)
+        ],
         "collection": {
             "is_collection": True,
             "partial": True,

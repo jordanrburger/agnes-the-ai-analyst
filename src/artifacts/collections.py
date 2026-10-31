@@ -279,8 +279,15 @@ class Collections:
         return self.curation(user=user, artifact_id=artifact_id)
 
     def _index_projection(
-        self, *, user: Any, artifact: dict, collection: dict, memberships: list[dict],
-        limit: int, offset: int = 0, q: str = "",
+        self,
+        *,
+        user: Any,
+        artifact: dict,
+        collection: dict,
+        memberships: list[dict],
+        limit: int,
+        offset: int = 0,
+        q: str = "",
     ) -> dict:
         from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
@@ -301,13 +308,22 @@ class Collections:
                 return None
             url = reader_urls_for(member, config).get("url")
             return {
-                **member, "summary": member.get("index_summary"),
-                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}" if url else None,
+                **member,
+                "summary": member.get("index_summary"),
+                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}"
+                if url
+                else None,
             }
 
         return project_index(
-            collection, artifact, memberships, resolve,
-            lambda member: reader_urls_for(member, config).get("url"), limit=limit, offset=offset, q=q,
+            collection,
+            artifact,
+            memberships,
+            resolve,
+            lambda member: reader_urls_for(member, config).get("url"),
+            limit=limit,
+            offset=offset,
+            q=q,
         )
 
     def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0, q: str = "") -> dict:
@@ -317,8 +333,13 @@ class Collections:
         if collection is None:
             raise NotFound("no such Artifact Collection")
         return self._index_projection(
-            user=user, artifact=artifact, collection=collection, memberships=memberships,
-            limit=limit, offset=offset, q=q,
+            user=user,
+            artifact=artifact,
+            collection=collection,
+            memberships=memberships,
+            limit=limit,
+            offset=offset,
+            q=q,
         )
 
     def knowledge_index(self, *, user: Any, artifact_id: str) -> dict:
@@ -329,7 +350,11 @@ class Collections:
             raise NotFound("no such Artifact Collection")
         capped = len(memberships) > 1000
         projection = self._index_projection(
-            user=user, artifact=artifact, collection=collection, memberships=memberships[:1000], limit=100,
+            user=user,
+            artifact=artifact,
+            collection=collection,
+            memberships=memberships[:1000],
+            limit=100,
         )
         if capped:
             projection.update(index_error="collection_index_too_large", partial=True, next_offset=None)

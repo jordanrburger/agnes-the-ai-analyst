@@ -39720,6 +39720,11 @@ export interface components {
             home_mode?: ("authored" | "index") | null;
             /** Index Cli */
             index_cli?: string | null;
+            /**
+             * Index Error
+             * @description The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.
+             */
+            index_error?: "collection_index_too_large" | null;
             /** Index Layout */
             index_layout?: ("cards" | "list") | null;
             /** Index Mcp */

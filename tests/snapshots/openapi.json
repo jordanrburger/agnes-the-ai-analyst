@@ -13086,6 +13086,19 @@
             ],
             "title": "Index Cli"
           },
+          "index_error": {
+            "anyOf": [
+              {
+                "const": "collection_index_too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
+            "title": "Index Error"
+          },
           "index_layout": {
             "anyOf": [
               {

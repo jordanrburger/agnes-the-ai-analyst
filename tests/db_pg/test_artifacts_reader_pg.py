@@ -224,11 +224,21 @@ def test_optional_collection_never_challenges_or_grants_member_authority(
     assert denied_member.json()["error"] == "authentication_required"
 
 
-@pytest.mark.parametrize("query", [
-    "view=reading",
-    urlencode({"q": "漢" * 200, "collection_q": "🌍" * 200,
-               "collection_offset": 100000, "collection_limit": 100, "collection_position": 10000000}),
-])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "view=reading",
+        urlencode(
+            {
+                "q": "漢" * 200,
+                "collection_q": "🌍" * 200,
+                "collection_offset": 100000,
+                "collection_limit": 100,
+                "collection_position": 10000000,
+            }
+        ),
+    ],
+)
 def test_password_retry_preserves_only_safe_member_version_context(client, published, reader_collection, query):
     from bs4 import BeautifulSoup
 
@@ -337,7 +347,9 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
     historical = client.get(path + "/v/1")
     assert historical.status_code == 200
     stored = BeautifulSoup(b"".join(service.read_html(parent["id"], 1)), "html.parser")
-    assert BeautifulSoup(historical.text, "html.parser").body.get_text(" ", strip=True) == stored.body.get_text(" ", strip=True)
+    assert BeautifulSoup(historical.text, "html.parser").body.get_text(" ", strip=True) == stored.body.get_text(
+        " ", strip=True
+    )
     assert other["title"] not in historical.text
     source = client.get(path + "/raw")
     assert source.content == b"".join(service.read_html(parent["id"], 1))
