@@ -505,6 +505,7 @@ def _sync() -> dict:
 
     with get_engine().begin() as conn:
         conn.execute(sa.text("UPDATE issue_released_keys SET withdraw_next_attempt_at = current_timestamp"))
+        conn.execute(sa.text("UPDATE issue_relinks SET next_attempt_at = current_timestamp WHERE answered_at IS NULL"))
     return run_support_sync({})
 
 
@@ -665,7 +666,10 @@ def test_a_refused_withdraw_stops_retrying_and_keeps_the_ticket_held(env, monkey
     assert _staff_triage(env, row["id"])["withdrawal"]["state"] == "answered"
 
 
-def test_a_ticket_filed_while_the_report_was_reassigned_away_is_withdrawn(env, monkeypatch):
+@pytest.mark.parametrize(
+    ("reason", "sent_reason"), [("ours", "ours"), ("", "Left the support tracker while it was being filed")]
+)
+def test_a_ticket_filed_while_the_report_was_reassigned_away_is_withdrawn(env, monkeypatch, reason, sent_reason):
     from src.issue_triage import default_responder, load_rubric
     from src.repositories import issue_triage_repo
 
@@ -678,7 +682,7 @@ def test_a_ticket_filed_while_the_report_was_reassigned_away_is_withdrawn(env, m
         issue_triage_repo().reassign(
             report["id"],
             responder=default_responder(load_rubric()),
-            reason="ours",
+            reason=reason,
             actor_id="coord1",
             version=current["version"],
         )
@@ -687,5 +691,170 @@ def test_a_ticket_filed_while_the_report_was_reassigned_away_is_withdrawn(env, m
     row = _triaged(env)
 
     assert repo().get(row["id"])["external_key"] is None
-    assert [(op, p["key"], p["reason"]) for op, p in sent] == [("withdraw", "SUP-1", "ours")]
+    assert [(op, p["key"], p["reason"]) for op, p in sent] == [("withdraw", "SUP-1", sent_reason)]
     assert _staff_triage(env, row["id"])["withdrawal"]["outcome"] == "withdrawn"
+
+
+def _declined(env) -> dict:
+    env["picks"].responder_id = "support"
+    row = _triaged(env)
+    assert _push(env, issue_id=row["id"], updated_at=datetime.now(UTC).isoformat(), declined=DECLINED)["applied"] == 1
+    return row
+
+
+def _assert_not_filed(issue_id: str, sent: list) -> None:
+    import app.services.support_sender as sender
+
+    assert issue_id not in {
+        r["id"] for r in repo().list_pending_reports(cutover_at=datetime.now(UTC) - timedelta(days=7))
+    }
+    assert sender.deliver_report(issue_id) is False
+    assert "file" not in {op for op, _ in sent}
+
+
+def test_a_declined_report_sent_back_to_support_is_linked_to_the_ticket_support_reopens(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    row = _declined(env)
+    filed = list(env["filed"])
+    comment = add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    triage = _staff_triage(env, row["id"])
+    assert (triage["relinks"], "support" in {r["id"] for r in triage["reassign_to"]}) == (False, False)
+    off = _reassign(env, row["id"], env["coordinator"], to="support", reason="ours", version=triage["version"])
+    assert off.json()["detail"]["error"] == "declined_by_support"
+
+    env["flags"]["issue_relink"] = True
+    triage = _staff_triage(env, row["id"])
+    assert (triage["relinks"], "support" in {r["id"] for r in triage["reassign_to"]}) == (True, True)
+    answers = {"rebind": sender.SendResult()}
+    sent = _wire(monkeypatch, answers)
+    moved = _reassign(env, row["id"], env["coordinator"], to="support", reason="misrouted", version=triage["version"])
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["relinked_key"] == "SUP-1"
+    assert sent == [
+        (
+            "rebind",
+            {
+                "contract_version": 1,
+                "op": "rebind",
+                "issue_id": row["id"],
+                "from_key": "SUP-1",
+                "issue_number": row["number"],
+                "by": "Coordinator",
+            },
+        )
+    ]
+    triage = _staff_triage(env, row["id"])
+    assert (triage["moves"][-1]["move"], triage["moves"][-1]["reason"]) == ("relink", "misrouted")
+    assert (triage["relink"]["state"], triage["relinks"], triage["responder"]["id"]) == ("sending", False, "support")
+    assert repo().get(row["id"])["external_key"] is None
+    _assert_not_filed(row["id"], sent)
+    assert _sync()["reports_sent"] == 0
+    assert env["filed"] == filed
+    assert _get(env, f"/api/issues/{row['id']}", env["coordinator"]).status_code == 404
+    away = _reassign(env, row["id"], env["admin_token"], to="data", reason="no", version=triage["version"])
+    assert away.json()["detail"]["error"] == "relink_pending"
+    reporter = _get(env, f"/api/issues/{row['id']}", env["analyst_token"])
+    assert reporter.json()["triage"] is None and "misrouted" not in reporter.text
+
+    again = _push(env, issue_id=row["id"], updated_at=datetime.now(UTC).isoformat(), declined=DECLINED)
+    assert (again["applied"], again["stale"], again.get("ignored_changes", [])) == (0, 1, [])
+    assert _staff_triage(env, row["id"])["responder"]["id"] == "support"
+    reopened = _push(env, issue_id=row["id"], status="open", updated_at=datetime.now(UTC).isoformat())
+    assert reopened["applied"] == 1
+    assert repo().get(row["id"])["external_key"] == "SUP-1"
+
+    answers["rebind"] = {"ok": True, "issue_key": "SUP-1", "replayed": False}
+    assert _sync()["relinks_answered"] == 1
+    stored = repo().get(row["id"])
+    assert (stored["external_key"], stored["external_key_history"], stored["status"]) == ("SUP-1", [], "open")
+    assert _staff_triage(env, row["id"])["relink"]["state"] == "answered"
+    assert [c["id"] for c in repo().list_pending_comments()] == [comment["id"]]
+
+    later = {**DECLINED, "at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}
+    push = _push(
+        env, issue_id=row["id"], updated_at=(datetime.now(UTC) + timedelta(minutes=1)).isoformat(), declined=later
+    )
+    assert push["applied"] == 1
+    assert _staff_triage(env, row["id"])["moves"][-1]["move"] == "decline"
+
+
+def test_a_withdrawn_report_goes_back_to_support_on_a_follow_up_once_the_withdraw_is_answered(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    row, answers, sent = _withdrawn(env, monkeypatch, sender.SendResult())
+    env["flags"]["issue_relink"] = True
+    triage = _staff_triage(env, row["id"])
+    assert "support" not in {r["id"] for r in triage["reassign_to"]}
+    early = _reassign(env, row["id"], env["member"], to="support", reason="back", version=triage["version"])
+    assert early.json()["detail"]["error"] == "withdraw_pending"
+
+    answers["withdraw"] = WITHDRAWN
+    assert _sync()["withdrawals_answered"] == 1
+    answers["rebind"] = sender.SendResult()
+    moved = _reassign(env, row["id"], env["member"], to="support", reason="back", version=triage["version"])
+    assert moved.status_code == 200, moved.text
+    assert _staff_triage(env, row["id"])["withdrawal"] is None
+    _assert_not_filed(row["id"], sent)
+
+    follow_up = _push(
+        env, issue_id=row["id"], issue_key="SUP-2", status="open", updated_at=datetime.now(UTC).isoformat()
+    )
+    assert follow_up["applied"] == 1
+    answers["rebind"] = {"ok": True, "issue_key": "SUP-2", "replayed": False}
+    assert _sync()["relinks_answered"] == 1
+    stored = repo().get(row["id"])
+    assert (stored["external_key"], stored["external_key_history"]) == ("SUP-2", ["SUP-1"])
+    assert [(op, p.get("from_key")) for op, p in sent if op == "rebind"] == [("rebind", "SUP-1")] * 2
+    assert _staff_triage(env, row["id"])["relink"]["answered_key"] == "SUP-2"
+
+
+def test_a_refused_relink_keeps_the_report_held_until_it_is_moved_again(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    row = _declined(env)
+    env["flags"]["issue_relink"] = True
+    answers = {"rebind": sender.SendResult(permanent_error="400 invalid_payload from support intake")}
+    sent = _wire(monkeypatch, answers)
+    version = _version(env, row["id"], env["coordinator"])
+    assert (
+        _reassign(env, row["id"], env["coordinator"], to="support", reason="ours", version=version).status_code == 200
+    )
+    relink = _staff_triage(env, row["id"])["relink"]
+    assert (relink["state"], relink["error"]) == ("refused", "400 invalid_payload from support intake")
+    _assert_not_filed(row["id"], sent)
+    assert _sync()["relinks_answered"] == 0
+
+    version = _version(env, row["id"], env["admin_token"])
+    away = _reassign(env, row["id"], env["admin_token"], to="data", reason="ours", version=version)
+    assert away.status_code == 200, away.text
+    assert _staff_triage(env, row["id"])["relinks"] is True
+    answers["rebind"] = {"ok": True, "issue_key": "SUP-1", "replayed": False}
+    back = _reassign(env, row["id"], env["member"], to="support", reason="try again", version=away.json()["version"])
+    assert back.json()["relinked_key"] == "SUP-1"
+    assert repo().get(row["id"])["external_key"] == "SUP-1"
+    assert [op for op, _ in sent] == ["rebind", "rebind"]
+
+
+def test_a_reply_support_refused_during_a_withdraw_goes_to_the_ticket_a_relink_binds(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    row, answers, sent = _withdrawn(env, monkeypatch, sender.SendResult())
+    comment = add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    refused = "400 invalid_payload from support intake"
+    assert repo().mark_comment_external_error(comment["id"], error=refused, issue_key="SUP-1") is True
+    answers["withdraw"] = WITHDRAWN
+    assert _sync()["withdrawals_answered"] == 1
+    assert repo().get_comment(comment["id"])["external_error"] is None
+    assert repo().list_pending_comments() == []
+
+    env["flags"]["issue_relink"] = True
+    answers["rebind"] = {"ok": True, "issue_key": "SUP-2", "replayed": False}
+    answers["comment"] = {"ok": True, "external_comment_id": "10001"}
+    version = _version(env, row["id"], env["member"])
+    assert _reassign(env, row["id"], env["member"], to="support", reason="back", version=version).status_code == 200
+    assert repo().get(row["id"])["external_key"] == "SUP-2"
+    assert [c["id"] for c in repo().list_pending_comments()] == [comment["id"]]
+    assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
+    assert [p["comment"]["id"] for op, p in sent if op == "comment"] == [comment["id"]]
+    assert repo().get_comment(comment["id"])["external_comment_id"] == "10001"

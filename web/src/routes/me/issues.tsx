@@ -129,7 +129,12 @@ function MyIssuesRoute() {
     mutationFn: ({ to, reason, version }: { to: string; reason: string; version: number }) =>
       client.reassign(openId!, to, reason, version),
     onSuccess: (done) => {
-      toast('Moved #' + done.number + ' to ' + done.responder.name + '.', 'success')
+      toast(
+        done.relinked_key
+          ? 'Sent #' + done.number + ' back to support.'
+          : 'Moved #' + done.number + ' to ' + done.responder.name + '.',
+        'success',
+      )
       openReport(null)
       return refresh()
     },

@@ -14,6 +14,7 @@ from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
 WITHDRAW_SWITCH = "issue_withdraw"
+RELINK_SWITCH = "issue_relink"
 RESPONDER_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 MAX_RESPONDERS = 50
 MAX_NAME_CHARS = 120
@@ -38,6 +39,7 @@ MOVE_SUPPORT_FOLLOW_UP = "support_follow_up"
 SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOPEN, MOVE_SUPPORT_FOLLOW_UP})
 MOVE_WITHDRAW = "withdraw"
 WITHDRAW_SEND_GRACE_SECONDS = 120
+MOVE_RELINK = "relink"
 
 REFUSED_NOT_TRIAGED = "not_triaged"
 REFUSED_CHANGED = "changed_meanwhile"
@@ -48,6 +50,8 @@ REFUSED_RESTRICTED = "restricted_report"
 REFUSED_TRACKER_UNAVAILABLE = "tracker_unavailable"
 REFUSED_DECLINED = "declined_by_support"
 REFUSED_WITHDRAWN = "withdrawn_from_support"
+REFUSED_WITHDRAW_PENDING = "withdraw_pending"
+REFUSED_RELINK_PENDING = "relink_pending"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
@@ -114,6 +118,13 @@ class InitialTriage:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class Reassigned:
+    version: int
+    withdrawn_key: str | None = None
+    relinked_key: str | None = None
+
+
 class TriageAnswerError(ValueError):
     pass
 
@@ -140,6 +151,12 @@ def withdraw_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(WITHDRAW_SWITCH))
+
+
+def relink_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(RELINK_SWITCH))
 
 
 def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
@@ -297,7 +314,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
-    if repo.released_cause(str(row["id"])) is not None:
+    if repo.held_by_release(str(row["id"])):
         return True
     triage = repo.get(str(row["id"]))
     if triage is not None:

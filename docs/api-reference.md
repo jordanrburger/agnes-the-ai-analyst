@@ -5197,10 +5197,15 @@ caller's own; `403 not_a_responder` for anyone in none. `POST
 rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
 `version`), and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
 responder with `{to, reason, version}`, answering `{number, version,
-responder, withdrawn_key}` or `409 changed_meanwhile` for a stale `version`.
-With the `issue_withdraw` switch on, moving a report the support tracker holds
-to a group or the coordinators withdraws it (`withdrawn_key` names the ticket);
-off, that move answers `409 withdraw_not_available`. A responder of
+responder, withdrawn_key, relinked_key}` or `409 changed_meanwhile` for a stale
+`version`. With the `issue_withdraw` switch on, moving a report the support
+tracker holds to a group or the coordinators withdraws it (`withdrawn_key`
+names the ticket); off, that move answers `409 withdraw_not_available`. With
+the `issue_relink` switch on, moving a report whose key support declined or
+was withdrawn to the support tracker sends it back (`relinked_key` names the
+released key; `409 withdraw_pending` while a withdraw waits for its answer,
+`409 relink_pending` for a move while the relink waits); off, that move
+answers `409 declined_by_support` or `409 withdrawn_from_support`. A responder of
 the report, and an admin, also gets its staff-only `triage` block on `GET
 /api/issues/{issue_id}`. All answer `404` while the `issue_responders`
 switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,

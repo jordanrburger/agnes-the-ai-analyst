@@ -577,7 +577,7 @@ def post_comment(
     return result
 
 
-def post_rebind(issue_id: str, from_key: str, issue_number: int) -> SendResult:
+def post_rebind(issue_id: str, from_key: str, issue_number: int, *, by: str | None = None) -> SendResult:
     payload: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "op": "rebind",
@@ -585,6 +585,8 @@ def post_rebind(issue_id: str, from_key: str, issue_number: int) -> SendResult:
         "from_key": from_key,
         "issue_number": int(issue_number),
     }
+    if by:
+        payload["by"] = by
     return _delivered_id(_post(payload, op="rebind"), "issue_key", op="rebind", ref=issue_id)
 
 
@@ -592,6 +594,7 @@ _WITHDRAW_BY_MAX_CHARS = 255
 _WITHDRAW_REASON_MAX_CHARS = 1000
 _WITHDRAW_OUTCOME_MAX_CHARS = 64
 _WITHDRAW_BY_FALLBACK = "an Agnes coordinator"
+_WITHDRAW_REASON_FALLBACK = "Left the support tracker while it was being filed"
 
 
 def post_withdraw(pending: dict[str, Any]) -> tuple[SendResult, str | None]:
@@ -603,7 +606,7 @@ def post_withdraw(pending: dict[str, Any]) -> tuple[SendResult, str | None]:
         "issue_number": int(pending["issue_number"]),
         "key": key,
         "by": (str(pending.get("actor_name") or "").strip() or _WITHDRAW_BY_FALLBACK)[:_WITHDRAW_BY_MAX_CHARS],
-        "reason": str(pending.get("reason") or "")[:_WITHDRAW_REASON_MAX_CHARS],
+        "reason": (str(pending.get("reason") or "").strip() or _WITHDRAW_REASON_FALLBACK)[:_WITHDRAW_REASON_MAX_CHARS],
     }
     answer = _post(payload, op="withdraw")
     if isinstance(answer, SendResult):
@@ -652,6 +655,51 @@ def _deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> b
 
 def deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
     return _guarded("withdraw", issue_id, lambda: _deliver_withdraw(issue_id, pending))
+
+
+def _relink_by(actor_name: Any) -> str | None:
+    name = str(actor_name or "").strip()
+    return name[:_WITHDRAW_BY_MAX_CHARS] if name and "@" not in name else None
+
+
+def _deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo()
+    pending = pending or triage.pending_relink(issue_id)
+    if pending is None:
+        return False
+    from_key = str(pending["from_key"])
+    result = post_rebind(issue_id, from_key, pending["issue_number"], by=_relink_by(pending.get("actor_name")))
+    if result.ok and result.external_id:
+        answered_key = result.external_id[:_WITHDRAW_BY_MAX_CHARS]
+        if not _repo().record_relink_answer(issue_id, from_key=from_key, answered_key=answered_key):
+            return False
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=None,
+            action="issue.external_relinked",
+            resource=issue_id,
+            params={"from_key": from_key, "external_key": answered_key},
+        )
+        from app.services.admin_queue_notify import request_linked_report_refresh
+
+        request_linked_report_refresh()
+        return True
+    if result.permanent_error:
+        triage.mark_relink_error(issue_id, from_key, error=result.permanent_error)
+        return False
+    if result.attempted:
+        attempts = triage.record_failed_relink_send(
+            issue_id, from_key, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support relink for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+    return False
+
+
+def deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
+    return _guarded("relink", issue_id, lambda: _deliver_relink(issue_id, pending))
 
 
 #: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.

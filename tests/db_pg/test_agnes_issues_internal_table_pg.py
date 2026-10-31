@@ -192,7 +192,7 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     assert not {
         c
         for c in columns
-        if "responder" in c or "triage" in c or "withdraw" in c or c in {"state", "confidence", "set_by", "version"}
+        if "responder" in c or "triage" in c or "withdraw" in c or "relink" in c or c in {"state", "confidence", "set_by", "version"}
     }
     detail = seeded_app_both["client"].get(f"/api/issues/{mine['id']}", headers={"Authorization": f"Bearer {token}"})
     assert detail.status_code == 200, detail.text
@@ -201,6 +201,7 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
         ("issue_triage", "issue_id"),
         ("issue_responder_moves", "issue_id"),
         ("issue_released_keys", "issue_id"),
+        ("issue_relinks", "issue_id"),
         ("issue_triage_rubric", "id"),
     ):
         sql = f"SELECT i.number FROM {ISSUES_ID} i JOIN {table} t ON t.{key} = i.id"

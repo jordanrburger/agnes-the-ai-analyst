@@ -15,11 +15,13 @@ from src.issue_triage import (
     REFUSED_DECLINED,
     REFUSED_RESTRICTED,
     REFUSED_TRACKER_UNAVAILABLE,
+    REFUSED_WITHDRAW_PENDING,
     REFUSED_WITHDRAWN,
     SUPPORT_MOVES,
     Responder,
     Rubric,
     load_rubric,
+    relink_on,
     resolve_responder,
     triage_on,
     withdraw_on,
@@ -54,9 +56,12 @@ def tracker_refusal(row: Mapping[str, Any]) -> str | None:
         return REFUSED_RESTRICTED
     from src.repositories import issue_triage_repo
 
-    cause = issue_triage_repo().released_cause(str(row["id"]))
-    if cause is not None:
-        return REFUSED_WITHDRAWN if cause == "withdraw" else REFUSED_DECLINED
+    released = issue_triage_repo().latest_release(str(row["id"]))
+    if released is not None:
+        if not relink_on():
+            return REFUSED_WITHDRAWN if released["cause"] == "withdraw" else REFUSED_DECLINED
+        if released["cause"] == "withdraw" and not (released["withdraw_answered_at"] or released["withdraw_error"]):
+            return REFUSED_WITHDRAW_PENDING
     cutover = support_config.cutover_at()
     if not support_config.outbound_can_reach_tracker() or cutover is None or row["created_at"] < cutover:
         return REFUSED_TRACKER_UNAVAILABLE
@@ -84,6 +89,25 @@ def _withdrawal_view(withdrawal: Mapping[str, Any] | None) -> dict[str, Any] | N
         "error": withdrawal.get("withdraw_error"),
         "released_at": withdrawal["released_at"],
         "answered_at": withdrawal.get("withdraw_answered_at"),
+    }
+
+
+def _relink_view(relink: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if relink is None:
+        return None
+    if relink.get("answered_at") is not None:
+        state = "answered"
+    elif relink.get("error"):
+        state = "refused"
+    else:
+        state = "sending"
+    return {
+        "from_key": relink["from_key"],
+        "state": state,
+        "answered_key": relink.get("answered_key"),
+        "error": relink.get("error"),
+        "relinked_at": relink["relinked_at"],
+        "answered_at": relink.get("answered_at"),
     }
 
 
@@ -171,6 +195,16 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         and withdrawal is None
         and withdraw_on()
     )
+    relink = repo.relink(str(row["id"]))
+    reassign_to = reassign_choices(rubric, row, triage.get("responder_id"))
+    relinks = (
+        any(r.kind == "support_tracker" for r in reassign_to)
+        and relink_on()
+        and (
+            repo.latest_release(str(row["id"])) is not None
+            or (relink is not None and relink.get("answered_at") is None and bool(relink.get("error")))
+        )
+    )
     return {
         "state": triage["state"],
         "version": int(triage["version"]),
@@ -189,9 +223,11 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
             }
             for m in moves
         ],
-        "reassign_to": [responder_ref(r) for r in reassign_choices(rubric, row, triage.get("responder_id"))],
+        "reassign_to": [responder_ref(r) for r in reassign_to],
         "withdraws": withdraws,
         "withdrawal": _withdrawal_view(withdrawal),
+        "relinks": relinks,
+        "relink": _relink_view(relink),
     }
 
 

@@ -1647,7 +1647,7 @@ The responder that takes every issue report nobody else does: when triage is uns
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:
-A support tracker key an issue report has let go of, when support declined the report or a coordinator withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder the coordinator picked.
+A support tracker key an issue report has let go of, when support declined the report or a coordinator withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder the coordinator picked. A relink lifts the release.
 _Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
 
 **Responder Queue**:
@@ -1659,7 +1659,7 @@ Moving an issue report from its responder to another one of the rubric, with a r
 _Avoid_: Transfer, forward, route (routing is what triage does)
 
 **Responder History**:
-The ordered record of an issue report's responders: each triage, reassign and decline, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it.
+The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it.
 _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 
 **Triage Health**:
@@ -1669,3 +1669,7 @@ _Avoid_: Triage dashboard, triage stats
 **Withdraw**:
 A reassign that takes an issue report back from the support tracker, to a group or the coordinators, by a coordinator or an admin. The report's ticket key is released at once, support is told to close the ticket as withdrawn, and the report's link to the ticket is cleared when support answers. The first of a decline and a withdraw that the instance records wins; the other changes nothing.
 _Avoid_: Recall, pull back, unlink (an unlink is an admin's repair of a wrong link and tells support nothing)
+
+**Relink**:
+A reassign that sends an issue report whose key is released, because support declined it or a coordinator withdrew it, back to the support tracker, by a coordinator or an admin. The release is lifted at once, support is asked to take the report again, and the report is linked to the key support answers: the same ticket reopened, or a follow-up ticket. Nothing files the report as a new ticket meanwhile. Shown in the responder history as "Sent to support again".
+_Avoid_: Re-file (a relink never files a second ticket for the report), rebind (the support tracker's operation a relink uses), send back

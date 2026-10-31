@@ -23,6 +23,7 @@ const STATUS_LABELS: Record<string, string> = {
   support_resolve: 'Resolved in the support tracker',
   support_reopen: 'Reopened in the support tracker',
   support_follow_up: 'Reopened on a follow-up support ticket',
+  relink: 'Sent to support again',
 }
 
 type Move = Triage['moves'][number]
@@ -72,6 +73,13 @@ function Reassign({
           {'Tracked as ' +
             detail.external_key +
             ". Moving it to a team withdraws it from support: support's ticket is closed as withdrawn, and nothing more is sent to it."}
+        </Note>
+      ) : null}
+      {triage.relinks ? (
+        <Note tone="neutral" id="iss-relink-note">
+          {
+            'Support no longer has this report. Moving it to the support tracker sends it back: support reopens its ticket, or opens a new one, and the report follows it here.'
+          }
         </Note>
       ) : null}
       <Label id="iss-reassign-to">Reassign to</Label>
@@ -154,6 +162,41 @@ function WithdrawalState({ withdrawal }: { withdrawal: Withdrawal }) {
   )
 }
 
+type Relink = NonNullable<Triage['relink']>
+
+function relinkAnswer(relink: Relink): string {
+  const key = relink.answered_key ?? relink.from_key
+  return key === relink.from_key
+    ? 'Sent to support again: support reopened ' + key + '.'
+    : 'Sent to support again: support took it as ' + key + ', following ' + relink.from_key + '.'
+}
+
+function RelinkState({ relink }: { relink: Relink }) {
+  if (relink.state === 'refused') {
+    return (
+      <Note
+        tone="neutral"
+        icon="danger"
+        id="iss-relink"
+        role="status"
+        heading="Support refused to take it back"
+        details={relink.error ? { summary: 'Technical details', body: relink.error } : undefined}
+      >
+        {'Nothing is sent to support meanwhile. Move it to the support tracker again to retry, or to a team.'}
+      </Note>
+    )
+  }
+  return (
+    <p className="tw:text-sm tw:text-muted-foreground" id="iss-relink" role="status">
+      {relink.state === 'sending'
+        ? 'Sending it back to support: waiting for support to take ' +
+          relink.from_key +
+          ' again. No new ticket is filed meanwhile.'
+        : relinkAnswer(relink)}
+    </p>
+  )
+}
+
 function History({ triage }: { triage: Triage }) {
   if (triage.moves.length === 0) return null
   return (
@@ -195,6 +238,10 @@ export function IssueResponderPanel({
           {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
         </h3>
         {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
+        {triage.relink &&
+        (triage.relink.state !== 'answered' || triage.moves.at(-1)?.move === 'relink') ? (
+          <RelinkState relink={triage.relink} />
+        ) : null}
         {triage.responder ? (
           <Reassign
             detail={detail}

@@ -659,7 +659,8 @@ withheld from outside services cannot go to the support tracker),
 was filed before its cutover, so the sender would never file it),
 `409 declined_by_support` (support declined it and released its key; sending
 it back needs a relink), `409 withdrawn_from_support` (the same, for a report
-withdrawn from support) and
+withdrawn from support), both only with `issue_relink` off,
+`409 withdraw_pending` and `409 relink_pending` (see Relink below) and
 `409 withdraw_not_available`: with the `issue_withdraw` switch off, a report
 already linked to a support tracker ticket cannot move elsewhere, because that
 withdraws it from the tracker. The filing write itself checks the hold, so a
@@ -716,13 +717,62 @@ after the answer, so both orders end the same); `already_resolved` or
 `already_closed` (support had finished with it; it is still withdrawn here).
 When the answer names another key (the intake followed a superseded ticket),
 that key is released too. A report withdrawn from support cannot be
-reassigned back to the support tracker (`409 withdrawn_from_support`) until
-relink exists. The reporter sees none of this: the report stays open, its
+reassigned back to the support tracker (`409 withdrawn_from_support`) unless
+`issue_relink` is on (Relink below). The reporter sees none of this: the report stays open, its
 tracker key is gone from the page once the link is cleared, and the reason
 lives in the responder history here and, on the support side, only in an
 internal note on the ticket (the support intake never posts it publicly). A reply sent in the moment the withdraw
 commits may still reach the ticket, where the intake refuses it for good once
 the ticket is withdrawn.
+
+**Relink.** Behind the `issue_relink` rollout switch (on top of responder
+queues and triage). Reassigning a report whose key is released, because
+support declined it or it was withdrawn, to the support tracker sends it back
+to support. In the reassign transaction, with the same version check, the
+report's release rows are deleted first, so every hold that reads them lets
+go (the reply and file queues, the immediate send, the filing hold, the
+resolve guard and the push's `released` check); the report gets a `relink`
+move with the reason and actor, and a row in `issue_relinks` naming the
+released key. While that row is unanswered the report has no key and no
+release, so the filing queue and the filing write skip it explicitly: a
+relink never files a second ticket for the report (the support intake refuses
+`op: "file"` for a withdrawn ticket anyway).
+
+- The outbound sender sends the support intake `op: "rebind"` with the report
+  id and number, `from_key` (the released key) and `by` (the actor's display
+  name, left out when the user has none or it looks like an email), right
+  after the reassign and from the `support-sync` retry worker until it gets an
+  answer, with the same two-minute first wait and backoff as the withdraw. A
+  declined ticket still resolved is reopened and answers its own key; a
+  declined ticket already closed, and any withdrawn ticket, get a follow-up
+  with a new key.
+- On the answer the report is linked to that key (`issue.external_relinked`
+  in the audit log), the key leaves `external_key_history` when it is the one
+  the report had, and the held replies and files are sent to it. A report
+  resolved here while the relink waited is not linked; the answer is logged.
+- A push of the reopened ticket, or of the follow-up, that lands before the
+  answer links the report to the key it carries (a report without a key takes
+  the key a push names); the answer then agrees with it.
+- A decline that support sent before the relink and sends again (the sweep
+  re-pushes it) is answered `stale` and changes nothing: the relink remembers
+  when the key was released, and a decline at or before that time is not
+  applied again. A new decline of the reopened ticket applies as usual.
+- A withdraw still waiting for its answer refuses the relink with
+  `409 withdraw_pending`: the withdraw's immediate send may already have
+  reached support, and a relink racing it could link the report to a ticket
+  that is withdrawn a moment later. Once support answers, the relink files a
+  follow-up for the withdrawn ticket. A refused withdraw does not block it.
+- While the relink waits, the report cannot move (`409 relink_pending`). A
+  non-retryable refusal is recorded on the relink and shown to staff; the
+  report stays held until it is moved again, to a team or to the support
+  tracker, which retries the relink.
+- A reply the support intake refused while a withdraw was landing is cleared
+  of that refusal when the withdraw's answer clears the link, and waits
+  unsent; a relink sends it to the ticket it binds, since the reporter wrote
+  it for support.
+
+The reporter sees the report linked again once support answers; the reason
+stays in the responder history, shown there as "Sent to support again".
 
 **What the filing tells the tracker.** While `issue_triage` is on, a report
 filed to the support tracker carries up to four lines in its `context`, worked

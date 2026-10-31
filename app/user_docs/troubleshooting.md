@@ -339,7 +339,10 @@ has turned on withdrawing reports from support, the coordinators also see and
 can reply to the reports support has, and can take one back by reassigning it
 to a team: support's ticket is closed as withdrawn, nothing more is sent to it, and the
 report shows whether support had already declined or resolved it. A report
-taken back from support is not sent to support again. You get an
+taken back from support, or one support declined, is not sent to support
+again unless your admin has also turned on sending reports back: then
+reassigning it to the support tracker sends it back, support reopens its
+ticket or opens a new one, and the report follows it. You get an
 item in your [Inbox](/inbox) when a report is assigned to your team.
 
 In a chat, you can also ask {{ brand }} to report the problem for you. A

@@ -7776,6 +7776,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "request."
             ),
         },
+        "issue_relink": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_relink", False),
+            "hint": (
+                "With responder queues on, reassigning a report support declined, or one withdrawn here, to the "
+                "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a "
+                "support intake that takes relinks. OFF by default. Takes effect on the next request."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),
