@@ -5,11 +5,14 @@ import {
   FacetChips,
   FacetFilter,
   IndexBody,
+  ListSearch,
   LoadMore,
   StateView,
   Timestamp,
   TitleCell,
   dayAfter,
+  lastDays,
+  parseDay,
   useFacetMenu,
   type Column,
   type DateRangeValue,
@@ -17,7 +20,7 @@ import {
   type Facet,
   type FacetSelection,
 } from '../../patterns'
-import { moveText } from '../issues/IssueResponderPanel'
+import { MOVE_KIND_LABELS, moveText } from '../issues/IssueResponderPanel'
 import type {
   HistoryFilters,
   ResponderHistory,
@@ -41,20 +44,6 @@ export const MOVE_KINDS = [
   'support_follow_up',
 ] as const
 
-const MOVE_KIND_LABELS: Record<string, string> = {
-  triage: 'Triaged',
-  triage_unsure: 'Triage unsure',
-  triage_failed: 'Triage failed',
-  reassign: 'Reassigned',
-  withdraw: 'Withdrawn from support',
-  relink: 'Sent to support again',
-  decline: 'Declined by support',
-  resolve: 'Resolved',
-  support_resolve: 'Resolved in the support tracker',
-  support_reopen: 'Reopened in the support tracker',
-  support_follow_up: 'Reopened on a follow-up support ticket',
-}
-
 const PERIOD_PRESETS = [
   { label: 'Last 7 days', days: 7 },
   { label: 'Last 30 days', days: HISTORY_DAYS },
@@ -67,28 +56,20 @@ export interface HistorySearch {
   until?: string
   responder?: string
   move?: string[]
+  q?: string
 }
 
 export type HistoryQuery = UseInfiniteQueryResult<InfiniteData<ResponderHistory>>
 
 const reportHref = (id: string) => `/admin/issues?report=${encodeURIComponent(id)}`
 
-function dayOf(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${date.getFullYear()}-${month}-${day}`
-}
-
 function startOf(day: string): string {
-  const [year = 0, month = 1, date = 1] = day.split('-').map(Number)
-  return new Date(year, month - 1, date).toISOString()
+  return (parseDay(day) ?? new Date()).toISOString()
 }
 
 export function historyPeriod(search: HistorySearch): DateRangeValue {
   if (search.since && search.until) return { since: search.since, until: search.until }
-  const today = new Date()
-  const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - HISTORY_DAYS)
-  return { since: dayOf(from), until: dayOf(today) }
+  return lastDays(HISTORY_DAYS)
 }
 
 export function historyFilters(search: HistorySearch): HistoryFilters {
@@ -98,6 +79,7 @@ export function historyFilters(search: HistorySearch): HistoryFilters {
     until: startOf(dayAfter(period.until)),
     responder: search.responder,
     move: search.move ?? [],
+    q: search.q?.trim() || undefined,
   }
 }
 
@@ -162,6 +144,12 @@ function facetsFor(responders: ResponderHistorySummary[]): Facet<never>[] {
   ]
 }
 
+const MOVES = { one: 'move', other: 'moves' }
+
+function isFiltered(search: HistorySearch): boolean {
+  return Boolean(search.responder || search.move?.length || search.q?.trim())
+}
+
 type SetSearch = (patch: Partial<HistorySearch>) => void
 type HistoryHref = (patch: Partial<HistorySearch>) => string
 
@@ -169,10 +157,12 @@ function MovesToolbar({
   responders,
   search,
   setSearch,
+  total,
 }: {
   responders: ResponderHistorySummary[]
   search: HistorySearch
   setSearch: SetSearch
+  total: number
 }) {
   const menu = useFacetMenu()
   const facets = facetsFor(responders)
@@ -187,6 +177,13 @@ function MovesToolbar({
     })
   return (
     <>
+      <ListSearch
+        count={total}
+        noun={MOVES}
+        value={search.q ?? ''}
+        onChange={(q) => setSearch({ q: q || undefined })}
+        placeholder="Search report titles or #number"
+      />
       <FacetFilter<never>
         label="Filter moves"
         facets={facets}
@@ -275,7 +272,9 @@ export function historySections({
   hrefFor,
 }: HistoryContext): DetailSection[] {
   const first = query.isPlaceholderData ? undefined : query.data?.pages[0]
-  const responders = query.data?.pages[0]?.responders ?? []
+  const shown = query.data?.pages[0]
+  const responders = shown?.responders ?? []
+  const filtered = isFiltered(search)
   return [
     {
       id: 'history',
@@ -296,15 +295,18 @@ export function historySections({
       id: 'moves',
       title: 'Moves',
       meta: first
-        ? `${first.total} ${first.total === 1 ? 'move' : 'moves'} in the period, newest first.`
+        ? `${first.total} ${first.total === 1 ? MOVES.one : MOVES.other} ${filtered ? 'match' : 'in the period'}, newest first.`
         : undefined,
-      actions: <MovesToolbar responders={responders} search={search} setSearch={setSearch} />,
-      body: (
-        <MovesTable
-          query={query}
-          filtered={Boolean(search.responder) || Boolean(search.move?.length)}
-        />
-      ),
+      actions:
+        filtered || (shown && shown.total > 0) ? (
+          <MovesToolbar
+            responders={responders}
+            search={search}
+            setSearch={setSearch}
+            total={shown?.total ?? 0}
+          />
+        ) : undefined,
+      body: <MovesTable query={query} filtered={filtered} />,
       footer: (
         <>
           Also: <code>agnes admin issue triage-history</code>.

@@ -342,17 +342,26 @@ def _move_line(m: dict) -> str:
 
 @admin_issue_app.command("triage-history")
 def triage_history(
-    since: str | None = typer.Option(None, "--since", help="Start of the period, ISO 8601; default 30 days ago"),
+    since: str | None = typer.Option(
+        None, "--since", help="Start of the period, ISO 8601; default 30 days before --until"
+    ),
     until: str | None = typer.Option(None, "--until", help="End of the period, ISO 8601; default now"),
     responder: str | None = typer.Option(None, "--responder", help="Only moves to or from this responder id"),
     move: list[str] | None = typer.Option(None, "--move", help="Only this move kind; repeat for several"),
+    search: str | None = typer.Option(None, "--search", help="Only reports whose title holds every word, or #N"),
     limit: int = typer.Option(100, "--limit", help="Moves to show, at most 500"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show which reports went to which responder over a period, and how they moved."""
     params: dict = {"limit": limit, "move": move or []}
-    for key, value in (("since", since), ("until", until), ("responder", responder), ("cursor", cursor)):
+    for key, value in (
+        ("since", since),
+        ("until", until),
+        ("responder", responder),
+        ("q", search),
+        ("cursor", cursor),
+    ):
         if value:
             params[key] = value
     resp = api_get("/api/admin/issue-triage/history", params=params)
@@ -366,13 +375,17 @@ def triage_history(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"From {body['since']} to {body['until']}")
-    typer.echo(f"{'Responder':<30} {'received':>9} {'passed on':>10} {'declined':>9} {'withdrawn':>10} {'resolved':>9}")
+    if body["responders"]:
+        typer.echo(
+            f"{'Responder':<30} {'received':>9} {'passed on':>10} {'declined':>9} {'withdrawn':>10} {'resolved':>9}"
+        )
     for r in body["responders"]:
         typer.echo(
             f"{_fit(r['name'], 30):<30} {r['received']:>9} {r['passed_on']:>10} {r['declined']:>9} "
             f"{r['withdrawn']:>10} {r['resolved']:>9}"
         )
-    typer.echo(f"Moves: {len(body['moves'])} of {body['total']}, newest first")
+    total = body.get("total")
+    typer.echo(f"Moves: {len(body['moves'])}" + (f" of {total}" if total is not None else "") + ", newest first")
     for m in body["moves"]:
         typer.echo(_move_line(m))
     if body.get("next_cursor"):

@@ -118,13 +118,15 @@ def _relink_view(relink: Mapping[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
-    if responder_id is None:
-        return None
+def responder_name(rubric: Rubric, responder_id: str) -> str:
     if responder_id == DEFAULT_RESPONDER_ID:
         return DEFAULT_RESPONDER_NAME
     named = rubric.responder(responder_id)
     return named.name if named else responder_id
+
+
+def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
+    return None if responder_id is None else responder_name(rubric, responder_id)
 
 
 def _utc(value: datetime) -> str:
@@ -210,10 +212,6 @@ def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[s
         }
         for m in moves
     ]
-
-
-def responder_name(rubric: Rubric, responder_id: str) -> str:
-    return _name_of(rubric, responder_id) or responder_id
 
 
 def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:

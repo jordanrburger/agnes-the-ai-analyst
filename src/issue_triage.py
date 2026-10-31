@@ -7,7 +7,7 @@ import threading
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, get_args
 
 from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
@@ -40,19 +40,20 @@ SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOP
 MOVE_WITHDRAW = "withdraw"
 WITHDRAW_SEND_GRACE_SECONDS = 120
 MOVE_RELINK = "relink"
-HISTORY_MOVES = (
-    MOVE_TRIAGE,
-    MOVE_UNSURE,
-    MOVE_FAILED,
-    MOVE_REASSIGN,
-    MOVE_WITHDRAW,
-    MOVE_RELINK,
-    MOVE_DECLINE,
-    MOVE_RESOLVE,
-    MOVE_SUPPORT_RESOLVE,
-    MOVE_SUPPORT_REOPEN,
-    MOVE_SUPPORT_FOLLOW_UP,
-)
+HistoryMove = Literal[
+    "triage",
+    "triage_unsure",
+    "triage_failed",
+    "reassign",
+    "withdraw",
+    "relink",
+    "decline",
+    "resolve",
+    "support_resolve",
+    "support_reopen",
+    "support_follow_up",
+]
+HISTORY_MOVES: tuple[str, ...] = get_args(HistoryMove)
 RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
 PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)
 RESOLVED_MOVES = (MOVE_RESOLVE, MOVE_SUPPORT_RESOLVE)

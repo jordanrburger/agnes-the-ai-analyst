@@ -8439,7 +8439,8 @@ def register_foundation_tools(
         since: str | None = None,
         until: str | None = None,
         responder: str | None = None,
-        moves: list[str] | None = None,
+        move: list[str] | None = None,
+        search: str | None = None,
         limit: int = 100,
         cursor: str | None = None,
     ) -> dict:
@@ -8449,16 +8450,23 @@ def register_foundation_tools(
             since: Start of the period, ISO 8601. Default 30 days before ``until``.
             until: End of the period, exclusive, ISO 8601. Default now.
             responder: Only moves to or from this responder id (``default`` is the coordinators).
-            moves: Only these move kinds (triage, triage_unsure, triage_failed, reassign, withdraw, relink,
+            move: Only these move kinds (triage, triage_unsure, triage_failed, reassign, withdraw, relink,
                 decline, resolve, support_resolve, support_reopen, support_follow_up).
+            search: Only reports whose title holds every word, case-insensitive; ``#42`` also matches report 42.
             limit: Moves per page, at most 500.
             cursor: ``next_cursor`` of the previous page.
 
         Mirrors ``GET /api/admin/issue-triage/history`` and ``agnes admin issue triage-history``.
         Hidden while the ``issue_triage`` switch is off.
         """
-        params: dict[str, Any] = {"limit": limit, "move": moves or []}
-        for key, value in (("since", since), ("until", until), ("responder", responder), ("cursor", cursor)):
+        params: dict[str, Any] = {"limit": limit, "move": move or []}
+        for key, value in (
+            ("since", since),
+            ("until", until),
+            ("responder", responder),
+            ("q", search),
+            ("cursor", cursor),
+        ):
             if value:
                 params[key] = value
         async with _self_call_client() as c:

@@ -16,6 +16,7 @@ export interface HistoryFilters {
   until: string
   responder?: string
   move: string[]
+  q?: string
 }
 
 export function issueTriageApi(api: ApiClient) {
@@ -30,6 +31,7 @@ export function issueTriageApi(api: ApiClient) {
               until: filters.until,
               responder: filters.responder,
               move: filters.move,
+              q: filters.q,
               limit: HISTORY_PAGE,
               cursor: cursor ?? undefined,
             },

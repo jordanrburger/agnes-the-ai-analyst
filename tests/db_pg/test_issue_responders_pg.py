@@ -512,11 +512,15 @@ def test_admins_read_which_reports_went_to_whom_and_how_they_moved(env):
     first = _get(env, f"{path}?limit=2", env["admin_token"]).json()
     rest = _get(env, f"{path}?limit=3&cursor={first['next_cursor']}", env["admin_token"]).json()
     assert [m["id"] for m in first["moves"] + rest["moves"]] == [m["id"] for m in body["moves"]]
+    assert (rest["next_cursor"], rest["total"], rest["responders"]) == (None, None, [])
+    found = _get(env, f"{path}?q=%23{moved['number']}", env["admin_token"]).json()
+    assert [m["move"] for m in found["moves"]] == ["resolve", "reassign", "triage"]
     future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     later = _get(env, f"{path}?since={future.replace('+', '%2B')}&until=2999-01-01T00:00:00Z", env["admin_token"])
     assert later.json()["total"] == 0 and set(counts) == {r["id"] for r in later.json()["responders"]}
 
-    assert _get(env, f"{path}?move=nope", env["admin_token"]).json()["detail"]["error"] == "invalid_move"
+    assert _get(env, f"{path}?move=nope", env["admin_token"]).status_code == 422
+    assert _get(env, f"{path}?cursor=irm_gone", env["admin_token"]).json()["detail"]["error"] == "invalid_cursor"
     assert _get(env, path, env["member"]).status_code == 403
     env["flags"]["issue_triage"] = False
     assert _get(env, path, env["admin_token"]).status_code == 404

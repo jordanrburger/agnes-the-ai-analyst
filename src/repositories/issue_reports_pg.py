@@ -52,6 +52,13 @@ from src.repositories.issue_triage_pg import (
 
 logger = logging.getLogger(__name__)
 
+HISTORY_SEARCH_TERMS = 8
+
+
+class UnknownHistoryCursor(LookupError):
+    pass
+
+
 #: Whether an upload may already be on the tracker. Not only "it has an id":
 #: a send that timed out counts as a transient failure and leaves the id NULL,
 #: yet the tracker may have stored the file before the answer was lost. So
@@ -407,11 +414,12 @@ class IssueReportsPgRepository:
         until: datetime,
         responder_id: str | None = None,
         moves: Sequence[str] = (),
+        search: str | None = None,
         limit: int,
         cursor: str | None = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
-    ) -> tuple[list[dict[str, Any]], int]:
+    ) -> tuple[list[dict[str, Any]], int | None]:
         where, params = self._history_where(since, until, exclude_surface, exclude_pages)
         if responder_id:
             where += " AND (m.to_responder_id = :responder OR m.from_responder_id = :responder)"
@@ -419,11 +427,28 @@ class IssueReportsPgRepository:
         if moves:
             where += " AND m.move = ANY(:moves)"
             params["moves"] = list(moves)
+        for i, term in enumerate((search or "").split()[:HISTORY_SEARCH_TERMS]):
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params[f"term{i}"] = f"%{escaped}%"
+            number = term.removeprefix("#")
+            if number.isascii() and number.isdigit() and len(number) <= 9:
+                where += f" AND (r.title ILIKE :term{i} ESCAPE '\\' OR r.number = :number{i})"
+                params[f"number{i}"] = int(number)
+            else:
+                where += f" AND r.title ILIKE :term{i} ESCAPE '\\'"
         source = f"FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id WHERE {where}"
         page = source
         if cursor:
             page += " AND (m.created_at, m.id) < (SELECT created_at, id FROM issue_responder_moves WHERE id = :cursor)"
         with self._engine.connect() as conn:
+            if (
+                cursor
+                and conn.execute(
+                    sa.text("SELECT 1 FROM issue_responder_moves WHERE id = :cursor"), {"cursor": cursor}
+                ).first()
+                is None
+            ):
+                raise UnknownHistoryCursor(cursor)
             rows = (
                 conn.execute(
                     sa.text(
@@ -439,8 +464,8 @@ class IssueReportsPgRepository:
                 .mappings()
                 .all()
             )
-            total = conn.execute(sa.text(f"SELECT count(*) {source}"), params).scalar_one()
-        return [dict(r) for r in rows], int(total)
+            total = None if cursor else int(conn.execute(sa.text(f"SELECT count(*) {source}"), params).scalar_one())
+        return [dict(r) for r in rows], total
 
     def responder_summary(
         self,

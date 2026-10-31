@@ -36,6 +36,7 @@ export const Route = createFileRoute('/admin/issues_/triage')({
         ? String(raw.responder)
         : undefined,
     move: moves(raw.move),
+    q: typeof raw.q === 'string' && raw.q ? raw.q : undefined,
   }),
   component: AdminIssueTriageRoute,
 })
@@ -93,7 +94,11 @@ function AdminIssueTriageRoute() {
           query: history,
           search,
           setSearch: (patch) =>
-            navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...patch }) }),
+            navigate({
+              replace: 'q' in patch,
+              resetScroll: false,
+              search: (prev) => ({ ...prev, ...patch }),
+            }),
           hrefFor: (patch) => hrefFor(search, patch),
         }),
       ]}
