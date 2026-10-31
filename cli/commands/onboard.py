@@ -836,7 +836,7 @@ def _step_marketplace(*, workspace: Path, quiet: bool, clients: list[str] | None
         return _row(
             "marketplace",
             "failed",
-            f"`agnes refresh-marketplace --bootstrap` exited {code} — re-run it on its own to see the git output.",
+            f"`agnes refresh-marketplace --bootstrap` exited {code} — re-run it on its own to see the error.",
         )
 
 
