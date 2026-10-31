@@ -193,7 +193,10 @@ def test_collection_return_rechecks_direct_membership_without_changing_document_
     assert parent["title"] not in disabled.text
 
 
-def test_optional_collection_never_challenges_or_grants_member_authority(client, published, reader_collection):
+def test_optional_collection_never_challenges_or_grants_member_authority(
+    client, published, reader_collection, monkeypatch
+):
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
     parent, _ = reader_collection
     member = published["artifact"]
     path = f"/p/{member['share_id']}?collection={parent['share_id']}"
@@ -217,7 +220,7 @@ def test_optional_collection_never_challenges_or_grants_member_authority(client,
     published["service"].set_visibility(actor={"id": OWNER}, artifact_id=parent["id"], visibility="public")
     published["service"].set_visibility(actor={"id": OWNER}, artifact_id=member["id"], visibility="instance")
     denied_member = client.get(path, headers={"Accept": "application/json"})
-    assert denied_member.status_code == 401
+    assert denied_member.status_code == 401, denied_member.text
     assert denied_member.json()["error"] == "authentication_required"
 
 
