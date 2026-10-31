@@ -362,7 +362,7 @@ export function useArtifactDetailPage(
                   <PagesSection
                     client={client}
                     artifactId={artifactId}
-                    canEdit={can.manage}
+                    canEdit={can.manage && artifact.status !== 'final'}
                     pageId={search.page}
                     onSelectPage={(pageId) => {
                       void navigate({
