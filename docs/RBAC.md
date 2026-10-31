@@ -552,6 +552,30 @@ same rule: only the owner takes, renews, releases or force-releases it, through
 the owner reader. There is no admin route to it, so an admin can neither free
 nor take a person's lease; their own calls reach only their own repository.
 
+### Contributed channels and Collaborative Sessions: who runs the channel's agent
+
+In a contributed channel (`context_mode: contributed`, which every
+Collaborative Session is; switch `channel_shared_context`), any current member
+may make the channel's agent answer, without a grant of their own on that
+agent. This was ruled on 31 Oct 2026 and differs from a team channel, where a
+member without access to the agent gets `403 mention_requires_agent_access`.
+It does not widen anyone's access:
+
+- **The agent's own authority is never used.** In such a channel the agent's
+  reach is replaced by what the members contribute (`contributed_reach` in
+  `src/chat_channels/contributions.py`). It sees none of the agent's or its
+  owner's data, only the items members brought.
+- **The agent's owner must opt in.** The owner must have allowed the agent in
+  channels (`allow_in_channels`). Promotion never turns that on for them.
+- **Each contribution runs as its contributor, checked at every use.** A lent
+  harness offers only the read-only tools, tables, collections and Store
+  skills its lender picked, and each use is decided against the lender's guard
+  rails. It never carries the lender's memory notes, standing instructions or
+  Personal Knowledge Repository, and no channel accepts a memory note captured
+  from a repository.
+- **Member sessions are private.** A Collaborative Session's member session is
+  read only by its member (`404 thread_not_found` for anyone else).
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate
