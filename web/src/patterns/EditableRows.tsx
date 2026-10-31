@@ -1,6 +1,6 @@
-import { Alert, Button, Checkbox, Combobox, Table, TextInput } from '@keboola/design'
+import { Alert, Button, Checkbox, Combobox, SearchInput, Table, TextInput } from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { matchesAllTerms } from './quickFilter'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from './quickFilter'
 import './patterns.css'
 import { Segmented } from './Segmented'
 
@@ -60,6 +60,7 @@ export interface EditableRowsProps<R> {
   onChange?: (entries: EditableRowEntry<R>[], invalid: number) => void
   onDirtyChange?: (dirty: boolean) => void
   disabled?: boolean
+  search?: { value: string; onChange: (value: string) => void; searchText: (row: R, values: RowValues) => string | string[] }
 }
 
 type CellErrors = Record<string, Record<string, string>>
@@ -187,6 +188,7 @@ export function EditableRows<R>({
   onChange,
   onDirtyChange,
   disabled = false,
+  search,
 }: EditableRowsProps<R>) {
   const idPrefix = useId()
   const [edits, setEdits] = useState<Readonly<Record<string, RowValues>>>({})
@@ -285,6 +287,8 @@ export function EditableRows<R>({
   const invalid = shown ? errorCount(shown) : 0
   return (
     <div className="editable-rows">
+      {search && (entries.length > QUICK_FILTER_THRESHOLD || search.value.trim()) && <SearchInput aria-label={`Find ${label.toLowerCase()}`} placeholder="Find a row" value={search.value} onValueChange={search.onChange} />}
+      {search && !entries.some(({ row, values }) => matchesAllTerms(search.searchText(row, values), search.value)) && <div className="editable-rows__empty">No rows match. Clear the search to see every row.</div>}
       {entries.length === 0 ? (
         <div className="editable-rows__empty">{empty}</div>
       ) : (
@@ -304,7 +308,7 @@ export function EditableRows<R>({
               </tr>
             </thead>
             <Table.Body>
-              {entries.map(({ row, values }) => {
+              {entries.filter(({ row, values }) => !search || matchesAllTerms(search.searchText(row, values), search.value)).map(({ row, values }) => {
                 const cells = normalised(columns, values)
                 const key = rowKey(row)
                 const name = rowLabel(row)

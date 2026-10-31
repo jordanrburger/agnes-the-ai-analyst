@@ -180,6 +180,7 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      collection_reader_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),

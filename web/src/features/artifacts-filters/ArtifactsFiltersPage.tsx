@@ -100,6 +100,7 @@ import { findSystem, SystemsList, systemSel } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
+import { NewCollectionDialog } from './NewCollectionDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { CollaboratorsEditor } from '../data-app-detail/collaborators'
@@ -256,6 +257,7 @@ export interface ArtifactsFiltersPageProps {
 }
 
 export interface ArtifactSettings {
+  collection_reader_enabled?: boolean
   web_editor?: boolean
   static_previews?: boolean
   public_links: boolean
@@ -756,6 +758,7 @@ export function ArtifactsFiltersPage({
     onError: (error) => toast.error(readableError(error)),
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
+  const [newCollectionOpen, setNewCollectionOpen] = useState(false)
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -1130,6 +1133,7 @@ export function ArtifactsFiltersPage({
           <>
             <NewReportButton />
             <NewArtifactButton />
+            {instanceSettings?.collection_reader_enabled && !isLibrary && <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>New collection</Button>}
             {askToMake}
           </>
         ),
@@ -1149,6 +1153,7 @@ export function ArtifactsFiltersPage({
         <>
           <NewReportButton />
           <NewArtifactButton />
+          {instanceSettings?.collection_reader_enabled && !isLibrary && <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>New collection</Button>}
           {askToMake}
         </>
       ),
@@ -1811,6 +1816,7 @@ export function ArtifactsFiltersPage({
         action={{
           label: 'New',
           menu: [
+            ...(instanceSettings?.collection_reader_enabled && !isLibrary ? [{ label: 'New collection', onClick: () => { newArtifactOpener.current = dialogOpener(); setNewCollectionOpen(true) } }] : []),
             ...(!lookNext && !appsMerged
               ? [
                   { label: 'New artifact', onClick: openNewArtifactDialog },
@@ -2242,6 +2248,7 @@ export function ArtifactsFiltersPage({
             window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
           }}
         />
+        {newCollectionOpen && instanceSettings?.collection_reader_enabled && <NewCollectionDialog client={client} onClose={() => { setNewCollectionOpen(false); window.setTimeout(() => newArtifactOpener.current?.focus(), 0) }} onCreated={(artifact) => { setNewCollectionOpen(false); window.location.assign(`/artifacts/${encodeURIComponent(artifact.id)}`) }} />}
         <NewArtifactDialog
           open={newArtifactOpen}
           onOpenChange={(next) => {

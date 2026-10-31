@@ -126,6 +126,10 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   collectionMembers: (id: string) =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/collection-members', path(id))),
+  collectionCuration: (id: string) =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/collection-curation', path(id))),
+  saveCollectionCuration: (id: string, body: components['schemas']['CollectionCurationInput']) =>
+    unwrap(api.PUT('/api/artifacts/{artifact_id}/collection-curation', { ...path(id), body })),
   collections: (id: string) =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/collections', path(id))),
   setCollection: (id: string, enabled: boolean) =>

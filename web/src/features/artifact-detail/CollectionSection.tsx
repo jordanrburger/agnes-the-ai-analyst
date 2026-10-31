@@ -4,17 +4,22 @@ import { useState } from 'react'
 import { TitleCell, ConfirmAction, IndexSection, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
+import { CollectionCuration } from './CollectionCuration'
 
 export function CollectionSection({
   client,
   artifactId,
   enabled,
   canEdit,
+  readerEnabled,
+  readerUrl,
 }: {
   client: ArtifactDetailApi
   artifactId: string
   enabled: boolean
   canEdit: boolean
+  readerEnabled: boolean
+  readerUrl: string
 }) {
   const cache = useQueryClient()
   const [search, setSearch] = useState('')
@@ -70,6 +75,7 @@ export function CollectionSection({
           Use as a collection homepage
         </Button>
       )}
+      {enabled && readerEnabled && canEdit && <CollectionCuration client={client} artifactId={artifactId} readerUrl={readerUrl} members={members.data} />}
       {enabled && (
         <IndexSection
           title="Artifacts in this collection"
@@ -93,7 +99,7 @@ export function CollectionSection({
                 id: 'title',
                 header: 'Artifact',
                 cell: (row) => (
-                  <TitleCell href={`/artifacts/${encodeURIComponent(row.id)}`} title={row.title} />
+                  <TitleCell href={readerEnabled && row.url ? row.url : `/artifacts/${encodeURIComponent(row.id)}`} title={row.title} />
                 ),
               },
             ],
@@ -101,6 +107,7 @@ export function CollectionSection({
               menu: (row) =>
                 canEdit
                   ? [
+                      { label: 'Edit artifact', href: `/artifacts/${encodeURIComponent(row.id)}` },
                       {
                         label: 'Remove from collection',
                         danger: true,
@@ -182,7 +189,7 @@ export function CollectionSection({
               id: 'title',
               header: 'Collection',
               cell: (row) => (
-                <TitleCell href={`/artifacts/${encodeURIComponent(row.id)}`} title={row.title} />
+                <TitleCell href={readerEnabled && row.url ? row.url : `/artifacts/${encodeURIComponent(row.id)}`} title={row.title} />
               ),
             },
           ],
