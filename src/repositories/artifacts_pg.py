@@ -2106,6 +2106,15 @@ class ArtifactsPgRepository:
             )
         return _row(row)
 
+    def count_for_owner(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM artifacts WHERE owner_user_id = :owner"),
+                    {"owner": owner_user_id},
+                ).scalar_one()
+            )
+
     def count_chat_pins(self, owner_user_id: str) -> int:
         with self._engine.connect() as conn:
             return int(

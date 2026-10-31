@@ -10661,7 +10661,7 @@ With super admin mode on, an admin who is not a super admin cannot act on a prot
 
 - /api/users
 - /api/users/summary
-- /api/users/{user_id}
+- /api/users/{user_id} — `DELETE` (admin) → `204`. `409` for your own account, for the last active admin, and for a person who still owns artifacts (trashed ones included) or design systems: the detail names how many of each, and an admin transfers or deletes them first. The ownership check runs before a `?hard=true` purge stops anything.
 - /api/users/{user_id}/activate
 - /api/users/{user_id}/deactivate
 - /api/users/{user_id}/identity-relink
