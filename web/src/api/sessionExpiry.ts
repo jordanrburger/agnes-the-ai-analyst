@@ -10,8 +10,12 @@ export function watchSessionExpiry(leave: Leave): void {
   watch.left = false
 }
 
+const sameOrigin = (response: Response) =>
+  !response.url || new URL(response.url).origin === window.location.origin
+
 function expired(response: Response, headers: Headers): void {
-  if (response.status !== 401 || headers.has('Authorization') || !watch.leave || watch.left) return
+  if (!watch.leave || watch.left || response.status !== 401) return
+  if (headers.has('Authorization') || !sameOrigin(response)) return
   watch.left = true
   watch.leave(loginHref(window.location.pathname, window.location.search))
 }
@@ -28,6 +32,9 @@ export async function sessionFetch(
   init?: RequestInit,
 ): Promise<Response> {
   const response = await fetch(input, init)
-  expired(response, new Headers(init?.headers))
+  expired(
+    response,
+    new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)),
+  )
   return response
 }
