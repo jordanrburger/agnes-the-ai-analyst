@@ -40420,6 +40420,11 @@ export interface components {
              * @description Editors only: the reminder agent's slug.
              */
             remind_agent_ref?: string | null;
+            /**
+             * Settings Redesign Enabled
+             * @default false
+             */
+            settings_redesign_enabled: boolean;
             /** Shared Groups */
             shared_groups?: components["schemas"]["ArtifactSharedGroup"][];
             /** Summary Ai Available */

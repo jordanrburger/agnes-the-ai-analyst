@@ -45,6 +45,28 @@ describe('artifact settings', () => {
     ).not.toHaveProperty('expiry_reminder_days')
   })
 
+  it('changes status only when explicitly edited in the settings panel', () => {
+    const initial = lifecycleValues(artifact({ status: 'draft' }), '')
+    const reminderEdit = { ...initial, expiry_remind_editors: true }
+    expect(lifecycleBody(reminderEdit, initial, false, true, true)).not.toHaveProperty('status')
+    expect(lifecycleBody({ ...initial, status: 'final' }, initial, false, true, true).status).toBe(
+      'final',
+    )
+    expect(lifecycleBody(reminderEdit, initial, false, true).status).toBe('draft')
+    const final = lifecycleValues(artifact({ status: 'final' }), '')
+    const readonlyStatus = { ...final }
+    delete readonlyStatus.status
+    const updated = lifecycleBody(
+      { ...readonlyStatus, expires_at: '2026-12-31' },
+      final,
+      false,
+      true,
+      true,
+    )
+    expect(updated).not.toHaveProperty('status')
+    expect(updated.expires_at).toBe('2026-12-31')
+  })
+
   it('hides the shortcuts that are unticked', () => {
     const items = [item('versions'), item('markdown')]
     expect(

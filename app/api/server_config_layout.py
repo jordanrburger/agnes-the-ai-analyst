@@ -3940,6 +3940,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_settings_redesign": {
+        "label": "Focused artifact settings",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Configure reader tools and lifecycle in a focused panel. Final marks a completed creation phase "
+        "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
+        "control": "toggle",
+    },
     "features.artifact_collection_reader": {
         "label": "Published Artifact Collections",
         "area": "integrations",

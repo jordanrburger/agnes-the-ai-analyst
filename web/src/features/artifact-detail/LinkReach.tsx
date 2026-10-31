@@ -52,7 +52,7 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
   const save = useMutation({
     mutationFn: () => saveReach(client, artifact, reach, requirePassword, password),
     onSuccess: () => {
-      toast.success('Access saved')
+      toast.success('Link access saved')
       setPassword('')
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },

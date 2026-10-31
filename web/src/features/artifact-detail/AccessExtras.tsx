@@ -43,6 +43,10 @@ export function AccessExtras({
   useEffect(() => onDirtyChange(anyDirty), [anyDirty, onDirtyChange])
   return (
     <div className="tw:flex tw:flex-col tw:text-sm" style={{ gap: 20, marginTop: 16 }}>
+      <p className="tw:m-0 tw:text-muted-foreground">
+        Groups, people, link access and comment rules are saved separately. Save each section you
+        change.
+      </p>
       {state.data ? (
         <PeopleGrants
           client={client}

@@ -1824,7 +1824,7 @@ def settings(
     artifact_id: str = _ARTIFACT_REF,
     title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
     status: str | None = typer.Option(
-        None, "--status", help="draft | final (final freezes versions; comments stay open)"
+        None, "--status", help="draft | final (Final editing follows the instance lifecycle policy; comments stay open)"
     ),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
     audience: str | None = typer.Option(
@@ -2532,7 +2532,7 @@ def webhook_add(
     events: str = typer.Option(
         "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment,expiry (expiry: the scheduled expiry reminder)",
+        help="Comma-separated subset of read,version,comment,expiry,final (final: opt-in creation-phase completion, when enabled)",
     ),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
     header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),

@@ -21,7 +21,7 @@ export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesPr
   const save = useMutation({
     mutationFn: () => client.updateSettings(artifact.id, rules),
     onSuccess: () => {
-      toast.success('Access saved')
+      toast.success('Comment rules saved')
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
   })

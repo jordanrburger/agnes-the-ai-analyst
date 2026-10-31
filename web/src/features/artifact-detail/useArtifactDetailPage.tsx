@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -30,6 +30,8 @@ import { LabelsSection } from './LabelsSection'
 import { atLeast, listHref, metaLine, plural, reachLabel, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
 import { ShareLinks } from './ShareLinks'
+import { SettingsPanel } from './SettingsPanel'
+import { settingsSectionForHash } from './settings'
 import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
@@ -77,6 +79,7 @@ export function useArtifactDetailPage(
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const locationHash = useRouterState({ select: (state) => state.location.hash })
   const page = useQuery({
     queryKey: KEYS.detail(artifactId),
     queryFn: async (): Promise<ArtifactPage> => {
@@ -121,12 +124,46 @@ export function useArtifactDetailPage(
     queryFn: () => client.watches(artifactId),
     enabled: page.data !== undefined,
   })
-  const settings = useSettingsSections(client, artifactId)
+  const redesigned = Boolean(page.data?.context.settings_redesign_enabled)
+  const settings = useSettingsSections(client, artifactId, redesigned)
+  const [settingsSection, setSettingsSection] = useState<string | null>(null)
+  const [settingsNavigation, setSettingsNavigation] = useState<{
+    section: string | null
+    after?: () => void
+  } | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
+
+  const changeSettings = (section: string | null, after?: () => void) => {
+    if (section === settingsSection && !after) return
+    if (settings.dirty) setSettingsNavigation({ section, after })
+    else {
+      setSettingsSection(section)
+      after?.()
+    }
+  }
+  const settingsNavigationRef = useRef(changeSettings)
+  settingsNavigationRef.current = changeSettings
+  const settingsAvailable = redesigned && manager && page.data?.artifact.status !== 'trashed'
+  const shareAvailable = redesigned && owner && page.data?.artifact.status !== 'trashed'
+  const chatAvailable = Boolean(page.data?.context.chat_switch)
+  useEffect(() => {
+    if (!redesigned) return
+    const openAnchor = () => {
+      const section = settingsSectionForHash(window.location.hash, chatAvailable)
+      if (settingsAvailable && section) settingsNavigationRef.current(section)
+      else if (shareAvailable && window.location.hash === '#pd-access')
+        settingsNavigationRef.current(null, () => setShareOpen(true))
+      else settingsNavigationRef.current(null)
+    }
+    openAnchor()
+    window.addEventListener('hashchange', openAnchor)
+    return () => window.removeEventListener('hashchange', openAnchor)
+  }, [redesigned, settingsAvailable, shareAvailable, chatAvailable, locationHash])
 
   const showDecision = (id: string) => {
     if (window.location.hash === `#${DECISIONS_ANCHOR}`)
@@ -194,6 +231,15 @@ export function useArtifactDetailPage(
     onError: (error) => toast(`Could not open the editor: ${error.message}`, 'error'),
   })
 
+  const lifecycle = useMutation({
+    mutationFn: (status: 'draft' | 'final') => client.updateSettings(artifactId, { status }),
+    onSuccess: (_result, status) => {
+      toast.success(status === 'final' ? 'Marked as Final' : 'Marked as Draft')
+      refresh()
+    },
+    onError: (error) => toast(`Could not change status: ${error.message}. Try again.`, 'error'),
+  })
+
   const context = page.data?.context
   useEffect(() => {
     if (!search.edit || !context) return
@@ -204,7 +250,9 @@ export function useArtifactDetailPage(
     else if (entry?.state === 'edit') editor.mutate()
     else
       toast(
-        'This page cannot be edited from here right now. It may be final, or editing may not be available to you.',
+        context.settings_redesign_enabled
+          ? 'Editing is not available to you for this artifact.'
+          : 'This page cannot be edited from here right now. It may be final, or editing may not be available to you.',
         'warning',
       )
   }, [search.edit, context, navigate, editor])
@@ -250,7 +298,7 @@ export function useArtifactDetailPage(
               {editor.isPending ? 'Opening…' : 'Edit'}
             </Button>
           )
-        ) : entry?.state === 'final' && can.manage ? (
+        ) : entry?.state === 'final' && can.manage && !context.settings_redesign_enabled ? (
           <Button variant="secondary" disabled>
             Reopen as draft to edit
           </Button>
@@ -261,7 +309,16 @@ export function useArtifactDetailPage(
           onSelect: () => void copy(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
-        ...(can.owner && !can.trashed ? [{ label: 'Share…', href: '#pd-access' }] : []),
+        ...(can.owner && !can.trashed
+          ? [
+              context.settings_redesign_enabled
+                ? { label: 'Share…', onSelect: () => setShareOpen(true) }
+                : { label: 'Share…', href: '#pd-access' },
+            ]
+          : []),
+        ...(context.settings_redesign_enabled && can.manage && !can.trashed
+          ? [{ label: 'Settings…', onSelect: () => changeSettings('lifecycle') }]
+          : []),
         ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
         ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
         ...(can.setPassword
@@ -329,6 +386,28 @@ export function useArtifactDetailPage(
     aside: ({ artifact, context }) => {
       const systems = headSystemFacts(context)
       return [
+        ...(context.settings_redesign_enabled &&
+        atLeast(context.level, 'manage') &&
+        artifact.status !== 'trashed'
+          ? [
+              {
+                id: 'pd-settings',
+                title: 'Settings',
+                body: (
+                  <FactList
+                    facts={settings.sections(artifact, context, brand).map((section) => ({
+                      label: section.title,
+                      value: (
+                        <Button variant="inline" onClick={() => changeSettings(section.id)}>
+                          {section.meta}
+                        </Button>
+                      ),
+                    }))}
+                  />
+                ),
+              },
+            ]
+          : []),
         {
           id: 'pd-reach',
           title: 'Who sees what',
@@ -337,6 +416,7 @@ export function useArtifactDetailPage(
               reach={context.reach}
               isPageAdmin={context.is_page_admin}
               canShare={atLeast(context.level, 'owner') && artifact.status !== 'trashed'}
+              onShare={context.settings_redesign_enabled ? () => setShareOpen(true) : undefined}
               canChangeData={
                 atLeast(context.level, 'manage') &&
                 artifact.status !== 'trashed' &&
@@ -369,12 +449,18 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-pages',
                 title: 'Pages',
-                collapsible: 'open' as const,
+                collapsible:
+                  context.settings_redesign_enabled && !context.has_pages
+                    ? ('closed' as const)
+                    : ('open' as const),
                 body: (
                   <PagesSection
                     client={client}
                     artifactId={artifactId}
-                    canEdit={can.manage && artifact.status !== 'final'}
+                    canEdit={
+                      can.manage &&
+                      (context.settings_redesign_enabled || artifact.status !== 'final')
+                    }
                     pageId={search.page}
                     onSelectPage={(pageId) => {
                       void navigate({
@@ -389,7 +475,10 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-collection',
                 title: 'Artifact Collections',
-                collapsible: 'open' as const,
+                collapsible:
+                  context.settings_redesign_enabled && !context.is_collection
+                    ? ('closed' as const)
+                    : ('open' as const),
                 body: (
                   <CollectionSection
                     client={client}
@@ -414,6 +503,7 @@ export function useArtifactDetailPage(
           body: (
             <AccessSection
               api={api}
+              showPeopleSummary={Boolean(context.settings_redesign_enabled)}
               client={client}
               artifact={artifact}
               groups={context.shared_groups ?? []}
@@ -422,6 +512,9 @@ export function useArtifactDetailPage(
               publicLinks={context.public_links}
               canShare={can.owner && !can.trashed}
               canEditRules={can.manage && !can.trashed}
+              {...(context.settings_redesign_enabled
+                ? { open: shareOpen, onOpenChange: setShareOpen }
+                : {})}
             />
           ),
         },
@@ -468,13 +561,17 @@ export function useArtifactDetailPage(
             ? `${versions.data.data.length}${head ? ` · current version v${head}` : ''}`
             : undefined,
           collapsible: 'open',
+          description:
+            context.settings_redesign_enabled && can.manage && can.trashed
+              ? 'Restore this artifact before changing its versions.'
+              : undefined,
           body: (
             <VersionsSection
               versions={versions.data?.data}
               loading={versions.isPending}
               failed={versions.isError ? versions.error.message : null}
               head={head}
-              canManage={can.manage}
+              canManage={can.manage && (!context.settings_redesign_enabled || !can.trashed)}
               onCompare={(number) =>
                 head && setCompare([Math.min(number, head), Math.max(number, head)])
               }
@@ -555,7 +652,9 @@ export function useArtifactDetailPage(
               },
             ]
           : []),
-        ...(can.manage && !can.trashed ? settings.sections(artifact, context, brand) : []),
+        ...(can.manage && !can.trashed && !context.settings_redesign_enabled
+          ? settings.sections(artifact, context, brand)
+          : []),
         ...(can.manage && !can.trashed && context.data_panel
           ? [
               {
@@ -625,6 +724,7 @@ export function useArtifactDetailPage(
                   <WebhooksSection
                     client={client}
                     apiClient={api}
+                    finalEventsEnabled={Boolean(context.settings_redesign_enabled)}
                     artifact={{ id: artifactId, title: artifact.title ?? '' }}
                     trashed={can.trashed}
                   />
@@ -664,6 +764,35 @@ export function useArtifactDetailPage(
     children: page.data ? (
       <>
         {settings.guard}
+        {settingsAvailable && (
+          <SettingsPanel
+            section={settingsSection}
+            sections={settings.sections(page.data.artifact, page.data.context, brand)}
+            onChange={changeSettings}
+            confirming={settingsNavigation !== null}
+            dirty={settings.dirty}
+            final={page.data.artifact.status === 'final'}
+            busy={lifecycle.isPending}
+            onChangeStatus={(status) => lifecycle.mutate(status)}
+          />
+        )}
+        {settingsNavigation && (
+          <ConfirmAction
+            open
+            title="Discard unsaved settings?"
+            body="Your changes have not been saved. Discard them to continue."
+            confirmLabel="Discard changes"
+            cancelLabel="Keep editing"
+            tone="danger"
+            busy={false}
+            onCancel={() => setSettingsNavigation(null)}
+            onConfirm={() => {
+              setSettingsSection(settingsNavigation.section)
+              settingsNavigation.after?.()
+              setSettingsNavigation(null)
+            }}
+          />
+        )}
         {confirm && (
           <ConfirmAction
             open

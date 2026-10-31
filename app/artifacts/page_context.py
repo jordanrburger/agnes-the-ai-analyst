@@ -63,10 +63,12 @@ def _fold_url(request: Request, user: Any, pub: dict, level: str) -> str | None:
     from urllib.parse import quote
 
     from app.api.chat import user_may_start_chat
+    from app.switches import switch_value
 
     if (
         at_least(level, "manage")
-        and pub.get("status") not in ("final", "trashed")
+        and pub.get("status") != "trashed"
+        and (pub.get("status") != "final" or switch_value("artifact_settings_redesign"))
         and pub.get("share_id")
         and user_may_start_chat(request.app, user)
     ):
@@ -218,6 +220,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
     entry = edit_entry(request.app, user, pub, level)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
         "collection_reader_enabled": reader_enabled(),
         "is_collection": is_collection,
         "has_pages": has_pages,

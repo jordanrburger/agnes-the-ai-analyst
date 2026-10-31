@@ -1346,6 +1346,7 @@ class ArtifactAskContext(_Out):
 
 
 class ArtifactPageContext(_Out):
+    settings_redesign_enabled: bool = False
     collection_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     is_collection: bool = False

@@ -8003,6 +8003,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_settings_redesign": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_settings_redesign", False),
+            "hint": (
+                "Focused artifact settings and an editable Final stage marking creation-phase completion. "
+                "An opt-in final webhook can notify downstream processes. OFF by default; existing Final "
+                "content protection stays in force while off. Takes effect on the next request."
+            ),
+        },
         "artifact_collection_reader": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_collection_reader", False),

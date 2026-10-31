@@ -13,6 +13,7 @@ and its content can be read back.
 - `artifact-pages` publishes independent page revisions, reads history and restores a trashed page.
 - `artifact-collections` organizes independent artifacts without changing source access.
 - `artifact-agent-content` explicitly delegates content editing while preserving ordinary read access and owner-only sharing.
+- `artifact-settings` configures reader tools in a focused panel, preserves unsaved changes and keeps Final artifacts editable.
 
 ## How to get to it (user POV)
 
@@ -124,6 +125,22 @@ Knowledge spaces preconditions:
   refused. `cli artifact agent-access revoke <id> <agent-id>` and list again;
   the grant is gone and subsequent content publishing is refused. Verify
   the MCP mirrors with the same owner and restricted credentials separately.
+
+- With `features.artifact_settings_redesign` enabled through server
+  configuration, open an artifact menu and choose **Settings**. Select
+  **For readers**, change a shortcut and close: **Keep editing** retains the
+  value; **Discard changes** leaves without saving. Save a change, reopen
+  the section and read the artifact through the CLI or REST to confirm it.
+  Navigate from a dirty `#pd-readers` section to `#lifecycle`: only one
+  discard confirmation appears. Check desktop, 768 px and dark theme.
+- In **Lifecycle**, choose **Mark as final** and confirm **Valid until**
+  appears. Close Settings and choose **Edit**: it opens the ordinary editor,
+  and a second metadata read still reports Final. Publishing an update must
+  preserve Final. An ordinary Reader cannot change the stage or open a
+  working copy. A Final collection can still add members; the members keep
+  their independent access. The opt-in **Marked as final** webhook identifies
+  the current published version; its owning webhook tests cover delivery
+  enqueueing without sending test data to a real external receiver.
 
 ## Gotchas
 

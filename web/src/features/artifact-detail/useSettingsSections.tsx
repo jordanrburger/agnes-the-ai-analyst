@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import type { DetailSection } from '../../patterns'
 import { useFormSections, type FormField, type FormValues } from '../../patterns/FormPage'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi, type PageContext } from './api'
 import {
@@ -19,6 +20,7 @@ import {
 export interface SettingsSections {
   sections: (artifact: ArtifactDetail, context: PageContext, brand: string) => DetailSection[]
   guard: ReactNode
+  dirty: boolean
 }
 
 const slidesIntro = (slides: number | null | undefined, presentation: string | null | undefined) =>
@@ -39,8 +41,10 @@ const slidesIntro = (slides: number | null | undefined, presentation: string | n
 export function useSettingsSections(
   client: ArtifactDetailApi,
   artifactId: string,
+  redesigned = false,
 ): SettingsSections {
   const forms = useFormSections()
+  const formRecord = useRef<{ artifact: ArtifactDetail; context: PageContext } | null>(null)
   const queryClient = useQueryClient()
   const saved = (message: string) => {
     toast.success(message)
@@ -59,35 +63,59 @@ export function useSettingsSections(
   }
 
   return {
-    guard: forms.guard,
-    sections: (artifact, context, brand) => {
+    guard: redesigned ? <LeaveGuard dirty={forms.dirty} tabParam="page" /> : forms.guard,
+    dirty: forms.dirty,
+    sections: (currentArtifact, currentContext, brand) => {
+      const record =
+        currentContext.settings_redesign_enabled &&
+        forms.dirty &&
+        formRecord.current?.artifact.id === currentArtifact.id
+          ? formRecord.current
+          : { artifact: currentArtifact, context: currentContext }
+      formRecord.current = record
+      const { artifact } = record
+      const context = currentContext
       const key = String(artifact.updated_at ?? '')
-      const enforced = Boolean(artifact.expiry_reminder_enforced)
+      const recordKey = context.settings_redesign_enabled ? artifact.id : key
+      const enforced = Boolean(currentArtifact.expiry_reminder_enforced)
       const owner = context.level === 'owner' || context.level === 'admin'
-      const lifecycleInitial = lifecycleValues(artifact, context.remind_agent_ref ?? '')
+      const lifecycleInitial = lifecycleValues(artifact, record.context.remind_agent_ref ?? '')
       const lifecycleFields: FormField[] = [
-        {
-          kind: 'select',
-          name: 'status',
-          label: 'Status',
-          options: [
-            { value: 'draft', label: 'Draft' },
-            { value: 'final', label: 'Final' },
-          ],
-        },
+        context.settings_redesign_enabled
+          ? {
+              kind: 'readonly',
+              name: 'status',
+              label: 'Status',
+              value: artifact.status === 'final' ? 'Final' : 'Draft',
+            }
+          : {
+              kind: 'select',
+              name: 'status',
+              label: 'Status',
+              options: [
+                { value: 'draft', label: 'Draft' },
+                { value: 'final', label: 'Final' },
+              ],
+            },
         {
           kind: 'text',
           type: 'date',
           name: 'expires_at',
           label: 'Valid until',
-          visibleWhen: (values) => values.status === 'final',
+          help: context.settings_redesign_enabled
+            ? 'After this date, content is marked as out of date. Access and live data stay unchanged.'
+            : undefined,
+          visibleWhen: (values) =>
+            context.settings_redesign_enabled
+              ? artifact.status === 'final'
+              : values.status === 'final',
         },
         enforced
           ? {
               kind: 'readonly',
               name: 'expiry_reminder_days',
               label: 'Remind before expiry (days)',
-              value: String(artifact.effective_expiry_reminder_days ?? ''),
+              value: String(currentArtifact.effective_expiry_reminder_days ?? ''),
               help: 'An admin enforces one reminder lead time for every artifact.',
             }
           : {
@@ -114,7 +142,7 @@ export function useSettingsSections(
             },
         { kind: 'toggle', name: 'expiry_remind_editors', label: 'Also remind editors' },
       ]
-      const items = context.reader_menu_items ?? []
+      const items = record.context.reader_menu_items ?? []
       const readersInitial = readersValues(artifact, items)
       const readerFields: FormField[] = [
         {
@@ -151,14 +179,26 @@ export function useSettingsSections(
             {
               id: 'lifecycle',
               title: 'Lifecycle',
-              intro:
-                'Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge. Expiry marks the content as out of date; it does not remove access or stop live data.',
+              revision: key,
+              disableSubmitUntilDirty: context.settings_redesign_enabled,
+              intro: context.settings_redesign_enabled
+                ? 'Final marks the current published version as ready for use. You can keep editing it; sharing and live data stay unchanged. Unpublished edits are not included.'
+                : 'Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge. Expiry marks the content as out of date; it does not remove access or stop live data.',
               fields: lifecycleFields,
               values: lifecycleInitial,
               onSubmit: (values) =>
-                save(lifecycleBody(values, lifecycleInitial, enforced, owner), 'Saved'),
+                save(
+                  lifecycleBody(
+                    values,
+                    lifecycleInitial,
+                    enforced,
+                    owner,
+                    context.settings_redesign_enabled,
+                  ),
+                  'Saved',
+                ),
             },
-            key,
+            recordKey,
           ),
         },
         {
@@ -170,6 +210,8 @@ export function useSettingsSections(
             {
               id: 'readers',
               title: 'For readers',
+              revision: key,
+              disableSubmitUntilDirty: context.settings_redesign_enabled,
               intro: (
                 <>
                   <p>
@@ -185,7 +227,7 @@ export function useSettingsSections(
               values: readersInitial,
               onSubmit: (values) => save(readersBody(values, items), 'Saved'),
             },
-            key,
+            recordKey,
           ),
         },
       ]
@@ -199,6 +241,8 @@ export function useSettingsSections(
             {
               id: 'chat',
               title: `Ask ${brand}`,
+              revision: key,
+              disableSubmitUntilDirty: context.settings_redesign_enabled,
               intro: `A companion chat beside the document, grounded in what the reader sees. Turning it on adds “Ask ${brand}” to the reader menu and to this page.`,
               fields: [
                 {
@@ -230,7 +274,7 @@ export function useSettingsSections(
               values: chatInitial,
               onSubmit: (values) => save(chatBody(values, chatInitial), 'Saved'),
             },
-            key,
+            recordKey,
           ),
         })
       return sections
