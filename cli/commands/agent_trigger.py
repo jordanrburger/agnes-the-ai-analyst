@@ -145,7 +145,11 @@ def trigger_create(
         help="Jinja2 template; variables: payload, event, delivery_id, trigger",
     ),
     prompt_file: Optional[Path] = typer.Option(
-        None, "--prompt-file", help="Read the prompt template from a file (mutually exclusive with --prompt-template)"
+        None,
+        "--prompt-file",
+        exists=True,
+        dir_okay=False,
+        help="Read the prompt template from a file (mutually exclusive with --prompt-template)",
     ),
     event: list[str] = typer.Option(
         [], "--event", help="Accepted event type (repeatable; e.g. Comment.create or Comment). Default: all"

@@ -20,6 +20,14 @@ def not_utf8(name: str, exc: UnicodeDecodeError) -> NoReturn:
     raise typer.Exit(1) from None
 
 
+def unreadable(name: str | Path, exc: OSError) -> NoReturn:
+    if isinstance(exc, FileNotFoundError):
+        typer.echo(f"Path not found: {name}", err=True)
+    else:
+        typer.echo(f"Error: cannot read {name}: {exc.strerror or exc}", err=True)
+    raise typer.Exit(1) from None
+
+
 def decode_user_text(path: str | Path) -> str:
     raw = Path(path).read_bytes()
     encoding = "utf-16" if raw[:2] in _UTF16_BOMS else "utf-8-sig"
