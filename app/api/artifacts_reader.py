@@ -89,8 +89,9 @@ from app.artifacts.reader_auth import (
     cookie_name,
     csrf_ok,
     data_token_ttl,
+    decode_return_cookie,
     delete_reader_cookie,
-    handoff_return_key,
+    encode_return_cookie,
     mint_csrf,
     mint_data_token,
     renew_data_token,
@@ -522,15 +523,8 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
     if path.startswith(INTERNAL_PREFIX + "/"):
         path = path[len(INTERNAL_PREFIX) :]
     target = path + (f"?{request.url.query}" if request.url.query else "")
-    if safe_return_path(target, challenge.share_id):
-        encoded = quote(target, safe="")
-        if len(target) > 512:
-            from app.coordination.factory import coordination
-
-            coordination().kv_set(
-                handoff_return_key(challenge.nonce, _host()), target, ttl_s=HANDOFF_NONCE_TTL_SECONDS
-            )
-            encoded = "state"
+    encoded = encode_return_cookie(target, challenge.share_id)
+    if encoded is not None:
         set_reader_cookie(
             response,
             request,
@@ -1655,10 +1649,8 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     # Back to the page the reader opened, when it is still inside THIS
     # artifact (the cookie is host-writable, so it is checked against the
     # share id the redeemed code names, never taken on trust).
-    saved = coordination().kv_delete(handoff_return_key(nonce, _host()))
     return_cookie = request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""
-    candidate = saved if return_cookie == "state" else unquote(return_cookie)
-    target = safe_return_path(candidate, share_id) or f"/p/{share_id}"
+    target = decode_return_cookie(return_cookie, share_id) or f"/p/{share_id}"
     response = RedirectResponse(target, status_code=302)
     set_reader_cookie(
         response,

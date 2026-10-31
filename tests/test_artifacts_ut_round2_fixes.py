@@ -15,7 +15,11 @@
 
 from __future__ import annotations
 
+import base64
+import zlib
 from pathlib import Path
+from random import Random
+from string import ascii_letters, digits
 from urllib.parse import urlencode
 
 import pytest
@@ -146,24 +150,47 @@ def test_sign_in_returns_to_the_review_page_with_its_query(shared_app, seeded_ap
     assert location == destination
 
 
-@pytest.mark.parametrize("saved", [None, "/p/otherShare/review", "https://untrusted.invalid/"])
-def test_long_handoff_continuation_missing_or_invalid_state_stays_on_its_artifact(
-    shared_app, seeded_app, reader, reader_state, saved
+@pytest.mark.parametrize("payload", [
+    b"/p/otherShare/review",
+    b"https://untrusted.invalid/",
+    b"x" * 100000,
+    b"\xff",
+])
+def test_long_handoff_continuation_invalid_cookie_stays_on_its_artifact(
+    shared_app, seeded_app, reader, reader_state, payload, monkeypatch
 ):
-    from app.artifacts.reader_auth import handoff_return_key
     from app.coordination.factory import coordination
 
     reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
     path = f"/p/{SHARE}/v/1?" + urlencode({"collection_q": "🌍" * 200})
-    challenge = reader.get(path, headers=HTML)
+    with monkeypatch.context() as guard:
+        guard.setattr(coordination(), "kv_set", lambda *args, **kwargs: pytest.fail("a sign-in challenge wrote KV state"))
+        challenge = reader.get(path, headers=HTML)
     assert challenge.status_code == 401
     assert all(len(header) < 4096 for header in challenge.headers.get_list("set-cookie"))
-    key = handoff_return_key(reader.cookies[HANDOFF_NONCE_COOKIE], HOST)
-    assert coordination().kv_delete(key) == path
-    if saved is not None:
-        coordination().kv_set(key, saved, ttl_s=60)
+    cookie = "z." + base64.urlsafe_b64encode(zlib.compress(payload)).decode("ascii").rstrip("=")
+    reader.cookies.set(HANDOFF_RETURN_COOKIE, cookie, domain=HOST)
     assert _mint_and_redeem(shared_app, seeded_app, reader) == f"/p/{SHARE}"
-    assert coordination().kv_get(key) is None
+
+
+def test_compressed_continuation_is_bounded_and_rejects_malformed_streams():
+    from app.artifacts.reader_auth import decode_return_cookie, encode_return_cookie
+
+    query = urlencode({"q": "".join(chr(0x10000 + i) for i in range(200)),
+                       "collection_q": "".join(chr(0x1F300 + i) for i in range(200))})
+    destination = f"/p/{SHARE}/v/1?collection=parent-share&{query}"
+    encoded = encode_return_cookie(destination, SHARE)
+    assert encoded is not None and len(encoded) <= 3500
+    assert decode_return_cookie(encoded, SHARE) == destination
+    stream = zlib.compress(destination.encode("ascii"))
+    for malformed in (
+        "z.!", "z." + "A" * 3500,
+        "z." + base64.urlsafe_b64encode(stream[:-1]).decode("ascii"),
+        "z." + base64.urlsafe_b64encode(stream + b"trailing").decode("ascii"),
+    ):
+        assert decode_return_cookie(malformed, SHARE) is None
+    random_query = "".join(Random(23).choices(ascii_letters + digits, k=8000))
+    assert encode_return_cookie(f"/p/{SHARE}?q={random_query}", SHARE) is None
 
 
 def test_sign_in_on_the_document_itself_still_lands_there(shared_app, seeded_app, reader, reader_state):

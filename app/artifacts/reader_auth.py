@@ -59,12 +59,15 @@ artifact is still instance-only.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import secrets as _secrets
+import zlib
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import Request
 
@@ -98,6 +101,7 @@ HANDOFF_NONCE_COOKIE = "pub_hs"
 HANDOFF_RETURN_COOKIE = "pub_hs_next"
 
 RETURN_PATH_MAX_LENGTH = 8192
+RETURN_COOKIE_MAX_LENGTH = 3500
 
 #: One path segment below ``/p/<share>``: unreserved characters only, so no
 #: percent-encoding (``%2e%2e``), backslash, ``:``, ``@`` or whitespace.
@@ -138,8 +142,34 @@ def safe_return_path(value: str | None, share_id: str) -> str | None:
     return value
 
 
-def handoff_return_key(nonce: str, host: str) -> str:
-    return f"artifacts:handoff:return:{host}:{nonce_hash(nonce)}"
+def encode_return_cookie(value: str, share_id: str) -> str | None:
+    if safe_return_path(value, share_id) is None:
+        return None
+    if len(value) <= 512:
+        return quote(value, safe="")
+    try:
+        compressed = zlib.compress(value.encode("ascii"), level=9)
+    except UnicodeError:
+        return None
+    encoded = "z." + base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
+    return encoded if len(encoded) <= RETURN_COOKIE_MAX_LENGTH else None
+
+
+def decode_return_cookie(value: str, share_id: str) -> str | None:
+    if len(value) > RETURN_COOKIE_MAX_LENGTH:
+        return None
+    if not value.startswith("z."):
+        return safe_return_path(unquote(value), share_id)
+    try:
+        payload = value[2:]
+        compressed = base64.b64decode(payload + "=" * (-len(payload) % 4), altchars=b"-_", validate=True)
+        inflater = zlib.decompressobj()
+        decoded = inflater.decompress(compressed, RETURN_PATH_MAX_LENGTH + 1)
+        if len(decoded) > RETURN_PATH_MAX_LENGTH or not inflater.eof or inflater.unconsumed_tail or inflater.unused_data:
+            return None
+        return safe_return_path(decoded.decode("ascii"), share_id)
+    except (binascii.Error, ValueError, UnicodeError, zlib.error):
+        return None
 
 
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
