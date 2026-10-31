@@ -641,8 +641,12 @@ def _output(columns: list, rows: list, fmt: str):
         # record view ("─── row 1 ───\n  col: val\n…") when the column
         # count exceeds what the terminal can sensibly render.
         import shutil
+
         from rich.console import Console
         from rich.table import Table
+        from rich.text import Text
+
+        from cli.lib.terminal_text import terminal_text
 
         term_cols = shutil.get_terminal_size((120, 24)).columns
         # Conservative threshold: rich's column overhead (separators +
@@ -650,17 +654,19 @@ def _output(columns: list, rows: list, fmt: str):
         # unreadable. Switch to vertical when columns × 6 > terminal.
         too_wide = len(columns) * 6 > term_cols
         console = Console()
+        headers = [terminal_text(col) for col in columns]
         if too_wide:
+            pad = max(header.cell_len for header in headers)
             for i, row in enumerate(rows, 1):
                 console.print(f"─── row {i} ───", style="dim")
-                pad = max(len(c) for c in columns)
-                for col, val in zip(columns, row):
-                    rendered = "" if val is None else str(val)
-                    console.print(f"  {col:<{pad}} : {rendered}")
+                for header, val in zip(headers, row):
+                    console.print(Text.assemble(
+                        "  ", header, " " * (pad - header.cell_len), " : ", terminal_text(val),
+                    ))
             return
         table = Table()
-        for col in columns:
-            table.add_column(col)
+        for header in headers:
+            table.add_column(header)
         for row in rows:
-            table.add_row(*(str(v) if v is not None else "" for v in row))
+            table.add_row(*(terminal_text(v) for v in row))
         console.print(table)

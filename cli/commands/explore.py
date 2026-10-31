@@ -161,19 +161,21 @@ def _run_explore_local(table: str, as_json: bool):
         else:
             typer.echo(f"Table: {table}")
             typer.echo(f"Rows: {count:,}")
-            typer.echo(f"Columns ({len(col_info)}):")
-            for c in col_info:
-                typer.echo(f"  {c['name']:30s} {c['type']}")
-            typer.echo(f"\nSample ({min(5, count)} rows):")
             from rich.console import Console
             from rich.table import Table
 
+            from cli.lib.terminal_text import terminal_text
+
+            typer.echo(f"Columns ({len(col_info)}):")
+            for c in col_info:
+                typer.echo(f"  {terminal_text(c['name']).plain:30s} {c['type']}")
+            typer.echo(f"\nSample ({min(5, count)} rows):")
             console = Console()
             t = Table()
             for c in sample_cols:
-                t.add_column(c)
+                t.add_column(terminal_text(c))
             for row in sample:
-                t.add_row(*(str(v) if v is not None else "" for v in row))
+                t.add_row(*(terminal_text(v) for v in row))
             console.print(t)
     finally:
         conn.close()
