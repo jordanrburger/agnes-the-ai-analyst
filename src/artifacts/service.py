@@ -1475,6 +1475,7 @@ class ArtifactsService:
                 "only an Editor publishes versions of this artifact",
                 hint="send a document comment instead (it may carry your complete suggested text)",
             )
+        base = self._check_base_version(artifact_id, base_version)
         checked = self.validate_version_input(
             title=title,
             note=note,
@@ -1494,10 +1495,6 @@ class ArtifactsService:
             content_system_viewer=self.content_system_viewer(actor),
             writing_style_ref=RefChange.of(writing_style_ref),
         )
-        # ONE read of the base row: the row that passed validation is the row
-        # whose bundle is inherited below. A second lookup could miss a
-        # non-head base deleted in between and take that for "no bundle".
-        base = self._check_base_version(artifact_id, base_version)
         effective = checked["design_change"]
         design_ref, design_state = self.resolve_design_system_ref(
             effective, base, self._design_systems_for(effective, base)

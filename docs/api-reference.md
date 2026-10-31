@@ -5754,7 +5754,9 @@ on by default, and MCP `artifact_update(require_head=True)`) refuses the
 publish with `409 base_not_head` when `base_version` is no longer the
 latest live version (not the pinned head), so an edit built on an earlier
 read never overwrites a publish that landed meanwhile; `require_head:
-false` publishes from an older base on purpose. Every response that returns an
+false` publishes from an older base on purpose. A `base_version` the
+artifact has no published version for is `404 not_found` with either
+setting. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
