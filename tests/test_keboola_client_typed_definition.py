@@ -1,5 +1,3 @@
-"""Column types of a typed Keboola table come from the native definition."""
-
 from unittest.mock import MagicMock
 
 import pyarrow as pa
@@ -10,9 +8,16 @@ pytest.importorskip("kbcstorage")
 from connectors.keboola.client import KeboolaClient  # noqa: E402
 
 
+def _switch(monkeypatch, enabled):
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: enabled if name == "native_table_definition_push" else False,
+    )
+
+
 @pytest.fixture(autouse=True)
 def _native_definition_on(monkeypatch):
-    monkeypatch.setattr("connectors.keboola.client.native_definition_enabled", lambda: True)
+    _switch(monkeypatch, True)
 
 
 def _client(tmp_path, monkeypatch, table_detail):
@@ -118,7 +123,7 @@ def test_typed_table_without_definition_columns_has_no_schema(tmp_path, monkeypa
 
 
 def test_typed_table_keeps_column_metadata_types_while_the_switch_is_off(tmp_path, monkeypatch):
-    monkeypatch.setattr("connectors.keboola.client.native_definition_enabled", lambda: False)
+    _switch(monkeypatch, False)
     client = _client(tmp_path, monkeypatch, TYPED_AFTER_SWAP)
 
     schema = client.get_pyarrow_schema("in.c-x.t")
@@ -130,7 +135,7 @@ def test_typed_table_keeps_column_metadata_types_while_the_switch_is_off(tmp_pat
 def test_cached_metadata_is_refreshed_when_the_switch_changes(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch, TYPED_AFTER_SWAP)
     client.get_table_metadata("in.c-x.t")
-    monkeypatch.setattr("connectors.keboola.client.native_definition_enabled", lambda: False)
+    _switch(monkeypatch, False)
 
     metadata = client.get_table_metadata("in.c-x.t")
 
