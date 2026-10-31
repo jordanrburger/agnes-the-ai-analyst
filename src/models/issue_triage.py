@@ -87,6 +87,7 @@ class IssueRelink(Base):
     from_key: Mapped[str] = mapped_column(String, primary_key=True)
     cause: Mapped[str] = mapped_column(String, nullable=False)
     released_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    fence_old_key: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     move_id: Mapped[str] = mapped_column(
         String, ForeignKey("issue_responder_moves.id", ondelete="CASCADE"), nullable=False
     )

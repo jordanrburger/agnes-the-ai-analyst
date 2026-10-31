@@ -438,14 +438,13 @@ class IssueTriagePgRepository:
                 raise ReassignRefused(REFUSED_CHANGED)
             if report["status"] == "resolved":
                 raise ReassignRefused(REFUSED_RESOLVED)
-            if current["responder_id"] == responder.id:
-                raise ReassignRefused(REFUSED_SAME)
             key = report["external_key"]
             releases = [
                 dict(row)
                 for row in conn.execute(
                     sa.text(
-                        "SELECT external_key, cause, released_at, withdraw_answered_at, withdraw_error "
+                        "SELECT external_key, cause, released_at, withdraw_answered_at, withdraw_error, "
+                        "cause = 'withdraw' AND withdraw_outcome IS DISTINCT FROM 'declined' AS fence_old_key "
                         "FROM issue_released_keys WHERE issue_id = :id ORDER BY released_at DESC, external_key "
                         "FOR UPDATE"
                     ),
@@ -457,7 +456,8 @@ class IssueTriagePgRepository:
                     dict(row)
                     for row in conn.execute(
                         sa.text(
-                            "SELECT from_key AS external_key, cause, released_at, error FROM issue_relinks "
+                            "SELECT from_key AS external_key, cause, released_at, error, fence_old_key "
+                            "FROM issue_relinks "
                             "WHERE issue_id = :id AND answered_at IS NULL FOR UPDATE"
                         ),
                         {"id": issue_id},
@@ -467,6 +467,9 @@ class IssueTriagePgRepository:
             )
             if relink is not None and relink["error"] is None:
                 raise ReassignRefused(REFUSED_RELINK_PENDING)
+            retries = relink is not None and responder.kind == "support_tracker"
+            if current["responder_id"] == responder.id and not retries:
+                raise ReassignRefused(REFUSED_SAME)
             source = releases[0] if releases else relink
             if responder.kind == "support_tracker" and source is not None:
                 if not allow_relink:
@@ -546,11 +549,12 @@ class IssueTriagePgRepository:
         conn.execute(
             sa.text(
                 """INSERT INTO issue_relinks
-                     (issue_id, from_key, cause, released_at, move_id, relinked_at, next_attempt_at)
-                   VALUES (:id, :key, :cause, :released_at, :move_id, current_timestamp,
+                     (issue_id, from_key, cause, released_at, fence_old_key, move_id, relinked_at, next_attempt_at)
+                   VALUES (:id, :key, :cause, :released_at, :fence, :move_id, current_timestamp,
                            current_timestamp + make_interval(secs => :grace))
                    ON CONFLICT (issue_id, from_key) DO UPDATE SET
-                     cause = EXCLUDED.cause, released_at = EXCLUDED.released_at, move_id = EXCLUDED.move_id,
+                     cause = EXCLUDED.cause, released_at = EXCLUDED.released_at,
+                     fence_old_key = EXCLUDED.fence_old_key, move_id = EXCLUDED.move_id,
                      relinked_at = EXCLUDED.relinked_at, attempts = 0, next_attempt_at = EXCLUDED.next_attempt_at,
                      answered_at = NULL, answered_key = NULL, error = NULL"""
             ),
@@ -559,6 +563,7 @@ class IssueTriagePgRepository:
                 "key": from_key,
                 "cause": source["cause"],
                 "released_at": source["released_at"],
+                "fence": bool(source["fence_old_key"]),
                 "move_id": move_id,
                 "grace": WITHDRAW_SEND_GRACE_SECONDS,
             },

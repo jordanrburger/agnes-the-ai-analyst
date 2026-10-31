@@ -766,13 +766,18 @@ relink never files a second ticket for the report (the support intake refuses
   cannot be resolved here (`409 externally_managed`, naming the released key:
   support is taking it). A non-retryable refusal is recorded on the relink
   and shown to staff; the report stays out of the filing queue until it is
-  reassigned to the support tracker again, which retries the relink (moved to
-  a team meanwhile, it stays out too). A new relink from another key closes
+  reassigned to the support tracker again, which retries the relink (the
+  support tracker is offered again although it is the report's responder;
+  moved to a team meanwhile, it stays out too). A new relink from another key closes
   any older unanswered one.
 - A push for the released key that says it is resolved, while the relink
   waits, is answered `stale` too: support either reopens that ticket (and
   pushes it open) or leaves it for a follow-up, so a resolved push of it is
-  older than the relink.
+  older than the relink. For a withdrawn ticket (a withdraw whose answer was
+  not `declined`) every push for that key is answered `stale` until the
+  answer, open ones included: support files a follow-up and never reopens a
+  withdrawn ticket, so the report stays keyless and its held replies wait for
+  the follow-up.
 - A reply the support intake refused while a withdraw was landing is cleared
   of that refusal when the withdraw's answer clears the link, and waits
   unsent; a relink sends it to the ticket it binds, since the reporter wrote

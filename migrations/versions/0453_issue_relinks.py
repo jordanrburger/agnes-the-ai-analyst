@@ -25,6 +25,7 @@ def upgrade() -> None:
         sa.Column("from_key", sa.String(), primary_key=True),
         sa.Column("cause", sa.String(), nullable=False),
         sa.Column("released_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("fence_old_key", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column(
             "move_id", sa.String(), sa.ForeignKey("issue_responder_moves.id", ondelete="CASCADE"), nullable=False
         ),

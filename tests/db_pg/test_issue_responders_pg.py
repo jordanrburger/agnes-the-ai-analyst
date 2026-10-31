@@ -800,8 +800,9 @@ def test_a_withdrawn_report_goes_back_to_support_on_a_follow_up_once_the_withdra
     assert moved.status_code == 200, moved.text
     assert _staff_triage(env, row["id"])["withdrawal"] is None
     _assert_not_filed(row["id"], sent)
-    late = _push(env, issue_id=row["id"], updated_at=datetime.now(UTC).isoformat())
-    assert (late["applied"], late["stale"]) == (0, 1)
+    for status in ("resolved", "open"):
+        late = _push(env, issue_id=row["id"], status=status, updated_at=datetime.now(UTC).isoformat())
+        assert (late["applied"], late["stale"]) == (0, 1)
     assert repo().get(row["id"])["external_key"] is None
 
     follow_up = _push(
@@ -831,6 +832,11 @@ def test_a_refused_relink_keeps_the_report_held_until_it_is_moved_again(env, mon
     assert (relink["state"], relink["error"]) == ("refused", "400 invalid_payload from support intake")
     _assert_not_filed(row["id"], sent)
     assert _sync()["relinks_answered"] == 0
+    triage = _staff_triage(env, row["id"])
+    assert (triage["relinks"], "support" in {r["id"] for r in triage["reassign_to"]}) == (True, True)
+    retry = _reassign(env, row["id"], env["admin_token"], to="support", reason="again", version=triage["version"])
+    assert retry.json()["relinked_key"] == "SUP-1"
+    assert [op for op, _ in sent] == ["rebind", "rebind"]
 
     version = _version(env, row["id"], env["admin_token"])
     away = _reassign(env, row["id"], env["admin_token"], to="data", reason="ours", version=version)
@@ -840,7 +846,7 @@ def test_a_refused_relink_keeps_the_report_held_until_it_is_moved_again(env, mon
     back = _reassign(env, row["id"], env["member"], to="support", reason="try again", version=away.json()["version"])
     assert back.json()["relinked_key"] == "SUP-1"
     assert repo().get(row["id"])["external_key"] == "SUP-1"
-    assert [op for op, _ in sent] == ["rebind", "rebind"]
+    assert [op for op, _ in sent] == ["rebind", "rebind", "rebind"]
 
 
 def test_a_reply_support_refused_during_a_withdraw_goes_to_the_ticket_a_relink_binds(env, monkeypatch):

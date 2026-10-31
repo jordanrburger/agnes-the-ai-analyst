@@ -68,9 +68,16 @@ def tracker_refusal(row: Mapping[str, Any]) -> str | None:
     return None
 
 
-def reassign_choices(rubric: Rubric, row: Mapping[str, Any], current_id: str | None) -> list[Responder]:
+def reassign_choices(
+    rubric: Rubric, row: Mapping[str, Any], current_id: str | None, *, retry_tracker: bool = False
+) -> list[Responder]:
     tracker_ok = tracker_refusal(row) is None
-    return [r for r in live_targets(rubric) if r.id != current_id and (r.kind != "support_tracker" or tracker_ok)]
+    return [
+        r
+        for r in live_targets(rubric)
+        if (r.id != current_id or (retry_tracker and r.kind == "support_tracker"))
+        and (r.kind != "support_tracker" or tracker_ok)
+    ]
 
 
 def _withdrawal_view(withdrawal: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -196,11 +203,12 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         and withdraw_on()
     )
     relink = _relink_view(repo.relink(str(row["id"])))
-    reassign_to = reassign_choices(rubric, row, triage.get("responder_id"))
+    refused = relink is not None and relink["state"] == "refused" and relink_on()
+    reassign_to = reassign_choices(rubric, row, triage.get("responder_id"), retry_tracker=refused)
     relinks = (
         any(r.kind == "support_tracker" for r in reassign_to)
         and relink_on()
-        and (repo.latest_release(str(row["id"])) is not None or (relink is not None and relink["state"] == "refused"))
+        and (repo.latest_release(str(row["id"])) is not None or refused)
     )
     return {
         "state": triage["state"],

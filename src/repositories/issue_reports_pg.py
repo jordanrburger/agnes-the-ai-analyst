@@ -995,7 +995,7 @@ class IssueReportsPgRepository:
                 sa.text(
                     "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND from_key = :key "
                     "AND (released_at >= CAST(:at AS timestamptz) "
-                    "OR (:resolved AND answered_at IS NULL))"
+                    "OR ((:resolved OR fence_old_key) AND answered_at IS NULL))"
                 ),
                 {"id": issue_id, "key": key, "at": declined_at, "resolved": status == "resolved"},
             ).first()
