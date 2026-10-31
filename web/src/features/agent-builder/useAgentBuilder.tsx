@@ -166,10 +166,11 @@ export function useAgentBuilder(
   }, [openId, loaded.error, context.data])
 
   const othersAgent = !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
+  const toAdminInventory = !!openId && othersAgent && !!context.data?.viewer.is_admin
   useEffect(() => {
-    if (!openId || !othersAgent || !context.data?.viewer.is_admin) return
+    if (!openId || !toAdminInventory) return
     window.location.replace(adminInventory(openId))
-  }, [openId, othersAgent, context.data])
+  }, [openId, toAdminInventory])
 
   useEffect(() => {
     if (agent?.is_default) window.location.replace('/chat')
@@ -313,6 +314,7 @@ export function useAgentBuilder(
       ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
       : agent &&
           context.data &&
+          !toAdminInventory &&
           (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
         ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
         : { kind: 'loading' }
