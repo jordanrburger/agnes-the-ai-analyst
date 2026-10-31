@@ -22,6 +22,7 @@ ever needed) is fine.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 from threading import Lock
@@ -120,14 +121,12 @@ def _read_cached(path: Path) -> set[str]:
 
 
 def user_private_list_path() -> Path:
-    """Path to the user-wide private-session list, shared by every workspace and profile."""
     from cli.profile import config_base
 
     return config_base() / _PRIVATE_LIST_FILENAME
 
 
 def read_workspace_private(workspace: Path) -> set[str]:
-    """Session IDs on *workspace*'s own list only."""
     return _read_cached(private_list_path(workspace))
 
 
@@ -164,6 +163,7 @@ def _append(path: Path, session_ids: list[str]) -> None:
 def add_private(workspace: Path | None, session_id: str) -> bool:
     """Record ``session_id`` on the user-wide list and on *workspace*'s list.
 
+    A user-wide list that cannot be written leaves the workspace mark alone.
     Returns True if the session was not private before (on neither list),
     False for an idempotent re-mark. Empty session_id → no-op, returns False.
     """
@@ -171,13 +171,13 @@ def add_private(workspace: Path | None, session_id: str) -> bool:
         return False
     was_private = is_private(workspace, session_id)
     if session_id not in _read_cached(user_private_list_path()):
-        _append(user_private_list_path(), [session_id])
+        with contextlib.suppress(OSError):
+            _append(user_private_list_path(), [session_id])
     if workspace is not None and session_id not in read_workspace_private(workspace):
         _append(private_list_path(workspace, writable=True), [session_id])
     return not was_private
 
 
 def fold_into_user_list(workspace: Path) -> None:
-    """Copy *workspace*'s marks that the user-wide list lacks into it."""
     known = _read_cached(user_private_list_path())
     _append(user_private_list_path(), sorted(read_workspace_private(workspace) - known))

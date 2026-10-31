@@ -27,7 +27,7 @@ def mark_private(
         help="Session id to mark. Default: the session this command runs in (Claude Code or Codex).",
     ),
 ) -> None:
-    """Add a session to the workspace private list, so `agnes push` never uploads it, and remove a copy already uploaded."""
+    """Add a session to the private list, so `agnes push` never uploads it from any workspace, and remove a copy already uploaded."""
     explicit = session if isinstance(session, str) else None
     session_id = (explicit or "").strip() or next(
         (value for name in _SESSION_ENV if (value := os.environ.get(name, "").strip())), ""

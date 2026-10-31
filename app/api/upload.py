@@ -71,9 +71,11 @@ def _holds_no_conversation(path: Path) -> bool:
 def _peek_session_id(path: Path) -> str | None:
     with path.open(encoding="utf-8", errors="replace") as lines:
         for _, line in zip(range(_SESSION_ID_PEEK_LINES), lines):
+            if '"sessionId"' not in line and '"session_meta"' not in line:
+                continue
             try:
                 entry = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(entry, dict):
                 continue

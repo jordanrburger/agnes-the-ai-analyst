@@ -52,11 +52,11 @@ intact for the next push to retry, never fails the command.
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import itertools
 import json
 import os
-import re
 from dataclasses import asdict
 from datetime import datetime, timezone
 from io import BytesIO
@@ -70,6 +70,7 @@ from cli.config import get_server_url, get_token, get_workspace_root
 from cli.error_render import render_error
 from cli.lib import upload_plan
 from cli.lib.audit_spool import commit_drain, drain_spool
+from cli.lib.client_session import is_session_id
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
 from cli.lib.memory_manifest import manifest_for_session
@@ -96,7 +97,6 @@ from cli.lib.upload_log import (
 )
 
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
-_SAFE_SESSION_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 
 
 push_app = typer.Typer(help="Upload sessions and CLAUDE.local.md to the server")
@@ -209,7 +209,7 @@ def _private_answer(resp) -> str | None:
     if not isinstance(body, dict) or body.get("skipped") != "private":
         return None
     session_id = body.get("session_id")
-    return session_id if isinstance(session_id, str) and _SAFE_SESSION_ID.match(session_id) else ""
+    return session_id if isinstance(session_id, str) and is_session_id(session_id) else ""
 
 
 def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
@@ -493,7 +493,8 @@ def push(
         # could re-upload an already-handled file or miss a fresh marker.
         configured_root = get_workspace_root()
         for known in dict.fromkeys([workspace, *([Path(configured_root)] if configured_root else [])]):
-            fold_into_user_list(known)
+            with contextlib.suppress(OSError):
+                fold_into_user_list(known)
         sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 
         results: dict = {
@@ -533,8 +534,9 @@ def push(
             manifest = manifest_for_session(workspace, p) if sid == p.stem else None
             ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
             if ok and info.get("private") is not None:
-                private_id = info["private"] or sid
-                add_private(workspace, private_id)
+                private_id = sessions.private_ids.get(sid) or sid
+                for marked in dict.fromkeys(i for i in (private_id, info["private"]) if i):
+                    add_private(workspace, marked)
                 results["private_skipped"] += 1
                 if private_id not in already_skipped:
                     mark_private_skipped(workspace, private_id, p, now)

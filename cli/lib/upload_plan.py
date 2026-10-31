@@ -22,6 +22,7 @@ class SessionPlan:
     skipped_failed: int = 0
     skipped_empty: int = 0
     client_skips: list[tuple[str, Path, str]] = field(default_factory=list)
+    private_ids: dict[str, str] = field(default_factory=dict)
 
     def skipped(self) -> dict[str, int]:
         return {
@@ -108,6 +109,7 @@ def plan_sessions(workspace: Path, clients: list[str], transcript: Path | None =
             plan.skipped_empty += 1
             continue
         plan.to_upload.append((sid, p, size))
+        plan.private_ids[sid] = private_id
     return plan
 
 
