@@ -641,16 +641,18 @@ class IssueReportsPgRepository:
 
     @staticmethod
     def _reached_ticket(conn: Any, issue_id: str, user_id: str) -> bool:
-        return (
+        last = (
             conn.execute(
                 sa.text(
-                    "SELECT 1 FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
-                    "AND action = 'add' AND answered_at IS NOT NULL"
+                    "SELECT action, outcome FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                    "AND answered_at IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1"
                 ),
                 {"id": issue_id, "uid": user_id},
-            ).first()
-            is not None
+            )
+            .mappings()
+            .first()
         )
+        return last is not None and last["action"] == "add" and last["outcome"] == "added"
 
     @staticmethod
     def _queue_participant_send(

@@ -210,6 +210,20 @@ def test_a_removal_while_the_ticket_is_released_waits_for_the_relink(wired):
     assert send_pending_participants() == 1
     assert [p["action"] for p in wired["sent"] if p["op"] == "participant"] == ["add", "remove"]
 
+    assert _invite(wired, rid, wired["analyst_token"], "stranger@test.com").status_code == 200
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_participant_sends SET outcome = 'no_account' WHERE user_id = 'stranger1'"))
+        conn.execute(
+            sa.text("UPDATE issue_participants SET external_participant_id = NULL WHERE user_id = 'stranger1'")
+        )
+        conn.execute(sa.text("UPDATE issue_reports SET external_key = NULL WHERE id = :id"), {"id": rid})
+    assert _remove(wired, rid, wired["analyst_token"], "stranger1").status_code == 204
+    with get_engine().connect() as conn:
+        removes = conn.execute(
+            sa.text("SELECT count(*) FROM issue_participant_sends WHERE user_id = 'stranger1' AND action = 'remove'")
+        ).scalar()
+    assert removes == 0
+
 
 def test_the_tickets_participants_join_and_leave_and_strangers_are_named_back(wired):
     report = file_report(wired["client"], wired["analyst_token"])
