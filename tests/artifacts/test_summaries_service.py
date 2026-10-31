@@ -145,15 +145,7 @@ def test_a_reader_who_is_neither_author_nor_manager_is_refused(svc, jobs):
         svc.set_version_summary(actor=U2, artifact_id=pub["id"], number=1, summary="Mine now.")
 
 
-def test_the_version_author_may_edit_their_own_version_even_after_losing_editor(svc, jobs, monkeypatch):
-    from src.repositories.resource_grants_pg import ResourceGrantsPgRepository
-    from src.repositories.user_group_members_pg import UserGroupMembersPgRepository
-    from src.repositories.user_groups_pg import UserGroupsPgRepository
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
-    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: ResourceGrantsPgRepository(svc.repo.engine))
-    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: UserGroupsPgRepository(svc.repo.engine))
-    monkeypatch.setattr("src.repositories.user_group_members_repo", lambda: UserGroupMembersPgRepository(svc.repo.engine))
+def test_the_version_author_may_edit_their_own_version_even_after_losing_editor(svc, jobs):
     pub = _create(svc)
     with svc.repo.engine.begin() as conn:
         svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
