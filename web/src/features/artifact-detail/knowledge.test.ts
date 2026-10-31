@@ -51,6 +51,15 @@ describe('artifact knowledge map', () => {
     ])
   })
 
+  it('keeps every type in place so a type keeps its colour when another type is empty', () => {
+    const decisionsOnly = { ...graph, nodes: graph.nodes.filter((n) => n.id !== 'b') }
+    expect(mapView(decisionsOnly).groups.map((g) => g.key)).toEqual([
+      'center',
+      'artifact',
+      'decision',
+    ])
+  })
+
   it('lays a map of more than ten nodes out in rings', () => {
     expect(mapView(graph).rings).toBe(false)
     const big: ContextGraph = {

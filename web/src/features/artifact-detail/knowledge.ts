@@ -37,7 +37,7 @@ export const mapGroups = (graph: ContextGraph): KnowledgeMapGroup[] =>
   MAP_GROUPS.map((group) => ({
     ...group,
     count: graph.nodes.filter((node) => groupOf(node) === group.key).length,
-  })).filter((group) => group.count > 0)
+  }))
 
 export const mapView = (graph: ContextGraph) => ({
   nodes: mapNodes(graph),
