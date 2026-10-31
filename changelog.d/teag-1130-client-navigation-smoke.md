@@ -4,8 +4,8 @@
   rendering the admin page around refused data. The client gate mirrors the
   route's `admin` / `requires` check from the bootstrap.
 - **With client navigation on, an expired session now sends you to sign in from
-  every page**, not only from pages that open a record; you return to the page
-  afterwards.
+  any page that loads its data through the app's API client**, not only from
+  pages that open a record; you return to the page afterwards.
 - **With client navigation on, the rail's account and help menus close when you
   pick a page from them**, instead of staying open over the rail and swallowing
   the next click.
