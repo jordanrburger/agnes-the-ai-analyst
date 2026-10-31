@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 
 from cli.lib.query_scope import no_local_data_note, table_miss_note
+from cli.lib.terminal_text import terminal_plain, terminal_text
 from cli.profile import WorkspaceProfileMismatch
 from cli.query_hints import refuse_profile_mismatch
 from src.sql_ident import quote_ident
@@ -159,16 +160,14 @@ def _run_explore_local(table: str, as_json: bool):
         if as_json:
             typer.echo(json.dumps(info, indent=2, default=str))
         else:
-            typer.echo(f"Table: {table}")
+            typer.echo(f"Table: {terminal_plain(table)}")
             typer.echo(f"Rows: {count:,}")
             from rich.console import Console
             from rich.table import Table
 
-            from cli.lib.terminal_text import terminal_text
-
             typer.echo(f"Columns ({len(col_info)}):")
             for c in col_info:
-                typer.echo(f"  {terminal_text(c['name']).plain:30s} {c['type']}")
+                typer.echo(f"  {terminal_plain(c['name']):30s} {terminal_plain(c['type'])}")
             typer.echo(f"\nSample ({min(5, count)} rows):")
             console = Console()
             t = Table()
@@ -192,9 +191,9 @@ def _explore_local(table: str, as_json: bool):
         typer.echo("Local DuckDB not found. Run: agnes pull", err=True)
         raise typer.Exit(1)
     except _LocalTableMiss as miss:
-        typer.echo(f"Table '{miss.table}' not found. Available:", err=True)
+        typer.echo(f"Table '{terminal_plain(miss.table)}' not found. Available:", err=True)
         for name in miss.available:
-            typer.echo(f"  {name}")
+            typer.echo(f"  {terminal_plain(name)}")
         raise typer.Exit(1)
 
 
@@ -226,5 +225,5 @@ def _explore_remote(table: str, as_json: bool):
         typer.echo(json.dumps(resp.json(), indent=2))
     else:
         profile = resp.json()
-        typer.echo(f"Table: {table}")
+        typer.echo(f"Table: {terminal_plain(table)}")
         typer.echo(json.dumps(profile, indent=2, default=str))

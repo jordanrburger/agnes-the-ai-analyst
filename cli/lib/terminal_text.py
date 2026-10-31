@@ -10,7 +10,11 @@ def _visible_escape(match: re.Match) -> str:
     return f"\\u{ord(match.group()):04x}"
 
 
-def terminal_text(value: Any) -> Text:
+def terminal_plain(value: Any) -> str:
     if value is None:
-        return Text("")
-    return Text(_CONTROL_CHARACTERS.sub(_visible_escape, str(value)))
+        return ""
+    return _CONTROL_CHARACTERS.sub(_visible_escape, str(value))
+
+
+def terminal_text(value: Any) -> Text:
+    return Text(terminal_plain(value))
