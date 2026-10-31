@@ -108,9 +108,11 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
    - The owner's shares view lists each group's current members, and a read by someone who joined after the share was made is flagged in the read log.
 8. **A reader sees who else a folder is shared with.** Max sees *Jordan's repository, shared with you and Michal Hruška*.
 
+9. **A named person reads as a person, whatever their role.** The admin role grants nothing. A person the owner named, or a member of a named group, who is also an admin or a paused admin reads the share exactly as any named person does: through `RepositoryReader.shared`, on their own credential or in their own Private Session. An admin who is not named gets nothing, and view-as gets nothing, even view-as of a named person.
+
 **Rulings this design keeps:**
 
-- Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **no admin, paused admin or view-as session reads another person's repository, shared or not.** Sharing names people; it never names a role.
+- Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **being an admin, a paused admin or a view-as session never admits anyone to another person's repository, shared or not.** Sharing names people; it never names a role. A named person who is also an admin reads as that person (ruling 9).
 - #486 D9: sharing is the owner's own opt-in, per vault. An instance can forbid it; it cannot turn it on for anyone.
 - #486 §12.3: sharing is opt-in by folder **and** capped by a folder ceiling. Jordan accepted the starting ceiling list, amended by ruling 6.
 
@@ -313,7 +315,7 @@ Through the Scout coordinator.
 
 These are the tests this work may add, under the named exceptions:
 
-- **Security property: an isolation sweep for shared reads.** It runs every shared surface (REST, CLI, MCP, and the answering run's tools) as each of: the owner, a person in scope, a person not in scope, a member of a shared group, a former member of it, an admin not in scope, a paused admin, view-as of a person in scope, an agent PAT, a Chat Channel principal, and a Collaborative Session seat. Only the person in scope, in their own private session or on their own credential, receives content. Everyone else receives no content, no paths and no counts.
+- **Security property: an isolation sweep for shared reads.** It runs every shared surface (REST, CLI, MCP, and the answering run's tools) as each of: the owner, a person in scope, a person not in scope, a member of a shared group, a former member of it, an admin in scope (reads, as a person), an admin not in scope, a paused admin, view-as of a person in scope, an agent PAT, a Chat Channel principal, and a Collaborative Session seat. Only the person in scope, in their own private session or on their own credential, receives content. Everyone else receives no content, no paths and no counts.
 - **Security property:** a private note inside a shared folder is never returned; a local-only path is never indexed.
 - **Non-obvious logic:** the Stage 2 conformance corpus, run by both classifiers.
 - **Security property:** an answer citing a path that was un-shared during the run is not sent alone.
