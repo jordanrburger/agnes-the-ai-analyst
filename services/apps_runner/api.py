@@ -119,6 +119,36 @@ _CACHE_VOLUME_OWNER = "1000:1000"
 _INTERNAL_APP_NETWORK = "agnes-dataapps-internal"
 
 
+_APP_ID_LABEL = "agnes.data-app"
+
+
+def cache_volume_name(slug: str) -> str:
+    return f"agnes-dataapp-cache-{slug}"
+
+
+def _volume_owner(volume) -> str | None:
+    return ((getattr(volume, "attrs", None) or {}).get("Labels") or {}).get(_APP_ID_LABEL)
+
+
+def _remove_container_if_present(client, name: str) -> None:
+    import docker.errors
+
+    try:
+        client.containers.get(name).remove(force=True)
+    except docker.errors.NotFound:
+        pass
+
+
+def _remove_cache_volume(client, slug: str) -> bool:
+    import docker.errors
+
+    try:
+        client.volumes.get(cache_volume_name(slug)).remove(force=True)
+    except docker.errors.NotFound:
+        return False
+    return True
+
+
 def _ensure_cache_volume(client, spec: dict) -> None:
     """Create the per-app cache volume if missing, and chown it to the
     runtime image's non-root ``app`` user.
@@ -135,13 +165,18 @@ def _ensure_cache_volume(client, spec: dict) -> None:
     import docker.errors
 
     name = spec["cache_volume"]
+    owner = (spec.get("labels") or {}).get(_APP_ID_LABEL)
     try:
-        client.volumes.get(name)
-        return  # already exists — already fixed up on a prior `up()`
+        volume = client.volumes.get(name)
     except docker.errors.NotFound:
-        pass
+        volume = None
+    if volume is not None:
+        if owner is None or _volume_owner(volume) == owner:
+            return
+        _remove_container_if_present(client, spec["name"])
+        volume.remove(force=True)
     with admission(client, "64m"):
-        client.volumes.create(name)
+        client.volumes.create(name, labels={_APP_ID_LABEL: owner} if owner else None)
         client.containers.run(
             spec["image"],
             entrypoint=["chown", "-R", _CACHE_VOLUME_OWNER, "/cache"],
@@ -338,6 +373,15 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
 def stop(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header(default=None)):
     _check_token(x_runner_token)
     c = _container(f"agnes-dataapp-{slug}")
+    if payload.get("mode") == "purge":
+        if c is not None:
+            c.remove(force=True)
+        volume_removed = _remove_cache_volume(_docker(), slug)
+        _safe_report(
+            "data_app.container_stop",
+            {"slug": slug, "mode": "purged", "cache_volume_removed": volume_removed},
+        )
+        return {"status": "purged"}
     if c is None:
         return {"status": "absent"}
     if payload.get("mode") == "pause":

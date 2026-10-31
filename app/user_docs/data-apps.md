@@ -207,7 +207,7 @@ package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
 Deleting an app also deletes the code {{ brand }} hosts for it with the whole git history, who it
-is shared with, and the tables it collected, so you can later create an app with the same name and start fresh. Whoever
+is shared with, the tables it collected, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
 creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
