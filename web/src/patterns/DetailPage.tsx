@@ -85,19 +85,24 @@ function Section({
   onOpenChange?: (open: boolean) => void
 }) {
   if (section.frame === false) {
+    const titled = section.title.trim() !== ''
     return (
       <section
         id={section.id}
         className="detail-page__open"
-        aria-labelledby={`${section.id}-title`}
+        aria-labelledby={titled ? `${section.id}-title` : undefined}
       >
-        <div className="detail-page__open-head">
-          <h3 id={`${section.id}-title`} className="detail-page__open-title">
-            {section.title}
-          </h3>
-          {section.badges}
-          {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
-        </div>
+        {(titled || section.badges || section.actions) && (
+          <div className="detail-page__open-head">
+            {titled && (
+              <h3 id={`${section.id}-title`} className="detail-page__open-title">
+                {section.title}
+              </h3>
+            )}
+            {section.badges}
+            {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
+          </div>
+        )}
         {section.meta && <div className="pattern-section__meta">{section.meta}</div>}
         {section.description && (
           <p className="pattern-section__description">{section.description}</p>
