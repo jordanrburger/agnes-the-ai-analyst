@@ -411,3 +411,4 @@ None. Answered on 31 Oct and moved to §0: the instance, and whether both reader
 - Publishing outside the instance.
 - Recalling copies from a reader's laptop.
 - An Agnes action that widens what is shared (ruling 5).
+- Agents of the owner's own that run off the laptop (Raven-Scout/Scout#550). A `delegate:*` reader there is a separate design; if Agnes ever hosts one, it gets a read-only credential scoped to the repository and a reader shaped like `RepositoryReader.shared` that drops private notes, never a PAT read as the owner.
