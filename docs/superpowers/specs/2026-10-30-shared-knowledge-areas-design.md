@@ -41,7 +41,8 @@ scoutctl kb unshare knowledge-base/projects/agnes --with michal@example.com
 
 - In his own Scout, and in his own conversations in Agnes, Max can search and read the notes Jordan shared with him, labelled *Jordan's repository, shared with you*.
 - He sees nothing else: no file names, no counts, no search hits from the rest of Jordan's repository. Michal sees only what was shared with Michal.
-- Shared notes may only be read in **Max's own private conversations**. They never land in a team channel, a shared conversation, or anything someone else can read.
+- Shared notes may only be read in **Max's own private conversations**, or by Max's own tools on his own sign-in. They never land in a team channel, a shared conversation, or anything someone else can read.
+- On Max's laptop, his Scout treats Jordan's shared notes like Max's own private notes: they go into his briefing, his DMs and his own vault, never into a Slack channel or a draft for others. That is Scout behaving well, not something Agnes can enforce (Jordan, 31 Oct).
 
 ## Asking Jordan's Scout
 
@@ -109,6 +110,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 8. **A reader sees who else a folder is shared with.** Max sees *Jordan's repository, shared with you and Michal Hruška*.
 
 9. **A named person reads as a person, whatever their role.** The admin role grants nothing. A person the owner named, or a member of a named group, who is also an admin or a paused admin reads the share exactly as any named person does: through `RepositoryReader.shared`, on their own credential or in their own Private Session. An admin who is not named gets nothing, and view-as gets nothing, even view-as of a named person.
+
+10. **Shared notes are read only where the reader is alone, and Scout treats them as the reader's private notes.** In Agnes: the reader's own Private Sessions, or their own credential outside chat. On the reader's laptop, Scout routes content from a shared note only to the reader's owner-only surfaces (#486 §4.2), as it does for their own private notes (§7). Joint conversations of several people on a share are not in this design.
 
 **Rulings this design keeps:**
 
@@ -308,6 +311,7 @@ Every exchange answered from shared content appears in the owner's `share-reads`
 Through the Scout coordinator.
 
 - The Agnes connector's `restrict_tools` allowlist gains `shared_with_me`, `shared_knowledge_search`, `shared_knowledge_read` and the #5753 ask tools (`ask_colleague_agent`, `agent_exchanges_list`, `agent_exchange_get`). It stays fail-closed: an unlisted tool is still refused client-side.
+- **Owner-only surfaces only** (ruling 10). Scout's phase rule (`phases/core/privacy.md`) and `check-outbound` treat content from a shared note as private to the reader: it may reach the reader's owner-only surfaces (#486 §4.2) and never a shared one (Slack channels, connector writes, `drafts/`, query text). A Scout run's outbound check refuses a shared note's path or excerpt on a shared surface.
 - **Citing, not copying.** When a Scout run uses a shared note, it cites it as `<owner>'s shared note <path>` with a short excerpt. It never copies a note whole into the reader's vault. A note the run writes from it carries `source: shared:<owner-email>:<path>` in frontmatter, and Scout's lint keeps such notes `visibility: private` by default, so the reader's own sharing never re-shares the owner's content. This is guidance and lint, not enforcement (ruling 3).
 - **Asking.** A Scout skill step "ask `<person>`'s Scout" calls `ask_colleague_agent` with the person's email, waits on the thread (#5753 task waits), and files the answer into the run with the cited paths.
 
@@ -329,7 +333,7 @@ These are the tests this work may add, under the named exceptions:
 | S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus; pull on `pending_server_commits` and the narrower-wins conflict rule (§5.6) | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
 | A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; a member of a group on the share reads it and a former member does not; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404`; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
 | A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note gets "I don't know" or waits. Jordan's `share-reads` shows the exchange |
-| S2 | Scout | **Reader's Scout** (§7): allowlist, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
+| S2 | Scout | **Reader's Scout** (§7): allowlist, owner-only routing of shared content, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
 
 S1 and Step 0 can start at once. A8 waits for both. A9 waits for #5753 and A8. Agnes migrations go through the brain coordinator's queue.
 
@@ -339,7 +343,7 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 
 1. ~~**People only.**~~ Replaced by ruling 7: people and Agnes groups; `org` admits nobody.
 2. **The ceilings stand, amended by ruling 6.** The engine's default ceilings cap what a folder, and any single note in it, can share. An owner can narrow a ceiling, not widen it. People notes are never shared; meeting and thread notes only with named people.
-3. **Reading needs a private session.** Shared notes are read only in the reader's own private conversations or on their own credential. That is the same boundary the owner's own reads have.
+3. **Reading needs a private session** (now ruling 10). Shared notes are read only in the reader's own private conversations or on their own credential. That is the same boundary the owner's own reads have.
 4. ~~**No owner screen to change shares.**~~ Replaced by ruling 5: Agnes may stop a share, and writes it back to the vault; widening stays in the vault.
 5. **Sharing implies consent to questions about the shared area.** It does not open the owner's agent to other questions.
 6. **`shared_only` is a new exchange mode,** the default only between an owner and a person they share with.
