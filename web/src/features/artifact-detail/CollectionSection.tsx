@@ -19,7 +19,7 @@ export function CollectionSection({
   enabled: boolean
   canEdit: boolean
   readerEnabled: boolean
-  readerUrl: string
+  readerUrl: string | null | undefined
 }) {
   const cache = useQueryClient()
   const [search, setSearch] = useState('')
