@@ -30,5 +30,9 @@ export function useStartForm(
     enabled: enabled && id !== '' && declaresForm(definition),
     retry: false,
   })
-  return { form, checking: activeFetched.isLoading || form.isLoading }
+  return {
+    form,
+    checking: activeFetched.isLoading || form.isLoading,
+    unknown: activeFetched.error,
+  }
 }
