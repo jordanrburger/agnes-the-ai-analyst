@@ -509,7 +509,8 @@ def _sync() -> dict:
 
 
 def _push(env, **over) -> dict:
-    change = {"issue_id": over.pop("issue_id"), "issue_key": "SUP-1", "status": "resolved", **over}
+    change = {"issue_id": over.pop("issue_id"), "issue_key": over.pop("issue_key", "SUP-1"), "status": "resolved"}
+    change.update(over)
     r = env["client"].post(
         "/api/support/changes",
         json={"contract_version": 1, "per_change_results": True, "changes": [change]},
@@ -590,6 +591,9 @@ def test_a_coordinator_withdraws_a_report_and_nothing_more_reaches_its_ticket(en
     _assert_held(row["id"], comment["id"], sent)
     assert [op for op, _ in sent] == ["withdraw", "withdraw"]
     assert _sync()["withdrawals_answered"] == 0
+    other = _push(env, issue_id=row["id"], issue_key="SUP-9", status="open", updated_at=datetime.now(UTC).isoformat())
+    assert [c["reason"] for c in other["ignored_changes"]] == ["released"]
+    assert repo().get(row["id"])["external_key"] is None
 
     triage = _staff_triage(env, row["id"])
     assert "support" not in {r["id"] for r in triage["reassign_to"]}
@@ -648,3 +652,32 @@ def test_a_refused_withdraw_stops_retrying_and_keeps_the_ticket_held(env, monkey
     assert repo().get(row["id"])["external_key"] == "SUP-1"
     _assert_held(row["id"], comment["id"], sent)
     assert [op for op, _ in sent] == ["withdraw"]
+    done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(env["member"]))
+    assert done.status_code == 200, done.text
+    assert repo().get(row["id"])["status"] == "resolved"
+
+
+def test_a_ticket_filed_while_the_report_was_reassigned_away_is_withdrawn(env, monkeypatch):
+    from src.issue_triage import default_responder, load_rubric
+    from src.repositories import issue_triage_repo
+
+    env["picks"].responder_id = "support"
+    env["flags"]["issue_withdraw"] = True
+    sent = _wire(monkeypatch, {"withdraw": WITHDRAWN})
+
+    def _reassign_away(report):
+        current = issue_triage_repo().get(report["id"])
+        issue_triage_repo().reassign(
+            report["id"],
+            responder=default_responder(load_rubric()),
+            reason="ours",
+            actor_id="coord1",
+            version=current["version"],
+        )
+
+    env["during_filing"].append(_reassign_away)
+    row = _triaged(env)
+
+    assert repo().get(row["id"])["external_key"] is None
+    assert [(op, p["key"], p["reason"]) for op, p in sent] == [("withdraw", "SUP-1", "ours")]
+    assert _staff_triage(env, row["id"])["withdrawal"]["outcome"] == "withdrawn"

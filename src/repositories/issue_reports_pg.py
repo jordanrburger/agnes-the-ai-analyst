@@ -738,7 +738,10 @@ class IssueReportsPgRepository:
                     UPDATE issue_reports
                        SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by,
                            resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
-                     WHERE id = :id AND status <> 'resolved' AND external_key IS NULL
+                     WHERE id = :id AND status <> 'resolved'
+                       AND (external_key IS NULL OR EXISTS (
+                             SELECT 1 FROM issue_released_keys k
+                              WHERE k.issue_id = issue_reports.id AND k.external_key = issue_reports.external_key))
                     """
                 ),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note},
@@ -820,7 +823,7 @@ class IssueReportsPgRepository:
                     sa.text(
                         "SELECT r.external_key, r.status, r.external_replies_closed, r.resolved_by, "
                         "EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id "
-                        "AND (COALESCE(CAST(:key AS text), r.external_key) IS NULL "
+                        "AND (r.external_key IS NULL "
                         "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key))) AS released "
                         "FROM issue_reports r WHERE r.id = :id FOR UPDATE"
                     ),

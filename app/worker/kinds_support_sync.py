@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 #: drains over several ticks rather than one unbounded pass.
 _REPORT_BATCH = 50
 _WITHDRAW_BATCH = 20
+_WITHDRAW_SHARE = 0.15
 _COMMENT_BATCH = 100
 
 #: The most of one tick's comment window a SINGLE issue may occupy. Groups are
@@ -150,11 +151,12 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     from app.services.support_sender import deliver_withdraw
     from src.repositories import issue_triage_repo
 
+    withdraw_deadline = started + budget * _WITHDRAW_SHARE
     for pending in issue_triage_repo().list_pending_withdrawals(limit=_WITHDRAW_BATCH):
-        if time.monotonic() >= report_deadline:
+        if time.monotonic() >= withdraw_deadline:
             summary["deadline_reached"] = True
             break
-        if deliver_withdraw(str(pending["issue_id"])):
+        if deliver_withdraw(str(pending["issue_id"]), pending):
             summary["withdrawals_answered"] += 1
 
     # Reports first: a comment cannot land until its report has filed, so

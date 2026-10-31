@@ -60,7 +60,7 @@ function Reassign({
       <p className="tw:text-muted-foreground">
         {'Tracked as ' +
           detail.external_key +
-          '. Support resolves it there and the change syncs back here. Moving it to another team would withdraw it from support, which is not available on this instance: ask support to decline it on the ticket, and it comes back to the coordinators.'}
+          '. Support resolves it there and the change syncs back here. Moving it to another team would withdraw it from support, which cannot be done for this report here: ask support to decline it on the ticket, and it comes back to the coordinators.'}
       </p>
     )
   }
@@ -195,6 +195,7 @@ export function IssueResponderPanel({
         onResolve={(note) => onResolve(note, triage.version)}
         resolving={resolving}
         trackedNotice={false}
+        keyReleased={triage.withdrawal !== null && triage.withdrawal !== undefined}
       />
     </div>
   )

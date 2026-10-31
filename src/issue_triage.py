@@ -37,6 +37,7 @@ MOVE_SUPPORT_REOPEN = "support_reopen"
 MOVE_SUPPORT_FOLLOW_UP = "support_follow_up"
 SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOPEN, MOVE_SUPPORT_FOLLOW_UP})
 MOVE_WITHDRAW = "withdraw"
+WITHDRAW_SEND_GRACE_SECONDS = 120
 
 REFUSED_NOT_TRIAGED = "not_triaged"
 REFUSED_CHANGED = "changed_meanwhile"
@@ -296,7 +297,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
-    if repo.has_released(str(row["id"])):
+    if repo.released_cause(str(row["id"])) is not None:
         return True
     triage = repo.get(str(row["id"]))
     if triage is not None:

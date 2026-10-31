@@ -683,14 +683,25 @@ reassign transaction, with the same version check, the report gets a
   listed as ignored with reason `released`, so a decline that support made
   after the withdraw was recorded never lands (and a decline already recorded
   makes the withdraw refuse, as the decline bumped the version and cleared
-  the link);
+  the link); once the link is cleared, a push naming any other key is ignored
+  the same way, so the report is not linked again until a relink;
+- the report's responder can resolve it here, even while the link waits for
+  the tracker's answer;
 - the outbound sender sends the support intake `op: "withdraw"` with the
   report id and number, the key, `by` (the actor's display name, never an
   email) and the reason (first 1000 characters), right after the reassign
   and from the `support-sync` retry worker until it gets an answer, backing
-  off like a report. A non-retryable refusal is recorded on the withdraw
+  off like a report (the worker waits two minutes before its first try, so
+  it does not race the immediate send; the tracker answers a repeated
+  withdraw as a replay). A non-retryable refusal is recorded on the withdraw
   (`withdraw_error`) and stops the retries; the link then stays until an
-  admin clears it with the unlink.
+  admin clears it with the unlink, and the report stays held and resolvable
+  here.
+
+A report reassigned away from the support tracker while its filing was in
+flight is not linked to the ticket the tracker created (see Reassign above);
+with withdraw on, that ticket gets the same release and withdraw message, so
+support is not left holding it.
 
 On the answer the link is cleared (`_detach`): the key moves into
 `external_key_history`, and unsent replies' files are re-armed for the next

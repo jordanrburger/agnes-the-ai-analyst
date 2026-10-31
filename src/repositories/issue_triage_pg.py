@@ -25,6 +25,7 @@ from src.issue_triage import (
     REFUSED_SAME,
     REFUSED_WITHDRAW,
     REFUSED_WITHDRAWN,
+    WITHDRAW_SEND_GRACE_SECONDS,
     Decline,
     InitialTriage,
     ReassignRefused,
@@ -274,15 +275,6 @@ class IssueTriagePgRepository:
             )
         return dict(row) if row else None
 
-    def has_released(self, issue_id: str) -> bool:
-        with self._engine.connect() as conn:
-            return (
-                conn.execute(
-                    sa.text("SELECT 1 FROM issue_released_keys WHERE issue_id = :id LIMIT 1"), {"id": issue_id}
-                ).first()
-                is not None
-            )
-
     def reopen_items_closed_while_off(self, *, kind: str, resolution: str) -> int:
         with self._engine.begin() as conn:
             return int(
@@ -472,11 +464,38 @@ class IssueTriagePgRepository:
                 sa.text(
                     """INSERT INTO issue_released_keys
                          (issue_id, external_key, cause, move_id, released_at, withdraw_next_attempt_at)
-                       VALUES (:id, :key, 'withdraw', :move_id, current_timestamp, current_timestamp)"""
+                       VALUES (:id, :key, 'withdraw', :move_id, current_timestamp,
+                               current_timestamp + make_interval(secs => :grace))"""
                 ),
-                {"id": issue_id, "key": key, "move_id": move_id},
+                {"id": issue_id, "key": key, "move_id": move_id, "grace": WITHDRAW_SEND_GRACE_SECONDS},
             )
             return new_version, key
+
+    def withdraw_unlinked_ticket(self, issue_id: str, key: str) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR NO KEY UPDATE"), {"id": issue_id})
+            current = _lock_triage(conn, issue_id)
+            if current is None or current["responder_kind"] in (None, "support_tracker"):
+                return False
+            move_id = conn.execute(
+                sa.text(
+                    "SELECT id FROM issue_responder_moves WHERE issue_id = :id ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"id": issue_id},
+            ).scalar()
+            if move_id is None:
+                return False
+            return bool(
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO issue_released_keys
+                             (issue_id, external_key, cause, move_id, released_at, withdraw_next_attempt_at)
+                           VALUES (:id, :key, 'withdraw', :move_id, current_timestamp, current_timestamp)
+                           ON CONFLICT (issue_id, external_key) DO NOTHING"""
+                    ),
+                    {"id": issue_id, "key": key, "move_id": move_id},
+                ).rowcount
+            )
 
     def key_released(self, issue_id: str, key: str) -> bool:
         with self._engine.connect() as conn:

@@ -615,11 +615,11 @@ def post_withdraw(pending: dict[str, Any]) -> tuple[SendResult, str | None]:
     return SendResult(external_id=str(answer.get("issue_key") or "").strip() or key), outcome
 
 
-def _deliver_withdraw(issue_id: str) -> bool:
+def _deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
     from src.repositories import issue_triage_repo
 
     triage = issue_triage_repo()
-    pending = triage.pending_withdrawal(issue_id)
+    pending = pending or triage.pending_withdrawal(issue_id)
     if pending is None:
         return False
     key = str(pending["external_key"])
@@ -650,8 +650,8 @@ def _deliver_withdraw(issue_id: str) -> bool:
     return False
 
 
-def deliver_withdraw(issue_id: str) -> bool:
-    return _guarded("withdraw", issue_id, lambda: _deliver_withdraw(issue_id))
+def deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
+    return _guarded("withdraw", issue_id, lambda: _deliver_withdraw(issue_id, pending))
 
 
 #: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
@@ -797,6 +797,19 @@ def _triage_lines(row: dict[str, Any]) -> dict[str, str]:
         return {}
 
 
+def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool:
+    if current.get("external_key") or current.get("status") == "resolved":
+        return False
+    from src.issue_triage import withdraw_on
+    from src.repositories import issue_triage_repo
+
+    if not withdraw_on() or not issue_triage_repo().withdraw_unlinked_ticket(issue_id, key):
+        return False
+    logger.info("issue %s left the support tracker while %s was being filed; withdrawing that ticket", issue_id, key)
+    deliver_withdraw(issue_id)
+    return True
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -876,6 +889,8 @@ def _deliver_report(issue_id: str) -> bool:
             current = repo.get(issue_id) or {}
             if current.get("external_key") == result.external_id:
                 return True
+            if _withdraw_unlinked(issue_id, result.external_id, current):
+                return False
             _warn_not_linked(issue_id, result.external_id, current)
             return bool(current.get("external_key"))
         from src.audit_helpers import log_safe
