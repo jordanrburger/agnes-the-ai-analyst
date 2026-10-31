@@ -278,50 +278,62 @@ class Collections:
             )
         return self.curation(user=user, artifact_id=artifact_id)
 
-    def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0, q: str = "") -> dict:
-        from app.artifacts.access import effective_level
+    def _index_projection(
+        self, *, user: Any, artifact: dict, collection: dict, memberships: list[dict],
+        limit: int, offset: int = 0, q: str = "",
+    ) -> dict:
+        from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
-        from src.artifacts.collection_index import project_index
+        from src.artifacts.collection_index import project_index, validate_memberships
         from src.artifacts.covers import cover_extension
         from src.artifacts.service import reader_urls_for
 
+        validate_memberships(memberships)
+        metadata = self.artifacts.get_many_with_heads([row["member_artifact_id"] for row in memberships])
+        levels = effective_levels(user, metadata, repo=self.artifacts)
+        config = artifacts_config()
+
+        def resolve(member_id: str) -> dict | None:
+            member = metadata.get(member_id)
+            if member is None or member.get("status") == "trashed" or levels.get(member_id) is None:
+                return None
+            if member.get("index_head_state") != "live":
+                return None
+            url = reader_urls_for(member, config).get("url")
+            return {
+                **member, "summary": member.get("index_summary"),
+                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}" if url else None,
+            }
+
+        return project_index(
+            collection, artifact, memberships, resolve,
+            lambda member: reader_urls_for(member, config).get("url"), limit=limit, offset=offset, q=q,
+        )
+
+    def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0, q: str = "") -> dict:
         require_reader_enabled()
         artifact = self._require(user, artifact_id)
         collection, memberships = self.repo.index_state(artifact_id)
         if collection is None:
             raise NotFound("no such Artifact Collection")
-        config = artifacts_config()
-
-        def resolve(member_id: str) -> dict | None:
-            member = self.artifacts.get(member_id)
-            if member is None or member.get("status") == "trashed" or effective_level(user, member) is None:
-                return None
-            version = (
-                self.artifacts.get_version(member_id, member.get("head_version"))
-                if member.get("head_version")
-                else None
-            )
-            if version is None or version.get("state") != "live":
-                return None
-            url = reader_urls_for(member, config).get("url")
-            return {
-                **member,
-                "summary": version.get("summary"),
-                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': version.get('cover_key')})}"
-                if url
-                else None,
-            }
-
-        return project_index(
-            collection,
-            artifact,
-            memberships,
-            resolve,
-            lambda member: reader_urls_for(member, config).get("url"),
-            limit=limit,
-            offset=offset,
-            q=q,
+        return self._index_projection(
+            user=user, artifact=artifact, collection=collection, memberships=memberships,
+            limit=limit, offset=offset, q=q,
         )
+
+    def knowledge_index(self, *, user: Any, artifact_id: str) -> dict:
+        require_reader_enabled()
+        artifact = self._require(user, artifact_id)
+        collection, memberships = self.repo.index_state(artifact_id)
+        if collection is None:
+            raise NotFound("no such Artifact Collection")
+        capped = len(memberships) > 1000
+        projection = self._index_projection(
+            user=user, artifact=artifact, collection=collection, memberships=memberships[:1000], limit=100,
+        )
+        if capped:
+            projection.update(index_error="collection_index_too_large", partial=True, next_offset=None)
+        return projection
 
 
 def service() -> Collections:

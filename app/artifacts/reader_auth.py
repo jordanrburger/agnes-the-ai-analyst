@@ -916,7 +916,8 @@ def _handoff_location(share_id: str, nonce: str) -> str:
 
 
 def resolve_reader_context(
-    request: Request, share_id: str, *, need: str = "read", allow_password_header: bool = True
+    request: Request, share_id: str, *, need: str = "read", allow_password_header: bool = True,
+    prefetched_artifact: dict | None = None, prefetched_credentials: _Credentials | None = None,
 ) -> ReaderContext:
     """The caller's standing on one artifact, or a challenge/404.
 
@@ -930,15 +931,15 @@ def resolve_reader_context(
     if request.method in _MUTATING:
         require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 
-    artifact = artifacts_repo().get_by_share_id(share_id)
-    if artifact is None or artifact.get("status") == "trashed":
+    artifact = prefetched_artifact if prefetched_artifact is not None else artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
         # Trashed reads as gone on the reader side: the link is what a reader
         # holds, and "in the bin" is the owner's business, not the link's.
         raise NotFound("no such artifact")
 
     config = artifacts_config()
     external_denied = config.get("external_access") == "deny"
-    credentials = _credentials(request, artifact)
+    credentials = prefetched_credentials if prefetched_credentials is not None else _credentials(request, artifact)
     if credentials.read_only and request.method in _MUTATING:
         raise view_as_read_only_error()
 
@@ -986,6 +987,38 @@ def resolve_reader_context(
         binding=credentials.binding,
         user=credentials.user,
     )
+
+
+def resolve_collection_members(
+    request: Request, parent: ReaderContext, artifacts: dict[str, dict], *, repo: Any,
+) -> dict[str, ReaderContext]:
+    from app.artifacts.access import effective_levels, human_id
+    from app.instance_config import artifacts_config
+    from src.artifacts.errors import ArtifactError
+
+    user = parent.user
+    levels = effective_levels(_without_admin(user), artifacts, repo=repo) if user is not None else {}
+    external_allowed = artifacts_config().get("external_access") != "deny"
+    resolved = {}
+    for key, artifact in artifacts.items():
+        level = levels.get(key)
+        if user is not None:
+            if level is None and artifact.get("visibility") == "public" and external_allowed:
+                level = "read"
+            if level is None:
+                continue
+        credentials = _Credentials(
+            actor={"id": human_id(user), "level": level} if user is not None else None,
+            level=level, user=user, read_only=parent.read_only, binding=parent.binding,
+        )
+        try:
+            resolved[key] = resolve_reader_context(
+                request, str(artifact["share_id"]), allow_password_header=False,
+                prefetched_artifact=artifact, prefetched_credentials=credentials,
+            )
+        except (ReaderChallenge, ArtifactError):
+            continue
+    return resolved
 
 
 def collection_reader_enabled() -> bool:

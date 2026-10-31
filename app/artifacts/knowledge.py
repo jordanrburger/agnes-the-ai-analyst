@@ -280,13 +280,14 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
     )
     reader_context = {}
     if is_collection and reader_enabled():
-        projection = collections.index(user=user, artifact_id=aid, limit=100)
+        projection = collections.knowledge_index(user=user, artifact_id=aid)
         members = [item for group in projection["groups"] for item in group["items"]]
         partial = projection["partial"]
         reader_context = {
             "home_mode": projection["home_mode"],
             "index_layout": projection["index_layout"],
             "revision": projection["revision"],
+            "index_error": projection.get("index_error"),
             "next_offset": projection["next_offset"],
             "index_mcp": f'artifact_collection_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
             "index_cli": f"agnes artifact collection index {aid} --markdown --offset 0",
@@ -407,6 +408,8 @@ def build(
             bundle[key][slot] = kept
             if len(kept) < len(items):
                 omit(call, section, len(items) - len(kept), "budget")
+        if collection.get("index_error"):
+            omit("collection", "collection.members", 0, "cap")
         for section in artifact_cuts:
             omit("artifact", section, 1, "truncated")
         if superseded:

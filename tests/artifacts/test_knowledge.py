@@ -82,6 +82,7 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         "collection": {
             "is_collection": True,
             "partial": True,
+            "index_error": "collection_index_too_large",
             "members": [{"id": str(n), "title": "m" * 500, "mcp": "read", "cli": "read"} for n in range(80)],
         },
     }
@@ -89,10 +90,13 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars, space=space)
         assert knowledge._size(bundle) <= max_chars
         assert bundle["collection"]["partial"]
+        assert bundle["collection"]["index_error"] == "collection_index_too_large"
+        assert any(o["section"] == "collection.members" and o["reason"] == "cap" for o in bundle["omitted"])
         assert any(o["section"] == "collection.members" for o in bundle["omitted"])
         assert any(o["section"] == "artifact.head_summary" for o in bundle["omitted"])
-    roomy = knowledge.build(Svc(), None, pub, "read", {}, max_chars=200_000)
-    assert roomy["versions"]["data"]
+    roomy = knowledge.build(Svc(), None, pub, "read", {}, max_chars=200_000, space=space)
+    assert roomy["versions"]["data"] and roomy["outline"]["headings"]
+    assert roomy["collection"]["index_error"] == "collection_index_too_large"
     assert any(o["section"] == "versions.note" for o in roomy["omitted"])
 
 

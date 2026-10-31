@@ -4,8 +4,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Request
 
-from app.artifacts.reader_auth import ReaderChallenge, ReaderContext, resolve_reader_context
-from src.artifacts.errors import ArtifactError
+from app.artifacts.reader_auth import ReaderContext, resolve_collection_members
 
 
 def project_reader_index(
@@ -18,28 +17,24 @@ def project_reader_index(
     offset: int,
     q: str = "",
 ) -> dict:
-    from src.artifacts.collection_index import project_index
+    from src.artifacts.collection_index import project_index, validate_memberships
     from src.artifacts.covers import cover_extension
     from src.repositories import artifacts_repo
 
     artifacts = artifacts_repo()
     share = str(ctx.artifact["share_id"])
+    validate_memberships(memberships)
+    metadata = artifacts.get_many_with_heads([row["member_artifact_id"] for row in memberships])
+    authorized = resolve_collection_members(request, ctx, metadata, repo=artifacts)
 
     def resolve(member_id: str) -> dict | None:
-        artifact = artifacts.get(member_id)
-        if artifact is None or not artifact.get("share_id"):
+        member = authorized.get(member_id)
+        if member is None or member.artifact.get("index_head_state") != "live":
             return None
-        try:
-            member = resolve_reader_context(request, str(artifact["share_id"]), allow_password_header=False)
-        except (ReaderChallenge, ArtifactError):
-            return None
-        head = member.artifact.get("head_version")
-        version = artifacts.get_version(member_id, int(head)) if head is not None else None
-        if version is None or version.get("state") != "live":
-            return None
-        cover = {"head_cover_key": version.get("cover_key")}
-        cover_url = f"/p/{member.artifact['share_id']}/cover.{cover_extension(cover)}"
-        return {**member.artifact, "summary": version.get("summary"), "cover_url": cover_url}
+        artifact = member.artifact
+        cover = {**artifact, "head_cover_key": artifact.get("index_head_cover_key")}
+        cover_url = f"/p/{artifact['share_id']}/cover.{cover_extension(cover)}"
+        return {**artifact, "summary": artifact.get("index_summary"), "cover_url": cover_url}
 
     def member_url(member: dict) -> str:
         return (

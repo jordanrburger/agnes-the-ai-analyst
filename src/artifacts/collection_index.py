@@ -7,6 +7,11 @@ from unicodedata import category, normalize
 from src.artifacts.errors import ArtifactError, InvalidContent
 
 
+def validate_memberships(memberships: list[dict]) -> None:
+    if len(memberships) > 1000:
+        raise ArtifactError("collection_index_too_large", 409, "This collection exceeds the supported index size")
+
+
 def project_index(
     collection: dict,
     artifact: dict,
@@ -20,8 +25,7 @@ def project_index(
 ) -> dict:
     if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
         raise InvalidContent("Use a limit between 1 and 100 and an offset between 0 and 100000")
-    if len(memberships) > 1000:
-        raise ArtifactError("collection_index_too_large", 409, "This collection exceeds the supported index size")
+    validate_memberships(memberships)
     if not isinstance(q, str) or len(q) > 200:
         raise InvalidContent("Use a filter of at most 200 characters")
     terms = _fold(q).split()

@@ -62,6 +62,16 @@ typed `409 collection_index_too_large`, not silently truncated contents.
 `partial` is a generic unavailable notice: do not infer hidden identities,
 counts, groups or positions. All author-controlled metadata remains untrusted.
 
+For an oversized legacy collection, knowledge still returns its other
+content/history and a bounded member preview. If
+`collection.index_error="collection_index_too_large"`, the effective index
+is unavailable: `partial=true` and a cap omission identify the preview as
+incomplete. It examines at most 1000 memberships and shows at most 100
+readable members before the usual size budget. An omission count of zero is
+unquantified, not a claim that nothing was omitted. Read selected visible
+members normally; do not retry the unsupported index or silently remove
+members. Collection curation remains an explicit Editor decision.
+
 ## Atomic curation recipe and exact surface additions
 
 | Operation | MCP | CLI | Main-origin REST |

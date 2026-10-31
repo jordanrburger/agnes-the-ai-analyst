@@ -384,6 +384,48 @@ class ArtifactsPgRepository:
             ).mappings()
             return {r["id"]: _row(r) for r in rows}
 
+    def get_many_with_heads(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        if len(artifact_ids) > 1000:
+            raise ValueError("Read at most 1000 artifact heads at once")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.*, h.state AS index_head_state, h.summary AS index_summary, "
+                    "h.cover_key AS index_head_cover_key FROM artifacts a "
+                    "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
+                    "WHERE a.id = ANY(:ids)"
+                ), {"ids": artifact_ids},
+            ).mappings()
+            return {row["id"]: _row(row) for row in rows}
+
+    def levels_for_artifacts(
+        self, artifact_ids: list[str], user_id: str, group_ids: list[str],
+    ) -> dict[str, str]:
+        if not artifact_ids:
+            return {}
+        if len(artifact_ids) > 1000:
+            raise ValueError("Read at most 1000 artifact levels at once")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT resource_id AS artifact_id, 'read' AS level FROM resource_grants "
+                    "WHERE resource_type = 'artifact' AND resource_id = ANY(:ids) "
+                    "AND (group_id = ANY(:groups) OR scope = 'everyone') "
+                    "UNION ALL SELECT artifact_id, level FROM artifact_grants "
+                    "WHERE artifact_id = ANY(:ids) AND group_id = ANY(:groups) "
+                    "UNION ALL SELECT artifact_id, level FROM artifact_user_grants "
+                    "WHERE artifact_id = ANY(:ids) AND user_id = :uid"
+                ), {"ids": artifact_ids, "groups": group_ids, "uid": user_id},
+            ).mappings()
+            levels: dict[str, str] = {}
+            for row in rows:
+                key, level = row["artifact_id"], row["level"]
+                if _USER_LEVEL_RANK.get(level, 0) > _USER_LEVEL_RANK.get(levels.get(key, ""), 0):
+                    levels[key] = level
+            return levels
+
     def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 

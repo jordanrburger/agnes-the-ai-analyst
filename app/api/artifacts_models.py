@@ -1212,6 +1212,9 @@ class ArtifactKnowledgeCollectionMember(_Out):
 
 
 class ArtifactKnowledgeCollection(_Out):
+    index_error: Literal["collection_index_too_large"] | None = Field(
+        default=None, description="The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content."
+    )
     home_mode: Literal["authored", "index"] | None = None
     index_layout: Literal["cards", "list"] | None = None
     revision: int | None = None

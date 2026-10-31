@@ -34,6 +34,11 @@ def test_index_filters_before_grouping_and_pages_the_same_markdown_members():
     assert first["partial"] and second["next_offset"] is None
     markdown = index_markdown(first) + index_markdown(second)
     assert "[three](</p/three>)" in markdown and "Private subject" not in markdown and "hidden" not in str(first)
+    visible["one"]["title"] = "Safe]\n# Injected [claim](https://attacker.invalid)"
+    malicious = index_markdown(project_index(*args))
+    assert "\n# Injected" not in malicious
+    assert "[claim](https://attacker.invalid)" not in malicious
+    assert r"\[claim\]\(https://attacker.invalid\)" in malicious
     visible["two"]["summary"] = "Žluťoučký přehled"
     filtered = project_index(*args, limit=1, q="ZLUTOUCKY results")
     assert [(group["label"], [item["id"] for item in group["items"]]) for group in filtered["groups"]] == [

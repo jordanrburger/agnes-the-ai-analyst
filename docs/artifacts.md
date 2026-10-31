@@ -5329,6 +5329,18 @@ the original cover response.
 
 ### Knowledge bundle
 
+An oversized legacy collection does not block the rest of its knowledge
+bundle. `collection.index_error="collection_index_too_large"` marks the
+unavailable effective index; the bundle retains other content/history and a
+bounded, independently authorized member preview. The preview examines at
+most 1000 membership rows and includes at most 100 readable members before
+the normal knowledge-size budget. `partial=true` and a `collection.members`
+cap omission make this incomplete state explicit; its count of zero means
+unquantified omission, not zero omitted members. Effective index reads still
+refuse collections above the supported cap. Read selected preview members
+normally; do not retry the unsupported index or remove members automatically.
+
+
 Behind the rollout switch `artifact_knowledge_spaces` (off by default; the
 switch also gates the later "artifacts as knowledge spaces" features). One
 read gives an agent the whole picture of one artifact instead of seven calls:
