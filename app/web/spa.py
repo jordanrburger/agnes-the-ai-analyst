@@ -2461,7 +2461,7 @@ async def spa_catch_all(request: Request, full_path: str, user: dict | None = De
     if user is None:
         target = path + (f"?{request.url.query}" if request.url.query else "")
         return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
-    route = SpaRoute(path=path, spa=False, title="Page not found", chrome="app", sheet=True)
+    route = SpaRoute(path=path, spa=False, title="Error 404", chrome="app", sheet=True)
     return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES, not_found=True))
 
 
