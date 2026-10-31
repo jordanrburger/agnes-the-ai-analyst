@@ -61,7 +61,14 @@ Jordan can always see:
 - who was shown which shared note, and when: opened in full, or as a snippet in a search result. Not what they searched for (Jordan, 31 Oct);
 - every question asked of his Scout, and its answer.
 
-Un-sharing takes effect on the next read. A note that turns private stops being shared at the next sync. Memory that Max's conversations in Agnes saved from an un-shared note is retired then too; what Max's laptop already holds is not (Jordan, 31 Oct).
+How fast a change takes effect (Jordan, 31 Oct):
+
+| Jordan does | Takes effect |
+|---|---|
+| "Stop sharing" in Agnes, or `scoutctl kb unshare` on the laptop | At once: the command stops the share in Agnes first, then writes the vault |
+| Max's account is deactivated, or he leaves a group Jordan shares with | At once |
+| Marks a shared note private on the laptop | At the next sync; Scout warns that the note is shared and offers to sync now |
+ Memory that Max's conversations in Agnes saved from an un-shared note is retired then too; what Max's laptop already holds is not (Jordan, 31 Oct).
 
 ## What cannot be taken back
 
@@ -121,6 +128,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 13. **Two passes decide `shared_only`.** A restricted run with only the shared-notes tools (and organisation memory only) answers first; its answer may go alone. If it cannot answer and the owner's policy accepts the asker, a full #5753 run answers, and that answer waits for the owner. Agnes does not track touched sources.
 
 14. **The flow rule stands, and Agnes-held derived memory is retired on unshare.** A session that read shared notes may ask only the owner or people in scope of every path it read; memory written from shared notes stays personal to the reader and is retired when a source path stops being shared with them; Collaborative Sessions never carry shared-with-me tools.
+
+15. **An unshare is instant from either side.** `scoutctl kb unshare` stops the share in Agnes first (§5.6), then writes the vault. A note made private on the laptop stops being shared at the next sync, and Scout offers to sync at once when the note was shared.
 
 **Rulings this design keeps:**
 
@@ -198,13 +207,14 @@ federation_defaults:
 | Command | Does |
 |---|---|
 | `scoutctl kb share <folder or note> --with <email>… [--with-sources]` | `--with-sources` lists the meeting and thread notes that the folder's notes link to and adds the ones the owner confirms as exact paths in `federation_defaults`; later links are not followed. Otherwise: adds or extends a `federation_defaults` entry, sets `federation.enabled: true`, validates each email against the linked Agnes (`GET /api/v1/colleagues` once #5753 lands; before that it warns that the email is checked only at read time), refuses a folder above its ceiling, prints the notes it would newly share and the copy warning, asks to confirm |
-| `scoutctl kb unshare <folder> [--with <email>…]` | Narrows or removes the entry |
+| `scoutctl kb unshare <folder> [--with <email>…]` | Calls the linked Agnes's `shares/stop` (§5.6) first, so the stop is in force at once, then narrows or removes the entry. Offline, it writes the vault and says the stop is pending until the next sync |
 | `scoutctl kb shares [--json]` | Effective shares: folder, people, number of notes, notes excluded as private |
 
 - An email that does not resolve to an Agnes user is refused at share time. Agnes also resolves it again at every read (§5), so a removed account admits nobody.
 - `person:` and `group:` principals are in scope (ruling 7). `org` stays parsed and stored, and Agnes treats it as admitting nobody.
 - `--with` takes emails and groups. A group is offered from the owner's share targets (`GET /api/sharing/groups`, Everyone excluded) and written as `group:<id>`; the preview and `kb shares` show its current name and members.
 - Lint: a note with an effective share is a shared file (#486 §8.2), so a link or mention of a private note in it is blocked.
+- A staged change that makes a shared note private warns that it stays shared until the next sync, and offers to sync now (ruling 15).
 - The conformance corpus (`plugin/engine/tests/fixtures/contract/privacy-corpus.json`) gains Stage 2 cases: default, ceiling cap, private override, local-only override, disabled switch, unresolvable principal, a `people` ceiling dropping `org` and `group:`, and a source note of another kind under the `sources/**` glob staying `none`.
 
 ## 5. Agnes: reading what is shared with you (slice A8)
@@ -259,7 +269,7 @@ The owner's view is also a section of the owner's repository page in the web app
 ### 5.4 Audit and revocation
 
 - Every shared search and read writes `knowledge_repository.shared_searched` or `knowledge_repository.shared_read` (owner, reader, surface, session, and the principal that admitted the reader). A read records its path; a search records the query hash and the paths of every hit it returned (ruling 11). A read admitted through a group the reader joined after the share's commit is flagged `joined_after_share` in the owner's view. It is cataloged in `src/audit_events.py` and declared in `src/audit_posture.py`. The owner's `share-reads` view reads these rows; it shows each path as *read* or *shown in search*, never the reader's query text.
-- **Revocation** is the read-time check itself: the label comes from the latest indexed commit and the principal resolves on every call. An `unshare` takes effect once the next sync is indexed. A deactivated reader account admits nobody at once.
+- **Revocation** is the read-time check itself: the label comes from the latest indexed commit, open stops (§5.6) apply on top, and the principal resolves on every call. An `unshare` takes effect at once, because `scoutctl kb unshare` records a stop before it writes the vault (ruling 15). A note made private on the laptop stops being shared once the next sync is indexed. A deactivated reader account, or a reader who left a shared group, admits nobody at once.
 - No shared content is cached outside the index. There is nothing else to drop.
 
 ### 5.5 Switch and configuration
@@ -344,7 +354,7 @@ These are the tests this work may add, under the named exceptions:
 | # | Repo | Slice | Needs | Done when |
 |---|---|---|---|---|
 | 0 | — | **Step 0** (§3): switch on internal Agnes, group, Jordan links and syncs, Max and Michal connect their Scouts | Jordan's OK for each step | `agnes --profile internal knowledge-repo status` shows Jordan's repository and its last push; Max's Scout lists Agnes tools |
-| S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus; pull on `pending_server_commits` and the narrower-wins conflict rule (§5.6) | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
+| S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus; pull on `pending_server_commits` and the narrower-wins conflict rule (§5.6); `kb unshare` calling `shares/stop` once A8 has it | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
 | A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; a member of a group on the share reads it and a former member does not; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404`; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
 | A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, the restricted pass and the full pass, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note, or in Jordan's calendar while his Sharing Rules do not accept Max, is declined without a brief to Jordan. Jordan's `share-reads` shows the exchange |
 | S2 | Scout | **Reader's Scout** (§7): allowlist, owner-only routing of shared content, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
