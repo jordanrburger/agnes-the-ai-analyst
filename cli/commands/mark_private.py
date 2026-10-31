@@ -45,21 +45,22 @@ def mark_private(
 
     from cli.lib.workspace_resolve import resolve_data_workspace
 
-    # Anchor-first ON PURPOSE (unlike resolve_data_workspace's cwd-first
-    # order): the private mark must land in the workspace `agnes push`
-    # scans, which is anchored on workspace_root exclusively.
     workspace_root = get_workspace_root()
     workspace = Path(workspace_root) if workspace_root else resolve_data_workspace()
+    newly_added = add_private(workspace, session_id)
     if workspace is None:
         typer.echo(
-            f"Session {session_id} marked as private. No Agnes workspace is set up here, so only the server is told."
+            f"Session {session_id} marked as private. No Agnes workspace is set up here; "
+            "`agnes push` will not upload it from any workspace, and the server is told."
         )
         _hide_telemetry(None, session_id)
         return
-    newly_added = add_private(workspace, session_id)
 
     if newly_added:
-        typer.echo(f"Session {session_id} marked as private. Its transcript will not be uploaded by `agnes push`.")
+        typer.echo(
+            f"Session {session_id} marked as private. Its transcript will not be uploaded by `agnes push` "
+            "from any workspace."
+        )
     else:
         typer.echo(f"Session {session_id} is already marked as private. No change.")
 

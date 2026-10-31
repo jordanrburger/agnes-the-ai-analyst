@@ -9,6 +9,7 @@ import re as _re
 import shutil as _shutil
 import sys
 import time as _time
+import uuid
 import weakref
 from collections.abc import Sequence
 from pathlib import Path
@@ -596,6 +597,12 @@ def _restore_cli_process_env():
             os.environ.pop(name, None)
         else:
             os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
+def _isolated_user_private_list(monkeypatch, tmp_path_factory):
+    target = tmp_path_factory.getbasetemp() / "user-private-lists" / uuid.uuid4().hex / "agnes-sessions-private.txt"
+    monkeypatch.setattr("cli.lib.private_list.user_private_list_path", lambda: target)
 
 
 _PROCESS_SILENCED_LOGGERS = ("openai", "httpx", "httpcore")

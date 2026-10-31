@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from cli.lib.private_list import read_all_private
+from cli.lib.private_list import read_workspace_private
 from cli.lib.removal_outcome import FAILED, REPORTED_FAILURE, Outcome, refused, request_failure
 from cli.lib.upload_log import mark_private_failed, mark_private_sent, read_private_sent
 
@@ -29,7 +29,7 @@ def server_supports_private() -> bool:
 
 
 def pending_private(workspace: Path) -> list[str]:
-    return sorted(read_all_private(workspace) - read_private_sent(workspace))
+    return sorted(read_workspace_private(workspace) - read_private_sent(workspace))
 
 
 def _record_sent(workspace: Path | None, session_id: str) -> None:

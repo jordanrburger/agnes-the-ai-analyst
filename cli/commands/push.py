@@ -24,8 +24,10 @@ Concurrency: a single-instance lock (``cli/lib/push_lock.py``) means only one
 push runs when several SessionEnd hooks fire at once; the rest exit silently.
 
 Private filter: a session whose id is on the ``/agnes-private`` list
-(``cli/lib/private_list.py``) is never uploaded; the skip is audit-logged to
-``agnes-sessions-private-skipped.txt``.
+(``cli/lib/private_list.py``: the workspace's list plus the user-wide one) is
+never uploaded; the skip is audit-logged to
+``agnes-sessions-private-skipped.txt``. A session the server answers is private
+(``skipped: "private"``) is recorded on the list and counted the same way.
 
 Token redaction (#753): before either a session transcript or
 CLAUDE.local.md leaves the client, JWT-shaped substrings (the Agnes PAT
@@ -54,6 +56,7 @@ import gzip
 import itertools
 import json
 import os
+import re
 from dataclasses import asdict
 from datetime import datetime, timezone
 from io import BytesIO
@@ -70,7 +73,7 @@ from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
 from cli.lib.memory_manifest import manifest_for_session
-from cli.lib.private_list import read_all_private
+from cli.lib.private_list import add_private, fold_into_user_list, read_all_private
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.removal_outcome import FAILED, TIMEOUT, UNSUPPORTED, Outcome, unsupported
 from cli.lib.session_retract import (
@@ -93,6 +96,7 @@ from cli.lib.upload_log import (
 )
 
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
+_SAFE_SESSION_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 
 
 push_app = typer.Typer(help="Upload sessions and CLAUDE.local.md to the server")
@@ -193,8 +197,19 @@ def _upload_one(
     except Exception as exc:
         return False, {"file": transcript.name, "error": str(exc)}
     if resp.status_code == 200:
-        return True, {"file": transcript.name, "compacted": compacted}
+        return True, {"file": transcript.name, "compacted": compacted, "private": _private_answer(resp)}
     return False, {"file": transcript.name, "status": resp.status_code, "compacted": compacted}
+
+
+def _private_answer(resp) -> str | None:
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or body.get("skipped") != "private":
+        return None
+    session_id = body.get("session_id")
+    return session_id if isinstance(session_id, str) and _SAFE_SESSION_ID.match(session_id) else ""
 
 
 def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
@@ -476,6 +491,9 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
+        configured_root = get_workspace_root()
+        for known in dict.fromkeys([workspace, *([Path(configured_root)] if configured_root else [])]):
+            fold_into_user_list(known)
         sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 
         results: dict = {
@@ -514,6 +532,14 @@ def push(
         for sid, p, size in sessions.to_upload:
             manifest = manifest_for_session(workspace, p) if sid == p.stem else None
             ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
+            if ok and info.get("private") is not None:
+                private_id = info["private"] or sid
+                add_private(workspace, private_id)
+                results["private_skipped"] += 1
+                if private_id not in already_skipped:
+                    mark_private_skipped(workspace, private_id, p, now)
+                    already_skipped.add(private_id)
+                continue
             if ok:
                 results["sessions"] += 1
                 if info.get("compacted"):

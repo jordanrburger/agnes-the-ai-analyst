@@ -1,15 +1,21 @@
 """Private session list — authoritative state for "do not upload".
 
 A session is "private" iff its session_id appears (as a line) in
-``<workspace>/.claude/agnes-sessions-private.txt``. The list is the single
-source of truth: ``agnes push`` consults it while scanning the workspace's
-Claude Code session folder and skips any matching session_id.
+``<workspace>/.claude/agnes-sessions-private.txt`` or in the user-wide
+``<config base>/agnes-sessions-private.txt`` (``~/.config/agnes`` unless
+``AGNES_CONFIG_DIR`` is set; shared by every profile). ``agnes push``
+consults both while scanning a workspace's session folder and skips any
+matching session_id.
 
-``agnes mark-private`` and ``agnes push`` both anchor the list to the same
-``workspace_root`` config key, so they always agree on which file to read.
+The user-wide list is what makes the mark follow the session: a session id
+is unique, so a mark recorded there holds whichever workspace a later push
+scans and survives a ``workspace_root`` change. ``agnes mark-private``
+writes both lists; ``agnes push`` folds the lists of the workspaces it sees
+into the user-wide one, so marks recorded only in one workspace by an older
+CLI reach the others too.
 
-File format: one session_id per line, UTF-8, LF terminators. The file
-is never rewritten — only appended to (with dedup on add). The growth
+File format: one session_id per line, UTF-8, LF terminators. The files
+are never rewritten — only appended to (with dedup on add). The growth
 rate is one line per privately-marked session, so manual cleanup (if
 ever needed) is fine.
 """
@@ -19,7 +25,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from threading import Lock
-
 
 _PRIVATE_LIST_FILENAME = "agnes-sessions-private.txt"
 
@@ -114,40 +119,65 @@ def _read_cached(path: Path) -> set[str]:
     return out
 
 
-def read_all_private(workspace: Path) -> set[str]:
+def user_private_list_path() -> Path:
+    """Path to the user-wide private-session list, shared by every workspace and profile."""
+    from cli.profile import config_base
+
+    return config_base() / _PRIVATE_LIST_FILENAME
+
+
+def read_workspace_private(workspace: Path) -> set[str]:
+    """Session IDs on *workspace*'s own list only."""
+    return _read_cached(private_list_path(workspace))
+
+
+def read_all_private(workspace: Path | None) -> set[str]:
     """Return all private session IDs as a set for O(1) membership checks.
 
-    Returns an empty set if the file doesn't exist. Whitespace-only lines
-    are skipped. Cached by file mtime — repeated calls within the same
-    process return the cached set when the file hasn't changed.
+    The union of *workspace*'s list and the user-wide list. Missing files
+    read as empty, whitespace-only lines are skipped, and each file is
+    cached by its mtime.
     """
-    path = private_list_path(workspace)
-    return _read_cached(path)
+    ids = set(_read_cached(user_private_list_path()))
+    if workspace is not None:
+        ids |= read_workspace_private(workspace)
+    return ids
 
 
-def is_private(workspace: Path, session_id: str) -> bool:
+def is_private(workspace: Path | None, session_id: str) -> bool:
     """True iff ``session_id`` is on the private list. Empty session_id → False."""
     if not session_id:
         return False
     return session_id in read_all_private(workspace)
 
 
-def add_private(workspace: Path, session_id: str) -> bool:
-    """Append ``session_id`` to the private list if not already present.
+def _append(path: Path, session_ids: list[str]) -> None:
+    if not session_ids:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("".join(sid.rstrip("\n") + "\n" for sid in session_ids))
+    with _CACHE_LOCK:
+        _CACHE.pop(os.fspath(path), None)
 
-    Returns True if the entry was added, False if it was already present
-    (idempotent re-mark). Empty session_id → no-op, returns False.
+
+def add_private(workspace: Path | None, session_id: str) -> bool:
+    """Record ``session_id`` on the user-wide list and on *workspace*'s list.
+
+    Returns True if the session was not private before (on neither list),
+    False for an idempotent re-mark. Empty session_id → no-op, returns False.
     """
     if not session_id:
         return False
-    if is_private(workspace, session_id):
-        return False
-    line = session_id.rstrip("\n") + "\n"
-    with open(private_list_path(workspace, writable=True), "a", encoding="utf-8") as f:
-        f.write(line)
-    # Explicit cache eviction prevents a sub-second window where add+
-    # is_private from the same process disagrees (mtime granularity on
-    # some filesystems is 1s).
-    with _CACHE_LOCK:
-        _CACHE.pop(os.fspath(private_list_path(workspace)), None)
-    return True
+    was_private = is_private(workspace, session_id)
+    if session_id not in _read_cached(user_private_list_path()):
+        _append(user_private_list_path(), [session_id])
+    if workspace is not None and session_id not in read_workspace_private(workspace):
+        _append(private_list_path(workspace, writable=True), [session_id])
+    return not was_private
+
+
+def fold_into_user_list(workspace: Path) -> None:
+    """Copy *workspace*'s marks that the user-wide list lacks into it."""
+    known = _read_cached(user_private_list_path())
+    _append(user_private_list_path(), sorted(read_workspace_private(workspace) - known))
