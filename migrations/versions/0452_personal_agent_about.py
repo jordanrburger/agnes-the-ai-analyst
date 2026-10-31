@@ -1,7 +1,7 @@
 """personal agents: the About section a person writes for their Chief of Staff
 
-Revision ID: 0410_personal_agent_about
-Revises: 0409_usage_turn_days_model
+Revision ID: 0452_personal_agent_about
+Revises: 0451_standing_capture_telemetry
 Create Date: 2026-10-27
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0410_personal_agent_about"
-down_revision: str | Sequence[str] | None = "0409_usage_turn_days_model"
+revision: str = "0452_personal_agent_about"
+down_revision: str | Sequence[str] | None = "0451_standing_capture_telemetry"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
