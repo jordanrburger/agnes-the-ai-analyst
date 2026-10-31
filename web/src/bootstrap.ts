@@ -230,6 +230,7 @@ export const BootstrapSchema = z.object({
   quiet_telemetry: z.boolean().optional(),
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
+  issue_triage: z.boolean().optional(),
   feature_off: FeatureOffSchema.optional(),
   error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),

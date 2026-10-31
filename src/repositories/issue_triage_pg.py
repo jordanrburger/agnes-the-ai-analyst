@@ -43,13 +43,14 @@ def _insert_move(
     *,
     move: str,
     from_responder_id: str | None,
-    responder: Responder,
+    responder: Responder | tuple[str, str],
     confidence: float | None,
     reason: str | None,
     actor_id: str | None,
     actor_name: str | None = None,
 ) -> str:
     move_id = f"irm_{uuid4().hex[:16]}"
+    to_id, to_kind = (responder.id, responder.kind) if isinstance(responder, Responder) else responder
     conn.execute(
         sa.text(
             """INSERT INTO issue_responder_moves
@@ -63,8 +64,8 @@ def _insert_move(
             "issue_id": issue_id,
             "move": move,
             "from_id": from_responder_id,
-            "to_id": responder.id,
-            "to_kind": responder.kind,
+            "to_id": to_id,
+            "to_kind": to_kind,
             "confidence": confidence,
             "reason": reason,
             "actor": actor_id,
@@ -82,6 +83,31 @@ def tracker_triage(conn: Connection, issue_id: str) -> tuple[bool, str | None]:
     if row is None:
         return True, None
     return row[0] in (None, "support_tracker"), row[1]
+
+
+def record_status_move(
+    conn: Connection, issue_id: str, *, move: str, actor_id: str | None, version: int | None = None
+) -> bool:
+    row = conn.execute(
+        sa.text("SELECT responder_id, responder_kind, version FROM issue_triage WHERE issue_id = :id FOR UPDATE"),
+        {"id": issue_id},
+    ).first()
+    if row is None:
+        return True
+    if version is not None and row[2] != version:
+        return False
+    if row[0] is not None:
+        _insert_move(
+            conn,
+            issue_id,
+            move=move,
+            from_responder_id=None,
+            responder=(row[0], row[1]),
+            confidence=None,
+            reason=None,
+            actor_id=actor_id,
+        )
+    return True
 
 
 def record_decline(

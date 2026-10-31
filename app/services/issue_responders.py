@@ -15,6 +15,7 @@ from src.issue_triage import (
     REFUSED_DECLINED,
     REFUSED_RESTRICTED,
     REFUSED_TRACKER_UNAVAILABLE,
+    SUPPORT_MOVES,
     Responder,
     Rubric,
     load_rubric,
@@ -119,6 +120,15 @@ def _emails(user_ids: set[str]) -> dict[str, str]:
     return {uid: email for uid, email in users_repo().get_by_ids(sorted(user_ids)).items() if email}
 
 
+def _actor(move: Mapping[str, Any], emails: Mapping[str, str]) -> dict[str, str | None]:
+    if move.get("actor_id"):
+        email = emails.get(str(move["actor_id"]))
+        return {"actor": email, "actor_source": "agnes" if email else None}
+    if move.get("actor_name"):
+        return {"actor": move["actor_name"], "actor_source": "support_tracker"}
+    return {"actor": None, "actor_source": None}
+
+
 def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:
     rubric = active_rubric()
     if rubric is None:
@@ -144,7 +154,8 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
                 "to_kind": m["to_responder_kind"],
                 "confidence": m.get("confidence"),
                 "reason": m.get("reason"),
-                "actor": actors.get(str(m.get("actor_id"))),
+                **_actor(m, actors),
+                "from_support": m["move"] in SUPPORT_MOVES,
                 "created_at": m["created_at"],
             }
             for m in moves

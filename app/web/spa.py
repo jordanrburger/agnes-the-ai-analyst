@@ -260,6 +260,12 @@ def _telemetry_health_enabled() -> bool:
     return enabled()
 
 
+def _issue_triage_enabled() -> bool:
+    from src.issue_triage import triage_on
+
+    return triage_on()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -287,6 +293,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -1977,6 +1984,8 @@ def build_bootstrap(
         bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
+    if _issue_triage_enabled():
+        bootstrap["issue_triage"] = True
     if request is not None and _framed(request):
         bootstrap["framed"] = True
     return bootstrap

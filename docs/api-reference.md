@@ -4956,6 +4956,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
 - /api/admin/issue-triage/rubric
+- /api/admin/issue-triage/health
 
 A single gesture on every surface (web rail, `agnes issue …`, MCP) that files
 a report with page/session/version context attached automatically, keeps the
@@ -5177,11 +5178,24 @@ has no active members. Both answer `404` while the `issue_triage` switch is
 off. CLI: `agnes admin issue rubric show|set`. No MCP tool: the rubric decides
 which reports leave the instance. See `docs/issue-reporting.md` (Triage).
 
+`GET /api/admin/issue-triage/health` (admin) answers `{enabled, since, rates:
+{triaged, decided, unsure, failed, unsure_rate, failure_rate}, waiting:
+[{id, number, title, created_at, assigned_at}], responders: [{id, name, kind,
+open, oldest_created_at, reports}], truncated}`: the open reports each live
+responder of the rubric holds (count, oldest filing, the ten oldest), the
+reports waiting for triage, and how triage decided since `since` (7 days back,
+or the rubric's last save if later; rates are null with nothing triaged).
+Reports from a restricted page the caller has no right to read are left out;
+only the oldest 1000 open reports are counted (`truncated`). `404` while the
+`issue_triage` switch is off. Audited `issue.triage_health_read`. CLI `agnes
+admin issue triage-health`; MCP `admin_issue_triage_health`.
+
 `GET /api/issues/assigned` (a member of a responder group) lists the reports
 assigned to the caller's responder groups, as `/api/issues/mine` does the
 caller's own; `403 not_a_responder` for anyone in none. `POST
 /api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
-rules, and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
+rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
+`version`), and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
 responder with `{to, reason, version}`, answering `{number, version,
 responder}` or `409 changed_meanwhile` for a stale `version`. A responder of
 the report, and an admin, also gets its staff-only `triage` block on `GET

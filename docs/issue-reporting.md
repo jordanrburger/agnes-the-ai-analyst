@@ -448,7 +448,7 @@ agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker 
 agnes issue comment ID "some text"
 
 agnes issue assigned [--status ...] [--limit N] [--json]   # reports assigned to your teams
-agnes issue resolve ID [--note TEXT]                       # a report assigned to your team
+agnes issue resolve ID --version N [--note TEXT]           # a report assigned to your team
 agnes issue reassign ID --to RESPONDER --reason TEXT --version N
 ```
 
@@ -629,8 +629,11 @@ responder sees a report in their queue as an admin does: the reporter's email,
 the captured page context, the support tracker key and send error, and the
 whole thread with its files. Only people (no service account) count as
 members. A responder opens, replies to (author kind `admin`, as an admin's reply) and
-resolves (`POST /api/issues/{id}/resolve`, the admin Resolve's rules) the
-reports in their queue, and nothing else. Each report assigned to a group
+resolves (`POST /api/issues/{id}/resolve`, the admin Resolve's rules plus the
+`version` the caller read, as reassign takes it: a report reassigned, declined
+or triaged since then answers `409 changed_meanwhile`, so a former responder
+cannot resolve a report that moved after they read it) the reports in their
+queue, and nothing else. Each report assigned to a group
 gives the group's members, except those who get the admin queue's items, a Needs
 you item in the Inbox (a report withheld from outside services included, which
 goes to the coordinators when it is filed); it closes when the report is
@@ -687,12 +690,34 @@ refused) is in
 never gets it, and it stays off the analyst tables like the rest of the
 triage state.
 
+The history also records each resolve and reopen, in `issue_responder_moves`
+next to the assignments, so one ordered list answers who had the report and
+what happened to it: `resolve` (resolved here, by an admin or a responder, with
+the actor), `support_resolve` and `support_reopen` (the support tracker's push
+moved the report into or out of resolved; the push names nobody, so no actor).
+These rows name the report's current responder and do not bump the version.
+A move whose actor is not an Agnes user (a decline carries the name of the
+person who declined in the support tracker) shows that name with
+`actor_source: support_tracker`; moves that came from the support tracker
+carry `from_support: true`. A report still waiting for triage has no responder
+to record a resolve against, so it gets no entry.
+
+**Triage health.** `/admin/issues/triage` (admin; linked from the Issue reports
+page's menu while `issue_triage` is on) and `GET /api/admin/issue-triage/health`
+show, for each live responder, its open reports, the oldest one's filing date
+and links to the ten oldest; the reports still waiting for triage; and how
+triage decided over the doctor's window (7 days, or since the rubric was last
+saved): reports triaged, unsure and failed, with the rates. Reports from a
+restricted page the admin has no right to read are left out. CLI:
+`agnes admin issue triage-health`; MCP: `admin_issue_triage_health`.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
 sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
-`issue_resolve`. On the HTTP server only, for responders: `assigned_issues_list`,
+`issue_resolve`, and on the HTTP server `admin_issue_triage_health` (listed
+only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
 `resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
 are on.
 

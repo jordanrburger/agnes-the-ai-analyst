@@ -1373,6 +1373,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   tells them which responder triage picked and, when one of your people
   reassigned it there, that person's name, when they did, and when the
   report was filed; never a reason or an email address.
+  **Issue triage** in the Issue reports menu
+  shows how many open reports each team has and how long the oldest has
+  waited, the reports still waiting for triage, and how often triage was
+  unsure or failed over the last 7 days (also `agnes admin issue
+  triage-health`).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

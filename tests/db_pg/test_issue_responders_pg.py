@@ -154,9 +154,19 @@ def test_a_group_member_works_the_reports_assigned_to_its_group(env):
     assert reply.json()["author_kind"] == "admin"
     assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
 
-    done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(env["member"]))
+    version = detail["triage"]["version"]
+    done = env["client"].post(
+        f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(env["member"])
+    )
     assert done.status_code == 200, done.text
     assert repo().get(row["id"])["status"] == "resolved"
+    last = _get(env, f"/api/issues/{row['id']}", env["member"]).json()["triage"]["moves"][-1]
+    assert (last["move"], last["actor"], last["actor_source"], last["from_support"]) == (
+        "resolve",
+        "member@test.com",
+        "agnes",
+        False,
+    )
     assert _open_items("member1") == []
     assert env["filed"] == []
 
@@ -313,7 +323,9 @@ def test_with_either_switch_off_only_admins_work_other_peoples_reports(env, off)
     assert _get(env, f"/api/issues/{row['id']}", env["member"]).status_code == 404
     assert _reassign(env, row["id"], env["admin_token"], to="default", reason="x", version=2).status_code == 404
     assert (
-        env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(env["admin_token"])).status_code
+        env["client"]
+        .post(f"/api/issues/{row['id']}/resolve", json={"version": 2}, headers=auth(env["admin_token"]))
+        .status_code
         == 404
     )
     assert _get(env, f"/api/issues/{row['id']}", env["admin_token"]).json()["triage"] is None
@@ -336,7 +348,7 @@ def test_someone_who_does_not_respond_to_a_report_cannot_resolve_or_reassign_it(
     version = _version(env, row["id"], env["member"])
 
     for token in (env["analyst_token"], env["coordinator"]):
-        resolve = env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(token))
+        resolve = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(token))
         assert resolve.json()["detail"]["error"] == "issue_not_found"
         moved = _reassign(env, row["id"], token, to="default", reason="mine now", version=version)
         assert moved.json()["detail"]["error"] == "issue_not_found"
@@ -361,6 +373,83 @@ def test_a_decline_bumps_the_version_and_its_report_does_not_go_back_to_the_trac
     assert stale.json()["detail"]["error"] == "changed_meanwhile"
     triage = _get(env, f"/api/issues/{row['id']}", env["coordinator"]).json()["triage"]
     assert triage["version"] == before + 1
+    declined = triage["moves"][-1]
+    assert (declined["move"], declined["actor"], declined["actor_source"], declined["from_support"]) == (
+        "decline",
+        "L1",
+        "support_tracker",
+        True,
+    )
     assert "support" not in {r["id"] for r in triage["reassign_to"]}
     back = _reassign(env, row["id"], env["coordinator"], to="support", reason="ours", version=before + 1)
     assert back.json()["detail"]["error"] == "declined_by_support"
+
+
+def test_a_resolve_is_refused_once_the_report_moved_and_every_resolve_and_reopen_is_in_the_history(env):
+    from src.repositories.issue_reports_pg import IssueChangedMeanwhile
+
+    row = _triaged(env)
+    seen = _version(env, row["id"], env["admin_token"])
+    assert _reassign(env, row["id"], env["member"], to="default", reason="not numbers", version=seen).status_code == 200
+
+    path = f"/api/issues/{row['id']}/resolve"
+    stale = env["client"].post(path, json={"version": seen}, headers=auth(env["admin_token"]))
+    assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "changed_meanwhile")
+    with pytest.raises(IssueChangedMeanwhile):
+        repo().resolve(row["id"], resolved_by="x", resolution_note=None, actor_id="x", triage_version=seen)
+    assert repo().get(row["id"])["status"] == "open"
+    done = env["client"].post(path, json={"version": seen + 1}, headers=auth(env["coordinator"]))
+    assert done.status_code == 200, done.text
+
+    env["picks"].responder_id = "support"
+    linked = _triaged(env)
+    key = repo().get(linked["id"])["external_key"]
+    now = datetime.now(UTC)
+    for status, at in (("resolved", now), ("open", now + timedelta(seconds=1))):
+        applied = repo().apply_external_change(
+            linked["id"], status=status, external_category=None, external_updated_at=at, comments=[], external_key=key
+        )
+        assert applied["applied"], applied
+
+    moves = {
+        r["id"]: _get(env, f"/api/issues/{r['id']}", env["admin_token"]).json()["triage"]["moves"]
+        for r in (row, linked)
+    }
+    assert [(m["move"], m["actor"]) for m in moves[row["id"]][-2:]] == [
+        ("reassign", "member@test.com"),
+        ("resolve", "coord@test.com"),
+    ]
+    assert [(m["move"], m["to_name"], m["actor"], m["from_support"]) for m in moves[linked["id"]][-2:]] == [
+        ("support_resolve", "Support", None, True),
+        ("support_reopen", "Support", None, True),
+    ]
+
+
+def test_admins_see_open_reports_per_responder_and_how_triage_decided(env):
+    from src.db_pg import get_engine
+
+    assigned = _triaged(env)
+    waiting = file_report(env["client"], env["analyst_token"])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_responder_moves (id, issue_id, move, to_responder_id, to_responder_kind, created_at) "
+                "VALUES ('irm_unsure', :id, 'triage_unsure', 'default', 'group', current_timestamp)"
+            ),
+            {"id": assigned["id"]},
+        )
+
+    path = "/api/admin/issue-triage/health"
+    health = _get(env, path, env["admin_token"])
+    assert health.status_code == 200, health.text
+    body = health.json()
+    assert [r["id"] for r in body["waiting"]] == [waiting["id"]]
+    loads = {r["id"]: r for r in body["responders"]}
+    assert set(loads) == {"default", "data", "support"}
+    assert (loads["data"]["open"], [r["id"] for r in loads["data"]["reports"]]) == (1, [assigned["id"]])
+    assert loads["default"]["open"] == 0
+    assert (body["rates"]["triaged"], body["rates"]["unsure"], body["rates"]["unsure_rate"]) == (2, 1, 0.5)
+
+    assert _get(env, path, env["member"]).status_code == 403
+    env["flags"]["issue_triage"] = False
+    assert _get(env, path, env["admin_token"]).status_code == 404

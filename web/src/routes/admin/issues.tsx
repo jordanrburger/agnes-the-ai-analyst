@@ -157,6 +157,10 @@ function AdminIssuesRoute() {
         eyebrow: `${bootstrap.instance.brand || 'Agnes'} Content`,
         title: 'Issue reports',
         subtitle: SUBJECT,
+        menu:
+          bootstrap.issue_triage === true
+            ? [{ label: 'Issue triage', href: '/admin/issues/triage' }]
+            : undefined,
       }}
       notice={<MirrorGapNote gap={issues.data?.mirrorGap ?? []} />}
       filter={
