@@ -195,15 +195,12 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         and withdrawal is None
         and withdraw_on()
     )
-    relink = repo.relink(str(row["id"]))
+    relink = _relink_view(repo.relink(str(row["id"])))
     reassign_to = reassign_choices(rubric, row, triage.get("responder_id"))
     relinks = (
         any(r.kind == "support_tracker" for r in reassign_to)
         and relink_on()
-        and (
-            repo.latest_release(str(row["id"])) is not None
-            or (relink is not None and relink.get("answered_at") is None and bool(relink.get("error")))
-        )
+        and (repo.latest_release(str(row["id"])) is not None or (relink is not None and relink["state"] == "refused"))
     )
     return {
         "state": triage["state"],
@@ -227,7 +224,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         "withdraws": withdraws,
         "withdrawal": _withdrawal_view(withdrawal),
         "relinks": relinks,
-        "relink": _relink_view(relink),
+        "relink": relink,
     }
 
 

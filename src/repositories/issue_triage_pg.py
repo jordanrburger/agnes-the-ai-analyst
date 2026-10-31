@@ -452,16 +452,18 @@ class IssueTriagePgRepository:
                     {"id": issue_id},
                 ).mappings()
             ]
-            relink = (
-                conn.execute(
-                    sa.text(
-                        "SELECT from_key, cause, released_at, error FROM issue_relinks "
-                        "WHERE issue_id = :id AND answered_at IS NULL FOR UPDATE"
-                    ),
-                    {"id": issue_id},
-                )
-                .mappings()
-                .first()
+            relink = next(
+                (
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            "SELECT from_key AS external_key, cause, released_at, error FROM issue_relinks "
+                            "WHERE issue_id = :id AND answered_at IS NULL FOR UPDATE"
+                        ),
+                        {"id": issue_id},
+                    ).mappings()
+                ),
+                None,
             )
             if relink is not None and relink["error"] is None:
                 raise ReassignRefused(REFUSED_RELINK_PENDING)
@@ -479,7 +481,6 @@ class IssueTriagePgRepository:
                     issue_id,
                     current,
                     source=source,
-                    from_key=str(source["external_key"] if releases else source["from_key"]),
                     responder=responder,
                     reason=reason,
                     actor_id=actor_id,
@@ -521,11 +522,11 @@ class IssueTriagePgRepository:
         current: Mapping[str, Any],
         *,
         source: Mapping[str, Any],
-        from_key: str,
         responder: Responder,
         reason: str,
         actor_id: str,
     ) -> Reassigned:
+        from_key = str(source["external_key"])
         conn.execute(sa.text("DELETE FROM issue_released_keys WHERE issue_id = :id"), {"id": issue_id})
         conn.execute(
             sa.text("DELETE FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL AND from_key <> :key"),
@@ -605,7 +606,7 @@ class IssueTriagePgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT external_key, cause, withdraw_answered_at, withdraw_error FROM issue_released_keys "
+                        "SELECT cause, withdraw_answered_at, withdraw_error FROM issue_released_keys "
                         "WHERE issue_id = :id ORDER BY released_at DESC LIMIT 1"
                     ),
                     {"id": issue_id},
@@ -632,7 +633,7 @@ class IssueTriagePgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT from_key, cause, relinked_at, answered_at, answered_key, error FROM issue_relinks "
+                        "SELECT from_key, relinked_at, answered_at, answered_key, error FROM issue_relinks "
                         "WHERE issue_id = :id ORDER BY relinked_at DESC LIMIT 1"
                     ),
                     {"id": issue_id},

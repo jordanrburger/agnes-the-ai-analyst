@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 _REPORT_BATCH = 50
 _WITHDRAW_BATCH = 20
 _WITHDRAW_SHARE = 0.15
+_RELINK_BATCH = 20
 _RELINK_SHARE = 0.1
 _COMMENT_BATCH = 100
 
@@ -161,7 +162,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         if deliver_withdraw(str(pending["issue_id"]), pending):
             summary["withdrawals_answered"] += 1
     relink_deadline = time.monotonic() + budget * _RELINK_SHARE
-    for pending in issue_triage_repo().list_pending_relinks(limit=_WITHDRAW_BATCH):
+    for pending in issue_triage_repo().list_pending_relinks(limit=_RELINK_BATCH):
         if time.monotonic() >= relink_deadline:
             summary["relinks_deferred"] = True
             break

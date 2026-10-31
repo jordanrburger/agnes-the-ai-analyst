@@ -989,14 +989,12 @@ class IssueReportsPgRepository:
         return outcome
 
     @staticmethod
-    def _stale_for_relink(
-        conn: Any, issue_id: str, key: str, *, status: str, declined_at: datetime | None
-    ) -> bool:
+    def _stale_for_relink(conn: Any, issue_id: str, key: str, *, status: str, declined_at: datetime | None) -> bool:
         return (
             conn.execute(
                 sa.text(
                     "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND from_key = :key "
-                    "AND ((CAST(:at AS timestamptz) IS NOT NULL AND released_at >= CAST(:at AS timestamptz)) "
+                    "AND (released_at >= CAST(:at AS timestamptz) "
                     "OR (:resolved AND answered_at IS NULL))"
                 ),
                 {"id": issue_id, "key": key, "at": declined_at, "resolved": status == "resolved"},
