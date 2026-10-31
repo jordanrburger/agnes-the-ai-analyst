@@ -574,12 +574,13 @@ sum of the two.
 ### Call sites with special rules
 
 - **Claude-only workloads.** `auto_title`, `readiness`, `extraction`, `ocr`,
-  `vision`, `anonymization` and `store_guardrails` call the Anthropic SDK
-  directly, on every provider including `openai_compat`, and accept only a
-  Claude model. Except `readiness`, they take their model id from the route
-  (or, for `auto_title`, from its default tier `light`) but get no cascade.
-  The readiness probe is not migrated: it follows `chat.llm` whatever the
-  routes say. With the switch on, a Claude-only call whose resolved model or
+  `vision`, `anonymization`, `store_guardrails` and `admin_ask` call the
+  Anthropic SDK directly, on every provider including `openai_compat`, and
+  accept only a Claude model. Except `readiness`, they take their model id
+  from the route (or, for `auto_title`, from its default tier `light`; for
+  `admin_ask`, from `USAGE_ASK_MODEL` when no route matches) but get no
+  cascade. The readiness probe is not migrated: it follows `chat.llm`
+  whatever the routes say. With the switch on, a Claude-only call whose resolved model or
   cascade does not start with `claude-` (a route to another model, or a tier
   whose `ai.tiers` model is not Claude) drops that decision, resolves as with
   the switch off and logs one warning naming the workload, the key and the
@@ -590,6 +591,11 @@ sum of the two.
   `corporate_memory/memory_check_draft`), once per run. A route or agent pin
   that matches takes over with no fallback. Without a match, memory builds as
   before, including its fallback to the session analysis model.
+- **Call sites that ignore routes.** The readiness probe (`readiness`) and
+  the agent avatar role pick (`builder/agent_avatar_role`) always run their
+  own fixed model. The routes view shows that model with source `legacy`,
+  and a route or cascade whose key names one of them carries the
+  `route_not_followed` warning.
 - **Workflow approvals.** The approver agent's own model is a pin, and no
   route overrides it. An approver with no model of its own follows the default
   chain.
@@ -693,6 +699,7 @@ other settings:
 | `cascade_without_route` | a cascade has no route under its key, so it never runs |
 | `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
 | `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
+| `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), so the call ignores it |
 | `unknown_model` | the model, an observed model or the cascade model has no price in the price table and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
 | `cascade_costs_more` | `cost_per_call_usd` is higher than `cascade_only_cost_per_call_usd`, so the cascade costs more than running the cascade model alone would; send the purpose back to the cascade's tier |

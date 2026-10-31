@@ -662,8 +662,8 @@ With **Route AI calls by task** on, `agnes admin telemetry llm-routes`
 models actually used in the window, the calls, cost and failed answers, and any
 warning, such as a route that no call has used (a typo), a model whose
 context window is smaller than the largest input it was sent, or a route for a
-workload that only works with Claude whose model is not Claude (that call
-ignores the route).
+workload that only works with Claude whose model is not Claude, or a route
+for a call that always runs its own fixed model (both calls ignore the route).
 
 For a route with a cascade, the view also shows how often the stronger model
 had to step in (the escalation rate), what one completed call cost, and what it

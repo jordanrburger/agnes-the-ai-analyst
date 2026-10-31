@@ -1663,8 +1663,8 @@ window, use `GET /export`.
   when the cascade model has no known price). A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route`,
-  `tier_unset_on_gateway`, `claude_only_non_claude` and
-  `cascade_costs_more`. `model` and `source` are what the routing
+  `tier_unset_on_gateway`, `claude_only_non_claude`, `route_not_followed`
+  and `cascade_costs_more`. `model` and `source` are what the routing
   config resolves to, while `observed_models` is what the ledger recorded,
   which can differ where a feature still uses its own model setting.
   Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while

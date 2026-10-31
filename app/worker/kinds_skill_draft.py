@@ -75,10 +75,9 @@ def _model() -> str:
 
 
 def build_extractor() -> Any:
-    from app.worker.kinds_session_facets import resolve_ai_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from app.worker.kinds_session_facets import session_analysis_extractor
 
-    return create_extractor_from_env_or_config(resolve_ai_config(_model() or None))
+    return session_analysis_extractor(_model() or None, "skill_draft")
 
 
 def _facet(row: dict[str, Any]) -> SampleFacet:
