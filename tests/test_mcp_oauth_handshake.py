@@ -1100,26 +1100,26 @@ def test_oauth_load_exposes_raw_not_hash_so_delete_and_revoke_work(seeded_app_fr
 # ---------------------------------------------------------------------------
 
 
-def _authorize_and_mint(client, admin_token, reg, redirect_uri="http://localhost:9999/callback") -> dict:
+def _authorize_and_mint(
+    client, admin_token, reg, redirect_uri="http://localhost:9999/callback", scope: str | None = "read"
+) -> dict:
     """Drive authorize → consent → token exchange for a registered client and
     return the token-endpoint JSON. A public client (no client_secret issued)
     exchanges without a ``client_secret`` field, exactly like a real RFC 8252
     native app."""
     verifier, challenge = _pkce()
 
-    r = client.get(
-        f"{MCP_MOUNT}/authorize",
-        params={
-            "response_type": "code",
-            "client_id": reg["client_id"],
-            "redirect_uri": redirect_uri,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": "xyz",
-            "scope": "read",
-        },
-        follow_redirects=False,
-    )
+    params = {
+        "response_type": "code",
+        "client_id": reg["client_id"],
+        "redirect_uri": redirect_uri,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "xyz",
+    }
+    if scope is not None:
+        params["scope"] = scope
+    r = client.get(f"{MCP_MOUNT}/authorize", params=params, follow_redirects=False)
     assert r.status_code in (302, 307), r.text
     pending = parse_qs(urlparse(r.headers["location"]).query)["pending"][0]
 
@@ -1174,6 +1174,23 @@ def _initialize_call(client, access_token):
         },
         follow_redirects=True,
     )
+
+
+def test_authorize_without_scope_issues_the_default_scope(seeded_app):
+    import asyncio
+
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="none")
+    tok = _authorize_and_mint(client, seeded_app["admin_token"], reg, scope=None)
+
+    assert tok.get("scope") == "read", tok
+    access = asyncio.run(AgnesMCPOAuthProvider().load_access_token(tok["access_token"]))
+    assert access is not None and access.scopes == ["read"]
+    r = _refresh(client, reg, tok["refresh_token"])
+    assert r.status_code == 200, r.text
+    assert r.json().get("scope") == "read"
 
 
 def test_registration_with_auth_method_none_issues_no_secret(seeded_app):

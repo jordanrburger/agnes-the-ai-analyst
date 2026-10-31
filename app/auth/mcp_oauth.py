@@ -61,7 +61,7 @@ from mcp.server.auth.provider import (
     RegistrationError,
     TokenError,
 )
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from mcp.shared.auth import InvalidScopeError, OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -183,6 +183,17 @@ AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 # OAuth scopes of its own; its real authority is the caller's RBAC, applied per
 # self-call exactly as on every other Agnes surface.
 _PAT_SCOPES = ("read",)
+
+MCP_OAUTH_DEFAULT_SCOPES = ("read",)
+
+
+def _requested_or_default_scopes(client: OAuthClientInformationFull, requested: list[str] | None) -> list[str]:
+    if requested is not None:
+        return list(requested)
+    try:
+        return client.validate_scope(" ".join(MCP_OAUTH_DEFAULT_SCOPES)) or []
+    except InvalidScopeError as exc:
+        raise AuthorizeError(error="invalid_scope", error_description=exc.message) from exc
 
 
 def _access_token_from_pat(token: str) -> AccessToken | None:
@@ -461,7 +472,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         oauth_clients_repo().save_auth_code(
             code=pending_token,
             client_id=client.client_id,
-            scopes=list(params.scopes or []),
+            scopes=_requested_or_default_scopes(client, params.scopes),
             code_challenge=params.code_challenge,
             redirect_uri=str(params.redirect_uri),
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
