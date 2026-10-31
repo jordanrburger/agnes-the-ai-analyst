@@ -2476,10 +2476,11 @@ class ArtifactsService:
         §2): ``final``-only ``expires_at`` cannot survive a status that is
         no longer ``final``, and finalizing again sets it fresh.
         """
-        artifact = self._require(artifact_id)
-        if artifact["status"] != "trashed":
-            raise InvalidState("this artifact is not in the bin")
-        restored = self.repo.update_settings(artifact_id, status="draft", trashed_at=None, expires_at=None)
+        with self.repo.engine.begin() as conn:
+            if self._locked(conn, artifact_id)["status"] != "trashed":
+                raise InvalidState("this artifact is not in the bin")
+            self.repo.update_settings_in(conn, artifact_id, status="draft", trashed_at=None, expires_at=None)
+        restored = self._require(artifact_id)
         usage_telemetry.emit(
             usage_telemetry.EVENT_LIFECYCLE,
             restored,
@@ -2509,6 +2510,8 @@ class ArtifactsService:
         request_ids = pending_request_ids(artifact_id)
         derived = self._derived_cover_keys(artifact_id)
         with self.repo.engine.begin() as conn:
+            if self._locked(conn, artifact_id)["status"] != "trashed":
+                raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
         from src.repositories import resource_grants_repo
@@ -3580,6 +3583,12 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     def _require(self, artifact_id: str) -> dict:
         artifact = self.repo.get(artifact_id)
+        if artifact is None:
+            raise NotFound("no such artifact")
+        return artifact
+
+    def _locked(self, conn: Connection, artifact_id: str) -> dict:
+        artifact = self.repo.get_in(conn, artifact_id, for_update=True)
         if artifact is None:
             raise NotFound("no such artifact")
         return artifact
