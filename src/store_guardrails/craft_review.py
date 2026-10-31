@@ -52,8 +52,10 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import LLMError
 from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
+from connectors.llm.routing import route_model
 from src.observability import llm_context
 
+from .guidelines import guideline_url
 from .lint_corpus import CorpusDoc
 from .prompts import (
     CRAFT_REVIEW_JSON_SCHEMA,
@@ -95,6 +97,7 @@ def _craft_review_or_raise(
     model: str,
 ) -> List["LintFinding"]:
     prompt = build_craft_review_prompt(entity, skill_md, candidates)
+    model = route_model("store_guardrails", "craft_review", legacy_model=model)
     try:
         # Constructed inside the error boundary: the SDK import is deferred
         # to first use, so client construction must translate to
@@ -153,7 +156,7 @@ def _findings_from_verdict(
                 "severity": "warn",
                 "message": message,
                 "evidence": {"trigger_clear": False, "trigger_rewrite": trigger_rewrite},
-                "doc_url": "/docs/skill-guidelines#sl010",
+                "doc_url": guideline_url("SL010"),
             }
         )
 
@@ -168,7 +171,7 @@ def _findings_from_verdict(
                     "Consider splitting it into separate, single-purpose skills."
                 ),
                 "evidence": {"single_purpose": False},
-                "doc_url": "/docs/skill-guidelines#sl010",
+                "doc_url": guideline_url("SL010"),
             }
         )
 
@@ -191,7 +194,7 @@ def _findings_from_verdict(
                     f"marketplace skill(s): {', '.join(duplicate_ids)}."
                 ),
                 "evidence": {"duplicates": duplicate_ids},
-                "doc_url": "/docs/skill-guidelines#sl010",
+                "doc_url": guideline_url("SL010"),
             }
         )
 
@@ -210,7 +213,7 @@ def craft_review(
 
     Returns up to three ``warn``-severity findings (trigger clarity,
     single-purpose, confirmed duplicates), each ``doc_url`` pointing at
-    ``/docs/skill-guidelines#sl010``. An empty list means either "clean"
+    ``guideline_url("SL010")``. An empty list means either "clean"
     or "the review couldn't run" — see the module docstring for why that
     ambiguity is intentional here and resolved one layer up, in
     ``default_craft_caller()`` / ``skill_lint.lint_skill``.

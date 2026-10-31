@@ -1,0 +1,15 @@
+{
+  "path": "/artifacts/content-systems/$",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Content system",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "entity": "content_system"
+  }
+}

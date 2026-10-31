@@ -326,6 +326,28 @@ def test_budget_running_out_mid_evaluation_stops_it_unverified(world):
     assert latest["cost_usd"] == pytest.approx(5.01)
 
 
+def test_a_budget_stop_in_the_neighbouring_runs_keeps_the_paid_answers(world, monkeypatch):
+    from src.corporate_memory.check_summary import ArmTotal, tally_evaluation
+    from src.repositories import memory_checks_repo
+
+    use_check_config(world, monkeypatch, check_parallel_attempts=1)
+    neighbour = world.approve("NEIGHBOUR Bench hours are reported weekly.", domains=["md_company"])
+    _item_check(neighbour, "weekly")
+    proposal = _create_proposal()
+
+    def overspend(call, session_id):
+        if call == PLANNED_ONE_CHECK + 1:
+            _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC), session_id=session_id)
+
+    executor = _executor(on_call=overspend)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    tally = tally_evaluation(memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation()))
+    assert executor.calls == PLANNED_ONE_CHECK + 1
+    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+    assert (tally.with_item, tally.without_item) == (ArmTotal(2, 2), ArmTotal(0, 2))
+
+
 def test_a_budget_stop_after_every_arm_has_enough_answers_scores_the_evaluation(world, monkeypatch):
     use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=1)
     proposal, _ = _update_proposal(world)
@@ -1109,6 +1131,107 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
     assert roles[(own["id"], "baseline")] == ("regression", "pass")
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
+
+
+def _early_stop_on(monkeypatch):
+    from app import instance_config
+
+    real = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: True if keys == ("corporate_memory_v2", "check_early_stop") else real(*keys, default=default),
+    )
+
+
+def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_verified(world, monkeypatch):
+    from src.repositories import memory_checks_repo
+
+    _early_stop_on(monkeypatch)
+    proposal, item_id = _update_proposal(world)
+    checks = memory_checks_repo()
+    own = checks.create_check(
+        question="Who did we count as on bench last year?",
+        expectations=_expectations(must_contain=["zero billable hours"]),
+        runs_per_check=2,
+        created_by="admin1",
+        item_id=item_id,
+        origin="authored",
+    )
+    executor = _executor(marker="NEVER-DELIVERED")
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "no_lift")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 0.0)
+    assert executor.calls == PLANNED_ONE_CHECK
+    verdicts = {(r["check_id"], r["arm"]): r["verdict"] for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
+    assert verdicts[(own["id"], "baseline")] is None and verdicts[(own["id"], "candidate")] is None
+
+
+def test_an_early_stopped_check_that_failed_in_both_arms_is_redrafted_under_auto(world, monkeypatch):
+    _early_stop_on(monkeypatch)
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True, check_runs_per_arm=3)
+    proposal, _ = _update_proposal(world)
+    executor = _executor(marker="NEVER-DELIVERED")
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "checks_redrafted")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 0.0)
+    assert executor.calls == PLANNED_ONE_CHECK
+    assert _status(proposal["id"]) == "drafted"
+    _run(executor)
+    second = _latest(proposal["id"])
+    assert (second["status"], second["reason"]) == ("unverified", "unproven")
+    assert executor.calls == 2 * PLANNED_ONE_CHECK
+    assert _stopped_early(second["id"])
+
+
+def _stopped_early(evaluation_id):
+    from src.corporate_memory.check_summary import stopped_early
+    from src.repositories import memory_checks_repo
+
+    return stopped_early(memory_checks_repo().runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation()))
+
+
+class _WrongWithIt(RecordedTurnExecutor):
+    def answer_for(self, rules: str) -> str:
+        return self.wrong if self.marker in rules else self.right
+
+
+def test_an_early_stop_that_proves_nothing_leaves_the_create_for_a_person(world, monkeypatch):
+    _early_stop_on(monkeypatch)
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal = _create_proposal()
+    executor = _WrongWithIt(marker="BENCH-NEW", right=RIGHT, wrong=WRONG)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "no_lift")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (None, None)
+    assert executor.calls == 2
+    assert _status(proposal["id"]) == "unverified"
+    assert _stopped_early(latest["id"])
+
+
+def test_an_early_stopped_create_the_assistant_already_answers_closes_as_already_known(world, monkeypatch):
+    from src.corporate_memory.review import ALREADY_KNOWN_EARLY_NOTE
+    from src.repositories import audit_repo, improvement_proposals_repo
+
+    _early_stop_on(monkeypatch)
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal = _create_proposal()
+    executor = _executor(wrong=RIGHT)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    decided = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
+    assert (latest["reason"], latest["baseline_rate"], latest["candidate_rate"]) == ("no_lift", 1.0, None)
+    assert executor.calls == 3
+    assert (decided["status"], decided["policy_decision"], decided["decision_note"]) == (
+        "rejected",
+        "auto",
+        ALREADY_KNOWN_EARLY_NOTE,
+    )
+    rows, _ = audit_repo().query(action="memory.proposal_decide", limit=10)
+    assert [(r["params"]["reason"], r["params"]["stopped_early"]) for r in rows] == [("already_known", True)]
 
 
 REVISED = {"check": 1, "must_state": "Bench is counted with the is_bench flag.", "must_not_contain": []}

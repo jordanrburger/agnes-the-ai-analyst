@@ -17,6 +17,7 @@ import {
   previewLine,
   type Revision,
 } from './instructionHistory'
+import { useSectionLink } from './sectionLink'
 
 export interface InstructionHistorySectionProps {
   api: ApiClient
@@ -37,6 +38,7 @@ export function InstructionHistorySection({
   number,
   onRestored,
 }: InstructionHistorySectionProps) {
+  const link = useSectionLink('instruction-history')
   const client = useMemo(() => instructionHistoryApi(api), [api])
   const [saved, setSaved] = useState(instructions)
   const [shown, setShown] = useState<Readonly<Record<string, string | null>>>({})
@@ -171,10 +173,10 @@ export function InstructionHistorySection({
 
   return (
     <BuilderSection
+      {...link}
       number={number}
       title="Instruction history"
       summary={historySummary(data)}
-      defaultOpen={false}
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Every change to its instructions is kept. Restore an earlier version; the restore is saved

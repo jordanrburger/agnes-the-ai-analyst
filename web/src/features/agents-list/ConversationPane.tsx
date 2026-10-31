@@ -27,6 +27,7 @@ const PANEL_MESSAGE = 'agnes:agent-panel'
 const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
 const PANEL_READY_MESSAGE = 'agnes:agent-panel-ready'
 const COVER_MAX_MS = 6000
+const FOCUS_SETTLE_MS = 600
 
 export function conversationSrc(agentId: string, sessionId?: string, question?: string): string {
   const params = new URLSearchParams({ agent: agentId })
@@ -147,14 +148,35 @@ export function ConversationPane({
     if (!closed) return
     const target = frameWindow.current as Window | null
     const iframe = root.current?.querySelector('iframe')
-    const active = document.activeElement
-    if (active && active !== document.body && active !== iframe) return
-    if (target && iframe) {
+    const settled = () => {
+      const active = document.activeElement
+      return !active || active === document.body || active === iframe
+    }
+    if (!target || !iframe) {
+      if (settled())
+        document.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(agentId)}"]`)?.focus()
+      return
+    }
+    let timer = 0
+    const stop = () => {
+      window.clearTimeout(timer)
+      iframe.removeEventListener('focus', handBack)
+    }
+    const handBack = () => {
+      stop()
       iframe.focus()
       target.postMessage({ type: PANEL_FOCUS_MESSAGE }, window.location.origin)
-    } else {
-      document.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(agentId)}"]`)?.focus()
     }
+    if (settled()) {
+      handBack()
+      return
+    }
+    timer = window.setTimeout(() => {
+      if (settled()) handBack()
+      else stop()
+    }, FOCUS_SETTLE_MS)
+    iframe.addEventListener('focus', handBack)
+    return stop
   }, [panelOpen, agentId])
 
   const missedSession = useRef<{ sessionId: string | null; pinned: boolean } | null>(null)

@@ -217,7 +217,7 @@ function AgentsRoute() {
   const landingHeld = useRef(false)
 
   const paintGate = usePaintGate()
-  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index, enabled: paintGate })
+  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
@@ -370,7 +370,7 @@ function AgentsRoute() {
     const target =
       agents.find((a) => a.id === search.open) ?? agents.find((a) => a.slug === search.open)
     if (target && target.id !== search.open) {
-      void navigate({ search: (s) => ({ ...s, open: target.id }), replace: true })
+      if (paintGate) void navigate({ search: (s) => ({ ...s, open: target.id }), replace: true })
     } else if (target && search.share && target.mine && target.ownership.kind === 'mine') {
       openShareRef.current(target)
       void navigate({ search: (s) => ({ ...s, share: undefined }), replace: true })
@@ -392,6 +392,7 @@ function AgentsRoute() {
     agents,
     defaultAgent,
     index.data?.is_admin,
+    paintGate,
     search.open,
     search.section,
     search.share,
@@ -644,7 +645,11 @@ function AgentsRoute() {
   const openAgent =
     (agents ?? []).find(
       (a) =>
-        a.id === openId && (shownIds.has(a.id) || search.open === a.id || scheduleAgent === a.id),
+        (a.id === openId || a.slug === openId) &&
+        (shownIds.has(a.id) ||
+          search.open === a.id ||
+          search.open === a.slug ||
+          scheduleAgent === a.id),
     ) ?? null
   const close = () => {
     const from = search.open
@@ -1251,7 +1256,7 @@ function AgentsRoute() {
     !templatesView &&
     agentStatus(openAgent).key !== 'paused'
   const panel = (placement: 'docked' | 'overlay') =>
-    openAgent ? (
+    openAgent && paintGate ? (
       <AgentPanel
         key={openAgent.id}
         agent={openAgent}

@@ -16,7 +16,7 @@ import {
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGroup } from './api'
 import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
-import { notRequirable, pickerKinds, unavailableFor, type GroupGrant } from './groups'
+import { loses, notRequirable, pickerKinds, unavailableFor, type GroupGrant } from './groups'
 import { groupName, isTiered, kindGlyph, resourceKey } from './model'
 
 const TIERS: { value: GrantTier; label: string }[] = [
@@ -145,7 +145,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
         body={
           group.is_everyone
             ? 'Every account loses it, unless a group also grants it.'
-            : `${group.member_count} ${group.member_count === 1 ? 'member' : 'members'} of ${name} lose it, unless another group also grants it.`
+            : `${group.member_count} ${group.member_count === 1 ? 'member' : 'members'} of ${name} ${loses(group.member_count)} it, unless another group also grants it.`
         }
         confirmLabel="Revoke"
         busyLabel="Revoking…"

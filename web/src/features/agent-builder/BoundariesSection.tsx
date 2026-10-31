@@ -11,11 +11,13 @@ import {
   type AgentFacts,
   type DailyLimit,
 } from './autonomyModel'
+import { useSectionLink } from './sectionLink'
 
 const NO_FACTS: AgentFacts = {
   model: '',
   tokenBudgetMonthly: null,
   runtime: 'sandbox',
+  runReview: 'off',
   ownerUserId: '',
   scoped: false,
   policiedTables: [],
@@ -68,16 +70,17 @@ export function BoundariesSection({
   facts: AgentFacts | undefined
   limits: DailyLimit | null | undefined
 }) {
+  const link = useSectionLink('boundaries')
   const { limits, now } = useDailyLimit(initial)
   const shown = facts ?? NO_FACTS
   const daily = dailyNote(limits, now)
   const scope = scopeItems(shown)
   return (
     <BuilderSection
+      {...link}
       number={number}
       title="Boundaries"
       note="limits it runs within"
-      defaultOpen={false}
       summary={boundariesSummary(shown, limits, now)}
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">

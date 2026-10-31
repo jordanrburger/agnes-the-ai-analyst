@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user
 from src.audit_helpers import log_safe
 from src.session_telemetry import health
 
@@ -227,7 +226,7 @@ class TelemetryHealthResponse(BaseModel):
     blind_spots: list[BlindSpot]
 
 
-def require_telemetry_health(user: dict = Depends(get_current_user)) -> None:
+def require_telemetry_health(user: dict = Depends(require_admin)) -> None:
     if not health.enabled():
         raise HTTPException(status_code=404, detail={"code": "telemetry_health_disabled"})
 

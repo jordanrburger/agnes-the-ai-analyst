@@ -1,0 +1,19 @@
+{
+  "path": "/admin/mcp-sources/{source_id}/edit",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Edit MCP source",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "admin_mcp_source_editable",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "mcp-source-edit"
+  }
+}

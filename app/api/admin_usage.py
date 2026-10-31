@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -24,7 +25,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.super_admin import reads_transcript_derived
+from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -33,9 +34,28 @@ from connectors.llm.exceptions import (
     LLMRefusalError,
     LLMTimeoutError,
 )
-from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
+from connectors.llm.factory import (
+    CURRENT_CLAUDE_MODELS,
+    _load_ai_config_or_none,
+    create_vertex_extractor,
+    vertex_config_or_none,
+)
+from connectors.llm.routing import (
+    CLAUDE_ONLY_WORKLOADS,
+    TIERS,
+    call_site_defaults,
+    context_window,
+    follows_routes,
+    resolve_route,
+    resolve_target,
+    resolve_tier,
+    route_model,
+    routing_enabled,
+    tier_of,
+)
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
+from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price_key
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.usage_events import collect_server_events
 from src.repositories import (
@@ -209,7 +229,13 @@ def _stream_parquet(cols, rows):
 # POST /api/admin/telemetry/ask — LLM Text-to-SQL (Phase C.3)
 # ---------------------------------------------------------------------------
 
-_ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-4-5-20251001")
+_ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-5-5")
+
+
+def ask_legacy_model() -> str:
+    return _ASK_MODEL
+
+
 _ASK_ROW_CAP = 1000
 _ASK_TIMEOUT_MS = 30_000
 
@@ -258,11 +284,12 @@ def ask_usage(
         # escaped exception here would surface as an unhandled 500 instead
         # of this endpoint's documented LLM-failure response. t0 is taken
         # after construction so the reported llm_ms stays the API call.
+        model = route_model("admin_ask", "telemetry_ask", legacy_model=ask_legacy_model())
         extractor: AnthropicExtractor
         if vertex:
-            extractor = create_vertex_extractor(_ASK_MODEL)
+            extractor = create_vertex_extractor(model)
         else:
-            extractor = AnthropicExtractor(api_key=api_key, model=_ASK_MODEL)
+            extractor = AnthropicExtractor(api_key=api_key, model=model)
         t0 = time.monotonic()
         with llm_context(workload="admin_ask", purpose="telemetry_ask", user_id=user.get("id")):
             llm_out = extractor.extract_json(
@@ -606,7 +633,8 @@ def chat_cost(
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
 
 PERSONAL_CALLS_NOTE = (
-    "Calls made for a person's own memory are listed only to that person; llm-cost totals include them."
+    "Calls made for a person's own memory are listed only to that person, and a standing instruction's capture "
+    "call only to that person and to whoever may read that conversation; llm-cost totals include them."
 )
 
 
@@ -789,7 +817,16 @@ def llm_cost(
 
     groups: list[dict[str, Any]] = []
     totals: dict[str, Any] = {
-        k: 0 for k in ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+        k: 0
+        for k in (
+            "calls",
+            "failed_calls",
+            "incomplete_calls",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+        )
     }
     totals["cost_usd"] = 0.0
     for g in repo.cost_summary(since=since, by=by):
@@ -809,7 +846,9 @@ def llm_cost(
 
     notes = [
         "cost_usd is priced at write time with the rates stored on each row (priced_as); a group whose "
-        "priced_models include an unknown model was priced at the default tier."
+        "priced_models include an unknown model was priced at the default tier.",
+        "calls counts only calls that completed; failed_calls and incomplete_calls count the rest, "
+        "while tokens and cost_usd cover every call.",
     ]
     if not groups:
         notes.append("No LLM calls recorded in this window.")
@@ -823,6 +862,306 @@ def llm_cost(
     )
 
     return {"window": window, "by": by, "groups": groups, "totals": totals, "notes": notes}
+
+
+class LlmRouteRow(BaseModel):
+    workload: str
+    purpose: str | None
+    model: str
+    cascade_model: str | None
+    source: str
+    observed_models: list[str]
+    calls: int
+    ok_calls: int
+    cost_usd: float
+    format_failures: int
+    escalations: int
+    escalation_rate: float | None
+    cost_per_call_usd: float | None
+    cascade_only_cost_per_call_usd: float | None
+    max_input_tokens: int
+    warnings: list[str]
+
+
+class LlmRoutesResponse(BaseModel):
+    enabled: bool
+    window: str
+    tiers: dict[str, str]
+    routes: list[LlmRouteRow]
+
+
+def _string_map(ai: dict, name: str) -> dict[str, str]:
+    value = ai.get(name)
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v.strip() for k, v in value.items() if isinstance(v, str) and v.strip()}
+
+
+def _split_route_key(key: str) -> tuple[str, str | None]:
+    workload, _, purpose = key.partition("/")
+    return workload, purpose or None
+
+
+def _config_warnings(ai: dict) -> dict[str, list[str]]:
+    routes = _string_map(ai, "routes")
+    cascades = _string_map(ai, "cascades")
+    tiers = _string_map(ai, "tiers")
+    gateway = ai.get("provider") == "openai_compat"
+    found: dict[str, list[str]] = {}
+    for key in sorted(set(routes) | set(cascades)):
+        codes: list[str] = []
+        if key in cascades and key not in routes:
+            codes.append("cascade_without_route")
+        if gateway:
+            for target in (routes.get(key), cascades.get(key)):
+                tier = tier_of(target) if target else None
+                if tier and tier not in tiers:
+                    codes.append("tier_unset_on_gateway")
+                    break
+        if _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS and any(
+            target and not resolve_target(target, ai).startswith("claude-")
+            for target in (routes.get(key), cascades.get(key))
+        ):
+            codes.append("claude_only_non_claude")
+        if not follows_routes(*_split_route_key(key)):
+            codes.append("route_not_followed")
+        elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
+            codes.append("cascade_not_followed")
+        found[key] = codes
+    return found
+
+
+def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) -> list[dict[str, Any]]:
+    by_target: dict[tuple[str, str | None], dict[str, Any]] = {
+        (s["workload"], s["purpose"]): {**s, "warnings": []} for s in stats
+    }
+    seen_workloads = {workload for workload, _ in by_target}
+    for key, codes in _config_warnings(ai).items():
+        workload, purpose = _split_route_key(key)
+        target = (workload, purpose)
+        seen = target in by_target if purpose else workload in seen_workloads
+        if target not in by_target and (not seen or codes):
+            by_target[target] = {
+                "workload": workload,
+                "purpose": purpose,
+                "calls": 0,
+                "ok_calls": 0,
+                "cost_usd": 0.0,
+                "max_input_tokens": 0,
+                "format_failures": 0,
+                "models": [],
+                "by_model": [],
+                "warnings": [],
+            }
+        if not seen:
+            by_target[target]["warnings"].append("unseen_purpose")
+        if target in by_target:
+            by_target[target]["warnings"].extend(codes)
+
+    rows: list[dict[str, Any]] = []
+    for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
+        legacy_model, default_tier = call_site_defaults(workload, purpose)
+        decision = resolve_route(
+            workload,
+            purpose,
+            ai_config=ai,
+            enabled=enabled and follows_routes(workload, purpose),
+            legacy_model=legacy_model,
+            default_tier=default_tier,
+        )
+        if workload in CLAUDE_ONLY_WORKLOADS and decision.cascade_model is not None:
+            decision = replace(decision, cascade_model=None)
+        warnings = list(row["warnings"])
+        observed = list(row["models"])
+        checked = list(dict.fromkeys([decision.model, *observed]))
+        unpriced = [m for m in [*checked, decision.cascade_model] if m]
+        if any(not known_model(m) and m not in CURRENT_CLAUDE_MODELS for m in unpriced):
+            warnings.append("unknown_model")
+        if any((w := context_window(m)) is not None and row["max_input_tokens"] > w for m in checked):
+            warnings.append("context_window")
+        ok_calls = row["ok_calls"]
+        by_model = {m["model"]: m for m in row["by_model"]}
+        cascade = decision.cascade_model if decision.cascade_model not in (None, decision.model) else None
+        escalations = by_model[cascade]["ok_calls"] if cascade in by_model else 0
+        cost_per_call = round(row["cost_usd"] / ok_calls, 6) if ok_calls else None
+        cascade_only = None
+        primary = by_model.get(decision.model)
+        if (
+            cascade is not None
+            and ok_calls
+            and primary is not None
+            and resolve_price_key(cascade, external_rates=True) is not None
+        ):
+            cascade_spend = by_model[cascade]["cost_usd"] if cascade in by_model else 0.0
+            cascade_only = round(
+                (
+                    aggregate_cost_usd(
+                        model=cascade,
+                        input_tokens=primary["ok_input_tokens"],
+                        output_tokens=primary["ok_output_tokens"],
+                        cache_read_tokens=primary["ok_cache_read_tokens"],
+                        cache_creation_tokens=primary["ok_cache_creation_tokens"],
+                        external_rates=True,
+                    )
+                    + cascade_spend
+                )
+                / ok_calls,
+                6,
+            )
+        if cost_per_call is not None and cascade_only is not None and cost_per_call > cascade_only:
+            warnings.append("cascade_costs_more")
+        rows.append(
+            {
+                "workload": workload,
+                "purpose": purpose,
+                "model": decision.model,
+                "cascade_model": decision.cascade_model,
+                "source": decision.source,
+                "observed_models": observed,
+                "calls": row["calls"],
+                "ok_calls": ok_calls,
+                "cost_usd": round(row["cost_usd"], 6),
+                "format_failures": row["format_failures"],
+                "escalations": escalations,
+                "escalation_rate": round(escalations / ok_calls, 6) if ok_calls else None,
+                "cost_per_call_usd": cost_per_call,
+                "cascade_only_cost_per_call_usd": cascade_only,
+                "max_input_tokens": row["max_input_tokens"],
+                "warnings": warnings,
+            }
+        )
+    return rows
+
+
+@router.get("/llm-routes", response_model=LlmRoutesResponse)
+def llm_routes(
+    window: str = Query("7d", description="1d|7d|30d|all"),
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_llm_calls_repo),
+):
+    """Which model each LLM workload and purpose routes to, why, and what it
+    cost in the window — the configured route beside the measured calls, with
+    a warning for each route that looks wrong. Postgres-backed instances only
+    (typed 501 otherwise).
+    """
+    if not routing_enabled():
+        raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
+    if window not in _CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
+    days = _CHAT_COST_WINDOWS[window]
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
+
+    ai = _load_ai_config_or_none() or {}
+    enabled = routing_enabled()
+    rows = build_llm_routes(repo.route_stats(since=since), ai, enabled=enabled)
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.llm_routes",
+        params={"window": window, "route_count": len(rows)},
+        result="success",
+        client_kind="web",
+    )
+
+    return {
+        "enabled": enabled,
+        "window": window,
+        "tiers": {tier: resolve_tier(tier, ai) for tier in TIERS},
+        "routes": rows,
+    }
+
+
+_SHADOW_COUNTS = (
+    "runs",
+    "not_completed",
+    "judged",
+    "same",
+    "both_supported",
+    "real_better",
+    "shadow_better",
+    "neither",
+)
+
+
+def _require_model_routing() -> None:
+    if not routing_enabled():
+        raise HTTPException(status_code=404, detail={"code": "llm_model_routing_disabled", "message": "Not found"})
+
+
+def _agent_run_shadows_repo() -> Any:
+    from src.repositories import agent_run_shadows_repo
+
+    return agent_run_shadows_repo()
+
+
+def _rounded(value: Any, digits: int, scale: float = 1.0) -> float | None:
+    return None if value is None else round(float(value) / scale, digits)
+
+
+def _agree_share(counts: dict[str, Any]) -> float | None:
+    judged = counts["judged"]
+    return round((counts["same"] + counts["both_supported"]) / judged, 3) if judged else None
+
+
+def _shadow_group(row: dict[str, Any]) -> dict[str, Any]:
+    counts = {key: int(row[key]) for key in _SHADOW_COUNTS}
+    return {
+        "arm": row["arm"],
+        "reviewer_model": row["reviewer_model"],
+        "real_model_calls": row["real_model_calls"],
+        **counts,
+        "agree_share": _agree_share(counts),
+        "real_usd": _rounded(row["real_usd"], 6),
+        "shadow_usd": _rounded(row["shadow_usd"], 6),
+        "spent_usd": _rounded(row["spent_usd"], 6),
+        "real_s": _rounded(row["real_ms"], 1, 1000),
+        "shadow_s": _rounded(row["shadow_ms"], 1, 1000),
+        "revised_share": _rounded(row["revised_share"], 3),
+    }
+
+
+class ShadowRunsResponse(BaseModel):
+    window: str
+    groups: list[dict[str, Any]]
+    totals: dict[str, Any]
+    notes: list[str]
+
+
+@router.get("/shadow-runs", response_model=ShadowRunsResponse)
+def shadow_runs(
+    window: str = Query("30d", description="1d|7d|30d|all"),
+    admin: dict = Depends(require_admin),
+    _switch: None = Depends(_require_model_routing),
+    repo: Any = Depends(_agent_run_shadows_repo),
+):
+    """How shadow runs compared with the real agent runs they repeated, per model setup (``arm`` and the
+    ``reviewer_model`` it actually used) and real-run length in model calls (``real_model_calls``): the judge's
+    verdicts, ``agree_share`` (``same`` or
+    ``both_supported`` as a share of judged runs), the average cost and wall time of the real run against the
+    shadow run (judge excluded), what the shadow runs spent with the judge, and the share of revised answers.
+    Reads ``agent_run_shadows``: Postgres-backed instances only (typed 501 otherwise), and only while the
+    ``llm_model_routing`` switch is on (404 otherwise).
+    """
+    if window not in _CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
+    days = _CHAT_COST_WINDOWS[window]
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
+    groups = [_shadow_group(row) for row in repo.summary(since=since)]
+    totals: dict[str, Any] = {key: sum(group[key] for group in groups) for key in _SHADOW_COUNTS}
+    totals["agree_share"] = _agree_share(totals)
+    totals["spent_usd"] = round(sum(group["spent_usd"] or 0.0 for group in groups), 6)
+    notes = [
+        "agree_share counts same and both_supported over judged runs; a run that stopped, failed or could not be "
+        "judged counts in runs only.",
+        "real_usd is the real run's ledger cost; shadow_usd is the shadow run's executor and review cost without "
+        "the judge; spent_usd adds the judge.",
+    ]
+    if not groups:
+        notes.append(
+            "No shadow runs in this window. They need agents on the tools runtime and "
+            "agent_review.shadow.sample_rate and agent_review.shadow.daily_budget_usd above 0."
+        )
+    return {"window": window, "groups": groups, "totals": totals, "notes": notes}
 
 
 @router.get("/llm-calls")
@@ -850,8 +1189,10 @@ def llm_calls(
     exact boundary timestamp are never skipped between pages. ``before``
     alone still works (single-column cursor, kept for compatibility).
 
-    Calls made for a person's own memory are listed only to that person;
-    ``llm-cost`` totals include them.
+    Calls made for a person's own memory are listed only to that person, a
+    standing instruction's capture call only to that person and to a viewer
+    who may read that conversation's transcript; ``llm-cost`` totals include
+    them.
     """
     if not any([session_id, turn_id, job_id, user_id]):
         raise HTTPException(status_code=400, detail="one of session_id, turn_id, job_id, user_id is required")
@@ -862,6 +1203,7 @@ def llm_calls(
         except ValueError:
             raise HTTPException(status_code=400, detail=f"invalid before: {before}")
 
+    viewer = audit_viewer_id(admin)
     rows = repo.list_calls(
         session_id=session_id,
         turn_id=turn_id,
@@ -870,7 +1212,8 @@ def llm_calls(
         limit=limit,
         before=before_dt,
         before_id=before_id,
-        viewer_user_id=admin.get("id"),
+        viewer_user_id=viewer or None,
+        viewer_reads_transcripts=bool(viewer) and can_read_transcripts(viewer),
     )
     next_before = rows[-1]["created_at"] if rows else None
     next_before_id = rows[-1]["id"] if rows else None

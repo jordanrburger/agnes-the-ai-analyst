@@ -85,7 +85,7 @@ def _finding(rule_id: str, severity: str, message: str, *, path: str, lineno: in
         file=path,
         line=lineno,
         snippet=line.strip()[:200],
-        doc_url=f"/docs/architecture.md#{rule_id.lower()}",
+        doc_url="/documentation/data-apps#the-deploy-check",
     )
 
 

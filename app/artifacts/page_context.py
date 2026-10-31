@@ -131,6 +131,57 @@ def _chat_agent_options(user: Any, decorated: dict, level: str, chat_switch: boo
     return options
 
 
+def _head_content_system(ref: str | None, user: Any) -> dict | None:
+    if not ref:
+        return None
+    from urllib.parse import quote
+
+    from src.artifacts.service import ArtifactsService
+    from src.content_systems import resolve
+
+    try:
+        found = resolve.resolve(ref, ArtifactsService.content_system_viewer(user) or human_id(user))
+    except resolve.ContentSystemError:
+        return {"label": ref, "href": None}
+    number = found.ref.rpartition("@")[2]
+    return {
+        "label": f"{found.title} v{number}",
+        "href": f"/artifacts/content-systems/{quote(found.ref, safe='/@')}",
+    }
+
+
+def _head_design_system(ref: str | None, state: str | None) -> dict | None:
+    if not ref:
+        return None
+    from urllib.parse import urlencode
+
+    from src.repositories import design_systems_repo
+
+    ds_id, _, number = ref.partition("@")
+    if state == "unresolved" or not number.isdigit():
+        return {"label": ref, "href": None}
+    repo = design_systems_repo()
+    row = repo.get(ds_id)
+    if not row or repo.get_version(row["id"], int(number)) is None:
+        return {"label": ref, "href": None}
+    key = row.get("slug") or row["id"]
+    return {
+        "label": f"{row.get('name') or key} v{number}",
+        "href": "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}),
+    }
+
+
+def _head_systems(svc: Any, user: Any, pub: dict) -> dict:
+    head = pub.get("head_version")
+    version = (svc.repo.get_version(pub["id"], int(head)) if head else None) or {}
+    return {
+        "head_content_system": _head_content_system(version.get("content_system_ref"), user),
+        "head_design_system": _head_design_system(
+            version.get("design_system_ref"), version.get("design_system_ref_state")
+        ),
+    }
+
+
 def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
     from app.api.artifacts import _actor
     from app.artifacts.edit_entry import edit_entry
@@ -138,23 +189,38 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled, artifacts_config, get_instance_brand_short
     from app.switches import switch_value
-    from app.web.router import _artifact_shared_with, _summary_ai_available
+    from app.web.artifact_page_state import artifact_shared_with, summary_ai_available
 
     owner_label = _owner_label(pub)
+    shared_with = artifact_shared_with(svc.repo, pub["id"])
     reach = reach_summary_for(
         pub,
         svc=svc,
         viewer_id=human_id(user),
         level=level,
         owner_label=owner_label,
-        shared_with=_artifact_shared_with(svc.repo, pub["id"]),
+        shared_with=shared_with,
         data_settings=_data_settings(svc, pub, level),
         people=_people(svc, pub["id"]),
     )
+    from src.artifacts.collections import reader_enabled
+
+    knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
+    is_collection = False
+    has_pages = False
+    if knowledge_spaces_enabled:
+        from src.repositories import artifact_collections_repo, artifact_pages_repo
+
+        is_collection = artifact_collections_repo().get(pub["id"]) is not None
+        has_pages = bool(artifact_pages_repo().list(pub["id"]))
     actor = _actor(user, level=level)
     comments = svc.list_comments(actor=actor, artifact_id=pub["id"])
     entry = edit_entry(request.app, user, pub, level)
     return {
+        "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        "collection_reader_enabled": reader_enabled(),
+        "is_collection": is_collection,
+        "has_pages": has_pages,
         "level": level,
         "is_owner": pub.get("owner_user_id") == human_id(user),
         "is_page_admin": admin_reach(user, rolling_out=True),
@@ -162,7 +228,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         "threads_open": int(comments["counts"].get("open") or 0),
         "my_tags": _my_tags(user, pub),
         "can_edit_summary": _can_edit_summary(svc, pub, actor),
-        "summary_ai_available": _summary_ai_available(),
+        "summary_ai_available": summary_ai_available(),
         "tags_link_to_list": bool(switch_value("artifact_web_editor")),
         "public_links": artifacts_config().get("external_access") != "deny",
         "ask_url": _ask_url(request, user, pub),
@@ -171,13 +237,15 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         if entry is None
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
         "reach": reach,
+        "shared_groups": _shared_groups(shared_with),
+        **_head_systems(svc, user, pub),
         **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
     }
 
 
 def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bool, brand: str) -> dict:
     from app.api.artifacts import _drop_manager_only
-    from app.web.router import _chat_questions_limits, _reader_menu_items_context
+    from app.web.artifact_page_state import chat_questions_limits, reader_menu_items_context
 
     decorated = svc._decorated(pub)
     if not at_least(level, "manage"):
@@ -188,23 +256,46 @@ def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bo
         "remind_agent_ref": _remind_agent_ref(pub, level),
         "author_slides": _author_slides(svc, pub, level),
         "chat_agent_options": _chat_agent_options(user, decorated, level, chat_switch),
-        "chat_questions_limits": _chat_questions_limits(),
+        "chat_questions_limits": chat_questions_limits(),
         "reader_menu_items": [
             {k: item[k] for k in ("key", "group", "group_label", "label", "hint", "checked")}
-            for item in _reader_menu_items_context(decorated, brand)
+            for item in reader_menu_items_context(decorated, brand)
         ],
         "data_panel": _data_panel(svc, user, pub),
     }
 
 
+def _shared_groups(shared_with: list[dict]) -> list[dict]:
+    from app.web.artifact_page_state import group_member_count
+
+    rows = []
+    for row in shared_with:
+        members = None
+        if not row.get("is_everyone"):
+            try:
+                members = group_member_count(row["id"])
+            except Exception:
+                members = None
+        rows.append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "level": row.get("level") or "read",
+                "is_everyone": bool(row.get("is_everyone")),
+                "members": members,
+            }
+        )
+    return rows
+
+
 def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
     from app.auth.elevation import admin_reach
-    from app.web.router import (
-        _ARTIFACT_CADENCE_CHOICES,
-        _any_remote_table_registered,
-        _artifact_backing_accounts,
-        _artifact_unoffered_service_accounts,
-        _mark_unreadable_tables,
+    from app.web.artifact_page_state import (
+        ARTIFACT_CADENCE_CHOICES,
+        any_remote_table_registered,
+        artifact_backing_accounts,
+        artifact_unoffered_service_accounts,
+        mark_unreadable_tables,
     )
     from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
 
@@ -212,8 +303,8 @@ def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
         settings = svc.data_settings(pub["id"])
     except Exception:
         settings = None
-    accounts = _artifact_backing_accounts()
-    _mark_unreadable_tables(accounts, svc, pub)
+    accounts = artifact_backing_accounts()
+    mark_unreadable_tables(accounts, svc, pub)
     page_admin = admin_reach(user, rolling_out=True)
     return {
         "settings": settings,
@@ -226,12 +317,12 @@ def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
             }
             for a in accounts
         ],
-        "other_service_accounts": _artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
-        "remote_tables_available": _any_remote_table_registered(),
+        "other_service_accounts": artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
+        "remote_tables_available": any_remote_table_registered(),
         "viewer_authors": {
             "approved": is_approved_author(human_id(user)),
             "group": AUTHORS_GROUP,
             "group_id": authors_group_id() if page_admin else None,
         },
-        "cadence_choices": [{"seconds": s, "label": label} for s, label in _ARTIFACT_CADENCE_CHOICES],
+        "cadence_choices": [{"seconds": s, "label": label} for s, label in ARTIFACT_CADENCE_CHOICES],
     }

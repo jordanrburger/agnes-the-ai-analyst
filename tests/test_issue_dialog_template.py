@@ -46,16 +46,16 @@ class TestIssueReportingAvailableFlag:
         ],
     )
     def test_follows_switch_and_backend(self, monkeypatch, switch_on, is_pg, expected):
-        from app.web.router import _issue_reporting_available
+        from app.web.nav_availability import issue_reporting_available
 
         monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
         monkeypatch.setattr("src.repositories.use_pg", lambda: is_pg)
-        assert _issue_reporting_available() is expected
+        assert issue_reporting_available() is expected
 
 
 class TestRailReportButton:
     def test_rail_hides_report_button_on_duckdb(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
+        monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: False)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
             resp = client.get("/library")

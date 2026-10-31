@@ -12,6 +12,7 @@ import {
   otherChannelsWords,
   turnOffWarning,
 } from './channels'
+import { useSectionLink } from './sectionLink'
 
 export interface ChannelsSectionProps {
   api: ApiClient
@@ -20,6 +21,7 @@ export interface ChannelsSectionProps {
 }
 
 export function ChannelsSection({ api, agentId, number }: ChannelsSectionProps) {
+  const link = useSectionLink('channels')
   const client = useMemo(() => channelsApi(api), [api])
   const queryClient = useQueryClient()
   const key = ['agent-builder', 'channels', agentId] as const
@@ -115,12 +117,7 @@ export function ChannelsSection({ api, agentId, number }: ChannelsSectionProps) 
   }
 
   return (
-    <BuilderSection
-      number={number}
-      title="Team channels"
-      summary={channelsSummary(data)}
-      defaultOpen={false}
-    >
+    <BuilderSection {...link} number={number} title="Team channels" summary={channelsSummary(data)}>
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Let teams seat this agent in shared channels and see where it already sits.
       </p>

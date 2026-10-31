@@ -86,6 +86,12 @@ router = APIRouter(
     dependencies=[Depends(require_graph_enabled), Depends(require_graph_for_agent)],
 )
 
+admin_router = APIRouter(
+    prefix="/api/graph",
+    tags=["graph"],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled), Depends(require_graph_for_agent)],
+)
+
 
 class GraphTypeCount(BaseModel):
     type: str
@@ -744,7 +750,7 @@ def _validate_evidence_audience_tiers(body: "GraphIngestRequest") -> None:
         raise HTTPException(status_code=422, detail={"reason": "unknown_audience_tier", "items": invalid})
 
 
-@router.post("/ingest")
+@admin_router.post("/ingest")
 def facts_ingest(body: GraphIngestRequest, user=Depends(require_admin)) -> Dict[str, Any]:
     """Ingest one facts batch (spec §7.2) — scheduler token or admin PAT.
 
@@ -943,7 +949,7 @@ class GraphCorrectionRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=2000)
 
 
-@router.put("/corrections/{subject_kind}/{subject_id}")
+@admin_router.put("/corrections/{subject_kind}/{subject_id}")
 def upsert_correction(
     subject_kind: str,
     subject_id: str,
@@ -990,7 +996,7 @@ def upsert_correction(
     }
 
 
-@router.delete("/corrections/{subject_kind}/{subject_id}", status_code=204)
+@admin_router.delete("/corrections/{subject_kind}/{subject_id}", status_code=204)
 def delete_correction(
     subject_kind: str,
     subject_id: str,
@@ -1009,7 +1015,7 @@ def delete_correction(
     )
 
 
-@router.get("/corrections")
+@admin_router.get("/corrections")
 def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """The corrections export (spec §7.4): every ``wrong`` subject with its
     ``natural_keys`` snapshot, so a re-extraction pass can prune them
@@ -1039,7 +1045,7 @@ class GraphIngestRunsResponse(BaseModel):
     llm_usage_totals: Dict[str, Any]
 
 
-@router.get("/ingest-runs", response_model=GraphIngestRunsResponse)
+@admin_router.get("/ingest-runs", response_model=GraphIngestRunsResponse)
 def list_ingest_runs(
     limit: int = Query(default=20, ge=1, le=200),
     user: dict = Depends(require_admin),
@@ -1089,22 +1095,25 @@ def list_ingest_runs(
 #
 # Remove together with the 0166 compatibility-view drop.
 # ---------------------------------------------------------------------------
-legacy_router = APIRouter(
-    prefix="/api/facts",
-    tags=["graph"],
-    include_in_schema=False,
-    dependencies=[Depends(require_graph_enabled), Depends(require_graph_for_agent)],
-)
-
-for _route in list(router.routes):
-    legacy_router.add_api_route(
-        _route.path[len("/api/graph") :] or "/",
-        _route.endpoint,
-        methods=sorted(_route.methods),
-        response_model=_route.response_model,
-        status_code=_route.status_code,
-        # A distinct name keeps `url_path_for` unambiguous.
-        name=f"legacy_{_route.name}",
+def _legacy_mirror(source: APIRouter) -> APIRouter:
+    mirror = APIRouter(
+        prefix="/api/facts",
+        tags=["graph"],
         include_in_schema=False,
+        dependencies=list(source.dependencies),
     )
-del _route
+    for route in list(source.routes):
+        mirror.add_api_route(
+            route.path[len("/api/graph") :] or "/",
+            route.endpoint,
+            methods=sorted(route.methods),
+            response_model=route.response_model,
+            status_code=route.status_code,
+            name=f"legacy_{route.name}",
+            include_in_schema=False,
+        )
+    return mirror
+
+
+legacy_router = _legacy_mirror(router)
+legacy_admin_router = _legacy_mirror(admin_router)

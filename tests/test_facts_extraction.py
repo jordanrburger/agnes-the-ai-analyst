@@ -1984,16 +1984,6 @@ def test_a_connection_vertex_region_override_beats_the_instance_setting(monkeypa
     assert resolve_vertex_region(conn) == ("asia-northeast1", "connection")
 
 
-class TestVertexModelId:
-    """`_vertex_model_id` — the facts stage's own zero-config default
-    (`claude-haiku-4-5`, undated) must map to a VALID Vertex snapshot, not
-    pass through `to_vertex_model_id` unchanged (Vertex requires a dated
-    snapshot; an undated alias 404s there)."""
-
-    def test_the_zero_config_default_maps_to_a_dated_vertex_snapshot(self):
-        assert fe._vertex_model_id("claude-haiku-4-5") == "claude-haiku-4-5@20251001"
-
-
 class TestBuildFactsClient:
     """`_build_facts_client` — the ONE factory function client construction
     routes through, per the resolved (never `inherit`) provider."""
@@ -2018,9 +2008,9 @@ class TestBuildFactsClient:
         )
         monkeypatch.setattr("connectors.llm.vertex_provider.create_vertex_client", lambda **kwargs: object())
 
-        client, model = fe._build_facts_client("vertex", "claude-haiku-4-5", 30.0)
+        client, model = fe._build_facts_client("vertex", "claude-haiku-5-5", 30.0)
         assert client is not None
-        assert model == "claude-haiku-4-5@20251001"
+        assert model == "claude-haiku-5-5"
 
     def test_vertex_not_configured_raises_facts_extraction_unavailable_naming_the_setting(self, monkeypatch):
         monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: None)

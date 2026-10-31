@@ -62,7 +62,11 @@ def _read_file(path: Path) -> tuple[dict, list[dict]]:
     if path.suffix.lower() == ".csv":
         with path.open(newline="", encoding="utf-8-sig") as handle:
             return {}, list(csv.DictReader(handle))
-    data = json.loads(read_user_text(path))
+    try:
+        data = json.loads(read_user_text(path))
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Error: {path} is not valid JSON: {exc}", err=True)
+        raise typer.Exit(1) from None
     if isinstance(data, list):
         return {}, data
     if isinstance(data, dict) and isinstance(data.get("rows"), list):

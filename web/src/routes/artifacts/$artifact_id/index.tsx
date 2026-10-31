@@ -8,6 +8,7 @@ import {
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
   validateSearch: (raw: Record<string, unknown>): ArtifactDetailSearch => ({
+    ...(typeof raw.page === 'string' && raw.page.length <= 200 ? { page: raw.page } : {}),
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
     ...(raw.edit === 1 || raw.edit === '1' || raw.edit === true ? { edit: true } : {}),
   }),
@@ -24,6 +25,7 @@ function ArtifactDetailRoute() {
     artifact_id,
     search,
     bootstrap.instance.brand_short || 'Agnes',
+    bootstrap.instance.name,
   )
   return <DetailPage<ArtifactPage> {...page} />
 }

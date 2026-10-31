@@ -1330,12 +1330,14 @@ def test_defer_requeues_refunds_the_attempt_and_clears_the_lease(repo):
 
 
 def test_defer_with_a_due_run_after_is_claimable_again(repo):
-    job = repo.enqueue("deferrable_due", {}, max_attempts=1)
+    job = repo.enqueue("deferrable_due", {"cursor": 0}, max_attempts=1)
     claimed = repo.claim_next(kinds=["deferrable_due"], worker_id="w1")
     assert repo.defer(job["id"], claimed["lease_token"], datetime.now(timezone.utc) - timedelta(seconds=1))
     again = repo.claim_next(kinds=["deferrable_due"], worker_id="w2")
     assert again is not None and again["id"] == job["id"]
-    assert again["attempts"] == 1
+    assert again["attempts"] == 1 and again["payload_json"] == {"cursor": 0}
+    assert repo.defer(job["id"], again["lease_token"], datetime.now(UTC), payload={"cursor": 7})
+    assert repo.claim_next(kinds=["deferrable_due"], worker_id="w3")["payload_json"] == {"cursor": 7}
 
 
 def test_defer_is_noop_for_a_wrong_or_stale_token_and_when_repeated(repo):

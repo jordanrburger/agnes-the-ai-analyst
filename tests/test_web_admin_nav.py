@@ -29,12 +29,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 
-from app.web.spa import load_spa_routes
 from app.web.admin_nav import (
     ADMIN_NAV_HOME,
     ADMIN_NAV_OFFNAV,
@@ -44,6 +43,7 @@ from app.web.admin_nav import (
     resolve_section_tabs,
     visible_sections,
 )
+from app.web.spa import load_spa_routes
 
 ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
 # Admin pages whose routes are NOT declared in the web router. `/admin/chat` is
@@ -187,7 +187,7 @@ def _rail_admin_menu(text: str) -> str:
 
 def _active_labels(menu: str) -> list[str]:
     found = []
-    for cls, body in re.findall(r'<a class="([^"]*)"[^>]*>(.*?)</a>', menu, re.S):
+    for cls, body in re.findall(r'<a class="([^"]*)"[^>]*>(.*?)</a>', menu, re.DOTALL):
         if "on" not in cls.split():
             continue
         label = re.search(r'class="(?:rail-i-label|rail-admin-group__label)">([^<]+)<', body)
@@ -197,7 +197,6 @@ def _active_labels(menu: str) -> list[str]:
 
 
 class TestAdminNavInventoryCoverage:
-
     def test_every_admin_page_route_has_a_nav_entry(self) -> None:
         prefixes = _all_nav_prefixes()
         uncovered = []
@@ -268,8 +267,8 @@ class TestAdminNavInventoryCoverage:
         assert len(keys) == len(set(keys)), keys
         assert all(icons), "every section must carry an icon name for the collapsed rail"
 
-class TestAdminNavActiveState:
 
+class TestAdminNavActiveState:
     def test_active_href_does_not_confuse_parent_and_child_sections(self) -> None:
         """/admin/store (the moderation hub) and /admin/store/submissions
         each carry their own row — a sub-page must not also leave its
@@ -355,6 +354,7 @@ class TestAdminNavHomeRow:
         assert resp.status_code == 200, resp.text
         assert _active_labels(_rail_admin_menu(resp.text)) == [ADMIN_NAV_HOME["label"]]
 
+
 class TestAdminNavHeadPerChrome:
     """The head is the ONE part of this column that differs by chrome.
 
@@ -383,6 +383,7 @@ class TestAdminNavHeadPerChrome:
     # redirect by then. This test passing was the symptom, which is why its
     # rail twin above is the one that stayed.
 
+
 class TestAdminNavGating:
     def test_sidebar_absent_for_non_admin(self, seeded_app) -> None:
         c = seeded_app["client"]
@@ -398,6 +399,7 @@ class TestAdminNavGating:
         assert resp.status_code in (200, 302)
         if resp.status_code == 200:
             assert "admin-nav__title" not in resp.text
+
 
 class TestRailCollapsePreference:
     """The rail's collapsed/expanded width is a PERSISTED USER PREFERENCE
@@ -502,7 +504,13 @@ class TestRailCollapsePreference:
         for anchor in ('class="rail-orb"', 'id="rail-back"', 'id="rail-search-trigger"', 'id="userMenuTrigger"'):
             assert anchor in admin_text, f"admin mode is missing {anchor}"
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
-        for anchor in ('class="rail-orb"', 'id="new-chat"', 'id="rail-search-trigger"', 'href="/library"', 'id="userMenuTrigger"'):
+        for anchor in (
+            'class="rail-orb"',
+            'id="new-chat"',
+            'id="rail-search-trigger"',
+            'href="/library"',
+            'id="userMenuTrigger"',
+        ):
             assert anchor in lib_text, f"app rail is missing {anchor}"
 
     # `test_topnav_default_is_unaffected_on_admin_and_non_admin_pages` was
@@ -543,14 +551,16 @@ class TestRailCollapseCss:
         them, and the badge renders as unthemed text."""
         import re
 
-        found = re.search(r"^html\[data-ui-layout=\"rail\"\] \.rail-i-attn \{", RAIL_CSS, re.M)
+        found = re.search(r"^html\[data-ui-layout=\"rail\"\] \.rail-i-attn \{", RAIL_CSS, re.MULTILINE)
         assert found, (
             "the attention badge's base rule is indented — it has been nested inside "
             "a media query or another rule, where it no longer applies"
         )
 
     def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
-        handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[0]
+        handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[
+            0
+        ]
         assert "if (willOpen) revealBody(group);" in handler, "a section at the foot opened below the fold"
         assert "if (other !== group) setGroupOpen(other, false);" in handler, "one admin section open at a time"
         reveal = ADMIN_NAV_JS.split("function revealBody(group) {", 1)[1].split("\n  }\n", 1)[0]
@@ -589,7 +599,7 @@ class TestRailCollapseCss:
         conversation list clickable under the pointer)."""
         # Comments stripped first — this rule's own note recounts the bug by
         # name, and the first version of this test matched that.
-        css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
+        css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.DOTALL)
         hide = css.split(".rail-icon-mode .rail-logo-txt,", 1)[1].split("}", 1)[0]
         assert "visibility: hidden;" in hide
         assert "opacity: 0;" in hide, "opacity is what animates; visibility only steps behind it"
@@ -662,33 +672,32 @@ class TestDataLensFlowStrip:
 # above still holds every live admin page to an entry in it.
 
 
-CHAT_CSS = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
 RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
 
 
-def test_an_open_chat_fills_the_screen_on_tablets():
-    narrow = CHAT_CSS.split("@media (max-width: 1024px) {\n  html[data-ui-layout=\"rail\"] body.chat-page-body {", 1)[1]
-    container = narrow.split('html[data-ui-layout="rail"] body.chat-page-body .container {', 1)[1].split("}", 1)[0]
-    assert "width: 100%;" in container, "the auto-margin container shrank to its content and an open chat rendered 0px wide"
-
-
 def test_picking_a_chat_closes_the_menu_it_was_picked_from():
-    flyout = RAIL_MENU_SRC.split("chatsPanel.addEventListener(\"click\"", 1)[1].split("}, true);", 1)[0]
+    flyout = RAIL_MENU_SRC.split('chatsPanel.addEventListener("click"', 1)[1].split("}, true);", 1)[0]
     assert ".cloud-chat-list-link" in flyout and "flyout.close(false)" in flyout
     nav = RAIL_MENU_SRC.split("function wirePhoneMenu(rail) {", 1)[1].split("\n  }\n", 1)[0]
     assert ".cloud-chat-list-link" in nav, "on /chat a picked chat opens in place, so the phone menu stayed over it"
-    assert '"Escape"' in nav and "rail.contains(e.target)) return;" in nav, "the phone menu closes on Escape and an outside tap"
-    assert 'e.target.closest("dialog")) return;' in nav, "a tap inside Search must not close the menu Search was opened from"
+    assert '"Escape"' in nav and "rail.contains(e.target)) return;" in nav, (
+        "the phone menu closes on Escape and an outside tap"
+    )
+    assert 'e.target.closest("dialog")) return;' in nav, (
+        "a tap inside Search must not close the menu Search was opened from"
+    )
 
 
 def test_the_chats_heading_stays_in_view_while_the_list_scrolls():
     head = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-chatsec-hd {', 1)[1].split("}", 1)[0]
     assert "position: sticky;" in head and "top: 0;" in head and "background: var(--ds-surface);" in head
-    assert ".rail-history-body.is-fade-top:not(:has(.rail-chatsec-hd))" in RAIL_CSS, "the top fade would wash out the pinned heading"
+    assert ".rail-history-body.is-fade-top:not(:has(.rail-chatsec-hd))" in RAIL_CSS, (
+        "the top fade would wash out the pinned heading"
+    )
 
 
 def test_a_name_label_waits_until_it_knows_where_its_row_is():
-    css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.DOTALL)
     chip = css.split(".rail-i:focus-visible .rail-i-label {", 1)[1].split("}", 1)[0]
     assert "visibility: var(--rail-chip-visibility, hidden);" in chip, "after a navigation the label painted mid-screen"
     assert '"--rail-chip-visibility", "visible"' in RAIL_MENU_SRC
@@ -708,13 +717,13 @@ def test_attention_counts_land_on_the_row_that_opens_the_queue():
 def test_only_decisions_waiting_on_an_admin_are_counted():
     from app.services.admin_dashboard import ResolvedSignal
     from app.web.admin_signals import ZONE_NEEDS_YOU, Signal
-    from app.web.router import _admin_nav_attention
+    from app.web.chrome_state import admin_nav_attention
 
     def resolved(key, severity, href, count, failed=False):
         signal = None if failed else Signal(count=count, href=href, blurb="")
         return ResolvedSignal(key=key, title=key, zone=ZONE_NEEDS_YOU, severity=severity, signal=signal, failed=failed)
 
-    counts = _admin_nav_attention(
+    counts = admin_nav_attention(
         {
             "needs_you": [
                 resolved("memory", "action", "/admin/improvement", 3),
@@ -750,9 +759,7 @@ def test_agents_item_carries_its_own_tab_strip():
 def test_there_is_no_standalone_requests_page_or_menu_row():
     hrefs = [e["href"] for s in ADMIN_NAV_SECTIONS for e in _section_entries(s)]
     assert "/admin/requests" not in hrefs
-    agents = next(
-        e for s in ADMIN_NAV_SECTIONS for e in s.get("items", ()) if e["href"] == "/admin/agents"
-    )
+    agents = next(e for s in ADMIN_NAV_SECTIONS for e in s.get("items", ()) if e["href"] == "/admin/agents")
     assert agents["gloss"] == "Every agent people built, and requests to share one"
 
 
@@ -878,11 +885,11 @@ class TestImprovementSectionRendering:
 
 class TestCuratorImprovementEntry:
     def _decide(self, monkeypatch, *, admin, reachable, user=None):
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: admin)
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", lambda u: reachable)
-        return _memory_review_nav_enabled({"id": "u1"} if user is None else user)
+        return memory_review_nav_enabled({"id": "u1"} if user is None else user)
 
     def test_a_curator_gets_the_entry(self, monkeypatch) -> None:
         assert self._decide(monkeypatch, admin=False, reachable=True) is True
@@ -894,16 +901,16 @@ class TestCuratorImprovementEntry:
         assert self._decide(monkeypatch, admin=True, reachable=True) is False
 
     def test_no_user_gets_nothing(self, monkeypatch) -> None:
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
-        assert _memory_review_nav_enabled(None) is False
+        assert memory_review_nav_enabled(None) is False
 
     def test_a_failing_lookup_hides_the_entry(self, monkeypatch) -> None:
-        from app.web.router import _memory_review_nav_enabled
+        from app.web.chrome_state import memory_review_nav_enabled
 
         def boom(user):
             raise RuntimeError("down")
 
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", boom)
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: False)
-        assert _memory_review_nav_enabled({"id": "u1"}) is False
+        assert memory_review_nav_enabled({"id": "u1"}) is False

@@ -14,7 +14,6 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Postgres-only page behind the personal_artifact_agent switch: on this DuckDB-backed gate server its guard redirects home. Covered by web/src/routes/me/personal-agent.test.tsx."
+    "masks": []
   }
 }

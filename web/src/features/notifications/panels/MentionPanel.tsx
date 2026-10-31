@@ -1,4 +1,5 @@
-import { Button, Markdown, Skeleton, Textarea } from '@keboola/design'
+import { Button, Skeleton, Textarea } from '@keboola/design'
+import { Markdown } from '../../../patterns/markdown'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'

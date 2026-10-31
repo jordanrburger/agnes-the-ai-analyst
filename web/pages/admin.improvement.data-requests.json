@@ -14,7 +14,6 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Postgres-only page behind the cant_answer_reports switch: Data Requests live in Postgres-only tables, so on this DuckDB-backed gate server the guard redirects home. Covered by its route test under web/src/routes/admin/improvement/."
+    "masks": []
   }
 }

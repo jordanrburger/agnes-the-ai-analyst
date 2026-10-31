@@ -44,6 +44,7 @@ export interface BuilderAgent extends WorkingCopy {
   slug: string | null
   is_default: boolean
   mine: boolean
+  manageable: boolean
   prompt_binding: { git_path: string } | null
   voice_enabled: boolean
   tools_health: ToolsHealth
@@ -73,6 +74,12 @@ const modes = (value: unknown): Record<string, string> => {
   return out
 }
 
+const editAllowed = (card: unknown): boolean =>
+  isRecord(card) &&
+  isRecord(card.management) &&
+  isRecord(card.management.edit) &&
+  card.management.edit.available === true
+
 const binding = (value: unknown): BuilderAgent['prompt_binding'] =>
   isRecord(value) && typeof value.git_path === 'string' ? { git_path: value.git_path } : null
 
@@ -83,6 +90,7 @@ export function parseAgent(raw: unknown): BuilderAgent {
     slug: text(row.slug) || null,
     is_default: row.is_default === true,
     mine: row.mine !== false,
+    manageable: row.mine !== false || editAllowed(row.card),
     prompt_binding: binding(row.prompt_binding),
     voice_enabled: row.voice_enabled === true,
     tools_health: parseToolsHealth(row),
@@ -106,6 +114,7 @@ export function newAgent(prefill?: TemplatePrefill['fields'] | null): BuilderAge
     slug: null,
     is_default: false,
     mine: true,
+    manageable: true,
     prompt_binding: null,
     voice_enabled: false,
     tools_health: parseToolsHealth(null),
@@ -236,15 +245,30 @@ export function sharingTip(row: Pick<IndexRow, 'sharing'> | undefined): string {
   return parts.join(' ')
 }
 
-export function sharingChip(row: Pick<IndexRow, 'sharing'> | undefined): string {
-  const sharing = row?.sharing
-  if (!sharing) return 'Not shared'
-  if (sharing.rejected.length) return `${groupWords(sharing.rejected)}: declined by an admin`
-  if (sharing.pending.length) return `${groupWords(sharing.pending)}: waiting for approval`
-  if (sharing.visibility === 'workspace') return 'Everyone'
-  if (sharing.groups.length) return groupWords(sharing.groups)
-  return 'Not shared'
+export type ShareChipTone = 'shared' | 'declined' | 'waiting' | 'none'
+
+export interface ShareChip {
+  label: string
+  tone: ShareChipTone
 }
+
+export function sharingChips(row: Pick<IndexRow, 'sharing'> | undefined): ShareChip[] {
+  const sharing = row?.sharing
+  if (!sharing) return [{ label: 'Not shared', tone: 'none' }]
+  const out: ShareChip[] = []
+  if (sharing.visibility === 'workspace') out.push({ label: 'Everyone', tone: 'shared' })
+  else if (sharing.groups.length) out.push({ label: groupWords(sharing.groups), tone: 'shared' })
+  if (sharing.rejected.length)
+    out.push({ label: `${groupWords(sharing.rejected)}: declined by an admin`, tone: 'declined' })
+  if (sharing.pending.length)
+    out.push({ label: `${groupWords(sharing.pending)}: waiting for approval`, tone: 'waiting' })
+  return out.length ? out : [{ label: 'Not shared', tone: 'none' }]
+}
+
+export const sharingChip = (row: Pick<IndexRow, 'sharing'> | undefined): string =>
+  sharingChips(row)
+    .map((chip) => chip.label)
+    .join(', ')
 
 export function addressHint(status: AgentStatusWord): string {
   return status === 'ready'

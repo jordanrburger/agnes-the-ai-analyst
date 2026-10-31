@@ -17,6 +17,7 @@ from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
+from src.models.agent_run_shadows import AgentRunShadow
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -133,7 +134,7 @@ from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
-from src.models.issue_triage import IssueResponderMove, IssueTriage, IssueTriageRubric
+from src.models.issue_triage import IssueReleasedKey, IssueResponderMove, IssueTriage, IssueTriageRubric
 from src.models.jobs import Job
 from src.models.knowledge import (
     MemoryDomain,
@@ -364,6 +365,7 @@ __all__ = [
     "AgentContact",
     "AgentAvatar",
     "AgentPause",
+    "AgentRunShadow",
     "AgentQuestion",
     "CantAnswerReport",
     "AgentTask",
@@ -490,6 +492,7 @@ __all__ = [
     "HomeLayout",
     "HomePin",
     "IssueReport",
+    "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",
     "IssueTriageRubric",

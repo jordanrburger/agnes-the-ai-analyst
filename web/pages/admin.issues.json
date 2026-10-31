@@ -16,7 +16,6 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Same Postgres-only gate as /me/issues (A3 PG-first ratchet): the gate server's app-state is DuckDB, so the queue redirects home. Unblocked by running the gate server against Postgres."
+    "masks": []
   }
 }

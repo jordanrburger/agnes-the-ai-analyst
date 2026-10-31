@@ -67,7 +67,10 @@ While {{ brand }} works, a single line under its message says what it is
 doing right now, such as "Querying orders", with a timer once a step takes a
 while. When the answer is done, the line folds into a short summary such as
 "4 steps · 1 retried". Open it to see each step by name, the result of a
-query as a table, or what went wrong in plain words. If a step needed a
+query as a table, or what went wrong in plain words. In the new look, each
+finished step shows an icon for what it worked with, the same icons used across {{ brand }}:
+data, definitions, documents, files, artifacts, apps, agents,
+skills, the web, a plan, a command, or a plug for a connected tool. If a step needed a
 connection you don't have yet, a line under the steps says which one and
 links to where you can connect it.
 
@@ -342,7 +345,9 @@ Labels on a row tell you more about it:
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
-to something you will recognize later.
+to something you will recognize later. A title is plain text of up to 200
+characters: line breaks, control characters and invisible formatting
+characters (such as right-to-left overrides or zero-width spaces) are refused.
 
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)

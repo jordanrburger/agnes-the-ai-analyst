@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0441_agent_findings",
+    "0442_issue_released_keys"
+  ],
+  "stamp": "0443_agent_run_shadows"
+}

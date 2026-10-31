@@ -2680,7 +2680,7 @@ class FactsPruneExcludedResult(BaseModel):
 
 @router.post(
     "/connections/{connection_id}/facts/prune-excluded",
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled)],
     response_model=FactsPruneExcludedResult,
     response_model_exclude_none=True,
 )
@@ -3101,11 +3101,12 @@ def _config_row(
 
 def _ner_model_row() -> Dict[str, Any]:
     from app.instance_config import get_value
+    from src.anonymization_ner import FALLBACK_MODEL
 
     raw = get_value("extraction", "model", default=None)
     if raw:
         return _config_row("NER model", ("extraction", "model"), default=None, value=raw)
-    row = _config_row("NER model", (), default="claude-haiku-4-5")
+    row = _config_row("NER model", (), default=FALLBACK_MODEL)
     row["note"] = "nothing configured — the built-in fallback. Set extraction.model to pin one."
     return row
 

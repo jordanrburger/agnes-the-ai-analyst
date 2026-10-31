@@ -39,6 +39,10 @@ NO_DOCUMENT_TEXT: dict[str, str] = {
     "admin_knowledge_digest_get": "admin only; digest output is LLM-written and ships as a rules file by design",
     "admin_knowledge_packaging_status": "admin only; job counts and timestamps",
     "artifact_knowledge": "an artifact bundle, fenced by fence_knowledge with the artifact notice",
+    "artifact_collection_members": "artifact titles, IDs, status and position; untrusted notice, no document text",
+    "artifact_collections": "collection titles, IDs, status and position; untrusted notice, no document text",
+    "artifact_collection_curation": "curation settings and member metadata; untrusted notice, no document body",
+    "artifact_collection_index": "member titles and summaries with an untrusted notice; generated Markdown is fenced",
 }
 
 KNOWN_UNFENCED: dict[str, str] = {
@@ -151,7 +155,9 @@ def _stdio_server() -> MCPServer:
 def test_every_document_read_tool_fences_document_text(planted_server, surface):
     tools = _read_tools(surface())
     unclassified = sorted(set(tools) - set(FENCED_TOOLS) - set(NO_DOCUMENT_TEXT) - set(KNOWN_UNFENCED))
-    assert not unclassified, f"classify each new read tool in FENCED_TOOLS, NO_DOCUMENT_TEXT or KNOWN_UNFENCED: {unclassified}"
+    assert not unclassified, (
+        f"classify each new read tool in FENCED_TOOLS, NO_DOCUMENT_TEXT or KNOWN_UNFENCED: {unclassified}"
+    )
     called = []
     for name in sorted(set(tools) & set(FENCED_TOOLS)):
         fn = tools[name]

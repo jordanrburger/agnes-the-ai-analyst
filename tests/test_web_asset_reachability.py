@@ -49,7 +49,9 @@ CORPUS_GLOBS = (
 SKIP_PARTS = frozenset({"vendor", "spa"})
 
 # relative-to-app/web path -> where the name is built dynamically
-DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {}
+DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {
+    "static/js/voice_worklet.js": "web/src/features/chat/useVoiceCall.ts VOICE_WORKLET_URL",
+}
 
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)

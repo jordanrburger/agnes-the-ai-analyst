@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+
+class CollectionNotEmpty(Exception):
+    pass
+
+
+class CollectionNotFound(Exception):
+    pass
+
+
+class ArtifactCollectionsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    def get(
+        self, artifact_id: str, *, conn: Connection | None = None, for_update: bool = False, for_share: bool = False
+    ) -> dict[str, Any] | None:
+        if conn is None:
+            with self._engine.connect() as opened:
+                return self.get(artifact_id, conn=opened, for_update=for_update, for_share=for_share)
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT * FROM artifact_collections WHERE artifact_id = :id"
+                    + (" FOR UPDATE" if for_update else " FOR SHARE" if for_share else "")
+                ),
+                {"id": artifact_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row is not None else None
+
+    def has_member(self, collection_artifact_id: str, member_artifact_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM artifact_collection_members WHERE collection_artifact_id = :collection AND member_artifact_id = :member"
+                    ),
+                    {"collection": collection_artifact_id, "member": member_artifact_id},
+                ).first()
+                is not None
+            )
+
+    def enable(self, artifact_id: str, created_by: str | None, *, conn: Connection | None = None) -> dict[str, Any]:
+        if conn is None:
+            with self._engine.begin() as opened:
+                return self.enable(artifact_id, created_by, conn=opened)
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_collections (artifact_id, created_by, created_at) VALUES (:id, :by, clock_timestamp()) "
+                "ON CONFLICT (artifact_id) DO NOTHING"
+            ),
+            {"id": artifact_id, "by": created_by},
+        )
+        row = (
+            conn.execute(sa.text("SELECT * FROM artifact_collections WHERE artifact_id = :id"), {"id": artifact_id})
+            .mappings()
+            .one()
+        )
+        return dict(row)
+
+    def disable(self, artifact_id: str, *, conn: Connection | None = None) -> None:
+        if conn is None:
+            with self._engine.begin() as opened:
+                return self.disable(artifact_id, conn=opened)
+        row = conn.execute(
+            sa.text("SELECT artifact_id FROM artifact_collections WHERE artifact_id = :id FOR UPDATE"),
+            {"id": artifact_id},
+        ).first()
+        if row is None:
+            return
+        if (
+            conn.execute(
+                sa.text("SELECT 1 FROM artifact_collection_members WHERE collection_artifact_id = :id LIMIT 1"),
+                {"id": artifact_id},
+            ).first()
+            is not None
+        ):
+            raise CollectionNotEmpty()
+        conn.execute(sa.text("DELETE FROM artifact_collections WHERE artifact_id = :id"), {"id": artifact_id})
+
+    def list_members(self, artifact_id: str, *, conn: Connection | None = None) -> list[dict[str, Any]]:
+        if conn is None:
+            with self._engine.connect() as opened:
+                return self.list_members(artifact_id, conn=opened)
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT * FROM artifact_collection_members WHERE collection_artifact_id = :id "
+                    "ORDER BY position, created_at, member_artifact_id"
+                ),
+                {"id": artifact_id},
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(row) for row in rows]
+
+    def list_index_members(self, artifact_id: str, *, conn: Connection | None = None) -> list[dict[str, Any]]:
+        if conn is None:
+            with self._engine.connect() as opened:
+                return self.list_index_members(artifact_id, conn=opened)
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text(
+                    "SELECT * FROM artifact_collection_members WHERE collection_artifact_id = :id ORDER BY position, created_at, member_artifact_id LIMIT 1001"
+                ),
+                {"id": artifact_id},
+            ).mappings()
+        ]
+
+    def index_state(self, artifact_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        with self._engine.begin() as conn:
+            collection = self.get(artifact_id, conn=conn, for_share=True)
+            return collection, self.list_index_members(artifact_id, conn=conn) if collection is not None else []
+
+    def list_collections(self, member_artifact_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_collection_members WHERE member_artifact_id = :id "
+                        "ORDER BY created_at, collection_artifact_id"
+                    ),
+                    {"id": member_artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def put_member(
+        self,
+        collection_artifact_id: str,
+        member_artifact_id: str,
+        *,
+        position: int | None,
+        created_by: str | None,
+        conn: Connection | None = None,
+    ) -> dict[str, Any]:
+        params = {"collection": collection_artifact_id, "member": member_artifact_id, "by": created_by}
+        if conn is None:
+            with self._engine.begin() as opened:
+                return self.put_member(
+                    collection_artifact_id, member_artifact_id, position=position, created_by=created_by, conn=opened
+                )
+        if (
+            conn.execute(
+                sa.text("SELECT artifact_id FROM artifact_collections WHERE artifact_id = :collection FOR UPDATE"),
+                params,
+            ).first()
+            is None
+        ):
+            raise CollectionNotFound()
+        current = conn.execute(
+            sa.text(
+                "SELECT position FROM artifact_collection_members "
+                "WHERE collection_artifact_id = :collection AND member_artifact_id = :member"
+            ),
+            params,
+        ).scalar_one_or_none()
+        if position is None:
+            position = (
+                current
+                if current is not None
+                else conn.execute(
+                    sa.text(
+                        "SELECT COALESCE(MAX(position), -1) + 1 FROM artifact_collection_members "
+                        "WHERE collection_artifact_id = :collection"
+                    ),
+                    params,
+                ).scalar_one()
+            )
+        row = (
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_collection_members "
+                    "(collection_artifact_id, member_artifact_id, position, created_by) "
+                    "VALUES (:collection, :member, :position, :by) "
+                    "ON CONFLICT (collection_artifact_id, member_artifact_id) "
+                    "DO UPDATE SET position = EXCLUDED.position RETURNING *"
+                ),
+                {**params, "position": position},
+            )
+            .mappings()
+            .one()
+        )
+        if current is None or current != position:
+            self.bump_revision(collection_artifact_id, conn=conn)
+        return dict(row)
+
+    def remove_member(
+        self, collection_artifact_id: str, member_artifact_id: str, *, conn: Connection | None = None
+    ) -> bool:
+        if conn is None:
+            with self._engine.begin() as opened:
+                return self.remove_member(collection_artifact_id, member_artifact_id, conn=opened)
+        if self.get(collection_artifact_id, conn=conn) is None:
+            return False
+        conn.execute(
+            sa.text("SELECT artifact_id FROM artifact_collections WHERE artifact_id = :id FOR UPDATE"),
+            {"id": collection_artifact_id},
+        )
+        result = conn.execute(
+            sa.text(
+                "DELETE FROM artifact_collection_members "
+                "WHERE collection_artifact_id = :collection AND member_artifact_id = :member"
+            ),
+            {"collection": collection_artifact_id, "member": member_artifact_id},
+        )
+        if result.rowcount:
+            self.bump_revision(collection_artifact_id, conn=conn)
+        return bool(result.rowcount)
+
+    def bump_revision(self, artifact_id: str, *, conn: Connection) -> None:
+        conn.execute(
+            sa.text("UPDATE artifact_collections SET revision = revision + 1 WHERE artifact_id = :id"),
+            {"id": artifact_id},
+        )
+
+    def replace_curation(
+        self,
+        artifact_id: str,
+        *,
+        home_mode: str,
+        index_layout: str,
+        members: list[dict],
+        created_by: str | None,
+        conn: Connection,
+    ) -> bool:
+        current = self.get(artifact_id, conn=conn, for_update=True)
+        if current is None:
+            raise CollectionNotFound()
+        existing = self.list_members(artifact_id, conn=conn)
+        before = [(row["member_artifact_id"], row["position"], row["group_label"]) for row in existing]
+        after = [(row["id"], position, row.get("group_label")) for position, row in enumerate(members)]
+        if current["home_mode"] == home_mode and current["index_layout"] == index_layout and before == after:
+            return False
+        wanted = {row["id"] for row in members}
+        for row in existing:
+            if row["member_artifact_id"] not in wanted:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_collection_members WHERE collection_artifact_id = :id AND member_artifact_id = :member"
+                    ),
+                    {"id": artifact_id, "member": row["member_artifact_id"]},
+                )
+        for position, row in enumerate(members):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_collection_members (collection_artifact_id, member_artifact_id, position, group_label, created_by) "
+                    "VALUES (:id, :member, :position, :label, :by) ON CONFLICT (collection_artifact_id, member_artifact_id) "
+                    "DO UPDATE SET position = EXCLUDED.position, group_label = EXCLUDED.group_label"
+                ),
+                {
+                    "id": artifact_id,
+                    "member": row["id"],
+                    "position": position,
+                    "label": row.get("group_label"),
+                    "by": created_by,
+                },
+            )
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, revision = revision + 1 WHERE artifact_id = :id"
+            ),
+            {"id": artifact_id, "mode": home_mode, "layout": index_layout},
+        )
+        return True

@@ -53,10 +53,14 @@ from app.auth.super_admin import admin_reaches_item
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.chat.tool_runtime import (
+    RUN_REVIEW_OFF,
+    RUN_REVIEWS,
     RUNTIME_SANDBOX,
     RUNTIME_TOOLS,
     RUNTIMES,
+    effective_run_review,
     effective_runtime,
+    stored_run_review,
     stored_runtime,
     tools_runtime_available,
 )
@@ -146,6 +150,7 @@ _SCOPE_MODE_VALUES = frozenset({"all", "selected"})
 _MEMORY_WRITE_MODE_VALUES = frozenset({"off", "propose", "auto"})
 _GRAPH_MODE_VALUES = frozenset({"all", "none"})
 _RUNTIME_VALUES = frozenset(RUNTIMES)
+_RUN_REVIEW_VALUES = frozenset(RUN_REVIEWS)
 
 # Mirrors `src.repositories.agents._UPDATABLE` minus `slug` (immutable via
 # this API — see `update_agent`; the draft-slug-follow rule still writes it
@@ -164,6 +169,7 @@ _UPDATABLE_FIELDS = frozenset(
         "memory_write_mode",
         "graph_mode",
         "runtime",
+        "run_review",
         # Builder-shape projections (Task C1.1) — the same superset columns
         # the retired `/agents` builder router (`app/api/agents.py`, deleted
         # in Task C1.2) used to write.
@@ -213,6 +219,7 @@ class CreateAgentRequest(BaseModel):
     action_policy: dict[str, dict[str, Any]] | None = None
     graph_mode: str | None = None
     runtime: str | None = None
+    run_review: str | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -231,6 +238,7 @@ class UpdateAgentRequest(BaseModel):
     memory_write_mode: str | None = None
     graph_mode: str | None = None
     runtime: str | None = None
+    run_review: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
@@ -568,6 +576,8 @@ def _serialize(
     out["graph_mode"] = out.get("graph_mode") or "all"
     out["runtime"] = stored_runtime(out)
     out["effective_runtime"] = effective_runtime(out)
+    out["run_review"] = stored_run_review(out)
+    out["effective_run_review"] = effective_run_review(out)
     out.pop("memory_auto_notice_at", None)
     if out.get("is_default") and use_pg():
         from app.chat.user_memory import write_mode_of
@@ -795,6 +805,25 @@ def _validate_runtime(runtime: str | None, current: str | None) -> None:
             "tools_runtime_unavailable",
             "the tools runtime needs the in-process LLM runtime (switch inprocess_llm_runtime); "
             "this agent keeps running in a sandbox",
+        )
+
+
+def _validate_run_review(run_review: str | None, current: str | None) -> None:
+    from connectors.llm.routing import routing_enabled
+
+    if run_review is None:
+        return
+    if run_review not in _RUN_REVIEW_VALUES:
+        raise _err(
+            400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'"
+        )
+    if run_review != RUN_REVIEW_OFF and run_review != current and not routing_enabled():
+        if not use_pg():
+            raise RequiresPostgresBackend("agents.run_review")
+        raise _err(
+            409,
+            "run_review_unavailable",
+            "reviewing an agent's runs needs the llm_model_routing switch; the agent's runs stay unreviewed",
         )
 
 
@@ -1093,6 +1122,8 @@ async def create_agent(
     _validate_mode_values({"graph_mode": graph_mode})
     runtime = RUNTIME_SANDBOX if payload.runtime is None else payload.runtime
     _validate_runtime(runtime, None)
+    run_review = RUN_REVIEW_OFF if payload.run_review is None else payload.run_review
+    _validate_run_review(run_review, None)
 
     from app.agent_avatar import new_agent_id
 
@@ -1118,6 +1149,7 @@ async def create_agent(
                 memory_mode="selected",
                 graph_mode=graph_mode,
                 runtime=runtime,
+                run_review=run_review,
                 status=status,
                 role=_field("role", payload.role, ""),
                 tone=_field("tone", payload.tone, "concise"),
@@ -1986,6 +2018,9 @@ async def update_agent(
     if "runtime" in updates and updates["runtime"] is None:
         raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got null")
     _validate_runtime(updates.get("runtime"), stored_runtime(before))
+    if "run_review" in updates and updates["run_review"] is None:
+        raise _err(400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got null")
+    _validate_run_review(updates.get("run_review"), stored_run_review(before))
     if "name" in updates and updates["name"] != before.get("name"):
         updates["name"] = _validated_agent_name(updates["name"])
     if "description" in updates and updates["description"] != before.get("description"):
@@ -2366,6 +2401,7 @@ async def duplicate_agent(
             greeting=row.get("greeting"),
             graph_mode=row.get("graph_mode"),
             runtime=effective_runtime(row),
+            run_review=effective_run_review(row),
             knowledge=kept_knowledge,
             plugins=kept_plugins,
             connections=kept_connections,
@@ -2374,6 +2410,8 @@ async def duplicate_agent(
         user=user,
         conn=conn,
     )
+    if stored_run_review(row) != created.get("run_review"):
+        agents_repo().update(created["id"], run_review=stored_run_review(row))
     if kept_tables:
         copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
         agents_repo().set_scope(created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"])
@@ -2842,6 +2880,8 @@ _SCOPE_MOVE_REFUSALS = {
     "memory_not_shareable": "Only an agent's notes can be shared with its callers; a note about you stays yours",
     "repository_derived_note": "A note from your knowledge repository stays with you; it cannot be shared",
     "private_source_note": "This note's source is private, or can't be confirmed as not private, so it stays with you",
+    "repository_note_not_shared": "Only a note from a repository page labelled normal whose front matter says "
+    "`federation_scope: org` can be suggested for everyone",
     "memory_not_active": "Only an active note can be suggested for everyone this way",
     "empty_content": "The statement to suggest cannot be empty",
     "statement_too_long": "The statement to suggest is too long",

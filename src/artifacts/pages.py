@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import builtins
+import hashlib
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+
+from src.artifacts.errors import (
+    ArtifactError,
+    InvalidContent,
+    NotFound,
+    QuotaExceeded,
+    RetentionFull,
+    StorageFailed,
+)
+from src.repositories import artifact_pages_repo
+
+
+class ArtifactPagesService:
+    def __init__(self, artifacts_service: Any, repo: Any = None):
+        self.artifacts = artifacts_service
+        self.repo = repo if repo is not None else artifact_pages_repo()
+
+    def _parent(self, actor: Any, artifact_id: str, *, write: bool = False) -> dict:
+        from app.artifacts.access import at_least
+        from app.artifacts.knowledge import enabled
+
+        if not enabled():
+            raise ArtifactError("artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled")
+        artifact = self.artifacts.repo.get(artifact_id)
+        if artifact is None or not at_least(self.artifacts._level(actor, artifact), "read"):
+            raise NotFound("Artifact not found")
+        if write:
+            from src.artifacts.content_access import ArtifactContentAccess
+
+            ArtifactContentAccess(self.artifacts).require_edit(actor, artifact)
+        if write and artifact.get("status") == "trashed":
+            raise ArtifactError("artifact_trashed", 409, "Restore the artifact before editing its pages")
+        if write:
+            self.artifacts._refuse_if_finalized(artifact)
+        return artifact
+
+    def _require_edit(self, actor: Any, parent: dict) -> None:
+        from src.artifacts.content_access import ArtifactContentAccess
+
+        ArtifactContentAccess(self.artifacts).require_edit(actor, parent)
+
+    @staticmethod
+    def _home(artifact: dict) -> dict:
+        return {
+            "id": "home",
+            "page_id": "home",
+            "artifact_id": artifact["id"],
+            "title": artifact["title"],
+            "kind": "home",
+            "head_version": artifact.get("head_version"),
+            "latest_version": artifact.get("head_version"),
+            "position": -1,
+            "trashed_at": None,
+        }
+
+    def list(self, *, actor: Any, artifact_id: str, include_trashed: bool = False) -> builtins.list[dict]:
+        parent = self._parent(actor, artifact_id)
+        if include_trashed:
+            self._require_edit(actor, parent)
+        return [self._home(parent), *self.repo.list(artifact_id, include_trashed=include_trashed)]
+
+    def get(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
+        parent = self._parent(actor, artifact_id)
+        if page_id == "home":
+            return self._home(parent)
+        page = self.repo.get(artifact_id, page_id)
+        if page is None or page["trashed_at"] is not None or page["head_version"] is None:
+            raise NotFound("Page not found")
+        return page
+
+    def versions(self, *, actor: Any, artifact_id: str, page_id: str) -> builtins.list[dict]:
+        self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
+        return self.artifacts.repo.list_versions(artifact_id) if page_id == "home" else self.repo.versions(page_id)
+
+    def read(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        page_id: str,
+        version: int | None = None,
+        offset: int = 0,
+        limit: int = 40000,
+    ) -> dict:
+        page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
+        if page_id == "home":
+            from src.artifacts.agent_access import read_content
+
+            parent = self._parent(actor, artifact_id)
+            return {
+                **read_content(
+                    self.artifacts,
+                    parent,
+                    self.artifacts._level(actor, parent),
+                    version=version,
+                    offset=offset,
+                    limit=limit,
+                    client_key=self.artifacts._actor_key(actor),
+                ),
+                "page_id": "home",
+            }
+        number = version if version is not None else page["head_version"]
+        row = self.repo.version(page_id, number)
+        if row is None or row["state"] != "live":
+            raise NotFound("Page version not found")
+        key = row.get("source_key") or row["html_key"]
+        raw = self.artifacts.store.get_bytes(key)
+        if raw is None:
+            raise StorageFailed("Page source is unavailable")
+        self.artifacts.charge_export(
+            artifact_id, self.artifacts._actor_key(actor), once_per=f"page:{page_id}:{number}:agent"
+        )
+        content = raw.decode("utf-8")
+        if offset < 0 or not 1 <= limit <= 200000:
+            raise InvalidContent("Invalid page read offset or limit")
+        end = min(len(content), offset + limit)
+        return {
+            "artifact_id": artifact_id,
+            "page_id": page_id,
+            "title": row["title"],
+            "version": number,
+            "representation": "source_markdown" if row.get("source_type", "markdown") == "markdown" else "source_html",
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "total_chars": len(content),
+            "offset": offset,
+            "truncated": end < len(content),
+            "next_offset": end if end < len(content) else None,
+            "content": content[offset:end],
+        }
+
+    def create(self, *, actor: Any, artifact_id: str, title: str, markdown: str) -> dict:
+        self._parent(actor, artifact_id, write=True)
+        if not title.strip() or len(title) > 500:
+            raise InvalidContent("A page title must contain 1 to 500 characters")
+        built = self.artifacts.validate_version_input(
+            title=title, note=None, summary=None, keywords=None, content={"markdown": markdown}
+        )["built"]
+        page_id = "ap_" + uuid4().hex
+        try:
+            self.artifacts._write_version(
+                artifact_id=artifact_id,
+                actor=actor,
+                built=built,
+                note=None,
+                base_version=0,
+                design_system_ref=None,
+                state="live",
+                require_head=True,
+                page_id=page_id,
+                create_page=True,
+            )
+        except Exception:
+            self.repo.delete_empty(artifact_id, page_id)
+            raise
+        return self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
+
+    def publish(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        page_id: str,
+        markdown: str,
+        base_version: int,
+        title: str | None = None,
+        note: str | None = None,
+        publish_token: str | None = None,
+    ) -> dict:
+        self._parent(actor, artifact_id, write=True)
+        page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
+        if page_id == "home":
+            return self.artifacts.submit_version(
+                actor=actor,
+                artifact_id=artifact_id,
+                content={"markdown": markdown},
+                title=title,
+                note=note,
+                base_version=base_version,
+                design_system_ref=None,
+                publish_token=publish_token,
+            )
+        selected_title = title if title is not None else page["title"]
+        if not selected_title.strip() or len(selected_title) > 500:
+            raise InvalidContent("A page title must contain 1 to 500 characters")
+        built = self.artifacts.validate_version_input(
+            title=selected_title, note=note, summary=None, keywords=None, content={"markdown": markdown}
+        )["built"]
+        return self.artifacts._write_version(
+            artifact_id=artifact_id,
+            actor=actor,
+            built=built,
+            note=note,
+            base_version=base_version,
+            design_system_ref=None,
+            state="live",
+            require_head=True,
+            publish_token=publish_token,
+            page_id=page_id,
+        )
+
+    def trash(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
+        return self._trash(actor, artifact_id, page_id, True)
+
+    def restore(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
+        return self._trash(actor, artifact_id, page_id, False)
+
+    def _trash(self, actor: Any, artifact_id: str, page_id: str, trashed: bool) -> dict:
+        self._parent(actor, artifact_id, write=True)
+        if page_id == "home":
+            raise InvalidContent("Manage the homepage through the artifact lifecycle")
+        with self.repo.engine.begin() as conn:
+            parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
+            if parent is None or parent["status"] == "trashed":
+                raise NotFound("Artifact not found")
+            self._require_edit(actor, parent)
+            self.artifacts._refuse_if_finalized(parent)
+            page = self.repo.trash(artifact_id, page_id, trashed=trashed, conn=conn)
+            if page is None:
+                raise NotFound("Page not found")
+            return page
+
+    def write_version(
+        self,
+        *,
+        artifact_id: str,
+        page_id: str,
+        actor: Any,
+        built: Any,
+        note: str | None,
+        base_version: int | None,
+        publish_token: str | None,
+        create_page: bool = False,
+    ) -> dict:
+        from src.artifacts.service import _utc_day
+
+        document, source_bytes, _ = built
+        html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
+        if source_bytes is None or document.source_type != "markdown":
+            raise InvalidContent("Artifact pages require Markdown")
+        with self.repo.engine.begin() as conn:
+            parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
+            if parent is None or parent["status"] == "trashed":
+                raise NotFound("Artifact not found")
+            self._require_edit(actor, parent)
+            self.artifacts._refuse_if_finalized(parent)
+            if create_page:
+                self.repo.create(artifact_id, document.title, page_id=page_id, conn=conn)
+            page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
+            if page is None or page["trashed_at"] is not None:
+                raise NotFound("Page not found")
+            if publish_token:
+                row = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT * FROM artifact_page_versions WHERE page_id = :page AND publish_token = :token"
+                        ),
+                        {"page": page_id, "token": publish_token},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if row:
+                    if row["state"] == "live":
+                        return {**dict(row), "artifact_id": artifact_id}
+                    raise ArtifactError("publish_in_progress", 409, "This page publication is still in progress")
+            newest = conn.execute(
+                sa.text("SELECT coalesce(max(number), 0) FROM artifact_page_versions WHERE page_id = :page"),
+                {"page": page_id},
+            ).scalar_one()
+            if base_version is None or base_version < 0 or base_version > newest:
+                raise InvalidContent("The base page version does not exist")
+            self.artifacts._refuse_stale_base(int(base_version or 0), newest)
+            count = conn.execute(
+                sa.text("SELECT count(*) FROM artifact_page_versions WHERE page_id = :page"), {"page": page_id}
+            ).scalar_one()
+            if count >= self.artifacts.limits["max_live_versions"]:
+                raise RetentionFull("This page has reached its version limit")
+            used = self.artifacts.repo.bump_counter(
+                conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
+            )
+            if used > self.artifacts.limits["max_versions_per_day"]:
+                raise QuotaExceeded("Daily artifact publication limit reached")
+            number = page["latest_version"] + 1
+            prefix = f"artifacts/{artifact_id}/pages/{page_id}/v{number}"
+            html_key, source_key = f"{prefix}/index.html", f"{prefix}/source.md"
+            self.repo.reserve(
+                conn,
+                page_id=page_id,
+                number=number,
+                title=document.title,
+                note=note,
+                base_version=int(base_version or 0),
+                author_user_id=self.artifacts._user_id(actor, required=False),
+                author_agent_id=self.artifacts._agent_id(actor),
+                html_key=html_key,
+                source_key=source_key,
+                publish_token=publish_token,
+            )
+        try:
+            self.artifacts._upload_version_blobs(
+                html_key=html_key, html_bytes=html_bytes, source_key=source_key, source_bytes=source_bytes
+            )
+            with self.repo.engine.begin() as conn:
+                parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
+                page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
+                if parent is None or parent["status"] == "trashed" or page is None or page["trashed_at"] is not None:
+                    raise NotFound("Page was removed during publication")
+                self._require_edit(actor, parent)
+                self.artifacts._refuse_if_finalized(parent)
+                if not self.repo.finalize(
+                    conn,
+                    page_id,
+                    number,
+                    html_bytes=len(html_bytes),
+                    source_bytes=len(source_bytes),
+                    html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                    title=document.title,
+                ):
+                    raise StorageFailed("Page reservation expired during publication")
+        except Exception as exc:
+            with self.repo.engine.begin() as conn:
+                self.repo.abort(conn, page_id, number)
+                self.artifacts.repo.enqueue_blob_deletions(conn, artifact_id, [html_key, source_key])
+            if isinstance(exc, ArtifactError):
+                raise
+            raise StorageFailed("Could not publish the page; no new version is visible") from exc
+        return {**self.repo.version(page_id, number), "artifact_id": artifact_id}

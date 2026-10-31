@@ -1,4 +1,5 @@
-import { Link, type Markdown } from '@keboola/design'
+import { Link } from '@keboola/design'
+import type { Markdown } from '../../patterns/markdown'
 import type { ComponentProps } from 'react'
 import { ImageAltText } from './ImageAltText'
 

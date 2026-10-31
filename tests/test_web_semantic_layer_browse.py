@@ -468,11 +468,11 @@ class TestModelOverviewTabs:
         import src.repositories as repos
         from app.services.semantic_model_overview import build_semantic_model_overview
 
-        import app.web.router as web_router
+        import app.web.route_helpers as route_helpers
 
         row = _seed_model(id="manual/_/imp2", slug="imp_retail2", source="keboola_metastore")
         conn = get_system_db()
-        monkeypatch.setattr(web_router, "_readable_model_for_link", lambda slug, model_id, user, conn: row)
+        monkeypatch.setattr(route_helpers, "readable_model_for_link", lambda slug, model_id, user, conn: row)
         monkeypatch.setattr(repos, "use_pg", lambda: True)
         try:
             overview = build_semantic_model_overview(
@@ -792,16 +792,16 @@ class TestObjectDetailApi:
         assert body["source_ref"] is None
 
     def test_a_detached_model_reads_as_detached(self, seeded_app, monkeypatch):
-        import app.web.router as web_router
+        import app.web.route_helpers as route_helpers
 
         _seed_model()
-        real = web_router._readable_model_by_slug
+        real = route_helpers.readable_model_by_slug
 
         def _detached(slug, user, conn):
             row = real(slug, user, conn)
             return None if row is None else {**row, "sync_mode": "detached"}
 
-        monkeypatch.setattr(web_router, "_readable_model_by_slug", _detached)
+        monkeypatch.setattr(route_helpers, "readable_model_by_slug", _detached)
         assert _object_api(seeded_app, f"{_SLUG}/objects/dataset:orders").json()["sync_mode"] == "detached"
 
     def test_a_model_id_pin_opens_the_older_same_slug_row(self, seeded_app):

@@ -81,7 +81,7 @@ describe('agent builder model', () => {
     expect(sharingChip(undefined)).toBe('Not shared')
     expect(sharingChip(sharing({ visibility: 'workspace' }))).toBe('Everyone')
     expect(sharingChip(sharing({ groups: ['A', 'B'], pending: ['C'] }))).toBe(
-      'C: waiting for approval',
+      '2 groups, C: waiting for approval',
     )
     expect(sharingSummary(sharing({ groups: ['A'], rejected: ['B', 'C'] }))).toEqual([
       'Shared with A',

@@ -450,6 +450,7 @@ class TestContentSystemsSmoke:
         responses = [
             c.get("/api/content-systems", headers=h),
             c.get(f"/api/content-systems/{ref}", headers=h),
+            c.get(f"/api/content-systems/{ref}/page", headers=h),
             c.post("/api/content-systems/check", json={"content_system": ref, "markdown": "# Draft"}, headers=h),
         ]
         for resp in responses:
@@ -2386,6 +2387,14 @@ class TestAdminSessionsSmoke:
     def test_sessions_annotation_write(self, seeded_app_both):
         """PG stores it; the frozen DuckDB backend refuses with a typed 501
         rather than a crash — both are a clean answer, neither is a 500."""
+        if seeded_app_both["backend"] != "duckdb":
+            from src.repositories import usage_repo
+
+            now = datetime.now(UTC)
+            usage_repo().upsert_summary(
+                {"session_file": "d/s.jsonl", "session_id": "s", "username": "d", "started_at": now, "ended_at": now},
+                processor_version=2,
+            )
         r = seeded_app_both["client"].put(
             "/api/admin/sessions/d/s.jsonl/annotation",
             headers=_admin_headers(seeded_app_both),
@@ -3513,7 +3522,7 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated", "categorizes", "mirror_gap"}
+        assert set(body) == {"data", "count", "truncated", "categorizes", "mirror_gap", "responder_queue"}
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
@@ -3642,6 +3651,13 @@ class TestIssueReportsSmoke:
         assert done.status_code == 200 and done.json()["status"] == "resolved", done.text
         again = s["client"].post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_admin_headers(s))
         assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
+
+    def test_admin_issue_triage_health(self, seeded_app_both):
+        s = seeded_app_both
+        path = "/api/admin/issue-triage/health"
+        assert s["client"].get(path, headers=_analyst_headers(s)).status_code == 403
+        off = s["client"].get(path, headers=_admin_headers(s))
+        assert (off.status_code, off.json()["detail"]["error"]) == (404, "issue_triage_disabled")
 
     def test_admin_unlink_external(self, seeded_app_both):
         """The recovery route, on both backends.

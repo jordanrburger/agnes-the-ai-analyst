@@ -300,6 +300,8 @@ def _behind_reason(sessions_behind: int, lag: int, overdue: int, jobs: dict) -> 
     if sessions_behind and jobs["failed_in_period"]:
         return "Projection jobs failed in this period while sessions are still missing from the usage reports"
     if sessions_behind > jobs["queued"] + jobs["running"] and lag >= BEHIND_JOBS_SECONDS:
+        if jobs["reprojecting"]:
+            return "A full re-projection is re-reading sessions in the background, behind live projections"
         return "Sessions are missing from the usage reports and no projection job is queued to add them"
     return None
 
@@ -405,6 +407,7 @@ def verdict(
     freshness: dict[str, Any],
     rejected: dict[str, Any],
     inbox_failed: dict[str, int],
+    reprojecting: bool,
 ) -> dict[str, Any]:
     total = sum(totals.values())
     refused = sum(totals.get(name, 0) for name in REFUSED_OUTCOMES)
@@ -455,6 +458,7 @@ def verdict(
                         "failed_in_period": freshness["failed_jobs_in_period"],
                         "queued": freshness["queued_jobs"],
                         "running": freshness["running_jobs"],
+                        "reprojecting": reprojecting,
                     },
                 ),
             }
@@ -529,11 +533,8 @@ def build_report(window: str = DEFAULT_WINDOW, now: datetime | None = None) -> d
     minutes = headroom.pop("_minutes")
     series = _series(period, repo.outcome_series(period.since, period.until, STEP_SECONDS[window]), minutes, lock_rows)
     counting_since = repo.first_minute()
-    freshness = _freshness(
-        at,
-        client_sessions_repo().projection_backlog(),
-        repo.projection_jobs(period.since, period.until, at),
-    )
+    jobs = repo.projection_jobs(period.since, period.until, at)
+    freshness = _freshness(at, client_sessions_repo().projection_backlog(), jobs)
     coverage = _coverage(period)
     report = {
         "window": window,
@@ -552,6 +553,7 @@ def build_report(window: str = DEFAULT_WINDOW, now: datetime | None = None) -> d
             freshness,
             coverage["rejected"],
             otlp_inbox_repo().status()["failed"],
+            jobs["reprojecting"],
         ),
         "requests": {
             "total": total,

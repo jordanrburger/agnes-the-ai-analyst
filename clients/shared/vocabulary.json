@@ -537,7 +537,7 @@
       "text": "Skills",
       "vars": [],
       "web": {
-        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "file": "web/src/features/marketplace-detail/sections.tsx",
         "selector": null,
         "js": true
       }
@@ -546,7 +546,7 @@
       "text": "Agents",
       "vars": [],
       "web": {
-        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "file": "web/src/features/marketplace-detail/sections.tsx",
         "selector": null,
         "js": true
       }
@@ -555,7 +555,7 @@
       "text": "Commands",
       "vars": [],
       "web": {
-        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "file": "web/src/features/marketplace-detail/sections.tsx",
         "selector": null,
         "js": true
       }
@@ -564,7 +564,7 @@
       "text": "MCP servers",
       "vars": [],
       "web": {
-        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "file": "web/src/features/marketplace-detail/sections.tsx",
         "selector": null,
         "js": true
       }
@@ -573,8 +573,9 @@
       "text": "When to use it",
       "vars": [],
       "web": {
-        "file": "app/web/templates/marketplace_plugin_detail.html",
-        "selector": "#panel-use-cases h2.detail-section__title"
+        "file": "web/src/features/marketplace-detail/sections.tsx",
+        "selector": null,
+        "js": true
       }
     },
     "library.detail_tables": {

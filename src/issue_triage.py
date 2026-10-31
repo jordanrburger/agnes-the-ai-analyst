@@ -13,6 +13,8 @@ from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
+WITHDRAW_SWITCH = "issue_withdraw"
+RELINK_SWITCH = "issue_relink"
 RESPONDER_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 MAX_RESPONDERS = 50
 MAX_NAME_CHARS = 120
@@ -27,6 +29,29 @@ REASON_NO_RESPONDERS = "the rubric names no responder"
 MOVE_TRIAGE = "triage"
 MOVE_UNSURE = "triage_unsure"
 MOVE_FAILED = "triage_failed"
+MOVE_DECLINE = "decline"
+REASON_NO_DECLINE_REASON = "no reason given"
+MOVE_REASSIGN = "reassign"
+MOVE_RESOLVE = "resolve"
+MOVE_SUPPORT_RESOLVE = "support_resolve"
+MOVE_SUPPORT_REOPEN = "support_reopen"
+MOVE_SUPPORT_FOLLOW_UP = "support_follow_up"
+SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOPEN, MOVE_SUPPORT_FOLLOW_UP})
+MOVE_WITHDRAW = "withdraw"
+WITHDRAW_SEND_GRACE_SECONDS = 120
+MOVE_RELINK = "relink"
+
+REFUSED_NOT_TRIAGED = "not_triaged"
+REFUSED_CHANGED = "changed_meanwhile"
+REFUSED_RESOLVED = "report_resolved"
+REFUSED_SAME = "same_responder"
+REFUSED_WITHDRAW = "withdraw_not_available"
+REFUSED_RESTRICTED = "restricted_report"
+REFUSED_TRACKER_UNAVAILABLE = "tracker_unavailable"
+REFUSED_DECLINED = "declined_by_support"
+REFUSED_WITHDRAWN = "withdrawn_from_support"
+REFUSED_WITHDRAW_PENDING = "withdraw_pending"
+REFUSED_RELINK_PENDING = "relink_pending"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
@@ -79,14 +104,35 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class Decline:
+    responder: Responder
+    reason: str
+    by: str
+    at: datetime
+
+
+@dataclass(frozen=True)
 class InitialTriage:
     state: str
     responder: Responder | None = None
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class Reassigned:
+    version: int
+    withdrawn_key: str | None = None
+    relinked_key: str | None = None
+
+
 class TriageAnswerError(ValueError):
     pass
+
+
+class ReassignRefused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class RubricError(ValueError):
@@ -99,6 +145,18 @@ def triage_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def withdraw_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(WITHDRAW_SWITCH))
+
+
+def relink_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(RELINK_SWITCH))
 
 
 def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
@@ -256,6 +314,8 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
+    if repo.held_by_release(str(row["id"])):
+        return True
     triage = repo.get(str(row["id"]))
     if triage is not None:
         return triage.get("responder_kind") != "support_tracker"
@@ -263,6 +323,32 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         return False
     repo.ensure_waiting(str(row["id"]))
     return True
+
+
+def key_released(issue_id: str, key: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        repo = issue_triage_repo()
+    except RequiresPostgresBackend:
+        return False
+    return repo.key_released(issue_id, key)
+
+
+def decline_responder() -> Responder | None:
+    if not triage_on():
+        return None
+    rubric = load_rubric()
+    return default_responder(rubric) if rubric.enabled else None
+
+
+def decline_plan(declined: Mapping[str, Any], responder: Responder) -> Decline:
+    return Decline(
+        responder=responder,
+        reason=declined["reason"] or REASON_NO_DECLINE_REASON,
+        by=declined["by"],
+        at=declined["at"],
+    )
 
 
 def initial_triage(*, source_surface: str, page_url: str | None) -> InitialTriage | None:
@@ -289,16 +375,30 @@ _extractor_cache: tuple[str, Any] | None = None
 _extractor_lock = threading.Lock()
 
 
-def triage_extractor() -> Any:
+def _pinned_triage_model() -> str:
     from app.instance_config import get_value
+
+    return str(get_value("issue_triage", "model", default="") or "").strip()
+
+
+def triage_legacy_model() -> str | None:
+    from src.corporate_memory.llm_client import ai_block, default_legacy_model
+
+    return default_legacy_model(
+        ai_block(), pinned=_pinned_triage_model(), default_model=TRIAGE_MODEL, fallback_model=""
+    )
+
+
+def triage_extractor() -> Any:
     from connectors.llm.factory import page_ai_key
+    from connectors.llm.routing import routing_enabled
     from connectors.llm.runtime import runtime_enabled
     from src.corporate_memory.llm_client import ai_block, build_default_model_extractor
 
     ai = ai_block()
-    pinned = str(get_value("issue_triage", "model", default="") or "").strip()
+    pinned = _pinned_triage_model()
     vault_key = hashlib.sha256(page_ai_key().encode()).hexdigest()
-    key = json.dumps([ai, pinned, vault_key, runtime_enabled()], sort_keys=True, default=str)
+    key = json.dumps([ai, pinned, vault_key, runtime_enabled(), routing_enabled()], sort_keys=True, default=str)
     global _extractor_cache
     with _extractor_lock:
         if _extractor_cache is None or _extractor_cache[0] != key:
@@ -311,6 +411,8 @@ def triage_extractor() -> Any:
                     fallback_model="",
                     owner="issue triage",
                     setting="issue_triage.model",
+                    workload="issue_triage",
+                    purpose="issue_triage",
                 ),
             )
         return _extractor_cache[1]

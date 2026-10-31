@@ -446,6 +446,10 @@ agnes issue list [--status active|open|awaiting_customer|resolved|all] [--limit 
                                     # active (the default) = everything not resolved
 agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker key
 agnes issue comment ID "some text"
+
+agnes issue assigned [--status ...] [--limit N] [--json]   # reports assigned to your teams
+agnes issue resolve ID --version N [--note TEXT]           # a report assigned to your team
+agnes issue reassign ID --to RESPONDER --reason TEXT --version N
 ```
 
 Any agent (the sandbox's own assistant, or an agent profile) can also answer
@@ -565,18 +569,282 @@ off, so a report left waiting when triage was switched off is still released
 and sent. A rubric that is off saves even when its
 coordinators group has no active members, so it can always be switched off.
 
+**When the support tracker declines a report.** Support can hand a report
+back instead of answering it: the tracker's push then carries `declined`
+(the reason, who declined, when) beside status `resolved`. With the switch
+and the rubric on, Agnes applies the push's public replies, keeps the report
+open instead of resolving it, assigns it to the default responder as a
+`decline` move (reason: the decline reason, or `no reason given`; the
+decliner's name in `actor_name`, since they are not a person on this
+instance), clears the tracker link with the key kept in
+`external_key_history`, and **releases the key**, all in one transaction.
+The report is then held from the tracker like any report assigned to a
+group, so neither send path files it again, and its queued and later
+replies stay queued: the reply queue only sends for a report with a key.
+Every later push naming that key applies nothing and is listed as ignored
+with reason `released`. The decline counts only while the report is the
+support tracker's: one already assigned elsewhere takes the push's replies
+and fields but keeps its status.
+With the switch or the rubric off, `declined` is ignored and the report
+resolves as before. The reporter sees the report open again with support's
+replies and no tracker key; the decline reason is staff-only, kept on the
+move.
+
+A released key lives in `issue_released_keys` (report, key, cause
+`decline` or `withdraw`, the move that released it, when), so a withdraw
+reuses it. A report with a released key is held from the tracker whatever
+its responder, so even an assignment back to the support tracker files
+nothing, and a filing answer that lands after the decline does not link it
+again. A relink (below) deletes the row first, in the move that sends the
+report to support again.
+
 The triage state and every assignment (with its reason, who made it and
-when) live in tables of their own, `issue_triage` and
-`issue_responder_moves`, never on the report: the reporter's analyst agent
+when) live in tables of their own, `issue_triage`,
+`issue_responder_moves` and `issue_released_keys`, never on the report: the reporter's analyst agent
 reads `agnes_issues` with every column, and a reporter's SQL cannot reach
-either table.
+any of them.
+
+## Responder queues: who works a report
+
+Behind the `issue_responders` rollout switch, and only while `issue_triage`
+and its rubric are on; with either off, only admins work other people's
+reports, as before, and the routes below answer 404. With `issue_triage` on
+and `issue_responders` off, reports are triaged and held as described above,
+and only admins can open the ones assigned to a group.
+
+**Who responds.** The rubric is the grant: a member of the group a rubric
+responder names, or of the coordinators group behind the default responder,
+responds to the reports assigned to that responder. The coordinators also take
+reports whose responder left the rubric or whose group is gone, the same
+fallback triage uses. Membership is read on every request, so adding a person
+to the group is enough. Admins respond to every report.
+
+**The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
+anyone who responds to at least one responder (`GET /api/issues/assigned`;
+`/api/issues/mine` says whether to offer it, as `responder_queue`). It lists
+the reports currently assigned to the caller's responders, with the same
+restricted-report rights filter the admin queue applies, so a member without
+the matching right does not see a report filed from a restricted page. A
+responder sees a report in their queue as an admin does: the reporter's email,
+the captured page context, the support tracker key and send error, and the
+whole thread with its files. Only people (no service account) count as
+members. A responder opens, replies to (author kind `admin`, as an admin's reply) and
+resolves (`POST /api/issues/{id}/resolve`, the admin Resolve's rules plus the
+`version` the caller read, as reassign takes it: a report reassigned, declined
+or triaged since then answers `409 changed_meanwhile`, so a former responder
+cannot resolve a report that moved after they read it) the reports in their
+queue, and nothing else. Each report assigned to a group
+gives the group's members, except those who get the admin queue's items, a Needs
+you item in the Inbox (a report withheld from outside services included, which
+goes to the coordinators when it is filed); it closes when the report is
+resolved (here or by support) or moves on; with responder queues off, the
+`issue-triage-sweep` job closes the ones still open, and reopens them once the
+queues are back for reports still open with the same responder. The rubric names the
+grant, not the past: changing which group a responder id names moves that
+responder's reports, with its queue, to the new group.
+
+**Reassign.** `POST /api/issues/{id}/reassign` with `to` (a rubric responder
+id, or `default`), a required `reason` and the `version` the caller read from
+the report's `triage`. A responder of the report or an admin may do it. Every
+assignment (triage, reassign, and decline once it lands) bumps the version, so
+a reassign made from a stale view answers `409 changed_meanwhile` and of two
+people acting at once only the first wins. The move is recorded in
+`issue_responder_moves` with its reason and actor. Moving a report to the
+support tracker sends it there through the usual send path: the gate no
+longer holds it, so the background send and the retry worker file it.
+Refusals: `400 missing_reason`, `400 unknown_responder`, `409 not_triaged`,
+`409 report_resolved`, `409 same_responder`, `409 restricted_report` (a report
+withheld from outside services cannot go to the support tracker),
+`409 tracker_unavailable` (the outbound mirror is not configured, or the report
+was filed before its cutover, so the sender would never file it),
+`409 declined_by_support` (support declined it and released its key; sending
+it back needs a relink), `409 withdrawn_from_support` (the same, for a report
+withdrawn from support), both only with `issue_relink` off,
+`409 withdraw_pending` and `409 relink_pending` (see Relink below) and
+`409 withdraw_not_available`: with the `issue_withdraw` switch off, a report
+already linked to a support tracker ticket cannot move elsewhere, because that
+withdraws it from the tracker. The filing write itself checks the hold, so a
+report moved away while it was being filed is not linked to the ticket the
+tracker created; the sender logs that ticket as one to check.
+
+**Withdraw.** Behind the `issue_withdraw` rollout switch (on top of the two
+above). Reassigning a report that the support tracker holds on a ticket to a
+group or the coordinators withdraws it from support. The coordinators respond
+to such reports while the switch is on, as to their own: they see them under
+Assigned to my teams, read them as an admin does (thread, files, context),
+reply to them (a reply is sent to support's ticket, author kind `admin`, as an
+admin's is) and withdraw them; admins always could. In the
+reassign transaction, with the same version check, the report gets a
+`withdraw` move with the reason and actor, and the ticket's key a row in
+`issue_released_keys` with cause `withdraw`. From that moment:
+
+- nothing more goes to that ticket: the reply and file queues and the
+  immediate send skip a report whose current key is released, so replies and
+  their files stay queued here (they go to whichever ticket a later relink
+  binds), and the report is never filed again;
+- the ticket's later changes apply nothing: a push for the released key is
+  listed as ignored with reason `released`, so a decline that support made
+  after the withdraw was recorded never lands (and a decline already recorded
+  makes the withdraw refuse, as the decline bumped the version and cleared
+  the link); once the link is cleared, a push naming any other key is ignored
+  the same way, so the report is not linked again until a relink (a declined
+  report keeps today's rule: only its declined key is ignored);
+- the report's responder can resolve it here, even while the link waits for
+  the tracker's answer;
+- the outbound sender sends the support intake `op: "withdraw"` with the
+  report id and number, the key, `by` (the actor's display name, never an
+  email) and the reason (first 1000 characters), right after the reassign
+  and from the `support-sync` retry worker until it gets an answer, backing
+  off like a report (the worker waits two minutes before its first try, so
+  it does not race the immediate send; the tracker answers a repeated
+  withdraw as a replay). A non-retryable refusal is recorded on the withdraw
+  (`withdraw_error`) and stops the retries; the link then stays until an
+  admin clears it with the unlink, and the report stays held and resolvable
+  here.
+
+A report reassigned away from the support tracker while its filing was in
+flight is not linked to the ticket the tracker created (see Reassign above);
+with withdraw on, that ticket gets the same release and withdraw message, so
+support is not left holding it.
+
+On the answer the link is cleared (`_detach`): the key moves into
+`external_key_history`, and unsent replies' files are re-armed for the next
+ticket. The answer's `outcome` is kept for staff: `withdrawn`; `declined`
+(support had declined the ticket before the withdraw reached it; the report
+stays with the responder the coordinator picked, since Agnes recorded the
+withdraw first, and the decline's push is ignored whether it lands before or
+after the answer, so both orders end the same); `already_resolved` or
+`already_closed` (support had finished with it; it is still withdrawn here).
+When the answer names another key (the intake followed a superseded ticket),
+that key is released too. A report withdrawn from support cannot be
+reassigned back to the support tracker (`409 withdrawn_from_support`) unless
+`issue_relink` is on (Relink below). The reporter sees none of this: the report stays open, its
+tracker key is gone from the page once the link is cleared, and the reason
+lives in the responder history here and, on the support side, only in an
+internal note on the ticket (the support intake never posts it publicly). A reply sent in the moment the withdraw
+commits may still reach the ticket, where the intake refuses it for good once
+the ticket is withdrawn.
+
+**Relink.** Behind the `issue_relink` rollout switch (on top of responder
+queues and triage). Reassigning a report whose key is released, because
+support declined it or it was withdrawn, to the support tracker sends it to
+support again. In the reassign transaction, with the same version check, the
+report's release rows are deleted first, so every hold that reads them lets
+go (the reply and file queues, the immediate send, the filing hold, the
+resolve guard and the push's `released` check); the report gets a `relink`
+move with the reason and actor, and a row in `issue_relinks` naming the
+released key. While that row is unanswered the report has no key and no
+release, so the filing queue and the filing write skip it explicitly: a
+relink never files a second ticket for the report (the support intake refuses
+`op: "file"` for a withdrawn ticket anyway).
+
+- The outbound sender sends the support intake `op: "rebind"` with the report
+  id and number, `from_key` (the released key) and `by` (the actor's display
+  name, left out when the user has none or it looks like an email), right
+  after the reassign and from the `support-sync` retry worker until it gets an
+  answer, with the same two-minute first wait and backoff as the withdraw. A
+  declined ticket still resolved is reopened and answers its own key; a
+  declined ticket already closed, and any withdrawn ticket, get a follow-up
+  with a new key.
+- On the answer the report is linked to that key (`issue.external_relinked`
+  in the audit log), the key leaves `external_key_history` when it is the one
+  the report had, and the held replies and files are sent to it. A report
+  resolved here while the relink waited is not linked; the answer is logged.
+- A push of the reopened ticket, or of the follow-up, that lands before the
+  answer links the report to the key it carries (a report without a key takes
+  the key a push names); the answer then agrees with it.
+- A decline that support sent before the relink and sends again (the sweep
+  re-pushes it) is answered `stale` and changes nothing: the relink remembers
+  when the key was released, and a decline at or before that time is not
+  applied again. A new decline of the reopened ticket applies as usual.
+- A withdraw still waiting for its answer refuses the relink with
+  `409 withdraw_pending`: the withdraw's immediate send may already have
+  reached support, and a relink racing it could link the report to a ticket
+  that is withdrawn a moment later. Once support answers, the relink files a
+  follow-up for the withdrawn ticket. A refused withdraw does not block it.
+- While the relink waits, the report cannot move (`409 relink_pending`) and
+  cannot be resolved here (`409 externally_managed`, naming the released key:
+  support is taking it). A non-retryable refusal is recorded on the relink
+  and shown to staff; the report stays out of the filing queue until it is
+  reassigned to the support tracker again, which retries the relink (the
+  support tracker is offered again although it is the report's responder;
+  moved to a team meanwhile, it stays out too). A new relink from another key closes
+  any older unanswered one.
+- A push for the released key that says it is resolved, while the relink
+  waits, is answered `stale` too: support either reopens that ticket (and
+  pushes it open) or leaves it for a follow-up, so a resolved push of it is
+  older than the relink. For a withdrawn ticket (a withdraw whose answer was
+  not `declined`) every push for that key is answered `stale` until the
+  answer, open ones included: support files a follow-up and never reopens a
+  withdrawn ticket, so the report stays keyless and its held replies wait for
+  the follow-up.
+- A reply the support intake refused while a withdraw was landing is cleared
+  of that refusal when the withdraw's answer clears the link, and waits
+  unsent; a relink sends it to the ticket it binds, since the reporter wrote
+  it for support.
+
+The reporter sees the report linked again once support answers; the reason
+stays in the responder history, shown there as "Sent to support again".
+
+**What the filing tells the tracker.** While `issue_triage` is on, a report
+filed to the support tracker carries up to four lines in its `context`, worked
+out from the moves when it is sent (both send paths) and never stored on the
+report: `triage_responder`, the name of the responder triage first picked
+(for an unsure or failed decision, the default responder's; the responder id
+when it has left the rubric, as in the history); and, when a person's reassign
+sent it to the tracker, `passed_on_by` (their name; when it is empty or looks
+like an email address, this line and the next two are left out),
+`passed_on_at` (that reassign, ISO 8601 UTC) and `reported_at` (the report's
+creation, ISO 8601 UTC). Never a triage reason or confidence, a reassign
+reason, or an email address. The same keys in the reporter's captured context
+are dropped before sending, so a reporter cannot put words in triage's mouth.
+The lines are best effort: if they cannot be worked out (a database or
+rubric error), the report is filed without them and the sender logs a
+warning.
+
+**Who sees the history.** The report's `triage` block (current responder,
+version, moves with their reasons and actors, and the responders it can move
+to: never one whose group is gone, nor the support tracker when it would be
+refused; `withdraws` when moving it now withdraws it from support, and
+`withdrawal` with the withdraw's key, state `sending`, `answered` or
+`refused`, outcome and error) is in
+`GET /api/issues/{id}` only for its responders and admins; the reporter
+never gets it, and it stays off the analyst tables like the rest of the
+triage state.
+
+The history also records each resolve and reopen, in `issue_responder_moves`
+next to the assignments, so one ordered list answers who had the report and
+what happened to it: `resolve` (resolved here, by an admin or a responder, with
+the actor), `support_resolve` and `support_reopen` (the support tracker's push
+moved the report into or out of resolved; the push names nobody, so no actor),
+and `support_follow_up` (a reply on a closed ticket moved a resolved report to
+a follow-up ticket and reopened it; the reason names the new ticket). Admins
+see the same history in the `/admin/issues` drawer.
+These rows name the report's current responder and do not bump the version.
+A move whose actor is not an Agnes user (a decline carries the name of the
+person who declined in the support tracker) shows that name with
+`actor_source: support_tracker`; moves that came from the support tracker
+carry `from_support: true`. A report still waiting for triage has no responder
+to record a resolve against, so it gets no entry.
+
+**Triage health.** `/admin/issues/triage` (admin; linked from the Issue reports
+page's menu while `issue_triage` is on) and `GET /api/admin/issue-triage/health`
+show, for each live responder, its open reports, the oldest one's filing date
+and links to the ten oldest; the reports still waiting for triage; and how
+triage decided over the doctor's window (7 days, or since the rubric was last
+saved): reports triaged, unsure and failed, with the rates. Reports from a
+restricted page the admin has no right to read are left out. CLI:
+`agnes admin issue triage-health`; MCP: `admin_issue_triage_health`.
 
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
 sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
-`issue_resolve`.
+`issue_resolve`, and on the HTTP server `admin_issue_triage_health` (listed
+only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
+`resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
+are on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

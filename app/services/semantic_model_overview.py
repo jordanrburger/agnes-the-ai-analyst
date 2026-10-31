@@ -137,9 +137,9 @@ def compute_overview_view(
     user: dict,
     conn: duckdb.DuckDBPyConnection,
 ) -> OverviewView:
-    from app.web.router import _readable_model_for_link
+    from app.web.route_helpers import readable_model_for_link
 
-    row = _readable_model_for_link(slug, model_id, user, conn)
+    row = readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise SemanticModelNotFound(f"Semantic model '{slug}' not found")
 

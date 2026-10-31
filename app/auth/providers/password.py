@@ -267,45 +267,7 @@ def _form_error(error: str, reason: str = "") -> JSONResponse:
 
 
 def _render_message(request: Request, title: str, message: str, status_code: int = 200):
-    if _wants_json(request):
-        return JSONResponse({"title": title, "message": message}, status_code=status_code)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(request, page_title=title, page_message=message)
-    return templates.TemplateResponse(request, "_message.html", ctx, status_code=status_code)
-
-
-def _render_reset_request_form(request: Request, email: str = "", error: str = ""):
-    if error and _wants_json(request):
-        return _form_error(error)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(request, email=email, error=error)
-    return templates.TemplateResponse(request, "password_reset_request.html", ctx)
-
-
-def _render_reset_form(request: Request, email: str, token: str, error: str = "", reason: str = ""):
-    if error and _wants_json(request):
-        return _form_error(error, reason)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(
-        request,
-        email=email,
-        token=token,
-        error=error,
-        forced_rotation=(reason == "must_change"),
-    )
-    return templates.TemplateResponse(request, "password_reset.html", ctx)
-
-
-def _render_setup_form(request: Request, email: str, token: str, name: str = "", error: str = ""):
-    if error and _wants_json(request):
-        return _form_error(error)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(request, email=email, token=token, name=name, error=error)
-    return templates.TemplateResponse(request, "password_setup.html", ctx)
+    return JSONResponse({"title": title, "message": message}, status_code=status_code)
 
 
 def _send_mail(to_email: str, subject: str, body_text: str, body_html: str | None = None) -> bool:
@@ -566,7 +528,7 @@ async def reset_request(
         # Nothing could have been sent, so the "Check your email" copy below
         # would be false — re-ask for the address instead. An empty submission
         # reveals nothing, so anti-enumeration does not apply to this branch.
-        return _render_reset_request_form(request, error="Enter your email address.")
+        return _form_error("Enter your email address.")
     if sso_forced_for_email(email):
         # Forced to the sso door: no reset token may be minted for this
         # address (it would re-open the password door for an account whose
@@ -703,7 +665,7 @@ async def reset_confirm(
         # Generic copy regardless of whether the account exists or is
         # flagged for forced rotation — the caller hasn't proven they
         # hold the token yet.
-        return _render_reset_form(request, email=email, token=token, error="Invalid or expired reset link.")
+        return _form_error("Invalid or expired reset link.")
 
     # From here the caller has proven token ownership, so it's safe to
     # derive the forced-rotation copy from the account's own state and
@@ -713,15 +675,9 @@ async def reset_confirm(
     # forced-rotation user thinking their correct password was rejected.
     reason = _forced_rotation_reason(user)
     if password != confirm_password:
-        return _render_reset_form(request, email=email, token=token, error="Passwords do not match.", reason=reason)
+        return _form_error("Passwords do not match.", reason)
     if len(password) < MIN_PASSWORD_LEN:
-        return _render_reset_form(
-            request,
-            email=email,
-            token=token,
-            error=f"Password must be at least {MIN_PASSWORD_LEN} characters.",
-            reason=reason,
-        )
+        return _form_error(f"Password must be at least {MIN_PASSWORD_LEN} characters.", reason)
 
     # Atomic compare-and-swap to consume the reset token. Mirrors the
     # magic-link CAS in app/auth/providers/email.py::_consume_token (issue
@@ -741,25 +697,19 @@ async def reset_confirm(
     except Exception as exc:
         err = str(exc).lower()
         if "conflict" in err or "transaction" in err:
-            return _render_reset_form(
-                request, email=email, token=token, error="Invalid or expired reset link.", reason=reason
-            )
+            return _form_error("Invalid or expired reset link.", reason)
         raise
     if not won:
         # Token never matched, expired, account deactivated, or the race was
         # lost. Single error keeps the UX simple and avoids leaking which.
-        return _render_reset_form(
-            request, email=email, token=token, error="Invalid or expired reset link.", reason=reason
-        )
+        return _form_error("Invalid or expired reset link.", reason)
 
     # Won the race — fetch the row the CAS stamped (not a second address
     # lookup, which could resolve a different case variant) and apply the
     # password change.
     user = repo.get_by_id(won)
     if not user:
-        return _render_reset_form(
-            request, email=email, token=token, error="Invalid or expired reset link.", reason=reason
-        )
+        return _form_error("Invalid or expired reset link.", reason)
 
     ph = PasswordHasher()
     repo.update(
@@ -890,32 +840,20 @@ async def setup_confirm(
         # allowlist must not still redeem.
         return _redirect(request, "/auth/sso/login", status_code=303)
     if password != confirm_password:
-        return _render_setup_form(request, email=email, token=token, name=name, error="Passwords do not match.")
+        return _form_error("Passwords do not match.")
     if len(password) < MIN_PASSWORD_LEN:
-        return _render_setup_form(
-            request,
-            email=email,
-            token=token,
-            name=name,
-            error=f"Password must be at least {MIN_PASSWORD_LEN} characters.",
-        )
+        return _form_error(f"Password must be at least {MIN_PASSWORD_LEN} characters.")
 
     repo = users_repo()
     # Resolved by the token, not the oldest-row tie-break — see
     # `_row_holding_setup_token`.
     user, identity_active = _row_holding_setup_token(repo, email, token)
     if user is None:
-        return _render_setup_form(request, email=email, token=token, name=name, error="Invalid or expired setup link.")
+        return _form_error("Invalid or expired setup link.")
     if not _token_is_fresh(user.get("setup_token_created"), SETUP_TOKEN_TTL):
-        return _render_setup_form(
-            request,
-            email=email,
-            token=token,
-            name=name,
-            error="Setup link has expired. Ask an administrator for a new one.",
-        )
+        return _form_error("Setup link has expired. Ask an administrator for a new one.")
     if not bool(user.get("active", True)) or not identity_active:
-        return _render_setup_form(request, email=email, token=token, name=name, error="This account is deactivated.")
+        return _form_error("This account is deactivated.")
 
     ph = PasswordHasher()
     password_hash = ph.hash(password)
@@ -927,7 +865,7 @@ async def setup_confirm(
         name=name.strip() or None,
     )
     if not won:
-        return _render_setup_form(request, email=email, token=token, name=name, error="Invalid or expired setup link.")
+        return _form_error("Invalid or expired setup link.")
     user = repo.get_by_id(won) or user
 
     from app.api.source_credentials import sign_in_landing
@@ -996,9 +934,9 @@ async def password_change(
     via `DELETE /auth/tokens/{id}`, same as every other password door in
     this module (reset, setup, admin reset).
     """
-    from app.web.router import _web_csrf_ok
+    from app.web.csrf import web_csrf_ok
 
-    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
 
     repo = users_repo()

@@ -230,8 +230,7 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     Dict-into-dict recurses; everything else (scalars, lists, None) is
     replaced wholesale. Used so the writable overlay can hold only the
     sections an operator has touched, while everything else flows from
-    the static file unchanged. Same semantics as the helper in
-    `/api/admin/server-config`'s POST handler.
+    the static file unchanged.
     """
     out = dict(base)
     for key, value in patch.items():
@@ -2121,9 +2120,9 @@ def get_instance_favicon() -> str:
     if value.startswith("data:") or "://" in value:
         return value
 
-    from app.web.router import _static_url
+    from app.web.static_assets import static_url
 
-    return _static_url(value or "img/agnes-orb.png")
+    return static_url(value or "img/agnes-orb.png")
 
 
 def get_instance_overview() -> str:
@@ -4098,6 +4097,7 @@ SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # busy instance with a backlog it never drains.
     "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
+    "quiet_minutes": (5, 5, 1440),
 }
 
 
@@ -4185,6 +4185,8 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
+MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
 
 def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
@@ -4195,6 +4197,15 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+def session_analysis_quiet_minutes() -> int:
+    from app.switches import switch_value
+
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
+    if not switch_value("session_analysis_quiet_window"):
+        return default
+    return _clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
 def _memory_check_config() -> dict:
@@ -4237,6 +4248,14 @@ def _memory_recheck_config() -> dict:
     return out
 
 
+def _memory_auto_audience_hints() -> tuple[str, ...]:
+    raw = get_value("corporate_memory_v2", "auto_audience_hints", default=None)
+    if not isinstance(raw, (list, tuple)):
+        return MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+    hints = tuple(h for h in MEMORY_AUTO_AUDIENCE_HINTS if h in raw)
+    return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+
+
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
@@ -4253,6 +4272,7 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        "auto_audience_hints": _memory_auto_audience_hints(),
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),

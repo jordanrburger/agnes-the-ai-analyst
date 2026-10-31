@@ -517,8 +517,15 @@ export function ApprovalEditor({
         onCancel={() => setRevokeOpen(false)}
         onConfirm={() => void revoke()}
       >
-        <Label htmlFor="ma-revoke-reason">Reason</Label>
-        <TextInput id="ma-revoke-reason" value={reason} maxLength={500} onValueChange={setReason} />
+        <FormGroup>
+          <Label htmlFor="ma-revoke-reason">Reason</Label>
+          <TextInput
+            id="ma-revoke-reason"
+            value={reason}
+            maxLength={500}
+            onValueChange={setReason}
+          />
+        </FormGroup>
       </ConfirmAction>
     </div>
   )

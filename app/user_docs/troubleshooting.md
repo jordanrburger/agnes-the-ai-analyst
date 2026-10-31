@@ -326,6 +326,25 @@ If your admin has turned on follow-up tickets, you can still reply instead:
 your reply opens a follow-up ticket for the same report, and the report shows
 the ticket it follows next to its number.
 
+If your team answers reports, your admin may have set {{ brand }} to send
+some reports to your team instead of a support team. Then My reports has a
+second tab, **Assigned to my teams**, listing the reports your team has. Open
+one to reply to the person who reported it, resolve it, or reassign it to
+another team with a short reason. Only your team and admins see who had a
+report, why it moved, and who resolved or reopened it; the reporter does
+not. A report someone else changed while you had it open asks you to reload
+it before you reassign or resolve it. A report already sent to a
+support team cannot be moved here: ask support to send it back. If your admin
+has turned on withdrawing reports from support, the coordinators also see and
+can reply to the reports support has, and can take one back by reassigning it
+to a team: support's ticket is closed as withdrawn, nothing more is sent to it, and the
+report shows whether support had already declined or resolved it. A report
+taken back from support, or one support declined, is not sent to support
+again unless your admin has also turned on sending reports to support again:
+then reassigning it to the support tracker sends it to support again, support
+reopens its ticket or opens a new one, and the report follows it. You get an
+item in your [Inbox](/inbox) when a report is assigned to your team.
+
 In a chat, you can also ask {{ brand }} to report the problem for you. A
 screenshot or file you added to that conversation, or a chart it made there,
 can go with the report or a comment on it: say which one.

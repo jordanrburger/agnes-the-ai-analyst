@@ -1,29 +1,20 @@
 {
   "path": "/marketplace/curated/{marketplace_id}/{plugin_name}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Marketplace",
     "chrome": "app",
     "admin": false,
     "entity": "curated_plugin",
-    "detail_back": "plugin"
+    "detail_back": "plugin",
+    "legacy": false
   },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/marketplace_plugin_detail.html",
-        "app/web/templates/_quarantine_banner.html",
-        "app/web/templates/_flea_versions.html",
-        "app/web/templates/_marketplace_video_embed.html"
-      ],
-      "react": [
-        "web/src/routes/marketplace/curated/$marketplace_id/$plugin_name/index.tsx",
-        "web/src/features/marketplace-detail/"
-      ]
-    },
-    "shared": []
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "marketplace-curated"
   }
 }

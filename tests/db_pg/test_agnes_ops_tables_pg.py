@@ -21,7 +21,7 @@ from connectors.internal.registry import (
 )
 from src.agent_scope_intersection import reach_resolver
 from src.db_pg import get_engine
-from src.observability.llm_context import PERSONAL_PURPOSES, LlmCallContext
+from src.observability.llm_context import OWNER_ONLY_PURPOSES, PERSONAL_PURPOSES, LlmCallContext
 from src.observability.llm_record import build_record
 from src.rbac import can_access_table, get_accessible_tables
 from src.repositories import (
@@ -84,13 +84,20 @@ def _boot() -> None:
     ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
 
 
-def _call(*, user_id: str, purpose: str = "chat_turn", status: str = "ok", error_type: str | None = None) -> dict:
+def _call(
+    *,
+    user_id: str,
+    purpose: str = "chat_turn",
+    status: str = "ok",
+    error_type: str | None = None,
+    model: str = "claude-sonnet-5",
+) -> dict:
     record = build_record(
         kind="completion",
         context=LlmCallContext(user_id=user_id, workload="chat", purpose=purpose),
         provider="anthropic",
         upstream="anthropic",
-        model_requested="claude-sonnet-5",
+        model_requested=model,
         model_response=None,
         usage={"input_tokens": 10, "output_tokens": 20},
         latency_ms=100,
@@ -137,6 +144,9 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
             _call(user_id="analyst1", status="error", error_type="ConnectionError"),
             _call(user_id="analyst1", status="error", error_type="could not parse alice@example.com's table"),
             *[_call(user_id="analyst1", purpose=p) for p in personal_purposes],
+            *[_call(user_id="analyst1", purpose=p) for p in OWNER_ONLY_PURPOSES],
+            _call(user_id="analyst1", purpose="model_labels", model="claude-haiku-4-5@20251001"),
+            _call(user_id="analyst1", purpose="model_labels", model="alice@example.com"),
         ]
     )
     token = _maintainer_token(seeded_app_both)
@@ -156,6 +166,14 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
     assert rows[("chat_turn", "other")] == 1
     assert rows[("personal_memory", None)] == len(personal_purposes)
     assert {r[0] for r in body["rows"]}.isdisjoint(personal_purposes)
+    assert rows[("completion", None)] == len(OWNER_ONLY_PURPOSES)
+    assert {r[0] for r in body["rows"]}.isdisjoint(OWNER_ONLY_PURPOSES)
+    labels = _query(
+        seeded_app_both,
+        token,
+        "SELECT model FROM agnes_ops_llm_daily WHERE purpose = 'model_labels' ORDER BY 1",
+    ).json()["rows"]
+    assert [r[0] for r in labels] == ["claude-haiku-4-5@20251001", "other"]
 
     activity = _query(
         seeded_app_both, token, "SELECT COALESCE(SUM(active_users), 0), SUM(n) FROM agnes_ops_active_users_daily"
@@ -242,11 +260,14 @@ def test_maintainer_reads_every_ops_table(seeded_app_both, switch_on, kind):
 def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, switch_on):
     _boot()
     personal = min(PERSONAL_PURPOSES)
+    capture = min(OWNER_ONLY_PURPOSES)
     llm_calls_repo().insert_batch(
         [
             _call(user_id="analyst1", status="error", error_type="could not parse alice@example.com's table"),
             _call(user_id="analyst1", status="error", error_type="ConnectionError"),
             _call(user_id="analyst1", status="error", error_type="ConnectionError", purpose=personal),
+            _call(user_id="analyst1", status="error", error_type="ConnectionError", purpose=capture),
+            _call(user_id="analyst1", purpose=capture),
         ]
     )
     with get_engine().begin() as conn:
@@ -266,7 +287,7 @@ def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, 
     ).json()
 
     assert errors["rows"] == [["ConnectionError"], ["other"]]
-    assert personal not in {r[0] for r in calls["rows"]}
+    assert {personal, capture}.isdisjoint(r[0] for r in calls["rows"])
     assert len(calls["rows"]) == 2
     assert audit["rows"] == [["other", None, "corr-1"], ["denied", "table", "corr-2"]]
 

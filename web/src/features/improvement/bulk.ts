@@ -49,3 +49,7 @@ export function warningSummary(proposals: readonly ProposalSummary[]): string | 
 export function hasSemanticTarget(proposals: readonly ProposalSummary[]): boolean {
   return proposals.some((proposal) => proposal.target_kind === 'semantic_model')
 }
+
+export function hasSkillTarget(proposals: readonly ProposalSummary[]): boolean {
+  return proposals.some((proposal) => proposal.target_kind === 'skill')
+}

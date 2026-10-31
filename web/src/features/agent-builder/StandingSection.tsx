@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { StandingInstructions } from '../personal-agent/StandingInstructions'
 import { standingApi, standingKeys } from '../personal-agent/standing'
+import { useSectionLink } from './sectionLink'
 
 export interface StandingSectionProps {
   api: ApiClient
@@ -19,6 +20,7 @@ export function standingSummary(count: number | undefined, failed: boolean): str
 }
 
 export function StandingSection({ api, agentId, owner, number }: StandingSectionProps) {
+  const link = useSectionLink('standing')
   const client = useMemo(() => standingApi(api), [api])
   const list = useQuery({
     queryKey: standingKeys(agentId),
@@ -26,10 +28,10 @@ export function StandingSection({ api, agentId, owner, number }: StandingSection
   })
   return (
     <BuilderSection
+      {...link}
       number={number}
       title="Your standing instructions"
       summary={standingSummary(list.data?.data.length, list.isError)}
-      defaultOpen={false}
     >
       <StandingInstructions
         api={client}

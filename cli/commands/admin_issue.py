@@ -12,6 +12,7 @@ report, across every reporter.
     admin issue unlink ID        POST /api/admin/issues/{id}/unlink-external
     admin issue rubric show      GET  /api/admin/issue-triage/rubric
     admin issue rubric set FILE  PUT  /api/admin/issue-triage/rubric
+    admin issue triage-health    GET  /api/admin/issue-triage/health
 
 ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
 case-insensitive) — every subcommand accepts any of them, because one
@@ -293,3 +294,40 @@ def set_rubric(
         typer.echo(f"Could not read {path}: {e}", err=True)
         raise typer.Exit(1) from e
     _emit_rubric(api_put(_RUBRIC_PATH, json=rubric), as_json)
+
+
+def _percent(rate: float | None) -> str:
+    return "n/a" if rate is None else f"{rate:.0%}"
+
+
+def _report_line(r: dict) -> str:
+    return f"  #{r['number']:<6} {r['created_at']}  {r['title']}"
+
+
+@admin_issue_app.command("triage-health")
+def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show open reports per team, triage rates, and reports awaiting triage."""
+    resp = api_get("/api/admin/issue-triage/health")
+    if resp.status_code == 404:
+        typer.echo("Issue triage is off on this instance: turn on the issue_triage switch.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    rates = body["rates"]
+    typer.echo(f"Triage: {'on' if body.get('enabled') else 'off'}; since {body['since']}")
+    typer.echo(
+        f"Triaged {rates['triaged']}: unsure {rates['unsure']} ({_percent(rates['unsure_rate'])}), "
+        f"failed {rates['failed']} ({_percent(rates['failure_rate'])})"
+    )
+    typer.echo(f"Waiting for triage: {body['waiting_count']}")
+    for r in body["waiting"]:
+        typer.echo(_report_line(r))
+    for responder in body["responders"]:
+        oldest = responder.get("oldest_created_at") or "-"
+        typer.echo(f"{responder['name']}: {responder['open']} open, oldest filed {oldest}")
+        for r in responder["reports"]:
+            typer.echo(_report_line(r))

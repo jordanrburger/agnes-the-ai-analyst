@@ -1,19 +1,19 @@
 # /admin/studio/{domain} parity: Jinja → React
 
-The React head (`web/src/routes/admin/studio/$domain.tsx`) is staged behind `spa: false` (D27: builders are risky). Each row is a user-visible behaviour of `admin_studio.html` + `studio.js`; `[x]` means the React head covers it, "(decided: …)" marks a deliberate difference.
+The React head (`web/src/routes/admin/studio/$domain.tsx`) serves the page (`spa: true`, `legacy: false`); the Jinja twin was deleted in TEAG-499. Each row is a user-visible behaviour of the former `admin_studio.html` + `studio.js`; `[x]` means the React head covers it, "(decided: …)" marks a deliberate difference.
 
 ## Route
 
 - [x] Signed-in users only; Studio off → feature-off page in the new look, else redirect home (React: the `studio` guard; the Jinja redirect is now 302 like the SPA guard, was 307)
-- [x] `/_legacy/admin/studio/{domain}` twin for the role-parity gate
+- [x] `/_legacy/admin/studio/{domain}` twin for the role-parity gate while staged; deleted in TEAG-499 after the flip
 - [x] Unknown domain → 404 `unknown studio domain` (React: entity `studio_domain`; in-page "does not exist" state from `GET /api/studio/domains/{slug}` 404)
 - [x] All domains from `app/web/studio.py`: data-package, mcp, marketplace, corporate-memory, semantic-layer, skill, agent (React: `GET /api/studio/domains/{slug}`)
-- [ ] Browser title "{domain title} — {brand} Studio" (decided: the route record's static title "Studio" until the flip; the header shows the domain title)
+- [x] Browser title "{domain title} — {brand} Studio" (React: `document.title` set once the domain loads)
 
 ## Header
 
-- [x] Eyebrow "{brand} Studio · AI-assisted", domain title, domain subtitle + grounding sentence
-- [x] Steps Draft → Review/Submit → Publish/Approval by authority (decided: numbered config sections 1 Draft and 2 Review (admin) / Submit; the third step is the outcome note)
+- [x] Eyebrow "{brand} Studio · AI-assisted", domain title, domain subtitle + grounding sentence; Assistant header ("Assistant", profile chip, "Grounding in your instance — catalog, metrics, existing items.") opens the chat intro
+- [x] Steps Draft → Review/Submit → Publish/Approval by authority (React: numbered config sections 1 Draft, 2 Review (admin) / Submit, 3 Publish (admin) / Approval; the outcome note sits in step 3)
 - [x] Back link to `/admin/studio` (React only; the Jinja page relies on the rail)
 
 ## Draft

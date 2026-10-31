@@ -1100,26 +1100,26 @@ def test_oauth_load_exposes_raw_not_hash_so_delete_and_revoke_work(seeded_app_fr
 # ---------------------------------------------------------------------------
 
 
-def _authorize_and_mint(client, admin_token, reg, redirect_uri="http://localhost:9999/callback") -> dict:
+def _authorize_and_mint(
+    client, admin_token, reg, redirect_uri="http://localhost:9999/callback", scope: str | None = "read"
+) -> dict:
     """Drive authorize → consent → token exchange for a registered client and
     return the token-endpoint JSON. A public client (no client_secret issued)
     exchanges without a ``client_secret`` field, exactly like a real RFC 8252
     native app."""
     verifier, challenge = _pkce()
 
-    r = client.get(
-        f"{MCP_MOUNT}/authorize",
-        params={
-            "response_type": "code",
-            "client_id": reg["client_id"],
-            "redirect_uri": redirect_uri,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": "xyz",
-            "scope": "read",
-        },
-        follow_redirects=False,
-    )
+    params = {
+        "response_type": "code",
+        "client_id": reg["client_id"],
+        "redirect_uri": redirect_uri,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "xyz",
+    }
+    if scope is not None:
+        params["scope"] = scope
+    r = client.get(f"{MCP_MOUNT}/authorize", params=params, follow_redirects=False)
     assert r.status_code in (302, 307), r.text
     pending = parse_qs(urlparse(r.headers["location"]).query)["pending"][0]
 
@@ -1174,6 +1174,32 @@ def _initialize_call(client, access_token):
         },
         follow_redirects=True,
     )
+
+
+def test_authorize_without_scope_issues_the_default_scope(seeded_app):
+    import asyncio
+
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="none")
+    tok = _authorize_and_mint(client, seeded_app["admin_token"], reg, scope=None)
+
+    assert tok.get("scope") == "read", tok
+    access = asyncio.run(AgnesMCPOAuthProvider().load_access_token(tok["access_token"]))
+    assert access is not None and access.scopes == ["read"]
+    r = _refresh(client, reg, tok["refresh_token"])
+    assert r.status_code == 200, r.text
+    assert r.json().get("scope") == "read"
+
+
+@pytest.mark.parametrize("scope", [None, "read"])
+def test_seeded_vscode_client_gets_the_default_scope(seeded_app, scope):
+    client = seeded_app["client"]
+    tok = _authorize_and_mint(
+        client, seeded_app["admin_token"], {"client_id": "vscode-mcp"}, "https://vscode.dev/redirect", scope=scope
+    )
+    assert tok.get("scope") == "read", tok
 
 
 def test_registration_with_auth_method_none_issues_no_secret(seeded_app):
@@ -1290,6 +1316,69 @@ def test_public_client_revokes_refresh_token(seeded_app):
     provider = AgnesMCPOAuthProvider()
     sdk_client = asyncio.run(provider.get_client(reg["client_id"]))
     assert asyncio.run(provider.load_refresh_token(sdk_client, refresh_token)) is None
+
+
+def _refresh(client, reg, refresh_token):
+    return client.post(
+        f"{MCP_MOUNT}/token",
+        data={"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": reg["client_id"]},
+    )
+
+
+def test_revoking_a_refresh_token_ends_every_access_token_of_its_grant(seeded_app):
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="none")
+    first = _authorize_and_mint(client, seeded_app["admin_token"], reg)
+    r = _refresh(client, reg, first["refresh_token"])
+    assert r.status_code == 200, r.text
+    second = r.json()
+    other_reg = _register_client(client, auth_method="none")
+    other_client = _authorize_and_mint(client, seeded_app["admin_token"], other_reg)
+
+    r = client.post(
+        f"{MCP_MOUNT}/revoke",
+        data={"token": second["refresh_token"], "token_type_hint": "refresh_token", "client_id": reg["client_id"]},
+    )
+    assert r.status_code == 200, r.text
+
+    for access_token in (first["access_token"], second["access_token"]):
+        r = client.get("/api/me/profile", headers={"Authorization": f"Bearer {access_token}"})
+        assert r.status_code == 401, r.text
+    r = client.get("/api/me/profile", headers={"Authorization": f"Bearer {other_client['access_token']}"})
+    assert r.status_code == 200, r.text
+    assert _refresh(client, other_reg, other_client["refresh_token"]).status_code == 200
+
+
+def test_revoking_an_access_token_ends_the_refresh_token_of_its_grant(seeded_app):
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="none")
+    tok = _authorize_and_mint(client, seeded_app["admin_token"], reg)
+
+    r = client.post(f"{MCP_MOUNT}/revoke", data={"token": tok["access_token"], "client_id": reg["client_id"]})
+    assert r.status_code == 200, r.text
+
+    r = _refresh(client, reg, tok["refresh_token"])
+    assert r.status_code == 400, r.text
+    assert r.json()["error"] == "invalid_grant"
+
+
+def test_revoking_a_rotated_out_refresh_token_still_ends_the_grant(seeded_app):
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="none")
+    first = _authorize_and_mint(client, seeded_app["admin_token"], reg)
+    r = _refresh(client, reg, first["refresh_token"])
+    assert r.status_code == 200, r.text
+    second = r.json()
+
+    r = client.post(
+        f"{MCP_MOUNT}/revoke",
+        data={"token": first["refresh_token"], "token_type_hint": "refresh_token", "client_id": reg["client_id"]},
+    )
+    assert r.status_code == 200, r.text
+
+    r = client.get("/api/me/profile", headers={"Authorization": f"Bearer {second['access_token']}"})
+    assert r.status_code == 401, r.text
+    assert _refresh(client, reg, second["refresh_token"]).status_code == 400
 
 
 def test_confidential_client_revocation_requires_secret(seeded_app):

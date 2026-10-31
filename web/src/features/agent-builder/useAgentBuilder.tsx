@@ -31,6 +31,8 @@ export interface BuilderSearch {
   newSchedule?: boolean
   tool?: string
   tab?: 'preview'
+  share?: boolean
+  fromTemplate?: boolean
 }
 
 export interface BuilderOptions {
@@ -42,14 +44,36 @@ export type BuilderLoad =
   | { kind: 'failed'; message: string }
   | { kind: 'ready'; agent: BuilderAgent; row: IndexRow | null; context: PageContext }
 
-export function exitAddress(agentId: string | null): string {
-  return agentId && agentId !== NEW_AGENT_ID
-    ? `/agents?open=${encodeURIComponent(agentId)}`
-    : '/agents'
+const LIST_SEARCH_KEY = 'agnes.agents.listSearch'
+
+function rememberedListSearch(): URLSearchParams {
+  try {
+    return new URLSearchParams(sessionStorage.getItem(LIST_SEARCH_KEY) ?? '')
+  } catch {
+    return new URLSearchParams()
+  }
+}
+
+export function exitAddress(
+  agentId: string | null,
+  arrival: Pick<BuilderSearch, 'open' | 'share' | 'fromTemplate'> = {},
+): string {
+  const keep = new URLSearchParams()
+  if (arrival.share && arrival.open) {
+    keep.set('open', arrival.open)
+    keep.set('share', '1')
+  }
+  if (arrival.fromTemplate) keep.set('from_template', '1')
+  const query = keep.toString() ? keep : rememberedListSearch()
+  if (agentId && agentId !== NEW_AGENT_ID && !query.has('open')) query.set('open', agentId)
+  const text = query.toString()
+  return text ? `/agents?${text}` : '/agents'
 }
 
 const INDEX_KEY = ['agents-index'] as const
 const NOT_SHARED = "That agent isn't shared with you."
+
+const adminInventory = (agentId: string) => `/admin/agents#agent-${encodeURIComponent(agentId)}`
 
 function refusedName(context: PageContext | undefined) {
   return ({ id }: { id: string }) =>
@@ -124,21 +148,29 @@ export function useAgentBuilder(
       )
   }, [creatingNew, context.data, search.template])
 
+  const bounce = !!search.fromTemplate || (!!search.share && !!openId)
   useEffect(() => {
-    if (openId || creatingNew) return
-    window.location.replace('/agents')
-  }, [openId, creatingNew])
+    if (!bounce && (openId || creatingNew)) return
+    window.location.replace(exitAddress(null, search))
+  }, [bounce, openId, creatingNew, search])
 
   useEffect(() => {
     const failure = loaded.error
     if (!openId || !(failure instanceof ApiError) || failure.status !== 404) return
     if (context.data?.viewer.is_admin) {
-      window.location.replace(`/admin/agents#agent-${encodeURIComponent(openId)}`)
+      window.location.replace(adminInventory(openId))
       return
     }
     flashToast(NOT_SHARED, 'info')
     window.location.replace('/agents')
   }, [openId, loaded.error, context.data])
+
+  const othersAgent = !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
+  const toAdminInventory = !!openId && othersAgent && !!context.data?.viewer.is_admin
+  useEffect(() => {
+    if (!openId || !toAdminInventory) return
+    window.location.replace(adminInventory(openId))
+  }, [openId, toAdminInventory])
 
   useEffect(() => {
     if (agent?.is_default) window.location.replace('/chat')
@@ -277,14 +309,16 @@ export function useAgentBuilder(
     return `${lead}This can't be undone.`
   })()
 
-  const load: BuilderLoad =
-    context.error || loaded.error
-      ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent &&
-          context.data &&
-          (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
-        ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
-        : { kind: 'loading' }
+  const leaving = toAdminInventory || bounce || !!agent?.is_default
+  const failure = context.error ?? loaded.error ?? (openId ? row.error : null)
+  const load: BuilderLoad = failure
+    ? { kind: 'failed', message: failText(failure) }
+    : agent &&
+        context.data &&
+        !leaving &&
+        (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
+      ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
+      : { kind: 'loading' }
 
   return {
     load,
@@ -306,7 +340,7 @@ export function useAgentBuilder(
     remove,
     refreshSharing: refresh,
     adoptInstructions,
-    exit: exitAddress(openId),
+    exit: exitAddress(openId, search),
   }
 }
 

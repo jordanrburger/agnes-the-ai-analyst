@@ -948,8 +948,9 @@ A mute names a scope, in one of three widths:
 `__local__` is a valid source id — it is the report's synthetic bucket for
 registered tables with no connection. A scope that parses to neither form is
 refused (`400 invalid_scope`) rather than stored: a row that looks like a mute
-but matches nothing is worse than either outcome. So is a scope naming a source
-that does not exist (`404`), and re-muting something already muted (`409`, with
+but matches nothing is worse than either outcome. So is a scope naming a domain
+other than the six coverage domains (`400 unknown_domain`, listing them), a
+scope naming a source that does not exist (`404`), and re-muting something already muted (`409`, with
 the existing mute's id — read the reason somebody already gave before adding a
 second one).
 

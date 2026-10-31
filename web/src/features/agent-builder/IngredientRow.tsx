@@ -1,5 +1,5 @@
 import { Badge, Button, Skeleton } from '@keboola/design'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ComponentProps, MouseEvent, ReactNode } from 'react'
 import { StatusMark } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import { signInStatus } from '../../patterns/statusWords'
@@ -13,6 +13,7 @@ export interface IngredientRowProps {
   meta?: string[]
   children?: ReactNode
   action?: ReactNode
+  onToggle?: () => void
 }
 
 function StateMark({ state }: { state: string }) {
@@ -29,8 +30,18 @@ function StateMark({ state }: { state: string }) {
   return <StatusMark tone="unavailable" label={state} />
 }
 
-export function IngredientRow({ name, kind, state, meta, children, action }: IngredientRowProps) {
-  return (
+const CONTROLS = 'button, a, input, select, textarea, label, [role="button"], [role="menuitem"]'
+
+export function IngredientRow({
+  name,
+  kind,
+  state,
+  meta,
+  children,
+  action,
+  onToggle,
+}: IngredientRowProps) {
+  const item = (
     <BuilderItem
       title={
         <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -52,6 +63,16 @@ export function IngredientRow({ name, kind, state, meta, children, action }: Ing
     >
       {children}
     </BuilderItem>
+  )
+  if (!onToggle) return item
+  const toggle = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest(CONTROLS)) return
+    onToggle()
+  }
+  return (
+    <div className="tw:cursor-pointer" onClick={toggle}>
+      {item}
+    </div>
   )
 }
 

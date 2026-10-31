@@ -282,11 +282,11 @@ class TestWebJourneyMetricsFlag:
         ],
     )
     def test_flag_truth_table(self, monkeypatch, switch_on, backend_is_pg, expected):
-        from app.web.router import _web_journey_metrics_enabled
+        from app.web.page_flags import web_journey_metrics_enabled
 
         monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
         monkeypatch.setattr("src.repositories.use_pg", lambda: backend_is_pg)
-        assert _web_journey_metrics_enabled() is expected
+        assert web_journey_metrics_enabled() is expected
 
 
 

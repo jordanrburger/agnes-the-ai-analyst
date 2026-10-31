@@ -2,12 +2,21 @@ import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
+import { ShellLayout } from '../chrome/ShellLayout'
+import { ErrorPage } from '../features/error-page/ErrorPage'
+import { FORBIDDEN } from '../features/error-page/forbidden'
+import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
-import { StateView } from '../patterns/StateView'
-import type { Bootstrap } from '../bootstrap'
+import type { Bootstrap, PageError } from '../bootstrap'
 import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
-import { matchesTemplate, servedAsSpa, shellSection } from '../routePattern'
+import {
+  clientNavigation,
+  matchesTemplate,
+  servedAsSpa,
+  shellKey,
+  shellSection,
+} from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   beforeLoad: async ({ context, location }): Promise<{ gate: Gate; bootstrap: Bootstrap }> => {
@@ -50,7 +59,16 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 // Anything the list does not mark `spa: true` goes to the server.
 function ServerGate() {
   const { bootstrap, embedded } = Route.useRouteContext()
-  const page = <GatedPage />
+  const { pathname } = useLocation()
+  const navigation = clientNavigation(bootstrap)
+  const page =
+    navigation && !navigation.topbar && !embedded ? (
+      <ShellLayout bootstrap={bootstrap} pathname={pathname}>
+        <GatedPage />
+      </ShellLayout>
+    ) : (
+      <GatedPage />
+    )
   if (!bootstrap.nav || embedded) return page
   return (
     <>
@@ -63,11 +81,18 @@ function ServerGate() {
 function GatedPage() {
   const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
-  if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
-  if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
-    return <SectionHandoff />
+  if (bootstrap.error && pathname === bootstrap.route) return <ErrorState error={bootstrap.error} />
   const off = bootstrap.feature_off
-  if (off && matchesTemplate(bootstrap.route, pathname))
+  const offHere = off && matchesTemplate(bootstrap.route, pathname)
+  if (!offHere && !servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
+  const navigation = clientNavigation(bootstrap)
+  if (
+    !embedded &&
+    shellKey(bootstrap.routes, pathname, navigation) !==
+      shellKey(bootstrap.routes, bootstrap.route, navigation)
+  )
+    return <SectionHandoff />
+  if (off && offHere)
     return (
       <FeatureOff
         name={off.name}
@@ -91,24 +116,8 @@ function GateState({ gate }: { gate: Gate }) {
         askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
       />
     )
-  if (gate.state === 'not_found')
-    return (
-      <StateView
-        state="not_found"
-        size="page"
-        title="Page not found"
-        message="It may have been moved or deleted, or the link is wrong."
-      />
-    )
-  if (gate.state === 'forbidden')
-    return (
-      <StateView
-        state="blocked"
-        size="page"
-        title="You don’t have access to this page"
-        message="Ask an admin if you need it."
-      />
-    )
+  if (gate.state === 'not_found') return <PageNotFound />
+  if (gate.state === 'forbidden') return <ErrorState error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }
 
@@ -139,17 +148,39 @@ export function legacyHandoffUrl(pathname: string, search: string, hash: string)
 function LegacyHandoff() {
   const { bootstrap } = Route.useRouteContext()
   const { pathname } = useLocation()
-  const isServerSpaRoute = servedAsSpa(bootstrap.routes, pathname)
+  const shellAnswered = pathname === bootstrap.route && (bootstrap.error ?? bootstrap.feature_off)
+  const isServerSpaRoute = servedAsSpa(bootstrap.routes, pathname) || Boolean(shellAnswered)
+  const notFound = bootstrap.not_found === true && pathname === bootstrap.route
   useEffect(() => {
-    if (!isServerSpaRoute) {
+    if (!isServerSpaRoute && !notFound) {
       handoff.go(legacyHandoffUrl(pathname, window.location.search, window.location.hash))
     }
-  }, [isServerSpaRoute, pathname])
+  }, [isServerSpaRoute, notFound, pathname])
+  if (notFound) return <PageNotFound />
   if (!isServerSpaRoute) return null
+  if (shellAnswered) return <GatedPage />
   return (
     <p className="spa-missing" role="alert">
       This page is listed as an application route but the bundle has no screen for it. Add a file
       route under web/src/routes/ (web/spa-routes.json and the file routes must match).
     </p>
   )
+}
+
+function PageNotFound() {
+  return <ErrorState error={NOT_FOUND} />
+}
+
+function ErrorState({ error }: { error: PageError }) {
+  const { bootstrap } = Route.useRouteContext()
+  const instance = bootstrap.instance.name
+  useEffect(() => {
+    const before = document.title
+    const title = `Error ${error.code} — ${instance}`
+    document.title = title
+    return () => {
+      if (document.title === title) document.title = before
+    }
+  }, [error.code, instance])
+  return <ErrorPage error={error} />
 }

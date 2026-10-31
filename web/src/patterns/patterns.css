@@ -8,6 +8,10 @@
    tokens yet, so gaps/padding below are literal pixels, matching the rest
    of the codebase. */
 
+.timestamp-tooltip[data-state='closed'] {
+  display: none;
+}
+
 .page-action-menu {
   max-width: 360px;
 }
@@ -1642,6 +1646,11 @@ tr.is-expired,
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+
+.builder-section--group > :not(.builder-section__head) > .builder-section__body {
+  padding: 12px 0 0;
+  border-top: 0;
 }
 .fbar-cat {
   position: relative;
@@ -5823,6 +5832,14 @@ button.resource-chip:active {
   border: 1px solid var(--ds-border-light);
   border-radius: var(--ds-radius-card);
   box-shadow: var(--ds-shadow-sm);
+}
+
+.builder-section--group {
+  overflow: visible;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .builder-section__head {

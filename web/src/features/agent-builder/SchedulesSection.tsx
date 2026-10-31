@@ -7,6 +7,7 @@ import { ScheduleRow } from './ScheduleRow'
 import { scheduleSummary, type TemplateSchedule } from './schedules'
 import { TemplateSuggestion } from './TemplateSuggestion'
 import { useBuilderSchedules, type ScheduleDeepLink } from './useBuilderSchedules'
+import { useSectionLink } from './sectionLink'
 
 export interface SchedulesSectionProps {
   number: number
@@ -35,6 +36,7 @@ export function SchedulesSection({
   enabled,
   link,
 }: SchedulesSectionProps) {
+  const sectionLink = useSectionLink('schedules', defaultOpen)
   const state = useBuilderSchedules({ api, agentId, slug, enabled, link })
   const [now] = useState(() => new Date())
   const summary = scheduleSummary({
@@ -128,7 +130,13 @@ export function SchedulesSection({
     )
   }
   return (
-    <BuilderSection number={number} title="Schedules" summary={summary} defaultOpen={defaultOpen}>
+    <BuilderSection
+      {...sectionLink}
+      number={number}
+      title="Schedules"
+      note="when it runs on its own"
+      summary={summary}
+    >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here
         apply right away.

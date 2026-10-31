@@ -5,6 +5,42 @@ Artifacts are served from their own host (`https://<reader host>`, e.g.
 the management API. Use these routes to READ an artifact over HTTP —
 especially one you cannot reach through the management API (see below).
 
+## Published collections and existing Pages
+
+New index/return navigation requires the default-off
+`artifact_collection_reader` rollout under `artifact_knowledge_spaces`.
+A collection uses its ordinary Artifact reader URL as the homepage. In
+`authored` mode it serves the authored HTML/Markdown document, including its
+ordinary design/content systems. In `index` mode it serves the trusted
+caller-filtered member index; `?representation=markdown` reads the effective
+Markdown counterpart. Reader `/meta` advertises
+`collection.effective_markdown_url` for index mode; responses also advertise
+the alternate and continuation links. An explicit effective representation
+on an authored collection returns 404.
+
+Ordinary canonical same-reader-host Artifact anchors on an authored homepage
+are enhanced automatically with validated collection-return context. Version,
+ordinary query parameters and fragment survive. Generated index links carry
+context too. Follow returned links; do not manually manage numeric scroll,
+offset or limit return parameters. A member remains an independently shared
+Artifact at its canonical reader URL; an invalid optional parent context
+falls back to the authorized standalone member without exposing the parent.
+Each member's access and password are independent.
+
+Named `/v/N`, raw/source/export and ordinary version reads retain authored
+history, not membership snapshots. The effective index is a current read
+carrying curation revision, not new stored author content. Main-origin
+`artifact_collection_index` uses main-app access; reader-host reads apply
+actual reader authentication, public-link policy and per-artifact passwords.
+Never substitute one surface's access result for the other.
+
+Existing Markdown Pages keep their own stable IDs/history under parent
+permissions and use the main-origin page API/tools. Their public/nonmodal
+reader publication is deferred; do not invent reader-host Page URLs or
+present their current management dialog as the published collection UX.
+No live member-content embeds or recursive expansion. Full recipe and gates:
+`knowledge-spaces.md`.
+
 ## Authentication
 
 - A machine client sends the same personal access token as for the API:

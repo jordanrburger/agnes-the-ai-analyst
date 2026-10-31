@@ -1,4 +1,4 @@
-import { Label, TextInput } from '@keboola/design'
+import { FormGroup, Label, TextInput } from '@keboola/design'
 
 export function RenameField({
   value,
@@ -9,14 +9,16 @@ export function RenameField({
 }) {
   return (
     <>
-      <Label htmlFor="chat-rename">Conversation name</Label>
-      <TextInput
-        id="chat-rename"
-        value={value}
-        onValueChange={onChange}
-        placeholder="Conversation name"
-        autoComplete="off"
-      />
+      <FormGroup>
+        <Label htmlFor="chat-rename">Conversation name</Label>
+        <TextInput
+          id="chat-rename"
+          value={value}
+          onValueChange={onChange}
+          placeholder="Conversation name"
+          autoComplete="off"
+        />
+      </FormGroup>
     </>
   )
 }

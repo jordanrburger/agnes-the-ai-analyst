@@ -118,3 +118,13 @@ export const PageFailed: Story = {
     action: <Button variant="secondary">Try again</Button>,
   },
 }
+
+export const PageNotFoundAsWholePage: Story = {
+  args: {
+    state: 'not_found',
+    size: 'page',
+    titleAs: 'h1',
+    title: 'This page doesn’t exist',
+    message: 'The link may be old, or whatever it pointed to was renamed or deleted.',
+  },
+}

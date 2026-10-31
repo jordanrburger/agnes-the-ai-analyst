@@ -160,6 +160,17 @@ class DesignSystemsPgRepository:
             conn.execute(sa.text("DELETE FROM design_systems WHERE id = :id"), {"id": ds_id})
         return [k for k in keys if k]
 
+    def delete_if_unversioned(self, ds_id: str) -> bool:
+        with self._engine.begin() as conn:
+            deleted = conn.execute(
+                sa.text(
+                    "DELETE FROM design_systems WHERE id = :id AND head_version IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM design_system_versions WHERE design_system_id = :id)"
+                ),
+                {"id": ds_id},
+            )
+        return deleted.rowcount > 0
+
     # -- versions ---------------------------------------------------------
     def allocate_version_number(self, conn: Connection, ds_id: str) -> int:
         """Same allocator shape as artifacts: one guarded ``UPDATE …

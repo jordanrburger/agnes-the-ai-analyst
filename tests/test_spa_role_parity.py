@@ -86,7 +86,7 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_store_entity())
     if route.entity == "user":
         return route.path.replace(match.group(0), "analyst1")
-    if route.entity == "artifact":
+    if route.entity in ("artifact", "artifact_ask"):
         return route.path.replace(match.group(0), "missing-artifact")
     if route.entity == "studio_domain":
         return route.path.replace(match.group(0), "skill")

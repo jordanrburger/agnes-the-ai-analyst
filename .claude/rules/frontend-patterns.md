@@ -59,7 +59,11 @@ and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
 `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
-fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
+fresh array per render), and `onDirtyChange` feeds the page's leave warning. Pass `search` (`value`,
+`onChange`, `searchText(row, values)`) when the editable collection can exceed six
+rows. Filtering hides rows without changing their edits, dirty state,
+whole-draft validation or submission. No matches offers Clear search; never
+filter the `rows` prop to implement search, because replacing it resets edits. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
 `IndexBody` (a checkbox column, "Select all shown", `selectable` per row)
 and renders `BulkBar` from the barrel with the chosen count and actions. A `FormPage` section inside
 another archetype (a settings form in a `DetailPage` section body) comes from

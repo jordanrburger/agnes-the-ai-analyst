@@ -1,4 +1,6 @@
 import { Tooltip, TooltipProvider } from '@keboola/design'
+import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { formatExact, formatTimestamp, parseTimestamp, type TimestampInput } from './timeFormat'
 
 export interface TimestampProps {
@@ -20,6 +22,7 @@ export function Timestamp({
   label,
   focusable = true,
 }: TimestampProps) {
+  const [pointerLeft, setPointerLeft] = useState(false)
   const date = parseTimestamp(value)
   if (!date) return <span className="timestamp timestamp--empty">{empty}</span>
   const text = label ?? formatTimestamp(value, { mode, dateOnly, now })
@@ -32,8 +35,21 @@ export function Timestamp({
     )
   return (
     <TooltipProvider>
-      <Tooltip tooltip={exact} placement="top">
-        <time className="timestamp" dateTime={date.toISOString()} tabIndex={0}>
+      <Tooltip
+        tooltip={exact}
+        placement="top"
+        variant="action"
+        className="timestamp-tooltip"
+        forceHide={pointerLeft}
+      >
+        <time
+          className="timestamp"
+          dateTime={date.toISOString()}
+          tabIndex={0}
+          onPointerEnter={() => setPointerLeft(false)}
+          onPointerLeave={() => flushSync(() => setPointerLeft(true))}
+          onFocus={() => setPointerLeft(false)}
+        >
           {text}
         </time>
       </Tooltip>

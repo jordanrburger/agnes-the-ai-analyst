@@ -464,6 +464,53 @@ def test_usage_reports_per_owner_and_instance_totals(repo):
     assert usage["instance"] == {"artifacts": 2, "versions": 2, "bytes": 210}
 
 
+def test_usage_includes_live_page_versions_without_multiplying_homepage_totals(repo):
+    mine = _mk(repo, owner_user_id="u1")
+    theirs = _mk(repo, owner_user_id="u2")
+    _reserve(repo, mine["id"], state="live")
+    _reserve(repo, mine["id"], state="live")
+    _reserve(repo, theirs["id"], state="live")
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:id, :artifact_id, :title)"),
+            [
+                {"id": "usage-mine-a", "artifact_id": mine["id"], "title": "Research"},
+                {"id": "usage-mine-b", "artifact_id": mine["id"], "title": "Plan"},
+                {"id": "usage-theirs", "artifact_id": theirs["id"], "title": "Notes"},
+            ],
+        )
+        conn.execute(sa.text("UPDATE artifact_pages SET trashed_at = now() WHERE id = 'usage-mine-b'"))
+        for page, number, state, html_bytes, source_bytes in (
+            ("usage-mine-a", 1, "live", 100, 5),
+            ("usage-mine-a", 2, "live", 200, 7),
+            ("usage-mine-a", 3, "reserved", 900, 99),
+            ("usage-mine-b", 1, "live", 300, 9),
+            ("usage-theirs", 1, "live", 400, 11),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_page_versions "
+                    "(page_id, number, state, title, html_key, source_key, html_bytes, source_bytes) "
+                    "VALUES (:page, :number, :state, 'Page', :html_key, :source_key, :html_bytes, :source_bytes)"
+                ),
+                {
+                    "page": page,
+                    "number": number,
+                    "state": state,
+                    "html_key": f"{page}/v{number}/index.html",
+                    "source_key": f"{page}/v{number}/source.md",
+                    "html_bytes": html_bytes,
+                    "source_bytes": source_bytes,
+                },
+            )
+    usage = repo.usage()
+    assert usage["owners"] == [
+        {"owner_user_id": "u1", "artifacts": 1, "versions": 5, "bytes": 641},
+        {"owner_user_id": "u2", "artifacts": 1, "versions": 2, "bytes": 421},
+    ]
+    assert usage["instance"] == {"artifacts": 2, "versions": 7, "bytes": 1062}
+
+
 # -- wave 2: live-data settings, share generation, version queries --------
 
 
@@ -583,3 +630,224 @@ def test_the_queries_blob_is_in_the_gc_keep_set_and_the_deletion_keys(repo):
 
     assert key in repo.all_referenced_keys()
     assert key in repo.delete(pub["id"])
+
+
+@pytest.fixture
+def page_service(repo, monkeypatch):
+    from app.instance_config import artifacts_limits
+    from src.artifacts.pages import ArtifactPagesService
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+    from tests.artifacts.fakes import FakeObjectStore
+
+    pages = ArtifactPagesPgRepository(repo.engine)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: pages)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    from src.repositories.resource_grants_pg import ResourceGrantsPgRepository
+    from src.repositories.user_group_members_pg import UserGroupMembersPgRepository
+    from src.repositories.user_groups_pg import UserGroupsPgRepository
+
+    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: UserGroupsPgRepository(repo.engine))
+    monkeypatch.setattr("src.repositories.user_group_members_repo", lambda: UserGroupMembersPgRepository(repo.engine))
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: ResourceGrantsPgRepository(repo.engine))
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
+    service = ArtifactsService(
+        repo=repo, comments_repo=None, store=FakeObjectStore(), limits=artifacts_limits(), config={}
+    )
+    return ArtifactPagesService(service, pages)
+
+
+def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
+    from src.artifacts.errors import NotFound, RetentionFull
+    from tests.artifacts.fakes import FakeObjectStore
+
+    parent = _mk(repo)
+    actor = {"id": "u1"}
+    maximum = page_service.artifacts.limits["max_live_versions"]
+    page_service.artifacts.limits["max_live_versions"] = 0
+    try:
+        with pytest.raises(RetentionFull):
+            page_service.create(actor=actor, artifact_id=parent["id"], title="Rejected", markdown="No reservation")
+    finally:
+        page_service.artifacts.limits["max_live_versions"] = maximum
+    with repo.engine.connect() as conn:
+        assert conn.execute(
+            sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id"), {"id": parent["id"]}
+        ).scalar_one() == 0
+    live = page_service.create(actor=actor, artifact_id=parent["id"], title="Published", markdown="Keep this")
+
+    class InterruptedStore(FakeObjectStore):
+        def put_bytes(self, key, data, md5):
+            super().put_bytes(key, data, md5)
+            raise SystemExit("Worker interrupted during the first upload")
+
+    store = InterruptedStore()
+    store.objects.update(page_service.artifacts.store.objects)
+    page_service.artifacts.store = store
+    for title in ("Abandoned", "In flight"):
+        with pytest.raises(SystemExit):
+            page_service.create(actor=actor, artifact_id=parent["id"], title=title, markdown=title)
+    with repo.engine.connect() as conn:
+        pending = dict(
+            conn.execute(
+                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND head_version IS NULL"),
+                {"id": parent["id"]},
+            ).all()
+        )
+    assert [p["id"] for p in page_service.list(actor=actor, artifact_id=parent["id"])] == ["home", live["id"]]
+    for page_id in pending.values():
+        with pytest.raises(NotFound):
+            page_service.read(actor=actor, artifact_id=parent["id"], page_id=page_id)
+    legacy = page_service.repo.create(parent["id"], "Before reservation")
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_pages SET created_at = now() - interval '2 hours' WHERE artifact_id = :id"),
+            {"id": parent["id"]},
+        )
+        conn.execute(
+            sa.text("UPDATE artifact_page_versions SET reserved_at = now() - interval '2 hours' WHERE page_id = :id"),
+            {"id": pending["Abandoned"]},
+        )
+    cutoff = datetime.now(UTC) - timedelta(hours=1)
+    with repo.engine.begin() as publishing:
+        page_service.repo.get(parent["id"], legacy["id"], conn=publishing, lock=True)
+        expired = repo.claim_expired_reserved(cutoff)
+        assert [row["page_id"] for row in expired] == [pending["Abandoned"]]
+        assert page_service.repo.get(parent["id"], legacy["id"]) is not None
+    assert repo.claim_expired_reserved(cutoff) == []
+    assert page_service.repo.get(parent["id"], legacy["id"]) is None
+    assert page_service.repo.get(parent["id"], pending["Abandoned"]) is None
+    assert page_service.repo.get(parent["id"], pending["In flight"]) is not None
+    assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=live["id"])["content"] == "Keep this"
+    assert {row["object_key"] for row in repo.pending_blob_deletions()} == {
+        expired[0]["html_key"], expired[0]["source_key"]
+    }
+
+
+def test_pages_have_independent_versions_and_preserve_live_objects(page_service, repo):
+    from src.artifacts.errors import BaseNotHead
+
+    parent = _mk(repo)
+    actor = {"id": "u1"}
+    first = page_service.create(actor=actor, artifact_id=parent["id"], title="Research", markdown="# Research\nFirst")
+    second = page_service.create(actor=actor, artifact_id=parent["id"], title="Plan", markdown="# Plan\nSecond")
+    page_service.publish(
+        actor=actor, artifact_id=parent["id"], page_id=first["id"], markdown="# Research\nRevised", base_version=1
+    )
+    page_service.publish(
+        actor=actor, artifact_id=parent["id"], page_id=second["id"], markdown="# Plan\nRevised", base_version=1
+    )
+    with pytest.raises(BaseNotHead):
+        page_service.publish(
+            actor=actor, artifact_id=parent["id"], page_id=first["id"], markdown="Stale", base_version=1
+        )
+    assert (
+        page_service.read(actor=actor, artifact_id=parent["id"], page_id=first["id"])["content"]
+        == "# Research\nRevised"
+    )
+    assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=second["id"])["version"] == 2
+    assert repo.get(parent["id"])["head_version"] is None
+    assert set(page_service.artifacts.store.objects) <= repo.all_referenced_keys()
+
+
+def test_page_upload_failure_keeps_head_and_enqueues_cleanup(page_service, repo):
+    from src.artifacts.errors import StorageFailed
+
+    parent = _mk(repo)
+    actor = {"id": "u1"}
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Original")
+    page_service.artifacts.store.fail_put = True
+    with pytest.raises(StorageFailed):
+        page_service.publish(actor=actor, artifact_id=parent["id"], page_id=page["id"], markdown="Lost", base_version=1)
+    assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])["content"] == "Original"
+    assert [v["number"] for v in page_service.versions(actor=actor, artifact_id=parent["id"], page_id=page["id"])] == [
+        1
+    ]
+    queued = {row["object_key"] for row in repo.pending_blob_deletions()}
+    assert queued == {
+        f"artifacts/{parent['id']}/pages/{page['id']}/v2/index.html",
+        f"artifacts/{parent['id']}/pages/{page['id']}/v2/source.md",
+    }
+
+
+def test_page_finalization_refuses_removed_page_and_revoked_owner(page_service, repo):
+    from src.artifacts.errors import InsufficientLevel, NotFound
+    from tests.artifacts.fakes import FakeObjectStore
+
+    parent = _mk(repo)
+    actor = {"id": "u1", "level": "owner"}
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Original")
+    page_service.trash(actor=actor, artifact_id=parent["id"], page_id=page["id"])
+    with pytest.raises(NotFound):
+        page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])
+    page_service.restore(actor=actor, artifact_id=parent["id"], page_id=page["id"])
+
+    class RevokingStore(FakeObjectStore):
+        def put_bytes(self, key, data, md5):
+            super().put_bytes(key, data, md5)
+            with repo.engine.begin() as conn:
+                conn.execute(sa.text("UPDATE artifacts SET owner_user_id = 'u2' WHERE id = :id"), {"id": parent["id"]})
+
+    store = RevokingStore()
+    store.objects.update(page_service.artifacts.store.objects)
+    page_service.artifacts.store = store
+    with pytest.raises(InsufficientLevel):
+        page_service.publish(
+            actor=actor, artifact_id=parent["id"], page_id=page["id"], markdown="Unauthorized", base_version=1
+        )
+    assert page_service.read(actor={"id": "u2"}, artifact_id=parent["id"], page_id=page["id"])["content"] == "Original"
+
+
+def test_agent_page_editor_grant_requires_live_scope_and_does_not_grant_management(page_service, repo, monkeypatch):
+    from app.artifacts.access import effective_level
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts.content_access import ArtifactContentAccess
+    from src.artifacts.errors import InsufficientLevel
+    from src.repositories.agents_pg import AgentsPgRepository
+    from src.repositories.artifact_agent_content_grants_pg import ArtifactAgentContentGrantsPgRepository
+
+    parent = _mk(repo)
+    agents = AgentsPgRepository(repo.engine)
+    agents.create(id="page-agent", owner_user_id="u2", name="Page writer", slug="page-writer")
+    grants = ArtifactAgentContentGrantsPgRepository(repo.engine)
+    monkeypatch.setattr("src.artifacts.content_access.artifact_agent_content_grants_repo", lambda: grants)
+    monkeypatch.setattr("src.artifacts.content_access.agents_repo", lambda: agents)
+    access = ArtifactContentAccess(page_service.artifacts)
+    principal = AgentPrincipal(
+        session_id="test",
+        agent_id="page-agent",
+        owner_user_id="u2",
+        owner_email="b@example.com",
+        intersection={"artifact": frozenset({parent["id"]})},
+    )
+    actor = {"id": "u2", "agent_id": "page-agent", "principal": principal}
+    assert not access.may_edit(actor, parent)
+    access.grant(actor={"id": "u1"}, artifact_id=parent["id"], agent_id="page-agent")
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Agent notes", markdown="Written by agent")
+    assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])["content"] == "Written by agent"
+    assert effective_level(principal, parent) == "read"
+    for protected in ({"queries": []}, {"actions": []}, {"title": "Renamed"}, {"design_system_ref": "other@1"}):
+        publish_args = {
+            "actor": actor,
+            "artifact_id": parent["id"],
+            "content": {"markdown": "Body"},
+            "note": None,
+            "base_version": 1,
+            "title": None,
+            "design_system_ref": None,
+            "in_version_txn": lambda conn, artifact_id, number: None,
+            **protected,
+        }
+        with pytest.raises(InsufficientLevel):
+            page_service.artifacts.submit_version(**publish_args)
+    with pytest.raises(InsufficientLevel):
+        access.grant(actor=actor, artifact_id=parent["id"], agent_id="page-agent")
+    restricted = AgentPrincipal(
+        session_id="test", agent_id="page-agent", owner_user_id="u2", owner_email="b@example.com", intersection={}
+    )
+    assert not access.may_edit({"id": "u2", "agent_id": "page-agent", "principal": restricted}, parent)
+    access.revoke(actor={"id": "u1"}, artifact_id=parent["id"], agent_id="page-agent")
+    with pytest.raises(InsufficientLevel):
+        page_service.publish(
+            actor=actor, artifact_id=parent["id"], page_id=page["id"], markdown="After revoke", base_version=1
+        )

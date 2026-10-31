@@ -33,6 +33,7 @@ export interface CommentsSectionProps {
   trashed: boolean
   head: number | null | undefined
   foldUrl: string | null | undefined
+  commentsVisible: boolean
   reviewUrl: string | null | undefined
   liveVersions: number[]
   onChanged: () => void
@@ -45,6 +46,7 @@ export function CommentsSection({
   trashed,
   head,
   foldUrl,
+  commentsVisible,
   reviewUrl,
   liveVersions,
   onChanged,
@@ -107,8 +109,15 @@ export function CommentsSection({
         <p className="tw:m-0 tw:text-muted-foreground">
           Readers comment on passages on the review page, or send a document comment (often from
           their assistant). Fold them into a new version, then mark each addressed in that version.
-          {foldUrl &&
-            ' “Incorporate into a new version” opens a chat about this artifact with that request ready to send — the version and the status change are yours.'}
+          {foldUrl && (
+            <>
+              {' '}
+              <em>Incorporate into a new version</em> opens a chat about this artifact with that
+              request ready to send — the version and the status change are yours to approve there.
+            </>
+          )}
+          {!commentsVisible &&
+            ' Comments are private to their authors: only Editors see every comment.'}
         </p>
       ) : (
         <p className="tw:m-0 tw:text-muted-foreground">

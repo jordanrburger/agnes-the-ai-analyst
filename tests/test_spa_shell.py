@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
@@ -148,7 +148,7 @@ def test_artifacts_page_opens_only_where_artifacts_can_run(
 ) -> None:
     import src.repositories
 
-    monkeypatch.setattr(spa, "_artifacts_enabled", lambda: True)
+    monkeypatch.setattr(spa, "artifacts_enabled", lambda: True)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
     monkeypatch.setattr(src.repositories, "use_pg", lambda: pg)
     monkeypatch.setattr(spa, "_artifact_settings", dict)
@@ -421,6 +421,32 @@ def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytes
     monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/things/pkg_1")
     assert r.status_code == 200
+
+
+def test_refusal_answers_only_what_a_document_load_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.requests import Request
+
+    monkeypatch.setitem(
+        ENTITIES,
+        "shy_thing",
+        EntityLookup(lambda _id, _user: True, "thing_not_found", denied=lambda _id, _user: "not_shared:thing:secret"),
+    )
+    monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
+    monkeypatch.setattr(
+        spa,
+        "SPA_ROUTES",
+        [
+            SpaRoute(path="/things/{thing_id}", spa=True, admin=False, entity="shy_thing"),
+            SpaRoute(path="/off/{thing_id}", spa=True, admin=False, entity="shy_thing", guard="always_off"),
+        ],
+    )
+
+    def at(path: str) -> Request:
+        return Request({"type": "http", "method": "GET", "path": path, "query_string": b"", "headers": []})
+
+    refusal = spa.path_refusal(at("/things/t1"), PLAIN_USER)
+    assert refusal is not None and (refusal.status_code, refusal.detail) == (403, "not_shared:thing:secret")
+    assert spa.path_refusal(at("/off/t1"), PLAIN_USER) is None
 
 
 def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -775,17 +801,35 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             "name": "user@example.com",
             "is_admin": False,
             "can_chat": False,
+            "can_read_transcripts": False,
         },
         "csrf_token": "tok",
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
-            {"path": "/admin/gated", "spa": True, "guard": "always_off"},
+            {
+                "path": "/admin/widgets",
+                "spa": True,
+                "stylesheets": [spa.static_url("css/icon_btn.css")],
+                "requires": "admin",
+            },
+            {"path": "/admin/gated", "spa": True, "guard": "always_off", "requires": "admin"},
             {"path": "/me", "spa": True},
-            {"path": "/admin/still-jinja", "spa": False},
-            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "always_exists"},
-            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "never_exists"},
+            {"path": "/admin/still-jinja", "spa": False, "requires": "admin"},
+            {
+                "path": "/admin/things/{thing_id}",
+                "spa": True,
+                "literal_siblings": [],
+                "entity": "always_exists",
+                "requires": "admin",
+            },
+            {
+                "path": "/admin/other-things/{thing_id}",
+                "spa": True,
+                "literal_siblings": [],
+                "entity": "never_exists",
+                "requires": "admin",
+            },
         ],
         "flags": {"guards": {}},
     }
@@ -795,11 +839,18 @@ def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest
     monkeypatch.setattr(spa, "GUARDS", {"on": lambda: True, "off": lambda: False, "broken": lambda: 1 / 0})
     monkeypatch.setattr(spa, "REQUEST_GUARDS", {"chat": lambda request, user: user is not None})
     monkeypatch.setattr(spa, "ACCESS", {"wallet": lambda user: True})
+
+    def refuse(user, conn):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    monkeypatch.setattr(spa, "REQUIRES", {"admin": refuse, "transcript_access": lambda user, conn: user})
     flags = spa.client_flags(None, PLAIN_USER)
     assert flags["guards"] == {"on": True, "off": False, "broken": False, "chat": False}
     assert flags["access"] == {"wallet": True}
+    assert flags["requires"] == {"admin": False, "transcript_access": True}
     assert flags["not_found"] == sorted(spa.NOT_FOUND_GUARDS)
     assert spa.client_flags(None, None)["access"] == {"wallet": False}
+    assert spa.client_flags(None, None)["requires"] == {"admin": False, "transcript_access": False}
 
 
 def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -830,10 +881,18 @@ def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
     assert "framed" not in plain
 
 
+@pytest.mark.parametrize("reader_on", [False, True])
 def test_artifacts_page_data_reads_the_instance_settings(
     monkeypatch: pytest.MonkeyPatch,
+    shared_app,
+    reader_on: bool,
 ) -> None:
     from app import instance_config
+    from app.auth.dependencies import get_current_user
+    from src.artifacts import collections
+
+    monkeypatch.setattr(collections, "reader_enabled", lambda: reader_on)
+    monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
         instance_config,
@@ -843,6 +902,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from app.api import page_data
 
     assert page_data.artifacts_page_data(PLAIN_USER) == {
+        "collection_reader_enabled": reader_on,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -854,6 +914,9 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "apps": False,
         "metric_governance": False,
     }
+    response = TestClient(shared_app).get("/api/page-data/artifacts")
+    assert response.status_code == 200
+    assert response.json()["collection_reader_enabled"] is reader_on
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
@@ -863,10 +926,10 @@ def test_chat_page_data_tells_chat_whether_agent_conversations_are_on(
 ) -> None:
     from app.api import page_data
     from app.chat import agent_conversations
-    from app.web import router
+    from app.web import page_flags
 
     monkeypatch.setattr(agent_conversations, "conversations_enabled", lambda: switch_on)
-    monkeypatch.setattr(router, "_voice_enabled", lambda: False)
+    monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
     assert page_data.chat_page_data(PLAIN_USER)["agent_conversations"] is switch_on
 
@@ -880,10 +943,10 @@ def test_chat_page_data_offers_pin_to_home_only_to_the_owner(
     monkeypatch: pytest.MonkeyPatch, switch_on: bool, view_as: bool, shown: bool
 ) -> None:
     from app.api import page_data
-    from app.web import router
+    from app.web import page_flags
 
-    monkeypatch.setattr(router, "_chat_pin_to_home_enabled", lambda: switch_on)
-    monkeypatch.setattr(router, "_voice_enabled", lambda: False)
+    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
     assert page_data.chat_page_data(PLAIN_USER)["pin_to_home"] is shown
@@ -1059,6 +1122,35 @@ def test_shell_bootstrap_carries_the_rail_only_behind_client_navigation(
     if on:
         assert data["nav"]["user"]["email"] == "user@example.com"
         assert data["nav"]["can"]["can_chat"] is True
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
+    spa.install_shell_catch_all(client.app)
+    monkeypatch.setattr(spa, "SPA_ROUTES", list(ROUTES))
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: on)
+    monkeypatch.setattr(
+        spa, "_build_context", lambda request, user=None, **extra: {"user": user, "session": {"user": user}}
+    )
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: PLAIN_USER
+    html = {"accept": "text/html"}
+    assert client.get("/admin/widgets").text.startswith("APP|") is on
+    r = client.get("/no/such/page", headers=html)
+    assert r.status_code == 404
+    assert r.text.startswith("APP|Error 404|") is on
+    assert ('"not_found":true' in r.text) is on
+    assert not client.get("/api/no-such", headers=html).text.startswith("APP|")
+    assert not client.get("/static/x.css", headers=html).text.startswith("APP|")
+    assert not client.get("/_pub/no-such", headers=html).text.startswith("APP|")
+    assert not client.get("/no/such/page").text.startswith("APP|")
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: None
+    r = client.get("/no/such?x=1", headers=html, follow_redirects=False)
+    assert (r.status_code, r.headers.get("location")) == (
+        (302, "/login?next=%2Fno%2Fsuch%3Fx%3D1") if on else (404, None)
+    )
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
@@ -1386,9 +1478,9 @@ def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: py
 def test_route_entry_carries_the_resolved_detail_back(
     monkeypatch: pytest.MonkeyPatch, named: bool, expected: dict[str, str]
 ) -> None:
-    import app.web.router as web_router
+    import app.web.route_helpers as route_helpers
 
-    monkeypatch.setattr(web_router, "get_named_browse_destinations_enabled", lambda: named)
+    monkeypatch.setattr(route_helpers, "get_named_browse_destinations_enabled", lambda: named)
     detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
     plain = spa.SpaRoute(path="/me", spa=True)
     by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
@@ -1598,7 +1690,7 @@ def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target
     assert r.headers["location"] == target
 
 
-@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", False), ("/agents/schedules", True)])
+@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", True), ("/agents/schedules", True)])
 def test_the_agents_sub_pages_are_not_agent_addresses(seeded_app_fresh, path: str, is_spa: bool) -> None:
     token = seeded_app_fresh["analyst_token"]
     r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
@@ -1619,6 +1711,6 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
         )
 
     r = get(default["id"])
-    assert r.status_code == 307
+    assert r.status_code == 302
     assert r.headers["location"] == "/chat"
     assert get("named-agent").status_code == 200

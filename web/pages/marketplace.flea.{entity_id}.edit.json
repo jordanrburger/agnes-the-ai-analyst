@@ -1,0 +1,19 @@
+{
+  "path": "/marketplace/flea/{entity_id}/edit",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Edit",
+    "chrome": "app",
+    "admin": false,
+    "entity": "store_entity_edit",
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "marketplace-flea-edit"
+  }
+}

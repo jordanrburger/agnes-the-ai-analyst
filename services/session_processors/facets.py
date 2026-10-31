@@ -470,8 +470,10 @@ def facets_config_fingerprint() -> "tuple | None":
     except Exception:  # noqa: BLE001 - mirrors build_facets_processor's own fallback
         ai_config = None
     from app.instance_config import get_memory_config
+    from connectors.llm.routing import routing_enabled
 
     return (
+        routing_enabled(),
         cfg["model"],
         cfg["max_conversations_per_run"],
         repr(sorted(ai_config.items())) if isinstance(ai_config, dict) else repr(ai_config),
@@ -485,7 +487,7 @@ def build_facets_processor() -> FacetsProcessor:
     or the LLM is unconfigured — the registry catches that and simply omits
     the processor, exactly as it does for verification."""
     from app.instance_config import get_memory_config, get_session_analysis_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from app.worker.kinds_session_facets import session_analysis_extractor
     from src.repositories import session_facets_repo
 
     cfg = get_session_analysis_config()
@@ -494,20 +496,7 @@ def build_facets_processor() -> FacetsProcessor:
     if "analyst" not in cfg["corpora"]:
         raise RuntimeError("session_analysis: analyst corpus not enabled")
 
-    try:
-        from app.instance_config import load_instance_config
-
-        try:
-            instance_config = load_instance_config()
-        except (ValueError, FileNotFoundError):
-            instance_config = {}
-        ai_config = instance_config.get("ai") if instance_config else None
-        if cfg["model"] and ai_config:
-            ai_config = {**ai_config, "model": cfg["model"]}
-    except Exception:
-        ai_config = None
-
-    extractor = create_extractor_from_env_or_config(ai_config)
+    extractor = session_analysis_extractor(cfg["model"], "session_facets")
     # Read the model back OFF THE EXTRACTOR, never off cfg. When there is no
     # `ai:` block, `create_extractor_from_env_or_config` falls back to an
     # env-credential extractor pinned to its own DEFAULT_MODEL and silently

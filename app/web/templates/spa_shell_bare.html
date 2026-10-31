@@ -1,7 +1,7 @@
 {% extends "base_login.html" %}
 {% block title %}{{ spa_title }} — {{ config.INSTANCE_NAME or instance_brand }}{% endblock %}
 
-{% block head_extra %}
+{% block head_extra %}{% if spa_page_error %}<meta name="agnes-page-error" content="{{ spa_page_error }}">{% endif %}
 {% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
 {% endfor %}{% if spa_tokens_css %}<style id="agnes-spa-tokens">{{ spa_tokens_css }}</style>{% endif %}
 {% endblock %}

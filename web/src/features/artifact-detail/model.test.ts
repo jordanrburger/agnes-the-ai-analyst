@@ -88,6 +88,10 @@ describe('artifact detail model', () => {
 })
 
 const baseContext: PageContext = {
+  knowledge_spaces_enabled: false,
+  collection_reader_enabled: false,
+  is_collection: false,
+  has_pages: false,
   level: 'read',
   is_owner: false,
   is_page_admin: false,

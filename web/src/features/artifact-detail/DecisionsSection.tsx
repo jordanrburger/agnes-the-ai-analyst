@@ -206,6 +206,7 @@ export function DecisionsSection({
                 aria-labelledby={suggestId}
                 items={liveVersions.map((n) => ({ value: String(n), label: `v${n}` }))}
                 value={from}
+                disabled={!aiAvailable}
                 onValueChange={(value) => value && setFrom(value)}
               />
               <Tooltip tooltip={aiAvailable ? AI_ON : AI_OFF}>

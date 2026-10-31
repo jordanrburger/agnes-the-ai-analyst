@@ -13,6 +13,7 @@ import {
 } from './ingredients'
 import { IngredientRow, RemoveButton, RowText } from './IngredientRow'
 import type { BuilderAgent, KnowledgeSource } from './model'
+import { useSectionLink } from './sectionLink'
 
 export const KIND_COLOR = {
   data: 'cyan-inverse',
@@ -48,6 +49,7 @@ export function KnowledgeSection({
   onChange,
   onAdd,
 }: KnowledgeSectionProps) {
+  const link = useSectionLink('knowledge')
   const attached = pool.filter((source) => agent.knowledge.includes(source.id))
   const unknown = agent.knowledge.filter((id) => !pool.some((source) => source.id === id))
   const total = knowledgeCount(agent.knowledge, { owned, pool, attachedNames })
@@ -60,6 +62,7 @@ export function KnowledgeSection({
   )
   return (
     <BuilderSection
+      {...link}
       number={number}
       title={TITLE}
       note="what it knows"

@@ -6,6 +6,7 @@
   - DELETE /api/admin/sso/client-secret        — clear (last-login-door guarded)
   - DELETE /api/admin/sso/config               — delete config, KEEP identities
   - POST   /api/admin/sso/test-config          — server-side discovery probe
+  - GET    /api/admin/sso/test-result          — this session's last test sign-in result
   - GET    /api/admin/sso/identities           — paginated linked identities
   - DELETE /api/admin/sso/identities/{user_id} — admin unlink (hard delete)
 
@@ -395,6 +396,36 @@ async def test_sso_config(user: dict = Depends(require_admin)):
         "authorization_endpoint": _text(doc.get("authorization_endpoint")),
         "token_endpoint": _text(doc.get("token_endpoint")),
     }
+
+
+class SsoTestResult(BaseModel):
+    error: str | None = None
+    email: str = ""
+    subject: str = ""
+    realm: str = ""
+    preset: str
+    preset_label: str
+    subject_claim: str
+    realm_claim: str
+    domain: str = ""
+    domain_allowed: bool = False
+    allowed_domains: list[str] = Field(default_factory=list)
+    display_name: str = ""
+    binding_outcome: str | None = None
+    binding_refusal: str | None = None
+    binding_account_email: str | None = None
+
+
+@router.get("/test-result", response_model=SsoTestResult)
+async def get_sso_test_result(request: Request, user: dict = Depends(require_admin)):
+    """The result of the test sign-in this browser session ran last
+    (``/auth/sso/login?mode=test``); 404 when it ran none."""
+    from app.auth.providers.sso import TEST_RESULT_SESSION_KEY
+
+    result = request.session.get(TEST_RESULT_SESSION_KEY)
+    if not isinstance(result, dict) or result.get("admin_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="No SSO test sign-in result in this session.")
+    return result
 
 
 @router.get("/identities")

@@ -92,7 +92,7 @@ function AddNumber({
     },
   })
   return (
-    <div>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       {challenge ? (
         <FormGroup>
           <Label htmlFor="phone-code">The code you heard on the call</Label>
@@ -120,6 +120,7 @@ function AddNumber({
       {challenge ? (
         <Button
           variant="secondary"
+          className="tw:self-start"
           disabled={verify.isPending || !code.trim()}
           onClick={() => verify.mutate(challenge)}
         >
@@ -128,6 +129,7 @@ function AddNumber({
       ) : (
         <Button
           variant="secondary"
+          className="tw:self-start"
           disabled={start.isPending || !number.trim()}
           onClick={() => start.mutate()}
         >

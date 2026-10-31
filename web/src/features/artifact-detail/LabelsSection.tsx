@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { TagsEditor } from '../../patterns'
+import { toast } from '../../patterns/toast'
 import type { ArtifactDetailApi } from './api'
 import { KEYS } from './api'
 
@@ -44,7 +45,10 @@ export function LabelsSection({
         value={labels}
         tagCounts={counts.data ?? []}
         onChange={async (change) => {
-          const saved = await client.setTags(artifactId, change)
+          const saved = await client.setTags(artifactId, change).catch((error: unknown) => {
+            toast('Could not save your tags', 'error')
+            throw error
+          })
           onSaved(saved.tags)
           return saved
         }}

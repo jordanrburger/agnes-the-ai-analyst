@@ -69,21 +69,21 @@ _FENCE_RE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
 def _gate_artifacts() -> bool:
-    from app.web.router import _artifacts_nav_enabled
+    from app.web.nav_availability import artifacts_nav_enabled
 
-    return _artifacts_nav_enabled()
+    return artifacts_nav_enabled()
 
 
 def _gate_data_apps() -> bool:
-    from app.web.router import _data_apps_nav_enabled
+    from app.library_page import data_apps_nav_enabled
 
-    return _data_apps_nav_enabled()
+    return data_apps_nav_enabled()
 
 
 def _gate_issue_reports() -> bool:
-    from app.web.router import _issue_reporting_available
+    from app.web.nav_availability import issue_reporting_available
 
-    return _issue_reporting_available()
+    return issue_reporting_available()
 
 
 def _gate_agent_profiles() -> bool:
@@ -273,9 +273,9 @@ def _gate_home_dashboard() -> bool:
 
 
 def _gate_company_decisions() -> bool:
-    from app.web.router import _company_decisions_available
+    from app.web.nav_availability import company_decisions_available
 
-    return _company_decisions_available()
+    return company_decisions_available()
 
 
 #: ``requires:`` values → the predicate that draws that feature's nav entry

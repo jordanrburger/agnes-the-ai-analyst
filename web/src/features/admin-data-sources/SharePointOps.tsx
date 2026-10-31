@@ -549,7 +549,7 @@ export function SharePointOps({ source, client, api }: Props) {
           <Collapsible.Trigger asChild>
             <ButtonInline>Advanced</ButtonInline>
           </Collapsible.Trigger>
-          <Collapsible.Content>
+          <Collapsible.Content className="tw:flex tw:flex-col tw:gap-3 tw:pt-3">
             <FormGroup>
               <Label htmlFor="sp-run-concurrency">Documents in parallel</Label>
               <TextInput

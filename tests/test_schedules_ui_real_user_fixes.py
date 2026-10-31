@@ -9,74 +9,6 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLBAR = (ROOT / "app/web/static/js/filter_toolbar.js").read_text(encoding="utf-8")
-
-
-class TestFilterSubmenus:
-    def test_a_mouse_click_on_a_hover_opened_category_keeps_it_open(self):
-        """Hover opened the submenu and the click that followed toggled it shut
-        under the cursor — the "jumping" dropdown."""
-        click = TOOLBAR[TOOLBAR.index("on(btn, 'click', function (e) {") :]
-        click = click[: click.index("var willOpen")]
-        assert "e.detail > 0 && byMouse && pop && !pop.hidden" in click
-        assert "e.pointerType === 'mouse'" in click, "touch must still fold an open category"
-
-    def test_only_keyboard_focus_holds_a_category_open(self):
-        """A mouse click focuses the category button; treating that as keyboard
-        focus left the submenu open after the pointer moved away."""
-        close = TOOLBAR[TOOLBAR.index("function scheduleClose(cat)") :]
-        close = close[: close.index("}, 140);")]
-        assert "isKeyboardFocus(a)" in close
-        assert "if (cat.contains(document.activeElement)) return;" not in close
-        assert ":focus-visible" in TOOLBAR
-
-
-class TestEveryNextStepLeadsSomewhere:
-
-    def test_edit_the_prompt_focuses_the_prompt_and_shows_the_question(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "params.get('focus')" in page and "params.delete('focus')" in page
-        assert "focusScheduleForm(field)" in page and "field === 'prompt'" in page
-        asked = page[page.index("function askedHtml(editing)") :]
-        asked = asked[: asked.index("\n  }\n")]
-        assert "last.status !== 'needs_input'" in asked and "last.acknowledged_at" in asked
-
-    def test_a_named_section_is_brought_back_into_view_after_late_sections_draw(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "[600, 1500].forEach(function (ms) { setTimeout(function () { bring(false); }, ms); });" in page
-        assert "if (moved) return;" in page, "never pull the page away from a reader who scrolled"
-
-
-class TestTheRefusedToolAndTheChat:
-    def test_the_builder_opens_the_approvals_list_on_the_refused_tool(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "params.get('tool')" in page and "params.delete('tool')" in page
-        assert "focusTool: opts && opts.tool" in page
-        aut = (ROOT / "app/web/static/js/agents_autonomy.js").read_text(encoding="utf-8")
-        focus = aut[aut.index("function applyFocusTool()") :]
-        focus = focus[: focus.index("\n  }\n")]
-        assert "split('__').pop()" in focus, "the engine's prefixed name must match the list's bare label"
-        assert "S.appr.focusMissing = want" in focus, "a tool not in the list is said, not an empty search"
-        assert "isn’t in this list" in aut
-
-
-
-class TestWhichSaveSavesWhat:
-    def test_the_approval_note_confirms_once_saved(self):
-        aut = (ROOT / "app/web/static/js/agents_autonomy.js").read_text(encoding="utf-8")
-        assert "(p.data.approvals || []).indexOf(fi && fi.key) >= 0" in aut
-        assert "can now run without asking in unattended runs" in aut
-
-
-def test_saving_a_schedule_keeps_how_its_runs_went():
-    """A PATCH answers without `last_run`; replacing the row with it made a
-    schedule that had run say "Hasn't run yet" until the next reload."""
-    page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-    assert "function withOutcome(updated, prev)" in page
-    assert page.count("return s.id === id ? withOutcome(updated, s) : s;") == 2
-    assert "return s.id === id ? updated : s;" not in page
-
-
 
 
 class TestDevinRound3:
@@ -89,9 +21,3 @@ class TestDevinRound3:
                     "trigger_kind": "schedule", "acknowledged_at": None})
         assert out["fix"]["href"] == "/agents?open=a1&section=approvals&tool=write_file"
         assert "attention_tool" not in out and "agent_id" not in out
-
-
-    def test_the_builder_offers_run_now_only_where_runs_are_recorded(self):
-        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
-        assert "schedRunsAvailable = d.runs_available !== false;" in page
-        assert """(schedRunsAvailable ? '<button type="button" class="ag-edit" data-ag-sch-run=""" in page
