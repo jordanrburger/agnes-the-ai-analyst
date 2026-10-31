@@ -218,7 +218,7 @@ federation_defaults:
 | `scoutctl kb unshare <folder> [--with <email>…]` | Calls the linked Agnes's `shares/stop` (§5.6) first, so the stop is in force at once, then narrows or removes the entry. Offline, it writes the vault and says the stop is pending until the next sync |
 | `scoutctl kb shares [--json]` | Effective shares: folder, people, number of notes, notes excluded as private |
 
-- An email that does not resolve to an Agnes user is refused at share time. Agnes also resolves it again at every read (§5), so a removed account admits nobody.
+- Share-time check: once #5753's `GET /api/v1/colleagues` is on the linked Agnes, an email that does not resolve to an Agnes user is refused. Until then (S1a ships first) `kb share` cannot resolve it, so it accepts the email with the read-time warning above. Either way Agnes resolves it again at every read (§5), so an unknown or removed account admits nobody.
 - `person:` and `group:` principals are in scope (ruling 7). `org` stays parsed and stored, and Agnes treats it as admitting nobody.
 - `--with` takes emails and groups. A group is offered from the owner's share targets (`GET /api/sharing/groups`, Everyone excluded) and written as `group:<id>`; the preview and `kb shares` show its current name and members.
 - Lint: a note with an effective share is a shared file (#486 §8.2), so a link or mention of a private note in it is blocked.
@@ -232,7 +232,7 @@ federation_defaults:
 - `privacy.py` implements the Stage 2 precedence from §4, reading the policy from the indexed commit. It never encodes folder rules of its own.
 - The indexer stores the effective `federation_scope`, the declared one, `ceiling` and `federation_source` per file. Label diffs between commits already drive re-labelling; a narrowed scope is a label change.
 - The indexer runs the extended conformance corpus (test exception: non-obvious logic).
-- **Organisation review moves to the effective scope.** Since #5849, suggesting a repository-derived memory note for organisation review needs the page's `federation_scope_declared` to be `org` right now (`live_shared` in `src/corporate_memory/scope_moves.py`). That reads the frontmatter only, so it ignores folder ceilings. A8a switches it to the effective `federation_scope == org`, so a ceiling of `none` (people notes, meeting transcripts) also blocks organisation review.
+- **Organisation review moves to the effective scope.** Since #5849, suggesting a repository-derived memory note for organisation review needs the page's `federation_scope_declared` to be `org` right now (`live_shared` in `src/corporate_memory/scope_moves.py`, which takes the second value of `page_label` in `src/repositories/knowledge_repository_index_pg.py`, the `label->>'federation_scope_declared'` column). That reads the frontmatter only, so it ignores folder ceilings. A8a switches `page_label` to `label->>'federation_scope'`, the effective `federation_scope == org`, so a ceiling of `none` (people notes, meeting transcripts) also blocks organisation review.
 
 ### 5.2 The reader
 
