@@ -363,14 +363,35 @@ describe('EditableRows add, remove, select and toggle', () => {
   })
 })
 
-
 describe('EditableRows filtered drafts', () => {
   it('clears a search without losing hidden edits or bypassing whole-draft validation', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
-    const rows = Array.from({ length: 8 }, (_, index) => ({ name: `record${index + 1}`, suggested: '' }))
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      name: `record${index + 1}`,
+      suggested: '',
+    }))
     function FilteredRows() {
       const [search, setSearch] = useState('')
-      return <EditableRows label="Records" rows={rows} rowKey={(row) => row.name} rowLabel={(row) => row.name} columns={[{ id: 'text', header: 'Value', kind: 'text', validate: (value) => value.trim() ? undefined : 'Enter a value.' }]} initial={(row) => ({ text: row.name })} search={{ value: search, onChange: setSearch, searchText: (row) => row.name }} onSubmit={onSubmit} submitLabel="Save draft" />
+      return (
+        <EditableRows
+          label="Records"
+          rows={rows}
+          rowKey={(row) => row.name}
+          rowLabel={(row) => row.name}
+          columns={[
+            {
+              id: 'text',
+              header: 'Value',
+              kind: 'text',
+              validate: (value) => (value.trim() ? undefined : 'Enter a value.'),
+            },
+          ]}
+          initial={(row) => ({ text: row.name })}
+          search={{ value: search, onChange: setSearch, searchText: (row) => row.name }}
+          onSubmit={onSubmit}
+          submitLabel="Save draft"
+        />
+      )
     }
     render(<FilteredRows />)
     const user = userEvent.setup()
@@ -388,6 +409,18 @@ describe('EditableRows filtered drafts', () => {
     await user.type(screen.getByRole('textbox', { name: 'Value for record8' }), 'retained')
     await user.type(search, 'record1')
     await user.click(screen.getByRole('button', { name: 'Save draft' }))
-    expect(onSubmit).toHaveBeenCalledWith(rows.map((row) => ({ row, values: { text: row.name === 'record1' ? 'record1-edited' : row.name === 'record8' ? 'retained' : row.name } })))
+    expect(onSubmit).toHaveBeenCalledWith(
+      rows.map((row) => ({
+        row,
+        values: {
+          text:
+            row.name === 'record1'
+              ? 'record1-edited'
+              : row.name === 'record8'
+                ? 'retained'
+                : row.name,
+        },
+      })),
+    )
   })
 })

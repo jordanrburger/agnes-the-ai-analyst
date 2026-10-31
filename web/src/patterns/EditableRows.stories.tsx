@@ -327,8 +327,30 @@ export const LiveWithoutSave: Story = {
 
 function FilteredDraftExample() {
   const [search, setSearch] = useState('')
-  const [rows] = useState(() => Array.from({ length: 8 }, (_, index) => ({ id: `member-${index}`, title: `Artifact ${index + 1}` })))
-  return <EditableRows label="Collection members" rows={rows} rowKey={(row) => row.id} rowLabel={(row) => row.title} describe={{ header: 'Artifact', cell: (row) => row.title }} columns={[{ id: 'group', header: 'Group', kind: 'text' }]} initial={() => ({ group: '' })} search={{ value: search, onChange: setSearch, searchText: (row, values) => [row.title, values.group ?? ''] }} onSubmit={async () => undefined} submitLabel="Save collection" />
+  const [rows] = useState(() =>
+    Array.from({ length: 8 }, (_, index) => ({
+      id: `member-${index}`,
+      title: `Artifact ${index + 1}`,
+    })),
+  )
+  return (
+    <EditableRows
+      label="Collection members"
+      rows={rows}
+      rowKey={(row) => row.id}
+      rowLabel={(row) => row.title}
+      describe={{ header: 'Artifact', cell: (row) => row.title }}
+      columns={[{ id: 'group', header: 'Group', kind: 'text' }]}
+      initial={() => ({ group: '' })}
+      search={{
+        value: search,
+        onChange: setSearch,
+        searchText: (row, values) => [row.title, values.group ?? ''],
+      }}
+      onSubmit={async () => undefined}
+      submitLabel="Save collection"
+    />
+  )
 }
 
 export const FilteredDraft: Story = {

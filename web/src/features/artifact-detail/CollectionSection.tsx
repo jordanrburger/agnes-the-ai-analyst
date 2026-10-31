@@ -75,7 +75,14 @@ export function CollectionSection({
           Use as a collection homepage
         </Button>
       )}
-      {enabled && readerEnabled && canEdit && <CollectionCuration client={client} artifactId={artifactId} readerUrl={readerUrl} members={members.data} />}
+      {enabled && readerEnabled && canEdit && (
+        <CollectionCuration
+          client={client}
+          artifactId={artifactId}
+          readerUrl={readerUrl}
+          members={members.data}
+        />
+      )}
       {enabled && (
         <IndexSection
           title="Artifacts in this collection"
@@ -99,7 +106,14 @@ export function CollectionSection({
                 id: 'title',
                 header: 'Artifact',
                 cell: (row) => (
-                  <TitleCell href={readerEnabled && row.url ? row.url : `/artifacts/${encodeURIComponent(row.id)}`} title={row.title} />
+                  <TitleCell
+                    href={
+                      readerEnabled && row.url
+                        ? row.url
+                        : `/artifacts/${encodeURIComponent(row.id)}`
+                    }
+                    title={row.title}
+                  />
                 ),
               },
             ],
@@ -189,7 +203,12 @@ export function CollectionSection({
               id: 'title',
               header: 'Collection',
               cell: (row) => (
-                <TitleCell href={readerEnabled && row.url ? row.url : `/artifacts/${encodeURIComponent(row.id)}`} title={row.title} />
+                <TitleCell
+                  href={
+                    readerEnabled && row.url ? row.url : `/artifacts/${encodeURIComponent(row.id)}`
+                  }
+                  title={row.title}
+                />
               ),
             },
           ],

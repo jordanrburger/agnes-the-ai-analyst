@@ -1133,7 +1133,11 @@ export function ArtifactsFiltersPage({
           <>
             <NewReportButton />
             <NewArtifactButton />
-            {instanceSettings?.collection_reader_enabled && !isLibrary && <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>New collection</Button>}
+            {instanceSettings?.collection_reader_enabled && !isLibrary && (
+              <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>
+                New collection
+              </Button>
+            )}
             {askToMake}
           </>
         ),
@@ -1153,7 +1157,11 @@ export function ArtifactsFiltersPage({
         <>
           <NewReportButton />
           <NewArtifactButton />
-          {instanceSettings?.collection_reader_enabled && !isLibrary && <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>New collection</Button>}
+          {instanceSettings?.collection_reader_enabled && !isLibrary && (
+            <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>
+              New collection
+            </Button>
+          )}
           {askToMake}
         </>
       ),
@@ -1816,7 +1824,17 @@ export function ArtifactsFiltersPage({
         action={{
           label: 'New',
           menu: [
-            ...(instanceSettings?.collection_reader_enabled && !isLibrary ? [{ label: 'New collection', onClick: () => { newArtifactOpener.current = dialogOpener(); setNewCollectionOpen(true) } }] : []),
+            ...(instanceSettings?.collection_reader_enabled && !isLibrary
+              ? [
+                  {
+                    label: 'New collection',
+                    onClick: () => {
+                      newArtifactOpener.current = dialogOpener()
+                      setNewCollectionOpen(true)
+                    },
+                  },
+                ]
+              : []),
             ...(!lookNext && !appsMerged
               ? [
                   { label: 'New artifact', onClick: openNewArtifactDialog },
@@ -2248,7 +2266,19 @@ export function ArtifactsFiltersPage({
             window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
           }}
         />
-        {newCollectionOpen && instanceSettings?.collection_reader_enabled && <NewCollectionDialog client={client} onClose={() => { setNewCollectionOpen(false); window.setTimeout(() => newArtifactOpener.current?.focus(), 0) }} onCreated={(artifact) => { setNewCollectionOpen(false); window.location.assign(`/artifacts/${encodeURIComponent(artifact.id)}`) }} />}
+        {newCollectionOpen && instanceSettings?.collection_reader_enabled && (
+          <NewCollectionDialog
+            client={client}
+            onClose={() => {
+              setNewCollectionOpen(false)
+              window.setTimeout(() => newArtifactOpener.current?.focus(), 0)
+            }}
+            onCreated={(artifact) => {
+              setNewCollectionOpen(false)
+              window.location.assign(`/artifacts/${encodeURIComponent(artifact.id)}`)
+            }}
+          />
+        )}
         <NewArtifactDialog
           open={newArtifactOpen}
           onOpenChange={(next) => {
