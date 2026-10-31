@@ -337,8 +337,7 @@ it before you reassign or resolve it. A report already sent to a
 support team cannot be moved here: ask support to send it back. If your admin
 has turned on withdrawing reports from support, the coordinators also see and
 can reply to the reports support has, and can take one back by reassigning it
-to a team:
-support's ticket is closed as withdrawn, nothing more is sent to it, and the
+to a team: support's ticket is closed as withdrawn, nothing more is sent to it, and the
 report shows whether support had already declined or resolved it. A report
 taken back from support is not sent to support again. You get an
 item in your [Inbox](/inbox) when a report is assigned to your team.

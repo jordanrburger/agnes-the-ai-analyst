@@ -652,10 +652,11 @@ def test_a_refused_withdraw_stops_retrying_and_keeps_the_ticket_held(env, monkey
     assert repo().get(row["id"])["external_key"] == "SUP-1"
     _assert_held(row["id"], comment["id"], sent)
     assert [op for op, _ in sent] == ["withdraw"]
-    done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(env["member"]))
+    seen = _version(env, row["id"], env["member"])
+    done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": seen}, headers=auth(env["member"]))
     assert done.status_code == 200, done.text
     assert repo().get(row["id"])["status"] == "resolved"
-    again = env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(env["member"]))
+    again = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": seen}, headers=auth(env["member"]))
     assert again.json()["detail"]["error"] == "already_resolved"
 
     assert repo().record_withdraw_answer(row["id"], key="SUP-1", outcome="withdrawn", answered_key="SUP-1") is True
