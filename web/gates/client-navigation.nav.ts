@@ -2,6 +2,7 @@ import { expect, test as base, type Page } from '@playwright/test'
 import { ensureAgent } from './seed/agent-builder'
 import { ensureArtifact } from './seed/artifact'
 import { ensurePackage } from './seed/data-package'
+import { seed as ensureTable } from './seed/table'
 import {
   clientNavigate,
   ensureUser,
@@ -325,6 +326,30 @@ for (const on of [true, false]) {
           expect(await sameDocument(page), 'the link reloaded the document').toBe(on)
         })
       }
+    })
+
+    test('401 from a request outside the API client goes to login', async ({ page }) => {
+      test.skip(
+        !on,
+        'With the switch off a 401 is not sent to login from any request; each shows its own error, as before.',
+      )
+      const { path } = await ensureTable(page)
+      await openPage(page, path)
+      let next: string | null = null
+      page.on('request', (request) => {
+        const url = new URL(request.url())
+        if (request.isNavigationRequest() && url.pathname === '/login')
+          next = url.searchParams.get('next')
+      })
+      await page.route('**/api/v2/sample/**', (route) =>
+        route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Not authenticated' }),
+        }),
+      )
+      await page.getByRole('button', { name: 'Preview data' }).click()
+      await expect.poll(() => next, { message: 'the 401 did not go to login' }).toBe(path)
     })
   })
 }

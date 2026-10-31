@@ -290,6 +290,17 @@ than `_self`, another origin, a hash on the current page and any path
 `leavesShell` hands to the server (`/api`, `/static`, `/apps/`, the server-only
 routes). `AppLink` still does the same for a link a component renders itself.
 
+### A 401 under client navigation
+
+With `spa_client_navigation` on, a `401` from any request sends a signed-in
+reader to `/login?next=<page>` (`web/src/api/sessionExpiry.ts`, armed in
+`main.tsx`). Every `createApiClient` carries the middleware, and a request
+outside the client goes through `sessionFetch`; ESLint refuses a bare `fetch`
+in `web/src`. A request that carries its own `Authorization` header is left
+alone: its 401 is about that credential, not the session. A WebSocket handshake
+refused for auth reaches the browser without its status, so it is caught only
+where the socket first asks for its ticket or URL over HTTP.
+
 ### Client-navigation smoke
 
 `web/gates/client-navigation.nav.ts` proves `spa_client_navigation` once per

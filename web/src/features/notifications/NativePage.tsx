@@ -11,6 +11,7 @@ import { routeLinkClick } from '../../clientLinks'
 import { ApiError } from '../../api/errors'
 
 import { PaneSkeleton } from './skeletons'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 export const UNAVAILABLE_TEXT =
   'You can’t open this page any more. You may have lost access, or it was deleted.'
@@ -50,7 +51,7 @@ function usePreflight(href: string): Access {
   useEffect(() => {
     if (OPENABLE.has(href)) return
     const controller = new AbortController()
-    fetch(href, {
+    sessionFetch(href, {
       headers: { Accept: 'text/html' },
       credentials: 'same-origin',
       signal: controller.signal,

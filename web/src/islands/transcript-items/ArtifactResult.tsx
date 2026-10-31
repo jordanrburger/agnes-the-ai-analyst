@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { ExternalLink, FileText } from '@keboola/design/icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ArtifactItem } from './events'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 720
@@ -10,7 +11,7 @@ type Preview = 'waiting' | 'loading' | 'ready' | 'unavailable'
 type Lifecycle = 'live' | 'undone' | 'gone'
 
 async function call(path: string, method: string, body?: unknown) {
-  const res = await fetch(path, {
+  const res = await sessionFetch(path, {
     method,
     credentials: 'same-origin',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
