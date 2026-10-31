@@ -2,7 +2,14 @@ import { Badge, Button } from '@keboola/design'
 import { Pin } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
-import { IndexBody, IndexResults, QuietActions, selectColumn, type CardContext, type Column } from './IndexBody'
+import {
+  IndexBody,
+  IndexResults,
+  QuietActions,
+  selectColumn,
+  type CardContext,
+  type Column,
+} from './IndexBody'
 import { ResourceName } from './ResourceName'
 import { DATASETS, formatRows, type Dataset } from './fixtures/catalog'
 
