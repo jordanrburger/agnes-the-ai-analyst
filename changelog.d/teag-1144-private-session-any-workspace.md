@@ -7,7 +7,9 @@
   also kept in a user-wide list (`~/.config/agnes/agnes-sessions-private.txt`)
   that every push reads, and push copies into it the marks an older CLI left
   in the workspace it pushes and in the default workspace.
-  The server also refuses to store or process an upload of a session its
-  uploader marked private, from any client version: it answers `200` with
+  On Postgres app-state the server also refuses to store or process an upload
+  of a session its uploader marked private, from any client version, once the
+  mark has reached it; push retries a mark that did not reach it from every
+  workspace. The server answers `200` with
   `"skipped": "private"` and audits `session.upload_refused`, and a new CLI
   records the session as private instead of uploaded.

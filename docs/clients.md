@@ -260,7 +260,9 @@ and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:
   which `agnes mark-private` also writes and `agnes push` folds every workspace
   list it sees into, so a mark holds whichever workspace the push scans. The
   server refuses an upload of a session its uploader marked private and answers
-  `"skipped": "private"`; push then records the id on the list. `agnes mark-private` takes
+  `"skipped": "private"`; push then records the id on the list. Every push
+  also tells the server of each mark on either list it has not told it of from
+  that workspace yet. `agnes mark-private` takes
   the id from `CLAUDE_CODE_SESSION_ID` (the `/agnes-private` command in Claude
   Code), from `CODEX_THREAD_ID` (run by Codex in the session), or from
   `--session <id>`.

@@ -51,7 +51,7 @@ def mark_private(
     if workspace is None:
         typer.echo(
             f"Session {session_id} marked as private. No Agnes workspace is set up here; "
-            "`agnes push` will not upload it from any workspace, and the server is told."
+            "`agnes push` will not upload it from any workspace, and tells the server if this attempt fails."
         )
         _hide_telemetry(None, session_id)
         return

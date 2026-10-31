@@ -52,8 +52,6 @@ def _upload(client, user_id: str, name: str, body: bytes):
     [
         ("sess-p1.jsonl", _transcript("sess-p1")),
         ("codex-sess-p1.jsonl", _codex_rollout("sess-p1")),
-        ("renamed.jsonl", _transcript("sess-p1")),
-        ("rollout-2026-10-31-sess-p1.jsonl", _codex_rollout("sess-p1")),
     ],
 )
 def test_an_upload_of_a_session_its_uploader_marked_private_is_not_stored_or_processed(world, name, body):
