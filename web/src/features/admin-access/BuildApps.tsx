@@ -1,6 +1,6 @@
 import { Switch } from '@keboola/design'
 import { useState } from 'react'
-import { AppLink, Note, TagChip } from '../../patterns'
+import { AppLink, Note, TagChip, matchesAllTerms } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGrant, OverviewGroup } from './api'
 import { isEveryoneScoped, orderedGroups } from './groups'
@@ -101,22 +101,29 @@ export function BuildAppsSwitch({
 export function WhoBuildsApps({
   overview,
   client,
+  term,
   refresh,
   onClose,
 }: {
   overview: AccessOverview
   client: AccessApi
+  term: string
   refresh: () => Promise<unknown>
   onClose: () => void
 }) {
   const { busy, toggle, holds } = useBuildAppsToggle(overview, client, refresh)
-  const groups = orderedGroups(overview.groups).filter((g) => !g.is_system && !g.is_everyone)
+  const all = orderedGroups(overview.groups).filter((g) => !g.is_system && !g.is_everyone)
+  const groups = term.trim()
+    ? all.filter((g) => matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()))
+    : all
   return (
     <Note tone="neutral" heading="Who can build apps" onDismiss={onClose} dismissLabel="Close">
       {everyoneBuildsApps(overview) ? (
         <EveryoneBuilds overview={overview} />
-      ) : groups.length === 0 ? (
+      ) : all.length === 0 ? (
         'No groups yet. Create a group, then let it build apps.'
+      ) : groups.length === 0 ? (
+        'No group matches your search.'
       ) : (
         <>
           {groups.map((group) => {

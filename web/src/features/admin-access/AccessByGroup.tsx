@@ -133,6 +133,7 @@ export function AccessByGroup({
             <WhoBuildsApps
               overview={overview.data}
               client={client}
+              term={term}
               refresh={refresh}
               onClose={() => onSearch({ capability: undefined })}
             />
