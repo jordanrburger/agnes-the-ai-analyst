@@ -4749,6 +4749,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many times an agent may ask a contact about one task.",
     },
+    "autonomous_agent.task_wait_max_days": {
+        "label": "Days ahead an agent may pause its task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The furthest an agent may put off its own task with task_wait; a later time is refused.",
+    },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",
         "area": "server",

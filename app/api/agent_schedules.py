@@ -976,13 +976,13 @@ def require_live_chat(session_id: str) -> None:
         )
 
 
-def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, bool]:
+def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, bool, str | None]:
     repo = agent_schedules_repo()
     existing = repo.get_by_name(agent["id"], name)
     if not goal:
         if existing is None:
             raise _err(404, "schedule_not_found", "Schedule not found")
-        return existing["id"], False
+        return existing["id"], False, None
     prompt = _validate_prompt(goal)
     if existing is not None:
         if existing.get("enabled"):
@@ -991,8 +991,18 @@ def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, 
                 "own_run_name_taken",
                 f"'{name}' is a routine that runs on its own cadence; give the new work another name",
             )
+        latest = agent_runs_repo().latest_for_trigger("schedule", existing["id"])
+        if latest is not None and latest.get("status") in _IN_FLIGHT:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "run_in_progress",
+                    "message": "This schedule is already running. Wait for that run to finish.",
+                    "run_id": latest["id"],
+                },
+            )
         repo.update(existing["id"], prompt=prompt)
-        return existing["id"], False
+        return existing["id"], False, str(existing.get("prompt") or "")
     if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
         raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
     schedule_id = str(uuid.uuid4())
@@ -1007,7 +1017,7 @@ def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, 
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
-    return schedule_id, True
+    return schedule_id, True, None
 
 
 @own_router.post(
@@ -1021,10 +1031,15 @@ def run_own_schedule(
     agent, _owner_id = _own_agent(principal)
     _refuse_inside_unattended_run(session_id)
     name = _validate_name(name)
-    schedule_id, created = _own_run_routine(agent, name, (payload.goal or "").strip())
+    schedule_id, created, previous_prompt = _own_run_routine(agent, name, (payload.goal or "").strip())
     row = agent_schedules_repo().get(schedule_id)
     assert row is not None
-    started = _start_manual_run(row, agent, {"id": caller_user_id, "email": caller_email})
+    try:
+        started = _start_manual_run(row, agent, {"id": caller_user_id, "email": caller_email})
+    except HTTPException:
+        if previous_prompt is not None:
+            agent_schedules_repo().update(schedule_id, prompt=previous_prompt)
+        raise
     log_safe(
         user_id=caller_user_id,
         action="agent_schedules.self_run",

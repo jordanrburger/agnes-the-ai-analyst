@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -227,9 +226,9 @@ def ensure_if_enabled(user_id: str) -> dict[str, Any] | None:
 
 
 def _operator_home_route() -> bool:
-    from app.instance_config import get_value
+    from app.instance_config import home_route_configured
 
-    return bool(os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default=None))
+    return home_route_configured()
 
 
 def home_route(user_id: str) -> str | None:

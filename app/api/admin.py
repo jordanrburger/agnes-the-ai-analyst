@@ -1267,6 +1267,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "question_reminder_working_days",
         "question_expiry_working_days",
         "max_questions_per_task",
+        "task_wait_max_days",
     ):
         rules[("autonomous_agent", key)] = (int, 1, None)
     for key, (_default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
@@ -4867,6 +4868,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 3,
             "hint": "Most questions an agent may ask about one task. Read on every call.",
+        },
+        "task_wait_max_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most days ahead an agent may pause its own task with task_wait. Read on every call.",
         },
     },
     "chat_channels": {

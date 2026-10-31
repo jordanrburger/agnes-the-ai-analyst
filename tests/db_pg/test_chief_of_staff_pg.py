@@ -120,3 +120,35 @@ def test_settings_keep_one_previous_version_and_empty_priorities_clear(tmp_path,
     assert repo.get_priorities("ag-self") == "1. Q4 plan"
     repo.set_priorities("ag-self", "  ")
     assert repo.get_priorities("ag-self") == ""
+
+
+def test_own_settings_see_an_instructions_change_and_a_failed_change_keeps_undo(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from datetime import UTC, datetime
+
+    from app.api import agent_self_settings as own
+    from src.repositories import agent_settings_versions_repo, agents_repo
+
+    agents_repo().create(
+        id="ag-own", owner_user_id="owner1", name="Own", slug="own", status="ready", system_prompt="Be brief."
+    )
+    before = own.own_settings_version("ag-own")
+    agents_repo().update("ag-own", system_prompt="Answer in Czech.")
+    assert own.own_settings_version("ag-own") != before
+    assert "Answer in Czech." in own.own_settings_turn_note("ag-own")
+
+    agent = own._with_priorities(agents_repo().get_by_id("ag-own"))
+    agent_settings_versions_repo().save("ag-own", {"tone": "kept"}, by_user_id="owner1", reason="update")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("schedules store down")
+
+    monkeypatch.setattr(own, "_replace_schedules", broken)
+    with pytest.raises(RuntimeError):
+        own._apply_keeping_undo(
+            agent, "owner1", {"system_prompt": "Changed."}, [], datetime.now(UTC), reason="update"
+        )
+    assert agents_repo().get_by_id("ag-own")["system_prompt"] == "Answer in Czech."
+    assert agent_settings_versions_repo().get_latest("ag-own")["snapshot"] == {"tone": "kept"}

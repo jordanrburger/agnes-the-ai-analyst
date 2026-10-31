@@ -257,6 +257,45 @@ def _apply(
         _replace_schedules(agent, schedules, now)
 
 
+def _snapshot_fields(snapshot: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "system_prompt": snapshot.get("instructions") or "",
+        "tone": snapshot.get("tone") or "",
+        "priorities": snapshot.get("priorities") or "",
+    }
+
+
+def _apply_keeping_undo(
+    agent: dict[str, Any],
+    owner_id: str,
+    fields: dict[str, Any],
+    schedules: list[dict[str, Any]] | None,
+    now: datetime,
+    *,
+    reason: str,
+) -> None:
+    repo = agent_settings_versions_repo()
+    kept = repo.get_latest(agent["id"])
+    before = _snapshot(agent)
+    saved = repo.save(agent["id"], before, by_user_id=owner_id, reason=reason)
+    try:
+        _apply(agent, fields, schedules, now)
+    except Exception:
+        try:
+            _apply(agent, _snapshot_fields(before), list(before["schedules"]), now)
+        finally:
+            if kept is None:
+                repo.delete(saved["id"])
+            else:
+                repo.save(
+                    agent["id"],
+                    kept["snapshot"],
+                    by_user_id=kept.get("replaced_by_user_id"),
+                    reason=str(kept.get("reason") or "update"),
+                )
+        raise
+
+
 class OwnSettingsOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -304,9 +343,7 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     schedules = _validated_schedules(payload, owner_id, now)
     if not fields and schedules is None:
         raise _err(400, "nothing_to_change", "give at least one of instructions, tone, priorities or schedules")
-    previous = _snapshot(agent)
-    agent_settings_versions_repo().save(agent["id"], previous, by_user_id=owner_id, reason="update")
-    _apply(agent, fields, schedules, now)
+    _apply_keeping_undo(agent, owner_id, fields, schedules, now, reason="update")
     changed = sorted(
         {"instructions" if k == "system_prompt" else k for k in fields}
         | ({"schedules"} if schedules is not None else set())
@@ -335,14 +372,9 @@ def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_
         )
     now = datetime.now(UTC)
     snapshot = previous["snapshot"]
-    current = _snapshot(agent)
-    repo.save(agent["id"], current, by_user_id=owner_id, reason="undo")
-    fields = {
-        "system_prompt": snapshot.get("instructions") or "",
-        "tone": snapshot.get("tone") or "",
-        "priorities": snapshot.get("priorities") or "",
-    }
-    _apply(agent, fields, list(snapshot.get("schedules") or []), now)
+    _apply_keeping_undo(
+        agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []), now, reason="undo"
+    )
     log_safe(
         user_id=owner_id,
         action="agent.self_setup.undo",
@@ -396,16 +428,28 @@ def own_settings_summary(agent_id: str) -> str:
     return _clip(" ".join(parts), SUMMARY_MAX)
 
 
+def _own_instructions(agent_id: str) -> str:
+    agent = agents_repo().get_by_id(agent_id) or {}
+    return str(agent.get("system_prompt") or "").strip()
+
+
 def own_settings_version(agent_id: str) -> str:
     summary = own_settings_summary(agent_id)
-    return "empty" if not summary else hashlib.sha256(summary.encode("utf-8")).hexdigest()[:16]
+    if not summary:
+        return "empty"
+    material = summary + "\n" + _own_instructions(agent_id)
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
 def own_settings_turn_note(agent_id: str) -> str:
     summary = own_settings_summary(agent_id)
     if not summary:
         return ""
-    return "[Your setup changed. This replaces every earlier description of your setup.]\n" + summary + "\n"
+    note = "[Your setup changed. This replaces every earlier description of your setup.]\n" + summary + "\n"
+    instructions = _own_instructions(agent_id)
+    if instructions:
+        note += "[Your instructions now read as follows; they replace your earlier instructions.]\n" + instructions + "\n"
+    return note
 
 
 __all__ = [

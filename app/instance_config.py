@@ -767,6 +767,14 @@ def get_slack_transport() -> str:
     return value
 
 
+def _configured_home_route() -> str | None:
+    return os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default=None)
+
+
+def home_route_configured() -> bool:
+    return bool((_configured_home_route() or "").strip())
+
+
 def get_home_route() -> str:
     """Path that ``/`` redirects to for an authenticated user.
 
@@ -786,7 +794,7 @@ def get_home_route() -> str:
     ``/dashboard`` keeps such configs working — on the rail layout the
     dashboard itself forwards to the working chat or My Stack.
     """
-    raw = os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default="/dashboard")
+    raw = _configured_home_route() or "/dashboard"
     route = (raw or "").strip()
     if not route.startswith("/") or route.startswith("//"):
         return "/dashboard"
