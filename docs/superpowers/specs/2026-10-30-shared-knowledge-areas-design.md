@@ -48,8 +48,9 @@ scoutctl kb unshare knowledge-base/projects/agnes --with michal@example.com
 
 Max's Scout asks; Jordan's Scout answers. What happens next depends on what the answer needs:
 
+- **Sharing is enough to ask.** Because Jordan shared `projects/agnes` with Max, Max's Scout may ask Jordan's Scout, and the answer comes only from what Jordan shared with Max. A question those notes do not answer ("is Jordan free Thursday?") gets *that isn't in what Jordan shared with you*, and Jordan is not bothered (Jordan, 31 Oct).
 - **The answer comes only from areas shared with Max:** Jordan's Scout answers on its own, citing the notes it used. Jordan sees the question and the answer afterwards.
-- **The answer would need anything else** (an unshared note, Jordan's calendar, his Slack): Jordan gets the question with a proposed answer and decides, as agent-to-agent questions already work.
+- **The answer would need anything else** (Jordan's calendar, his Slack), and Jordan's own agent-to-agent Sharing Rules accept Max: Jordan gets the question with a proposed answer and decides, as agent-to-agent questions already work. An unshared note is never used.
 - Jordan can set "always ask me first" instead, and then every answer waits for him.
 
 ## What the owner sees
@@ -114,6 +115,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 10. **Shared notes are read only where the reader is alone, and Scout treats them as the reader's private notes.** In Agnes: the reader's own Private Sessions, or their own credential outside chat. On the reader's laptop, Scout routes content from a shared note only to the reader's owner-only surfaces (#486 §4.2), as it does for their own private notes (§7). Joint conversations of several people on a share are not in this design.
 
 11. **The read log shows every note shown, never the reader's query.** A search records the paths whose snippets it returned, as a full read records its path. The owner never sees the reader's search text.
+
+12. **Sharing lets the reader ask, and the answer comes from shared notes only.** A person the owner shares with may ask the owner's agent even when the owner has no Sharing Rules. Such an answering run gets only the shared-notes tools for that asker: no connectors, no company data, no consults. A question the shared notes do not answer is declined (*that isn't in what Jordan shared with you*), without a brief to the owner. If the owner's Sharing Rules also accept the asker, the full #5753 path applies on top.
 
 **Rulings this design keeps:**
 
@@ -294,7 +297,10 @@ The exchange records every source the answering run touched: shared repository r
 
 This becomes the exchange policy's third mode, `shared_only`. It is the default for a person who has shared something with the asker. `always` stays the default otherwise. `when_needed` is unchanged and remains the person's own opt-in.
 
-A person who shares an area with Max thereby accepts questions from Max about it. That is the consent step for asking. Asking about anything else still needs the owner's exchange policy to accept Max (#5753).
+**Consent by sharing (ruling 12).** A person who shares anything with Max thereby accepts questions from Max; `409 colleague_not_accepting` no longer applies to him. Agnes cannot tell what a question is about, so the limit is on the tools, not the topic:
+
+- **Share-only asker** (the owner's exchange policy does not accept Max): the answering run is dispatched with the shared-notes tools over `RepositoryReader.shared(Max, owner, session)` and the exchange's own propose/send tools, and nothing else: no connectors, no passthrough, no `/api/query`, no consults. Every answer is therefore `shared_only` and is sent alone after the recheck (§6.2). A question the notes do not answer is declined with a fixed text and no owner brief. The owner's "always ask me" still holds.
+- **Asker the owner's policy also accepts:** the run gets the #5753 tools plus the shared reader, and §6.3's sources rule decides who sends.
 
 ### 6.4 Where shared content may flow next
 
@@ -334,7 +340,7 @@ These are the tests this work may add, under the named exceptions:
 | 0 | — | **Step 0** (§3): switch on internal Agnes, group, Jordan links and syncs, Max and Michal connect their Scouts | Jordan's OK for each step | `agnes --profile internal knowledge-repo status` shows Jordan's repository and its last push; Max's Scout lists Agnes tools |
 | S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus; pull on `pending_server_commits` and the narrower-wins conflict rule (§5.6) | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
 | A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; a member of a group on the share reads it and a former member does not; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404`; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
-| A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note gets "I don't know" or waits. Jordan's `share-reads` shows the exchange |
+| A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note, or in Jordan's calendar while his Sharing Rules do not accept Max, is declined without a brief to Jordan. Jordan's `share-reads` shows the exchange |
 | S2 | Scout | **Reader's Scout** (§7): allowlist, owner-only routing of shared content, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
 
 S1 and Step 0 can start at once. A8 waits for both. A9 waits for #5753 and A8. Agnes migrations go through the brain coordinator's queue.
@@ -347,7 +353,7 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 2. **The ceilings stand, amended by ruling 6.** The engine's default ceilings cap what a folder, and any single note in it, can share. An owner can narrow a ceiling, not widen it. People notes are never shared; meeting and thread notes only with named people.
 3. **Reading needs a private session** (now ruling 10). Shared notes are read only in the reader's own private conversations or on their own credential. That is the same boundary the owner's own reads have.
 4. ~~**No owner screen to change shares.**~~ Replaced by ruling 5: Agnes may stop a share, and writes it back to the vault; widening stays in the vault.
-5. **Sharing implies consent to questions about the shared area.** It does not open the owner's agent to other questions.
+5. **Sharing implies consent to questions** (now ruling 12), answered from the shared notes only. It does not open the owner's agent to other questions: off-scope questions are declined without the owner.
 6. **`shared_only` is a new exchange mode,** the default only between an owner and a person they share with.
 7. **Read audit shows paths, not queries** (now ruling 11, search hits included). The owner sees which notes were shown, not what the reader searched for. The reader's searches are the reader's own.
 
