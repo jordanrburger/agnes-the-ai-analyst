@@ -397,6 +397,19 @@ missing access is resolved; it cannot silently remove hidden members.
 
 ## Sharing
 
+Where focused artifact settings are enabled, **Share** takes you to the inline
+**Sharing** section. Choose who can open the document, add people or groups,
+and set their roles. **Save sharing** saves the requested changes; **Cancel**
+discards your edits. Adding a person or group keeps the audience and everyone
+already listed. Changing the audience requires selecting a different option.
+Removing a direct role does not remove access through a group or a broader
+audience.
+
+While you edit, the right-hand summary shows saved access and **After saving**
+describes your proposed changes. Copying a link uses saved access, including
+when edits are pending. If saving partly fails, check the refreshed current
+access before retrying. Comment rules remain available in **Comment settings**.
+
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the
 **People & access** section). Give groups — or, as the owner, individual
 people — one of three roles:

@@ -8,6 +8,7 @@ export interface ReachCardProps {
   canShare: boolean
   canChangeData: boolean
   onShare?: () => void
+  hideAudience?: boolean
 }
 
 const KEY = 'tw:m-0 tw:text-xs tw:font-semibold tw:uppercase tw:text-muted-foreground'
@@ -18,24 +19,29 @@ export function ReachCard({
   canShare,
   canChangeData,
   onShare,
+  hideAudience = false,
 }: ReachCardProps) {
   const problems = reach.checks.filter((check) => check.tone !== 'ok')
   const fine = reach.checks.filter((check) => check.tone === 'ok')
   return (
     <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
-      <div>
-        <p className={KEY}>Who can open it</p>
-        <p className="tw:m-0 tw:font-semibold">{reach.who.text}</p>
-        {reach.who.detail && <p className="tw:m-0 tw:text-muted-foreground">{reach.who.detail}</p>}
-        {canShare &&
-          (onShare ? (
-            <Button variant="inline" onClick={onShare}>
-              Change sharing
-            </Button>
-          ) : (
-            <AppLink href="#pd-access">Change sharing</AppLink>
-          ))}
-      </div>
+      {!hideAudience && (
+        <div>
+          <p className={KEY}>Who can open it</p>
+          <p className="tw:m-0 tw:font-semibold">{reach.who.text}</p>
+          {reach.who.detail && (
+            <p className="tw:m-0 tw:text-muted-foreground">{reach.who.detail}</p>
+          )}
+          {canShare &&
+            (onShare ? (
+              <Button variant="inline" onClick={onShare}>
+                Change sharing
+              </Button>
+            ) : (
+              <AppLink href="#pd-access">Change sharing</AppLink>
+            ))}
+        </div>
+      )}
       <div>
         <p className={KEY}>Live data</p>
         <p className="tw:m-0">{reach.data.text}</p>
@@ -66,8 +72,8 @@ export function ReachCard({
           ))}
         </div>
       )}
-      {reach.password_badge && <p className="tw:m-0">{reach.password_badge}</p>}
-      {reach.password_inert_note && (
+      {!hideAudience && reach.password_badge && <p className="tw:m-0">{reach.password_badge}</p>}
+      {!hideAudience && reach.password_inert_note && (
         <p className="tw:m-0 tw:text-muted-foreground">{reach.password_inert_note}</p>
       )}
     </div>
