@@ -29,7 +29,8 @@ scoutctl kb shares
 scoutctl kb unshare knowledge-base/projects/agnes --with michal@example.com
 ```
 
-- The marking lives **in the vault**, in Scout's privacy settings, and travels with every sync. Agnes only enforces it (Jordan, 30 Oct).
+- The marking lives **in the vault**, in Scout's privacy settings, and travels with every sync (Jordan, 30 Oct).
+- Agnes can **stop** a share too, never widen one. On Jordan's repository page, "stop sharing `projects/agnes` with Michal" takes effect at once, and Agnes writes the change back into the vault for the laptop to pick up (Jordan, 31 Oct).
 - A single note can also be shared, or kept out of a shared folder, in its own frontmatter.
 - **Private always wins.** A note marked private, anything under `personal/`, and anything kept on the laptop is never shared, whatever folder it sits in.
 - Only some kinds of folders can be shared at all: projects, topics, the entity notes of the ontology, and the research queue. People notes, meeting transcripts, the daily action items and the session logs mix work and personal detail in the same paragraph. They cannot be shared by folder (Scout #486 §12.3).
@@ -82,9 +83,17 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 
 **Jordan, 30 Oct 2026 (binding):**
 
-1. **The marking lives in the vault.** A Scout command writes it into the vault's privacy overlay. Agnes reads it from each pushed commit and enforces it. Agnes offers no screen that changes what is shared.
+1. **The marking lives in the vault.** A Scout command writes it into the vault's privacy overlay. Agnes reads it from each pushed commit and enforces it. ~~Agnes offers no screen that changes what is shared.~~ Amended 31 Oct, see below.
 2. **Answers from shared areas only are sent without the owner.** An answer whose content comes only from notes shared with the asker is sent by the owner's agent alone. An answer that used anything else waits for the owner. The owner may choose "always ask me", and then every answer waits.
 3. **Copies are accepted.** What a reader has read cannot be recalled. Un-sharing stops future reads only, and the share command says so.
+
+**Jordan, 31 Oct 2026 (binding), from the review of this design:**
+
+4. **Rulings 2 and 3 confirmed as written.**
+5. **Agnes may narrow a share, never widen one** (amends ruling 1). The vault stays the source of truth. Jordan: *"I don't think we should completely prevent it from being managed in Agnes. It just means we would need some clarity on how we would handle event based syncing."* So:
+   - An owner-only Agnes action stops a share (a folder, or one person on it). Agnes enforces it from that moment, before any sync.
+   - Agnes writes the narrowing back into the vault's `privacy:` overlay as a server-made commit under the Repository Writer Lease, as it already does for Local-Only Paths (Scout in Agnes §4.2), and tells the owner's Scout to pull (§5.6).
+   - Widening, a new folder or a new person, stays the `scoutctl kb share` command, with its note preview, ceiling check and copy warning.
 
 **Rulings this design keeps:**
 
@@ -212,6 +221,7 @@ Anything else is invisible. A search returns no hit, a read answers `404`, and a
 |---|---|---|
 | `my_shares()`: folders, people, note counts, notes excluded as private | `GET /api/v1/me/knowledge-repository/shares` | `agnes knowledge-repo shares` |
 | `my_share_reads(since?, person?)`: who read what, when, through which surface | `GET /api/v1/me/knowledge-repository/share-reads` | `agnes knowledge-repo share-reads` |
+| `my_share_stop(folder, person?)`: stop a share, never widen (§5.6) | `POST /api/v1/me/knowledge-repository/shares/stop` | `agnes knowledge-repo shares stop` |
 
 The owner's view is also a section of the owner's repository page in the web app, built from the patterns catalogue.
 
@@ -225,6 +235,15 @@ The owner's view is also a section of the owner's repository page in the web app
 
 - `knowledge_repository_sharing`: rollout, default off, needs `knowledge_repository`, Postgres only (typed `501` on DuckDB).
 - No new `instance.yaml` key. The owner's opt-in is `federation.enabled` in their own vault.
+
+### 5.6 Narrowing from Agnes (ruling 5)
+
+- **The action.** `shares/stop` takes a folder from the owner's current effective shares and optionally one person. It can only remove: a request that would add a folder, a person or a wider scope is refused `422 share_widen_in_vault_only`. Owner only, on the owner's own credential or in their own Private Session; no admin path.
+- **At once.** Agnes records the narrowing in `knowledge_repository_share_stops` (owner, glob, person or all, created_at, written_sha). The shared reader (§5.2) applies every stop that has not yet been written back, on top of the indexed labels. So the stop is in force from the next read, before any sync.
+- **Write-back.** A worker job takes the Repository Writer Lease and commits the narrowed `federation_defaults` entry into the `privacy:` overlay of `scout-config.yaml` as a server-made commit, with the same author and message format as a Local-Only Path commit. After the index of that commit shows the narrower label, the stop row is marked written and stops being applied by hand. If the lease is held, the job retries, and the stop stays in force meanwhile.
+- **Telling Scout.** The owner's repository status (`knowledge_repository_status`, already read by Scout at sync) gains `pending_server_commits`. Scout pulls before its next write when it is non-zero. A laptop that is asleep loses nothing: Agnes already enforces the stop.
+- **A conflict.** If the laptop edited the `privacy:` block before pulling, Scout's sync refuses the merge and asks the owner to keep the narrower of the two. It never resolves a sharing conflict by widening.
+- **Audit.** `knowledge_repository.share_stopped` (owner, glob, person, surface).
 
 ## 6. Agnes: asking the owner's Scout (slice A9)
 
@@ -288,8 +307,8 @@ These are the tests this work may add, under the named exceptions:
 | # | Repo | Slice | Needs | Done when |
 |---|---|---|---|---|
 | 0 | — | **Step 0** (§3): switch on internal Agnes, group, Jordan links and syncs, Max and Michal connect their Scouts | Jordan's OK for each step | `agnes --profile internal knowledge-repo status` shows Jordan's repository and its last push; Max's Scout lists Agnes tools |
-| S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
-| A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404` |
+| S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus; pull on `pending_server_commits` and the narrower-wins conflict rule (§5.6) | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
+| A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404`; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
 | A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note gets "I don't know" or waits. Jordan's `share-reads` shows the exchange |
 | S2 | Scout | **Reader's Scout** (§7): allowlist, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
 
@@ -302,7 +321,7 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 1. **People only.** `group:` and `org` principals stay stored but admit nobody in this design. Groups need a design for leaving a group and for paused members; nobody asked for them yet.
 2. **The ceilings stand.** The engine's default ceilings (#486 §12.3) cap what a folder can share. An owner can narrow a ceiling, not widen it, so people notes and meeting transcripts are never shared by folder.
 3. **Reading needs a private session.** Shared notes are read only in the reader's own private conversations or on their own credential. That is the same boundary the owner's own reads have.
-4. **No owner screen to change shares.** Agnes shows shares and reads, but changes come only from the vault (ruling 1), so the vault stays the one source of truth.
+4. ~~**No owner screen to change shares.**~~ Replaced by ruling 5: Agnes may stop a share, and writes it back to the vault; widening stays in the vault.
 5. **Sharing implies consent to questions about the shared area.** It does not open the owner's agent to other questions.
 6. **`shared_only` is a new exchange mode,** the default only between an owner and a person they share with.
 7. **Read audit shows paths, not queries.** The owner sees which notes were read, not what the reader searched for. The reader's searches are the reader's own.
@@ -319,4 +338,4 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 - Write access of any kind to another person's repository.
 - Publishing outside the instance.
 - Recalling copies from a reader's laptop.
-- An Agnes screen that changes what is shared.
+- An Agnes action that widens what is shared (ruling 5).
