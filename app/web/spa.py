@@ -102,6 +102,7 @@ from app.web.router import (
 )
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
+from src.request_memo import request_memo_scope
 
 log = logging.getLogger(__name__)
 
@@ -1760,6 +1761,17 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
     )
 
 
+def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
+    app_routes = app.router.routes
+    param_paths = tuple(r.path for r in routes if "{" in r.path)
+    key = (len(app_routes), param_paths)
+    cached = getattr(app.state, "spa_literal_siblings", None)
+    if cached is None or cached[0] != key:
+        cached = (key, {path: literal_siblings(app_routes, path) for path in param_paths})
+        app.state.spa_literal_siblings = cached
+    return cached[1]
+
+
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: bool = False) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
     if layout:
@@ -2133,7 +2145,7 @@ def render_shell(
     # one is ignored downstream, and skipping the read for it would hide a built
     # bundle behind the missing-build notice.
     dev_server = dev_server_from_env()
-    siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
+    siblings = literal_siblings_map(request.app, routes)
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
     one_document = react_chrome and ctx.get("nav_style") != "topbar"
@@ -2210,7 +2222,9 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     param = params[0] if params else None
     splat = is_splat(route.path)
 
-    async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
+    async def handler(
+        request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
+    ) -> Response:
         if route.session_only:
             if user is None:
                 if bearer_token(request.headers.get("authorization", "")):
