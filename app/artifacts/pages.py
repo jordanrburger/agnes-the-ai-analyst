@@ -757,8 +757,27 @@ site is not affected.</p>
     )
 
 
+def collection_return_path(parent: dict[str, str]) -> str:
+    href = "/p/" + quote(parent["share_id"], safe="")
+    query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
+    if "position" in parent:
+        query["collection_position"] = parent["position"]
+    return href + ("?" + urlencode(query) if query else "")
+
+
+def collection_context_query(parent: dict[str, str]) -> dict[str, str]:
+    query = {"collection": parent["share_id"]}
+    query.update({"collection_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent})
+    return query
+
+
 def collection_reader_script_tag(
-    share_id: str, *, parent: dict[str, str] | None, authored_home: bool, index_home: bool = False
+    share_id: str,
+    *,
+    parent: dict[str, str] | None,
+    authored_home: bool,
+    index_home: bool = False,
+    home_title: str | None = None,
 ) -> str:
     attrs = f' data-share="{html.escape(share_id, quote=True)}"'
     if authored_home:
@@ -767,16 +786,17 @@ def collection_reader_script_tag(
         attrs += ' data-index-home="1"'
     back = ""
     if parent is not None:
-        href = "/p/" + quote(parent["share_id"], safe="")
-        query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
-        if "position" in parent:
-            query["collection_position"] = parent["position"]
-        if query:
-            href += "?" + urlencode(query)
         back = (
-            '<nav class="pubcollection-return" aria-label="Collection">'
-            f'<a href="{html.escape(href, quote=True)}">'
+            '<nav class="pubcollection-return" aria-label="Collection" data-agnes-chrome="">'
+            '<span class="pubcollection-label">Collection</span>'
+            f'<a href="{html.escape(collection_return_path(parent), quote=True)}">'
             f"Back to {html.escape(parent['title'])}</a></nav>"
+        )
+    elif home_title is not None:
+        back = (
+            '<nav class="pubcollection-return" aria-label="Collection" data-agnes-chrome="">'
+            '<span class="pubcollection-label">Collection homepage</span>'
+            f'<a href="/p/{quote(share_id, safe="")}">{html.escape(home_title)}</a></nav>'
         )
     return back + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
 
@@ -866,7 +886,9 @@ def collection_index_page(
         f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
         f"{''.join(groups)}{empty}</div>"
         f"{partial}{navigation}</main>"
-        + collection_reader_script_tag(share_id, parent=parent, authored_home=False, index_home=True)
+        + collection_reader_script_tag(
+            share_id, parent=parent, authored_home=False, index_home=True, home_title=str(projection["title"])
+        )
     )
     css = """
 .pubindex { padding-bottom: 8rem; }
@@ -916,6 +938,9 @@ def reader_menu_script_tag(
     edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
+    collection_parent: dict[str, str] | None = None,
+    collection_home: bool = False,
+    copy_path: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1022,6 +1047,13 @@ def reader_menu_script_tag(
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
         attrs += ' data-numbers="1"'
+    if collection_parent is not None:
+        attrs += f' data-collection-title="{html.escape(collection_parent["title"], quote=True)}"'
+        attrs += f' data-collection-return="{html.escape(collection_return_path(collection_parent), quote=True)}"'
+    if collection_home:
+        attrs += ' data-collection-home="1"'
+    if copy_path:
+        attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
     return attrs + "></script>"
 
 

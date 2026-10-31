@@ -5275,7 +5275,13 @@ checks the collection through reader-host access policy and verifies current
 direct membership. Invalid optional context leaves the authorized standalone
 document available without protected parent metadata. The context never
 supplies member permissions or a password grant. Return navigation works
-independently of the optional reader menu.
+independently of the optional reader menu. The reader menu uses the same
+validated parent context and identifies collection homepages. Copy-link,
+AI-copy and management links are built from the shown version and the
+validated navigation context; arbitrary query parameters and URL-fragment
+form state are not propagated. Management independently matches any incoming
+collection identifier against authorized collection memberships before
+showing a parent title or navigation link.
 
 Ordinary same-reader-host artifact anchors in an authored collection homepage
 gain this context without exposing a reader-private member list to author

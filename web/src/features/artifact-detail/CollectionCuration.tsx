@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Select } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { AppLink, ConfirmAction, EditableRows, Note, StateView, TitleCell } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
@@ -15,11 +15,17 @@ export function CollectionCuration({
   artifactId,
   readerUrl,
   members,
+  onRemove,
+  onDirtyChange,
+  membershipBusy,
 }: {
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
   members: Members | undefined
+  onRemove: (member: { id: string; title: string }) => void
+  onDirtyChange: (dirty: boolean) => void
+  membershipBusy: boolean
 }) {
   const curation = useQuery({
     queryKey: ['artifact-detail', artifactId, 'collection-curation'],
@@ -45,6 +51,9 @@ export function CollectionCuration({
       artifactId={artifactId}
       readerUrl={readerUrl}
       members={members}
+      onRemove={onRemove}
+      onDirtyChange={onDirtyChange}
+      membershipBusy={membershipBusy}
       reload={async () => {
         const result = await curation.refetch()
         if (result.error) throw result.error
@@ -61,6 +70,9 @@ function CurationDraft({
   readerUrl,
   members,
   reload,
+  onRemove,
+  onDirtyChange,
+  membershipBusy,
 }: {
   latest: Curation
   client: ArtifactDetailApi
@@ -68,6 +80,9 @@ function CurationDraft({
   readerUrl: string | null | undefined
   members: Members | undefined
   reload: () => Promise<Curation>
+  onRemove: (member: { id: string; title: string }) => void
+  onDirtyChange: (dirty: boolean) => void
+  membershipBusy: boolean
 }) {
   const id = useId()
   const cache = useQueryClient()
@@ -83,6 +98,10 @@ function CurationDraft({
     rowDirty ||
     draft.home_mode !== baseline.home_mode ||
     draft.index_layout !== baseline.index_layout
+  useEffect(() => {
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
   const stale =
     conflict || latest.revision !== baseline.revision || latest.incarnation !== baseline.incarnation
   const partial =
@@ -128,7 +147,7 @@ function CurationDraft({
       }
     },
   })
-  const busy = save.isPending || refresh.isPending
+  const busy = save.isPending || refresh.isPending || membershipBusy
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <LeaveGuard dirty={dirty} />
@@ -192,7 +211,7 @@ function CurationDraft({
       {partial && (
         <Note tone="neutral">
           Some members are unavailable. Group, order and Home Page settings cannot be saved until
-          you can access every member. Individual membership actions remain available below.
+          you can access every member. You can still open, manage or remove accessible members from the rows below.
         </Note>
       )}
       <EditableRows
@@ -216,6 +235,22 @@ function CurationDraft({
               'Unavailable artifact'
             )
           },
+        }}
+        rowActions={(row) => {
+          const member = members?.data.find((item) => item.id === row.id)
+          return member ? (
+            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+              <AppLink href={`/artifacts/${encodeURIComponent(member.id)}`}>Manage</AppLink>
+              <Button
+                variant="danger"
+                size="small"
+                disabled={busy || dirty}
+                onClick={() => onRemove({ id: member.id, title: member.title })}
+              >
+                Remove
+              </Button>
+            </div>
+          ) : null
         }}
         columns={[
           {
@@ -270,8 +305,11 @@ function CurationDraft({
           }))
         }}
         disabled={busy || partial}
-        empty="No artifacts added yet. Add an artifact below, then assign a group or change its order."
+        empty="No artifacts added yet. Use Add documents, then assign a group or change the order."
       />
+      {dirty && (
+        <Note tone="neutral">Save or discard your changes before adding or removing documents.</Note>
+      )}
       {(save.error || refresh.error) && (
         <Note
           tone="neutral"

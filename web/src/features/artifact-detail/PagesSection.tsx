@@ -265,8 +265,12 @@ export function PagesSection({
   })
   return (
     <>
+      <Note tone="neutral">
+        Pages are additional Markdown notes inside this document and share its access. To link
+        independent documents with their own addresses and permissions, use Artifact Collections.
+      </Note>
       <IndexSection
-        title="Pages"
+        title="Pages in this document"
         query={pages}
         search={{
           label: 'Find a page',
@@ -289,8 +293,8 @@ export function PagesSection({
         }
         empty={
           canEdit
-            ? 'No subpages yet. Create a page for your research, plan or journal.'
-            : 'No subpages yet. An editor can create one.'
+            ? 'No internal pages yet. Create a Markdown note within this document.'
+            : 'No internal pages yet. An editor can add a Markdown note here.'
         }
         body={{
           messages: {

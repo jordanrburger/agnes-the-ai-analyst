@@ -56,7 +56,7 @@ options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
 and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
 `select` columns that sees every row so a clash between rows is caught before
 `onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
-`removable` gives each row a Remove button and drops removed rows from the
+`rowActions` adds independent open/manage actions without enabling disabled edit cells; `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
 fresh array per render), and `onDirtyChange` feeds the page's leave warning. Pass `search` (`value`,
@@ -134,6 +134,8 @@ the server (a paginated one) passes `server: true` instead of `searchText` and
 the pattern renders the box without filtering. Every list needs a `search`
 unless `web/ux-exemptions.json` exempts its file
 (`.claude/rules/ux-principles.md` → `list-quick-filter`).
+
+ResourcePicker server search may return `{ items, total, nextOffset }` for paginated results; the shared picker keeps selections while loading further pages and shows a Load more action. Existing array-returning searches remain supported. Never discard continuation metadata from a bounded resource search.
 
 ## Buttons: one style per job
 

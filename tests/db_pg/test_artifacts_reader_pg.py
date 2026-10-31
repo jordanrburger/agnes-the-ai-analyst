@@ -199,6 +199,7 @@ def test_optional_collection_never_challenges_or_grants_member_authority(
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
     parent, _ = reader_collection
     member = published["artifact"]
+    published["repo"].update_settings(member["id"], reader_menu=True)
     path = f"/p/{member['share_id']}?collection={parent['share_id']}"
     for query in (
         "collection=https%3A%2F%2Funtrusted.invalid",
@@ -399,12 +400,14 @@ def test_reader_cover_variants_are_real_and_reauthorize_before_cache(client, pub
     assert client.get(path, params={"w": 480}).content == original.content
 
 
-def test_collection_return_position_and_page_are_bounded_presentation_hints(client, published, reader_collection):
+@pytest.mark.parametrize("suffix", ["", "/v/1"])
+def test_collection_return_position_and_page_are_bounded_presentation_hints(client, published, reader_collection, suffix):
     from bs4 import BeautifulSoup
 
     parent, _ = reader_collection
     member = published["artifact"]
-    path = f"/p/{member['share_id']}"
+    published["repo"].update_settings(member["id"], reader_menu=True)
+    path = f"/p/{member['share_id']}{suffix}"
     response = client.get(
         path,
         params={
@@ -412,12 +415,31 @@ def test_collection_return_position_and_page_are_bounded_presentation_hints(clie
             "collection_position": 420,
             "collection_offset": 50,
             "collection_limit": 25,
+            "collection_q": "Pracovní cesty",
+            "secret": "must-not-be-copied",
         },
     )
     anchor = BeautifulSoup(response.text, "html.parser").select_one('nav[aria-label="Collection"] a')
     destination = urlsplit(anchor["href"])
     assert destination.path == f"/p/{parent['share_id']}"
-    assert parse_qs(destination.query) == {"offset": ["50"], "limit": ["25"], "collection_position": ["420"]}
+    assert parse_qs(destination.query) == {
+        "offset": ["50"],
+        "limit": ["25"],
+        "q": ["Pracovní cesty"],
+        "collection_position": ["420"],
+    }
+    menu = BeautifulSoup(response.text, "html.parser").select_one('script[src="/_static/reader-menu.js"]')
+    assert menu["data-collection-title"] == parent["title"]
+    assert menu["data-collection-return"] == anchor["href"]
+    copied = urlsplit(menu["data-copy-path"])
+    assert copied.path == path
+    assert parse_qs(copied.query) == {
+        "collection": [parent["share_id"]],
+        "collection_offset": ["50"],
+        "collection_limit": ["25"],
+        "collection_q": ["Pracovní cesty"],
+        "collection_position": ["420"],
+    }
     invalid = client.get(
         path,
         params={

@@ -1785,7 +1785,16 @@ def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
     return user_may_start_chat(request.app, ctx.user)
 
 
-def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) -> bytes | None:
+def _menu_tail(
+    ctx: ReaderContext,
+    request: Request,
+    number: int | None = None,
+    *,
+    head: bool = False,
+    collection_parent: dict[str, str] | None = None,
+    collection_home: bool = False,
+    copy_path: str | None = None,
+) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
@@ -1866,6 +1875,14 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
                     edit_label = (
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
+    if collection_parent is not None and manage_url:
+        manage_url += "?" + urlencode(pages.collection_context_query(collection_parent))
+    if copy_path is None:
+        copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
+        if number is not None and not head:
+            copy_path += f"/v/{int(number)}"
+        if collection_parent is not None:
+            copy_path += "?" + urlencode(pages.collection_context_query(collection_parent))
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1884,6 +1901,9 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         edit_label=edit_label,
         brand=get_instance_brand_short(),
         numbers=_has_verifiable_numbers(ctx),
+        collection_parent=collection_parent,
+        collection_home=collection_home,
+        copy_path=copy_path,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2238,11 +2258,16 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     ``head`` marks the head route ``/p/{s}``, the only one where
     ``presentation="start"`` auto-enters.
     """
+    from src.repositories import artifact_collections_repo
+
+    enabled = collection_reader_enabled()
+    parent = resolve_collection_context(request, ctx) if enabled else None
+    home = artifact_collections_repo().get(ctx.artifact_id) if head and enabled else None
     parts = [
         part
         for part in (
-            _collection_tail(ctx, request, head=head),
-            _menu_tail(ctx, request, number),
+            _collection_tail(ctx, parent=parent, home=home),
+            _menu_tail(ctx, request, number, head=head, collection_parent=parent, collection_home=home is not None),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
             _data_tail(ctx, number),
@@ -2252,19 +2277,14 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     return b"".join(parts) if parts else None
 
 
-def _collection_tail(ctx: ReaderContext, request: Request, *, head: bool) -> bytes | None:
-    from src.repositories import artifact_collections_repo
-
-    if not collection_reader_enabled():
-        return None
-    parent = resolve_collection_context(request, ctx)
-    home = artifact_collections_repo().get(ctx.artifact_id) if head else None
+def _collection_tail(ctx: ReaderContext, *, parent: dict[str, str] | None, home: dict | None) -> bytes | None:
     if parent is None and home is None:
         return None
     tag = pages.collection_reader_script_tag(
         str(ctx.artifact["share_id"]),
         parent=parent,
         authored_home=home is not None and home.get("home_mode", "authored") == "authored",
+        home_title=str(ctx.artifact.get("title") or "Collection") if home is not None else None,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2355,18 +2375,26 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             body += f"\n[Next documents](<{following}>)\n"
         response: Response = PlainTextResponse(body, media_type="text/markdown; charset=utf-8")
     else:
-        response = HTMLResponse(
-            pages.collection_index_page(
-                projection,
-                share_id=str(ctx.artifact["share_id"]),
-                previous=previous,
-                following=following,
-                markdown_url=markdown_url,
-                parent=parent,
-                q=q,
-                filter_url=url(0, "html", ""),
-            )
+        body = pages.collection_index_page(
+            projection,
+            share_id=str(ctx.artifact["share_id"]),
+            previous=previous,
+            following=following,
+            markdown_url=markdown_url,
+            parent=parent,
+            q=q,
+            filter_url=url(0, "html", ""),
         )
+        menu = _menu_tail(
+            ctx,
+            request,
+            ctx.artifact["head_version"],
+            head=True,
+            collection_parent=parent,
+            collection_home=True,
+            copy_path=url(values["offset"], "html"),
+        )
+        response = HTMLResponse(body + (menu.decode("utf-8") if menu else ""))
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "

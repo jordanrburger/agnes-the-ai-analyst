@@ -57,6 +57,7 @@ export interface EditableRowsProps<R> {
   empty?: ReactNode
   add?: EditableRowsAdd<R>
   removable?: boolean
+  rowActions?: (row: R) => ReactNode
   onSubmit?: (entries: EditableRowEntry<R>[]) => Promise<unknown>
   onChange?: (entries: EditableRowEntry<R>[], invalid: number) => void
   onDirtyChange?: (dirty: boolean) => void
@@ -189,6 +190,7 @@ export function EditableRows<R>({
   empty,
   add,
   removable = false,
+  rowActions,
   onSubmit,
   onChange,
   onDirtyChange,
@@ -328,6 +330,7 @@ export function EditableRows<R>({
                 {columns.map((column) => (
                   <th key={column.id}>{column.header}</th>
                 ))}
+                {rowActions && <th>Actions</th>}
                 {removable && (
                   <th>
                     <span className="tw:sr-only">Remove</span>
@@ -444,6 +447,7 @@ export function EditableRows<R>({
                           </Table.Cell>
                         )
                       })}
+                      {rowActions && <Table.Cell>{rowActions(row)}</Table.Cell>}
                       {removable && (
                         <Table.Cell>
                           <Button

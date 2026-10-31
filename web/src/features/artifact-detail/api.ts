@@ -169,6 +169,24 @@ export const artifactDetailApi = (api: ApiClient) => ({
       }),
     )
   },
+  searchCollectionCandidates: async (q: string, offset = 0) => {
+    const result = await unwrap(
+      api.GET('/api/artifacts', {
+        params: { query: { q, offset, limit: 25, include_trashed: false } },
+      }),
+    )
+    return {
+      items: result.data.map((item) => ({
+        id: item.id,
+        kind: 'artifact',
+        name: item.title ?? 'Untitled',
+      })),
+      total: result.total,
+      nextOffset: result.offset + result.data.length < result.total
+        ? result.offset + result.data.length
+        : null,
+    }
+  },
   searchArtifacts: async (q: string) =>
     (
       await unwrap(

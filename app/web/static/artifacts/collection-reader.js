@@ -10,23 +10,28 @@
   var style = document.createElement("style");
   style.textContent = `
 .pubcollection-return {
-  position: fixed;
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
+  position: sticky;
+  top: max(.5rem, env(safe-area-inset-top));
   z-index: 2147483097;
-  max-width: min(32rem, calc(100vw - 9rem));
-  margin: 0;
-  padding: 0;
-  font: 500 .875rem/1.4 system-ui, sans-serif;
-}
-.pubcollection-return a {
-  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  margin: 1rem;
   padding: .65rem .9rem;
   border: 1px solid var(--pubcollection-line, #d8e0ea);
   border-radius: var(--pubcollection-radius, .5rem);
   background: var(--pubcollection-panel, #ffffff);
   color: var(--pubcollection-ink, #1a2a3d);
+  font: 500 .875rem/1.4 system-ui, sans-serif;
+}
+.pubcollection-label {
+  display: block;
+  font-size: .75rem;
+  margin-bottom: .2rem;
+}
+.pubcollection-return a {
+  display: block;
+  color: inherit;
   overflow-wrap: anywhere;
   max-height: 5.6rem;
   overflow: auto;
@@ -38,7 +43,7 @@
   outline-offset: 3px;
 }
 @media (prefers-color-scheme: dark) {
-  .pubcollection-return a {
+  .pubcollection-return {
     background: var(--pubcollection-panel-dark, #121a24);
     color: var(--pubcollection-ink-dark, #e5ecf5);
     border-color: var(--pubcollection-line-dark, #4a5a6e);
@@ -47,10 +52,17 @@
 `;
   document.head.appendChild(style);
 
+  function placeNavigation() {
+    var navigation = document.querySelector(".pubcollection-return[data-agnes-chrome]");
+    if (navigation && document.body && navigation !== document.body.firstElementChild) {
+      document.body.insertBefore(navigation, document.body.firstChild);
+    }
+  }
+
   function enhance() {
     if (!home || !share) return;
     document.querySelectorAll("a[href]").forEach(function (anchor) {
-      if (anchor.hasAttribute("download") || anchor.closest(".pubcollection-return")) return;
+      if (anchor.hasAttribute("download") || anchor.closest("[data-agnes-chrome]")) return;
       var url;
       try {
         url = new URL(anchor.getAttribute("href"), document.URL);
@@ -94,8 +106,12 @@
   else window.addEventListener("load", restore, { once: true });
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", enhance, { once: true });
+    document.addEventListener("DOMContentLoaded", function () {
+      placeNavigation();
+      enhance();
+    }, { once: true });
   } else {
+    placeNavigation();
     enhance();
   }
 })();

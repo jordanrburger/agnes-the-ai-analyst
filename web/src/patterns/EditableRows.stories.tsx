@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
@@ -355,4 +355,20 @@ function FilteredDraftExample() {
 
 export const FilteredDraft: Story = {
   render: () => <FilteredDraftExample />,
+}
+
+export const IndependentRowActions: Story = {
+  render: () => (
+    <EditableRows
+      label="Collection documents"
+      rows={SOURCE.proposals}
+      rowKey={(row) => row.name}
+      rowLabel={(row) => row.name}
+      describe={{ header: 'Document', cell: (row) => row.description }}
+      columns={COLUMNS}
+      initial={(row) => ({ mode: row.suggested, exposed: row.name, schedule: '' })}
+      disabled
+      rowActions={(row) => <Button variant="secondary" size="small">Manage {row.name}</Button>}
+    />
+  ),
 }
