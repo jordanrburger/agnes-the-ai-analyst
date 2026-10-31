@@ -98,8 +98,26 @@ SETTLE_JS = """async (args) => {
   const rendered = (el) => el.checkVisibility ? el.checkVisibility({visibilityProperty: true})
     : el.getClientRects().length > 0;
   const loading = () => Array.from(document.querySelectorAll(args.placeholders)).some(rendered);
+  const lastSeen = new WeakMap();
+  const restarted = new WeakMap();
+  const nameOf = (a) => `${a.effect.pseudoElement || ''}|${a.animationName || a.transitionProperty || a.id || ''}`;
+  const isRestarted = (a) => {
+    const target = a.effect.target;
+    if (!target) return false;
+    const name = nameOf(a);
+    const seen = lastSeen.get(target) || new Map();
+    lastSeen.set(target, seen);
+    const before = seen.get(name);
+    seen.set(name, a);
+    if (before && before !== a) {
+      const names = restarted.get(target) || new Set();
+      names.add(name);
+      restarted.set(target, names);
+    }
+    return Boolean(restarted.get(target)?.has(name));
+  };
   const animating = () => document.getAnimations().filter(a => a.playState === 'running' && a.effect
-    && Number.isFinite(a.effect.getComputedTiming().endTime));
+    && Number.isFinite(a.effect.getComputedTiming().endTime)).filter(a => !isRestarted(a));
   for (;;) {
     if (!(await within(document.fonts.ready))) return 'web fonts still loading';
     while (loading()) {
