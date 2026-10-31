@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { usePaneTitleTag } from './PaneHost'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 import { withSideNav } from './SideNavPage'
@@ -77,15 +78,18 @@ function isNotFound(error: unknown): boolean {
 
 function Section({
   section,
+  titleAs,
   open,
   onOpenChange,
 }: {
   section: DetailSection
+  titleAs: 'h2' | 'h3'
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }) {
   if (section.frame === false) {
     const titled = section.title.trim() !== ''
+    const TitleTag = titleAs
     return (
       <section
         id={section.id}
@@ -95,9 +99,9 @@ function Section({
         {(titled || section.badges || section.actions) && (
           <div className="detail-page__open-head">
             {titled && (
-              <h3 id={`${section.id}-title`} className="detail-page__open-title">
+              <TitleTag id={`${section.id}-title`} className="detail-page__open-title">
                 {section.title}
-              </h3>
+              </TitleTag>
             )}
             {section.badges}
             {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
@@ -125,6 +129,7 @@ function Section({
       open={open}
       onOpenChange={onOpenChange}
       tone={section.tone}
+      titleAs={titleAs}
     >
       {section.body}
       {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
@@ -155,6 +160,7 @@ export function DetailPage<T>({
   nav,
   children,
 }: DetailPageProps<T>) {
+  const sectionTitleAs = usePaneTitleTag() === 'h1' ? 'h2' : 'h3'
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
   const [anchor, setAnchor] = useState(readAnchor)
   useEffect(() => {
@@ -218,6 +224,7 @@ export function DetailPage<T>({
               <Section
                 key={s.id}
                 section={s}
+                titleAs={sectionTitleAs}
                 open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
                 onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
               />
@@ -234,7 +241,11 @@ export function DetailPage<T>({
               }
             >
               {asideSections.map((s) => (
-                <Section key={s.id} section={{ ...s, frame: s.frame ?? false }} />
+                <Section
+                  key={s.id}
+                  section={{ ...s, frame: s.frame ?? false }}
+                  titleAs={sectionTitleAs}
+                />
               ))}
             </div>
           )}

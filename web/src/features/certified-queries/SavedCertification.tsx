@@ -65,7 +65,7 @@ export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
       )}
       {reference && (
         <>
-          <h4>Reference run</h4>
+          <h3 className="tw:text-sm">Reference run</h3>
           <FactList
             facts={[
               { label: 'Parameters', value: <code>{JSON.stringify(reference.params)}</code> },
