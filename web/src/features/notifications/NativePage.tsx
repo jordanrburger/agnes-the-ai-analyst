@@ -152,5 +152,9 @@ export function NativePage({
   }, [pane, onLocation, onLeave])
   if (access === 'pending') return <PaneSkeleton />
   if (access === 'denied') return <Unavailable report={report} />
-  return <RouterProvider key={href} router={pane} />
+  return (
+    <div className="tw:contents" data-router-pane="">
+      <RouterProvider key={href} router={pane} />
+    </div>
+  )
 }
