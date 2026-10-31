@@ -21,7 +21,7 @@ Today a person's Scout vault, which Agnes calls their **Personal Knowledge Repos
 
 ## How a person shares
 
-The owner marks an **area**, a folder of their vault, and names the people:
+The owner marks an **area**, a folder of their vault, and names people or Agnes groups they belong to:
 
 ```
 scoutctl kb share knowledge-base/projects/agnes --with max@example.com michal@example.com
@@ -101,6 +101,12 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
    - People notes, the daily action items, session logs, the review queue and the mistake audit can never be shared. The ceiling caps a note's own `federation_scope` too, so no single note under them can be opened.
    - Under `knowledge-base/sources/**`, notes with `kind: meeting` or `kind: thread` get the new ceiling `people`: named people only, never `org`. Every other source kind (email, doc, pr, other) stays `none`.
    - Transcripts are chosen note by note, or offered by `scoutctl kb share <folder> --with-sources` from the links of the folder's notes and confirmed as an explicit list. Sharing never follows links on its own.
+
+7. **People and Agnes groups; not the whole company.** `person:<email>` and `group:<id>` admit; `org` stays stored and admits nobody. How a group stays safe while admins manage its membership (§4, §5.2) is the author's call under this ruling:
+   - Scout offers only the owner's own share targets (`GET /api/sharing/groups`), Everyone excluded.
+   - Both the reader's and the owner's membership are checked on every read.
+   - The owner's shares view lists each group's current members, and a read by someone who joined after the share was made is flagged in the read log.
+8. **A reader sees who else a folder is shared with.** Max sees *Jordan's repository, shared with you and Michal Hruška*.
 
 **Rulings this design keeps:**
 
@@ -182,7 +188,8 @@ federation_defaults:
 | `scoutctl kb shares [--json]` | Effective shares: folder, people, number of notes, notes excluded as private |
 
 - An email that does not resolve to an Agnes user is refused at share time. Agnes also resolves it again at every read (§5), so a removed account admits nobody.
-- Only `person:` principals are in scope for this design. `group:` and `org` stay parsed and stored, and Agnes treats them as admitting nobody until a later design (§10).
+- `person:` and `group:` principals are in scope (ruling 7). `org` stays parsed and stored, and Agnes treats it as admitting nobody.
+- `--with` takes emails and groups. A group is offered from the owner's share targets (`GET /api/sharing/groups`, Everyone excluded) and written as `group:<id>`; the preview and `kb shares` show its current name and members.
 - Lint: a note with an effective share is a shared file (#486 §8.2), so a link or mention of a private note in it is blocked.
 - The conformance corpus (`plugin/engine/tests/fixtures/contract/privacy-corpus.json`) gains Stage 2 cases: default, ceiling cap, private override, local-only override, disabled switch, unresolvable principal, a `people` ceiling dropping `org` and `group:`, and a source note of another kind under the `sources/**` glob staying `none`.
 
@@ -203,7 +210,7 @@ A file is visible to that reader only when **all** of these hold at read time:
 
 1. the owner has the `knowledge_repository` switch available, and the instance switch `knowledge_repository_sharing` is on;
 2. the file's effective `visibility` is `normal` and it is not local-only;
-3. its effective `federation_scope` is a principal list that contains `person:<email>` where `<email>` is the reader's current, active Agnes account, compared case-insensitively;
+3. its effective `federation_scope` is a principal list that contains either `person:<email>`, where `<email>` is the reader's current, active Agnes account, compared case-insensitively, or `group:<id>` of a group the reader and the owner are both members of right now (Everyone never matches);
 4. the reader is not the owner (the owner uses the owner readers);
 5. the read is not made under view-as, an agent PAT, a service credential or a Chat Channel principal.
 
@@ -221,7 +228,7 @@ Anything else is invisible. A search returns no hit, a read answers `404`, and a
 | `shared_knowledge_search(query, owner?, path_prefix?, k?)` | `GET /api/v1/me/shared-knowledge/search` | `agnes knowledge-repo shared search` |
 | `shared_knowledge_read(owner, path, offset?)` | `GET /api/v1/me/shared-knowledge/{owner}/files/{path}` | `agnes knowledge-repo shared read` |
 
-- Every hit and every read is labelled `<owner name>'s repository, shared with you`, per the command and search UX standard.
+- Every hit and every read is labelled `<owner name>'s repository, shared with you`, per the command and search UX standard, followed by the other people and groups on that share (ruling 8): *shared with you and Michal Hruška*.
 - `owner` is an email or a user id. An owner who shares nothing with the caller is indistinguishable from an unknown one (`404 owner_not_found`).
 - The tools are read-only (MCP read-only annotations) and are advertised only when the switch is on and the caller has at least one shared note.
 
@@ -229,7 +236,7 @@ Anything else is invisible. A search returns no hit, a read answers `404`, and a
 
 | MCP tool | REST | CLI |
 |---|---|---|
-| `my_shares()`: folders, people, note counts, notes excluded as private | `GET /api/v1/me/knowledge-repository/shares` | `agnes knowledge-repo shares` |
+| `my_shares()`: folders, people, groups with their current members, note counts, notes excluded as private | `GET /api/v1/me/knowledge-repository/shares` | `agnes knowledge-repo shares` |
 | `my_share_reads(since?, person?)`: who read what, when, through which surface | `GET /api/v1/me/knowledge-repository/share-reads` | `agnes knowledge-repo share-reads` |
 | `my_share_stop(folder, person?)`: stop a share, never widen (§5.6) | `POST /api/v1/me/knowledge-repository/shares/stop` | `agnes knowledge-repo shares stop` |
 
@@ -237,7 +244,7 @@ The owner's view is also a section of the owner's repository page in the web app
 
 ### 5.4 Audit and revocation
 
-- Every shared search and read writes `knowledge_repository.shared_searched` or `knowledge_repository.shared_read` (owner, reader, path or query hash, surface, session). It is cataloged in `src/audit_events.py` and declared in `src/audit_posture.py`. The owner's `share-reads` view reads these rows; it shows paths, never the reader's query text.
+- Every shared search and read writes `knowledge_repository.shared_searched` or `knowledge_repository.shared_read` (owner, reader, path or query hash, surface, session, and the principal that admitted the reader). A read admitted through a group the reader joined after the share's commit is flagged `joined_after_share` in the owner's view. It is cataloged in `src/audit_events.py` and declared in `src/audit_posture.py`. The owner's `share-reads` view reads these rows; it shows paths, never the reader's query text.
 - **Revocation** is the read-time check itself: the label comes from the latest indexed commit and the principal resolves on every call. An `unshare` takes effect once the next sync is indexed. A deactivated reader account admits nobody at once.
 - No shared content is cached outside the index. There is nothing else to drop.
 
@@ -306,7 +313,7 @@ Through the Scout coordinator.
 
 These are the tests this work may add, under the named exceptions:
 
-- **Security property: an isolation sweep for shared reads.** It runs every shared surface (REST, CLI, MCP, and the answering run's tools) as each of: the owner, a person in scope, a person not in scope, an admin not in scope, a paused admin, view-as of a person in scope, an agent PAT, a Chat Channel principal, and a Collaborative Session seat. Only the person in scope, in their own private session or on their own credential, receives content. Everyone else receives no content, no paths and no counts.
+- **Security property: an isolation sweep for shared reads.** It runs every shared surface (REST, CLI, MCP, and the answering run's tools) as each of: the owner, a person in scope, a person not in scope, a member of a shared group, a former member of it, an admin not in scope, a paused admin, view-as of a person in scope, an agent PAT, a Chat Channel principal, and a Collaborative Session seat. Only the person in scope, in their own private session or on their own credential, receives content. Everyone else receives no content, no paths and no counts.
 - **Security property:** a private note inside a shared folder is never returned; a local-only path is never indexed.
 - **Non-obvious logic:** the Stage 2 conformance corpus, run by both classifiers.
 - **Security property:** an answer citing a path that was un-shared during the run is not sent alone.
@@ -318,7 +325,7 @@ These are the tests this work may add, under the named exceptions:
 |---|---|---|---|---|
 | 0 | — | **Step 0** (§3): switch on internal Agnes, group, Jordan links and syncs, Max and Michal connect their Scouts | Jordan's OK for each step | `agnes --profile internal knowledge-repo status` shows Jordan's repository and its last push; Max's Scout lists Agnes tools |
 | S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus; pull on `pending_server_commits` and the narrower-wins conflict rule (§5.6) | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
-| A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404`; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
+| A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; a member of a group on the share reads it and a former member does not; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404`; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
 | A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note gets "I don't know" or waits. Jordan's `share-reads` shows the exchange |
 | S2 | Scout | **Reader's Scout** (§7): allowlist, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
 
@@ -328,7 +335,7 @@ S1 and Step 0 can start at once. A8 waits for both. A9 waits for #5753 and A8. A
 
 These are the author's calls within Jordan's rulings, recorded so a reader can change them:
 
-1. **People only.** `group:` and `org` principals stay stored but admit nobody in this design. Groups need a design for leaving a group and for paused members; nobody asked for them yet.
+1. ~~**People only.**~~ Replaced by ruling 7: people and Agnes groups; `org` admits nobody.
 2. **The ceilings stand, amended by ruling 6.** The engine's default ceilings cap what a folder, and any single note in it, can share. An owner can narrow a ceiling, not widen it. People notes are never shared; meeting and thread notes only with named people.
 3. **Reading needs a private session.** Shared notes are read only in the reader's own private conversations or on their own credential. That is the same boundary the owner's own reads have.
 4. ~~**No owner screen to change shares.**~~ Replaced by ruling 5: Agnes may stop a share, and writes it back to the vault; widening stays in the vault.
@@ -344,7 +351,7 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 
 ## 12. Not in scope
 
-- Sharing with groups or the whole organisation.
+- Sharing with the whole organisation (`org`).
 - Write access of any kind to another person's repository.
 - Publishing outside the instance.
 - Recalling copies from a reader's laptop.
