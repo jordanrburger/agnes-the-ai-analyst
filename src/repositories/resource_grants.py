@@ -54,6 +54,14 @@ _PER_TYPE_COLUMN: Dict[str, str] = {
     "recipe": "resource_id_recipe",
 }
 
+_EXISTENCE_TABLE: Dict[str, str] = {
+    "table": "table_registry",
+    "data_package": "data_packages",
+    "memory_domain": "memory_domains",
+    "memory_item": "knowledge_items",
+    "recipe": "recipes",
+}
+
 
 def _refuse_edit_level(resource_type: str, access_level: Optional[str]) -> None:
     if validate_access_level(resource_type, access_level) not in (None, READ_LEVEL):
@@ -444,7 +452,14 @@ class ResourceGrantsRepository:
         return res is not None
 
     def missing_resource_ids(self, resource_type: str, resource_ids: List[str]) -> set[str]:
-        return set()
+        target = _EXISTENCE_TABLE.get(resource_type)
+        wanted = set(resource_ids)
+        if target is None or not wanted:
+            return set()
+        ids = sorted(wanted)
+        placeholders = ", ".join("?" for _ in ids)
+        rows = self.conn.execute(f"SELECT id FROM {target} WHERE id IN ({placeholders})", ids).fetchall()
+        return wanted - {row[0] for row in rows}
 
     def delete_by_resource(
         self,
