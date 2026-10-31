@@ -5189,8 +5189,8 @@ the report, and an admin, also gets its staff-only `triage` block on `GET
 switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
 `agnes issue resolve`, `agnes issue reassign`. MCP (HTTP server only, like
 the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
-`issue_reassign`. See `docs/issue-reporting.md` (Responder
-queues).
+`issue_reassign`, hidden from `tools/list` while responder queues are off.
+See `docs/issue-reporting.md` (Responder queues).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships
