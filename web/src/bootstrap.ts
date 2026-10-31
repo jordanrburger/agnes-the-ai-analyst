@@ -125,6 +125,7 @@ export const FlagsSchema = z.object({
   guards: z.record(z.string(), z.boolean()),
   not_found: z.array(z.string()),
   access: z.record(z.string(), z.boolean()),
+  requires: z.record(z.string(), z.boolean()).optional(),
   off: z.record(z.string(), FeatureOffSchema).optional(),
   off_paths: z.record(z.string(), z.object({ name: z.string(), what: z.string() })).optional(),
 })
@@ -171,6 +172,7 @@ export const BootstrapSchema = z.object({
       access: z.string().optional(),
       entity: z.string().optional(),
       redirect: z.string().optional(),
+      requires: z.string().optional(),
     }),
   ),
   flags: FlagsSchema.optional(),
