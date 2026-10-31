@@ -49,7 +49,7 @@ import atexit
 import base64
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -444,12 +444,12 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
         return None
 
 
-def post_file(row: dict[str, Any]) -> SendResult:
+def post_file(row: dict[str, Any], triage_lines: Mapping[str, str] | None = None) -> SendResult:
     """File one report on the tracker. Returns its key on success."""
     context = {k: v for k, v in (row.get("context_json") or {}).items() if k not in TRIAGE_CONTEXT_KEYS}
     if row.get("page_url"):
         context["page_url"] = row["page_url"]
-    context.update(triage_context(row))
+    context.update(triage_lines or {})
     payload: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "op": "file",
@@ -723,6 +723,14 @@ def _warn_not_linked(issue_id: str, external_id: str, current: dict[str, Any]) -
     logger.warning("issue %s was not linked to %s, which the tracker created: %s", issue_id, external_id, advice)
 
 
+def _triage_lines(row: dict[str, Any]) -> dict[str, str]:
+    try:
+        return triage_context(row)
+    except Exception:
+        logger.warning("issue %s: could not work out the triage lines; filing without them", row["id"], exc_info=True)
+        return {}
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -791,7 +799,7 @@ def _deliver_report(issue_id: str) -> bool:
         )
         return False
 
-    result = post_file(row)
+    result = post_file(row, _triage_lines(row))
     if result.ok and result.external_id:
         # The status was checked above, but `post_file` can run for 30
         # seconds and `resolve()` is free to win during it — so the link is

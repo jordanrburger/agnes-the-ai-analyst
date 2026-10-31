@@ -7,6 +7,7 @@ from typing import Any
 
 from src.issue_responders import active_rubric, live_targets, responds_to
 from src.issue_triage import (
+    DEFAULT_RESPONDER_NAME,
     MOVE_FAILED,
     MOVE_REASSIGN,
     MOVE_TRIAGE,
@@ -16,7 +17,6 @@ from src.issue_triage import (
     REFUSED_TRACKER_UNAVAILABLE,
     Responder,
     Rubric,
-    default_responder,
     load_rubric,
     resolve_responder,
     triage_on,
@@ -68,7 +68,7 @@ def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
     if responder_id is None:
         return None
     if responder_id == DEFAULT_RESPONDER_ID:
-        return default_responder(rubric).name
+        return DEFAULT_RESPONDER_NAME
     named = rubric.responder(responder_id)
     return named.name if named else responder_id
 

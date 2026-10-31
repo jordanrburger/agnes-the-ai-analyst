@@ -675,6 +675,9 @@ like an email address, this line and the next two are left out),
 creation, ISO 8601 UTC). Never a triage reason or confidence, a reassign
 reason, or an email address. The same keys in the reporter's captured context
 are dropped before sending, so a reporter cannot put words in triage's mouth.
+The lines are best effort: if they cannot be worked out (a database or
+rubric error), the report is filed without them and the sender logs a
+warning.
 
 **Who sees the history.** The report's `triage` block (current responder,
 version, moves with their reasons and actors, and the responders it can move

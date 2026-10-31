@@ -319,6 +319,8 @@ SWITCHES: tuple[Switch, ...] = (
             "on, a new issue report waits for triage from the moment it is filed, a background job "
             "assigns it a responder, and only a report assigned to the support tracker is sent there. "
             "A report the instance withholds from outside services goes straight to the coordinators. "
+            "A report sent to the support tracker names the responder triage first picked and, when a person "
+            "reassigned it there, who and when. "
             "Reports filed before the rubric was switched on are sent as before. Off: a new report is sent "
             "to the support tracker as before, a report already assigned keeps its responder, and the rubric "
             "routes answer 404. Live, read on every call."

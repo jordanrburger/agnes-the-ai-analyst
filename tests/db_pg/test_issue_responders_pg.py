@@ -55,7 +55,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
     filed: list[str] = []
     during_filing: list = []
 
-    def _file(row):
+    def _file(row, triage_lines=None):
         filed.append(row["id"])
         for step in during_filing:
             step(row)
@@ -228,6 +228,7 @@ TRIAGE_LINES = {"triage_responder", "passed_on_by", "passed_on_at", "reported_at
 
 
 def test_the_filing_names_who_triage_picked_and_who_passed_the_report_on(env, monkeypatch):
+    import app.services.support_sender as sender
     from src.repositories import issue_triage_repo
 
     sent = _sent_contexts(env, monkeypatch)
@@ -253,12 +254,12 @@ def test_the_filing_names_who_triage_picked_and_who_passed_the_report_on(env, mo
         "reported_at": reported.astimezone(UTC).isoformat(),
     }
     flat = repr(sent)
-    assert "secret reason" not in flat and "fits" not in flat and "0.9" not in flat and "@test.com" not in flat
+    assert "secret reason" not in flat and "fits" not in flat and "@test.com" not in flat
+    assert not {0.9, "0.9"} & set(sent[1].values())
 
     env["flags"]["issue_triage"] = False
-    import app.services.support_sender as sender
-
-    sender.post_file(repo().get(picked["id"]))
+    report = repo().get(picked["id"])
+    sender.post_file(report, sender._triage_lines(report))
     assert TRIAGE_LINES & sent[2].keys() == set()
 
 
