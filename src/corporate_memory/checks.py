@@ -40,21 +40,23 @@ def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, ch
 
 def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict], list[str]]:
     from src.repositories import improvement_proposals_repo, memory_checks_repo
+    from src.session_analysis.skill_checks import checked_target_kinds
 
     proposals, checks = improvement_proposals_repo(), memory_checks_repo()
     eligible: list[dict] = []
     skipped: list[str] = []
+    kinds = checked_target_kinds()
     for proposal_id in dict.fromkeys(proposal_ids):
         proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
         status = (proposal or {}).get("status")
-        if proposal is None or (proposal.get("target_kind") or "memory") != "memory":
+        if proposal is None or (proposal.get("target_kind") or "memory") not in kinds:
             skipped.append(proposal_id)
         elif status == "drafted":
             eligible.append(proposal)
         elif (
             status in ("unverified", "verified")
             and _rerun_allowed(proposal_id, checks.latest_evaluation(proposal_id, reader=MemoryReader.organisation()), config, checks)
-            and proposals.requeue_for_evaluation(proposal_id, statuses=("unverified", "verified"))
+            and proposals.requeue_for_evaluation(proposal_id, statuses=("unverified", "verified"), target_kinds=kinds)
         ):
             eligible.append(proposals.get(proposal_id, reader=MemoryReader.organisation()))
         else:
@@ -64,33 +66,46 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
 
 def check_queue() -> list[dict]:
     from src.repositories import improvement_proposals_repo
+    from src.session_analysis.skill_checks import checked_target_kinds
 
     return improvement_proposals_repo().check_queue(
         waiting_reason=BUDGET_REASON,
         max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET,
         reader=MemoryReader.organisation(),
+        target_kinds=checked_target_kinds(),
     )
 
 
 def requeue_budget_waiting(limit: int) -> list[str]:
     from src.repositories import improvement_proposals_repo
+    from src.session_analysis.skill_checks import checked_target_kinds
     from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
 
     proposals = improvement_proposals_repo()
     head = [row["id"] for row in check_queue() if row["status"] == STATUS_UNVERIFIED][:limit]
-    return [pid for pid in head if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,))]
+    kinds = checked_target_kinds()
+    return [
+        pid
+        for pid in head
+        if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,), target_kinds=kinds)
+    ]
 
 
 def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
     from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
+    from src.session_analysis.skill_checks import checked_target_kinds
 
     proposals = improvement_proposals_repo()
+    kinds = checked_target_kinds()
     waiting = [
         row["id"]
         for row in proposals.check_queue(
-            waiting_reason=AUDIENCE_REASON, max_evaluations=max_evaluations, reader=MemoryReader.organisation()
+            waiting_reason=AUDIENCE_REASON,
+            max_evaluations=max_evaluations,
+            reader=MemoryReader.organisation(),
+            target_kinds=kinds,
         )
         if row["status"] == STATUS_UNVERIFIED
     ]
@@ -105,7 +120,7 @@ def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
         if (
             proposal is not None
             and check_audience(proposal.get("payload") or {}, domain_ids=domain_ids) is not None
-            and proposals.requeue_for_evaluation(proposal_id, statuses=(STATUS_UNVERIFIED,))
+            and proposals.requeue_for_evaluation(proposal_id, statuses=(STATUS_UNVERIFIED,), target_kinds=kinds)
         ):
             logger.info("memory checks: %s can now be checked; requeued", proposal_id)
             requeued.append(proposal_id)

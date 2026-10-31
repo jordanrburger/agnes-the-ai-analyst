@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
@@ -781,12 +781,29 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa.static_url("css/icon_btn.css")]},
-            {"path": "/admin/gated", "spa": True, "guard": "always_off"},
+            {
+                "path": "/admin/widgets",
+                "spa": True,
+                "stylesheets": [spa.static_url("css/icon_btn.css")],
+                "requires": "admin",
+            },
+            {"path": "/admin/gated", "spa": True, "guard": "always_off", "requires": "admin"},
             {"path": "/me", "spa": True},
-            {"path": "/admin/still-jinja", "spa": False},
-            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "always_exists"},
-            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "never_exists"},
+            {"path": "/admin/still-jinja", "spa": False, "requires": "admin"},
+            {
+                "path": "/admin/things/{thing_id}",
+                "spa": True,
+                "literal_siblings": [],
+                "entity": "always_exists",
+                "requires": "admin",
+            },
+            {
+                "path": "/admin/other-things/{thing_id}",
+                "spa": True,
+                "literal_siblings": [],
+                "entity": "never_exists",
+                "requires": "admin",
+            },
         ],
         "flags": {"guards": {}},
     }
@@ -796,11 +813,18 @@ def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest
     monkeypatch.setattr(spa, "GUARDS", {"on": lambda: True, "off": lambda: False, "broken": lambda: 1 / 0})
     monkeypatch.setattr(spa, "REQUEST_GUARDS", {"chat": lambda request, user: user is not None})
     monkeypatch.setattr(spa, "ACCESS", {"wallet": lambda user: True})
+
+    def refuse(user, conn):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    monkeypatch.setattr(spa, "REQUIRES", {"admin": refuse, "transcript_access": lambda user, conn: user})
     flags = spa.client_flags(None, PLAIN_USER)
     assert flags["guards"] == {"on": True, "off": False, "broken": False, "chat": False}
     assert flags["access"] == {"wallet": True}
+    assert flags["requires"] == {"admin": False, "transcript_access": True}
     assert flags["not_found"] == sorted(spa.NOT_FOUND_GUARDS)
     assert spa.client_flags(None, None)["access"] == {"wallet": False}
+    assert spa.client_flags(None, None)["requires"] == {"admin": False, "transcript_access": False}
 
 
 def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: pytest.MonkeyPatch) -> None:

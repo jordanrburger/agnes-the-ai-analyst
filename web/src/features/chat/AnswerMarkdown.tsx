@@ -1,4 +1,5 @@
-import { Markdown, splitSealedBlocks, withholdOpenTail } from '@keboola/design'
+import { splitSealedBlocks, withholdOpenTail } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { useLookNext } from '../../patterns'
 import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
 import { useMemo } from 'react'

@@ -16,6 +16,7 @@ _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
 _CANDIDATE_CAP = 2000
 _EMBED_DIM = 384
+DAILY_ACTION_ITEMS_PATTERN = r"(^|/)action-items(/|-[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*$)"
 
 
 def _terms(query: str) -> list[str]:
@@ -152,10 +153,13 @@ class KnowledgeRepositoryIndexPgRepository:
         with self._engine.begin() as conn:
             self._delete_paths(conn, user_id, paths)
 
-    def clear(self, user_id: str) -> None:
-        with self._engine.begin() as conn:
-            for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
-                conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
+    def clear(self, user_id: str, *, conn: Any = None) -> None:
+        if conn is None:
+            with self._engine.begin() as owned:
+                self.clear(user_id, conn=owned)
+            return
+        for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
+            conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
 
     @staticmethod
     def _delete_paths(conn: Any, user_id: str, paths: list[str]) -> None:
@@ -270,6 +274,46 @@ class KnowledgeRepositoryIndexPgRepository:
                 {"u": user_id},
             ).all()
         return [row.path for row in rows]
+
+    def capture_files(self, *, reader: RepositoryReader) -> list[dict[str, Any]]:
+        user_id = reader.require_capture()
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT path, blob_sha, commit_sha, kind, type, title, visibility, captured_blob_sha "
+                        "FROM knowledge_repository_files WHERE user_id = :u "
+                        "AND path !~ :daily ORDER BY path"
+                    ),
+                    {"u": user_id, "daily": DAILY_ACTION_ITEMS_PATTERN},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def page_label(self, *, reader: RepositoryReader, path: str, conn: Any = None) -> tuple[str, str | None] | None:
+        user_id = reader.require_privacy()
+        query = sa.text(
+            "SELECT visibility, label->>'federation_scope_declared' FROM knowledge_repository_files "
+            "WHERE user_id = :u AND path = :p FOR SHARE"
+        )
+        if conn is None:
+            with self._engine.connect() as owned:
+                row = owned.execute(query, {"u": user_id, "p": path}).first()
+        else:
+            row = conn.execute(query, {"u": user_id, "p": path}).first()
+        return (str(row[0]), row[1]) if row is not None else None
+
+    def mark_captured(self, user_id: str, path: str, blob_sha: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE knowledge_repository_files SET captured_blob_sha = :b "
+                    "WHERE user_id = :u AND path = :p AND blob_sha = :b"
+                ),
+                {"u": user_id, "p": path, "b": blob_sha},
+            )
 
     def relabel(self, user_id: str, labels: dict[str, dict[str, Any]], commit_sha: str) -> None:
         if not labels:

@@ -418,7 +418,8 @@ asking for `edit` answers the typed `501`.
 Collections are private to their creator by default — without a grant, only
 the owner (and admins on a full-surface credential, via god-mode; a
 narrowed `surface='stack'` admin credential reaches collections like any
-analyst) can see an upload, in every surface at
+analyst, so the Library offers it no Share or Manage control and the
+web-chat sandbox prompt does not name the collection) can see an upload, in every surface at
 once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
@@ -458,6 +459,19 @@ async def get_plugin(
 The `path_template` argument is a Python format string resolved against the request's `path_params` at gate time — `"{slug}/{name}"` becomes the `resource_id` for the grant lookup.
 
 Admin short-circuits both helpers — admins never need explicit grants.
+
+### Admin routes and feature switches
+
+An admin route checks that the caller is an admin before it checks the
+route's feature switch. A non-admin gets `403` whether the feature is on or
+off, so an admin route never tells them which features are switched off; an
+admin gets the feature-off answer (`404 <feature>_disabled`, or
+`409 feature_disabled`). Put `Depends(require_admin)` first in the route's
+`dependencies`, or serve the admin routes of a feature from an admin router
+whose dependencies start with it; a router-level feature gate resolves before
+anything the route declares.
+`tests/test_route_auth_guard.py::test_admin_check_resolves_before_feature_gates_on_admin_routes`
+fails when anything other than authentication resolves before the admin check.
 
 ### Exists but not shared: what a refused caller learns
 

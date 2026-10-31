@@ -590,21 +590,6 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
 
 
 def _rotate_egress_tickets(session_id: str, scopes: dict[str, str]) -> dict[str, str]:
-    """The synchronous DB half of ticket minting — one offload hop for the
-    whole revoke-then-mint sequence.
-
-    One hop keeps the two statements adjacent *within this call*; it does NOT
-    serialize concurrent calls, and an earlier version of this docstring
-    claimed otherwise. ``asyncio.to_thread`` hands the body to a worker
-    thread, so two rotations for the same chat can still interleave as
-    revoke(A) → mint(A) → revoke(B) → mint(B), leaving A holding a ticket that
-    was retired a moment after it was issued. Not reachable through the engine
-    as it stands — its host contract is one rotation per turn per chat, and a
-    turn's tickets are minted before the turn starts — so this is a documented
-    limit rather than a live bug. If parallel turns per chat ever become
-    possible the fix is a per-session lock, or folding revoke+mint into one
-    statement that retires only rows older than the new mint; a second offload
-    hop would not help. Found by Devin Review on this PR."""
     # Scope-limited on purpose. `revoke_session` would also delete the
     # long-lived session credential the request authenticated with, and the
     # engine has no way to be handed a replacement: its ticket-response schema
@@ -621,11 +606,8 @@ def _rotate_egress_tickets(session_id: str, scopes: dict[str, str]) -> dict[str,
     # ZdenekSrotyr.) A previously-issued `kai_mcp` ticket is not proactively
     # retired here, which costs nothing: short TTL, and `/api/kai/mcp` refuses
     # outright while the switch is off. Found by Copilot on this PR.
-    ticket_repo().revoke_session_scopes(session_id, list(scopes.values()))
-    return {
-        egress_scope: ticket_repo().mint(session_id, broker_scope, ttl_seconds=_TICKET_TTL_SECONDS)
-        for egress_scope, broker_scope in scopes.items()
-    }
+    tickets = ticket_repo().rotate_session_scopes(session_id, list(scopes.values()), ttl_seconds=_TICKET_TTL_SECONDS)
+    return {egress_scope: tickets[broker_scope] for egress_scope, broker_scope in scopes.items()}
 
 
 @router.post("/tickets")
@@ -1552,6 +1534,9 @@ def _data_overview_members(
         user = _overview_user(user_email, conn)
         if user is None:
             return {}
+        from app.chat.workspace_prompt import sandbox_reader
+
+        user = sandbox_reader(user)
         inputs = _gather_overview_inputs(user, conn, as_of=started_at)
         if inputs is None:
             return {}
@@ -2137,6 +2122,10 @@ def _build_workspace_archive_once(
                     paths[rel.as_posix()] = path
     except Exception:
         logger.exception("kai workspace: preview skill overlay failed")
+        from app.auth.system_users import is_check_runner
+
+        if is_check_runner(getattr(session, "user_email", None)):
+            raise
 
     # Synthesized members: the agent overlay (persona CLAUDE.md, identity
     # skill, memories), the rendered prompt, plus the two config files a

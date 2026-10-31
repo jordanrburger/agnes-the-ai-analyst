@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
@@ -85,7 +86,12 @@ from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
 from src.repositories import (
     audit_repo,
+    corpus_files_repo,
+    file_corpora_repo,
+    knowledge_digests_repo,
+    mcp_sources_repo,
     resource_grants_repo,
+    store_entities_repo,
     tool_registry_repo,
     user_group_members_repo,
     user_groups_repo,
@@ -1650,6 +1656,33 @@ def _resource_not_found(resource_type: str, resource_id: str) -> HTTPException:
     )
 
 
+def _live_agent(resource_id: str) -> dict | None:
+    from src.repositories import agents_repo
+
+    row = agents_repo().get_by_id(resource_id, include_managed=True)
+    return row if row and not row.get("deleted_at") else None
+
+
+_RESOURCE_LOOKUPS: dict[ResourceType, Callable[[str], Any]] = {
+    ResourceType.AGENT: _live_agent,
+    ResourceType.COLLECTION: lambda resource_id: file_corpora_repo().get(resource_id),
+    ResourceType.CORPUS_FILE: lambda resource_id: corpus_files_repo().get(resource_id),
+    ResourceType.STORE_ENTITY: lambda resource_id: store_entities_repo().get(resource_id),
+    ResourceType.MCP_SOURCE: lambda resource_id: mcp_sources_repo().get(resource_id),
+    ResourceType.KNOWLEDGE_DIGEST: lambda resource_id: knowledge_digests_repo().get(resource_id),
+}
+
+
+def _refuse_missing_resource(rt: ResourceType, resource_id: str) -> None:
+    lookup = _RESOURCE_LOOKUPS.get(rt)
+    if lookup is not None:
+        missing = lookup(resource_id) is None
+    else:
+        missing = bool(resource_grants_repo().missing_resource_ids(rt.value, [resource_id]))
+    if missing:
+        raise _resource_not_found(rt.value, resource_id)
+
+
 def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[ResourceType, str | None]:
     rt = _validate_resource_type(payload.resource_type)
     guard_right_grant(rt.value, user)
@@ -1718,6 +1751,7 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
         refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
+    _refuse_missing_resource(rt, payload.resource_id)
     # v49 ``requirement`` is part of the create-grant contract. Validate
     # the enum here so the 422 message matches the endpoint contract
     # rather than leaking a ValueError from the repo layer.

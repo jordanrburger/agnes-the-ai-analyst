@@ -44,6 +44,7 @@ const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  skillApply?: boolean
   curatedDomainIds?: readonly string[]
   cosign?: (domainId: string) => void
   readable?: boolean
@@ -81,8 +82,15 @@ function cosignButton(proposal: Proposal, handlers: ProposalHandlers, domains: D
   )
 }
 
+const SKILL_DECIDABLE = ['unverified', 'verified']
+
 function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
-  if (proposal.target_kind === 'skill') return undefined
+  if (proposal.target_kind === 'skill')
+    return handlers.skillApply &&
+      proposal.can_decide &&
+      SKILL_DECIDABLE.includes(proposal.status) ? (
+      <Button onClick={handlers.approve}>Approve…</Button>
+    ) : undefined
   if (proposal.target_kind !== 'source_gap')
     return proposal.can_decide ? (
       <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
@@ -123,7 +131,8 @@ export function proposalHeader(
   if (canEditStatement(proposal) && !editIsRecommended)
     menu.push({ label: 'Edit statement', onSelect: handlers.edit })
   if (
-    proposal.target_kind === 'memory' &&
+    (proposal.target_kind === 'memory' ||
+      (proposal.target_kind === 'skill' && handlers.skillApply === true)) &&
     REEVALUABLE.includes(proposal.status) &&
     !requeueIsRecommended
   )
@@ -140,7 +149,9 @@ export function proposalHeader(
       ? { label: 'Moved to memory', tone: 'stopped' }
       : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
-      ...(proposal.target_kind === 'memory' && !(proposal.effects && proposal.action === 'retire')
+      ...((proposal.target_kind === 'memory' &&
+        !(proposal.effects && proposal.action === 'retire')) ||
+      (proposal.target_kind === 'skill' && handlers.skillApply)
         ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
         : []),
       { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
@@ -328,7 +339,7 @@ function semanticSection(proposal: Proposal, readable: boolean): DetailSection |
 }
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
-  if (proposal.target_kind !== 'memory') return null
+  if (proposal.target_kind !== 'memory' && proposal.target_kind !== 'skill') return null
   if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
@@ -357,9 +368,19 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
 
 export function proposalSections(
   proposal: Proposal,
-  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean; readable?: boolean },
+  ctx: {
+    client: ImprovementApi
+    current: Item | null
+    isAdmin: boolean
+    readable?: boolean
+    skillApply?: boolean
+  },
 ): DetailSection[] {
-  if (proposal.skill) return skillSections(proposal.skill)
+  if (proposal.skill)
+    return [
+      ...skillSections(proposal.skill),
+      ctx.skillApply ? checksSection(proposal, ctx.client) : null,
+    ].filter((s): s is DetailSection => s !== null)
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal, ctx.readable ?? false),
@@ -380,8 +401,64 @@ function skillTarget(skill: SkillProposal): string {
   return `An update to ${target.name ?? 'an existing skill'} ${where}`
 }
 
+function skillApplied(skill: SkillProposal): DetailSection | null {
+  const applied = skill.applied
+  if (!applied) return null
+  if (applied.destination === 'marketplace_manual')
+    return {
+      id: 'applied',
+      title: 'Hand-off to the marketplace',
+      body: (
+        <>
+          <Note tone="neutral">
+            Agnes cannot change a curated marketplace. Give the drafted skill above to its
+            maintainers to apply.
+          </Note>
+          <FactList
+            facts={[
+              { label: 'Marketplace', value: applied.marketplace_id ?? '' },
+              { label: 'File', value: applied.path ?? '' },
+            ]}
+          />
+        </>
+      ),
+    }
+  return {
+    id: 'applied',
+    title: 'Published to the Store',
+    body: (
+      <>
+        {(applied.groups_failed?.length ?? 0) > 0 && (
+          <Note tone="warn">
+            It could not be installed for {applied.groups_failed?.join(', ')}. Add those groups to
+            it on the Access page.
+          </Note>
+        )}
+        {applied.store_review === 'blocked_llm' && (
+          <Note tone="danger">
+            The Store’s safety review blocked it, so nobody receives it. An admin can review the
+            submission in the Store.
+          </Note>
+        )}
+        <FactList
+          facts={[
+            { label: 'Store review', value: applied.store_review ?? 'Unknown' },
+            {
+              label: 'Installed for',
+              value: applied.groups?.length ? applied.groups.join(', ') : 'Unchanged',
+            },
+            { label: 'Version', value: applied.version ?? '' },
+          ]}
+        />
+      </>
+    ),
+  }
+}
+
 function skillSections(skill: SkillProposal): DetailSection[] {
+  const applied = skillApplied(skill)
   return [
+    ...(applied ? [applied] : []),
     {
       id: 'skill',
       title: 'Drafted skill',

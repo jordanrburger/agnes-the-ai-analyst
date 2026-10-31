@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.store_guardrails.guidelines import current_doc_url
+
 _FINDING_COLS = "id, run_id, entity_id, rule_id, severity, message, evidence, doc_url, content_hash, created_at"
 _RUN_COLS = "id, trigger, started_at, finished_at, entities_linted, entities_skipped, findings_count"
 
@@ -247,6 +249,7 @@ class StoreLintPgRepository:
             "created_at",
         )
         d = dict(zip(keys, row))
+        d["doc_url"] = current_doc_url(d["rule_id"], d["doc_url"])
         if isinstance(d.get("evidence"), str):
             try:
                 d["evidence"] = json.loads(d["evidence"]) if d["evidence"] else {}

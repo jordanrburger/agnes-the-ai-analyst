@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import typer
+
+from cli.client import api_delete, api_get, api_post
+from cli.commands.artifact_collection import _ARTIFACT, _check
+from cli.lib.user_input import read_user_text
+
+page_app = typer.Typer(help="Read and publish Markdown pages within an artifact.", no_args_is_help=True)
+
+
+def _output(response, artifact_id: str, as_json: bool) -> None:
+    _check(response, artifact_id)
+    if response.status_code == 204:
+        typer.echo("Done.")
+        return
+    body = response.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    for row in body.get("data", [body]):
+        typer.echo(f"{row.get('id', row.get('number', ''))}  {row.get('title', '')}")
+    typer.echo("source: server")
+
+
+@page_app.command("list")
+def list_pages(
+    artifact_id: str = _ARTIFACT,
+    include_trashed: bool = typer.Option(False, "--include-trashed"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List pages within an artifact.
+
+    Server-only: pages and their history are server app-state, never pulled locally.
+    """
+    _output(
+        api_get(f"/api/artifacts/{artifact_id}/pages", params={"include_trashed": include_trashed}),
+        artifact_id,
+        as_json,
+    )
+
+
+@page_app.command("show")
+def show(
+    artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
+):
+    """Show page metadata.
+
+    Server-only: pages and their history are server app-state, never pulled locally.
+    """
+    _output(api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}"), artifact_id, as_json)
+
+
+@page_app.command("read")
+def read(
+    artifact_id: str = _ARTIFACT,
+    page_id: str = typer.Argument(...),
+    version: int | None = typer.Option(None, min=1),
+    offset: int = typer.Option(0, min=0),
+    limit: int = typer.Option(40000, min=1, max=200000),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read one page, using the returned next_offset to continue.
+
+    Server-only: page content is stored on the server, never pulled locally.
+    """
+    from src.artifacts.agent_access import fence_untrusted
+
+    params = {"offset": offset, "limit": limit}
+    if version is not None:
+        params["version"] = version
+    response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/content", params=params)
+    _check(response, artifact_id)
+    body = response.json()
+    body.update(source="server", untrusted=True)
+    body["content"] = fence_untrusted(body["content"])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    else:
+        typer.echo(body["content"])
+        if body.get("truncated"):
+            typer.echo(f"Continue with --offset {body['next_offset']}")
+        typer.echo("source: server")
+
+
+@page_app.command("create")
+def create(
+    artifact_id: str = _ARTIFACT,
+    title: str = typer.Option(...),
+    markdown: Path = typer.Option(..., exists=True, dir_okay=False),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Create a Markdown subpage using its parent artifact's permissions."""
+    _output(
+        api_post(f"/api/artifacts/{artifact_id}/pages", json={"title": title, "markdown": read_user_text(markdown)}),
+        artifact_id,
+        as_json,
+    )
+
+
+@page_app.command("update")
+def update(
+    artifact_id: str = _ARTIFACT,
+    page_id: str = typer.Argument(...),
+    markdown: Path = typer.Option(..., exists=True, dir_okay=False),
+    base_version: int = typer.Option(..., min=1),
+    title: str | None = typer.Option(None),
+    note: str | None = typer.Option(None),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Publish against this page's latest version; refuse a stale base."""
+    _output(
+        api_post(
+            f"/api/artifacts/{artifact_id}/pages/{page_id}/versions",
+            json={"markdown": read_user_text(markdown), "base_version": base_version, "title": title, "note": note},
+        ),
+        artifact_id,
+        as_json,
+    )
+
+
+@page_app.command("versions")
+def versions(
+    artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
+):
+    """List page history.
+
+    Server-only: pages and their history are server app-state, never pulled locally.
+    """
+    _output(api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/versions"), artifact_id, as_json)
+
+
+@page_app.command("trash")
+def trash(artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...)):
+    """Move a subpage to the bin without deleting its history."""
+    _output(api_delete(f"/api/artifacts/{artifact_id}/pages/{page_id}"), artifact_id, False)
+
+
+@page_app.command("restore")
+def restore(artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...)):
+    """Restore a subpage from the bin."""
+    _output(api_post(f"/api/artifacts/{artifact_id}/pages/{page_id}/restore"), artifact_id, False)

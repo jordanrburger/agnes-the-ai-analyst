@@ -797,6 +797,44 @@ class TestNarrowedAdminCredential:
         assert cid in {x["id"] for x in c.get("/api/collections", headers=stack).json()["items"]}
         assert c.get(f"/api/collections/{cid}", headers=stack).status_code == 200
 
+    def test_stack_surface_admin_gets_no_admin_controls_on_a_granted_collection(self, seeded_app):
+        from app.resource_types import ResourceType
+        from src.repositories import file_corpora_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+        c = seeded_app["client"]
+        cid = file_corpora_repo().create(
+            name="Analyst Granted", slug="analyst-granted", description=None, created_by="analyst1"
+        )
+        group = user_groups_repo().create(name="Granted Readers", description="test", created_by="test")
+        user_group_members_repo().add_member(user_id="admin1", group_id=group["id"], source="admin", added_by="test")
+        resource_grants_repo().create(
+            group_id=group["id"], resource_type=ResourceType.COLLECTION.value, resource_id=cid, assigned_by="test"
+        )
+
+        narrowed = c.get("/api/library/collections/analyst-granted", headers=_auth(_admin_stack_pat()))
+        assert narrowed.status_code == 200, narrowed.text
+        body = narrowed.json()
+        assert (body["can_share"], body["can_manage"], body["is_admin"]) == (False, False, False)
+
+        full = c.get("/api/library/collections/analyst-granted", headers=_auth(seeded_app["admin_token"])).json()
+        assert (full["can_share"], full["can_manage"], full["is_admin"]) == (True, True, True)
+
+    def test_sandbox_prompt_names_only_the_collections_the_sandbox_credential_reaches(self, seeded_app):
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+        from src.repositories import file_corpora_repo
+
+        file_corpora_repo().create(
+            name="Zephyr Analyst Private", slug="zephyr-analyst-private", description=None, created_by="analyst1"
+        )
+        file_corpora_repo().create(
+            name="Quokka Admin Own", slug="quokka-admin-own", description=None, created_by="admin1"
+        )
+
+        prompt = render_sandbox_workspace_prompt("admin@test.com", server_url="http://agnes.test")
+        assert prompt is not None
+        assert "Quokka Admin Own" in prompt
+        assert "Zephyr Analyst Private" not in prompt
+
 
 class TestDeleteFile:
     def test_reader_member_cannot_change_files(self, seeded_app):

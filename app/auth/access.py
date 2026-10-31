@@ -239,6 +239,12 @@ def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None
     return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
 
 
+def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+    from app.auth.super_admin import admin_reaches_item
+
+    return is_unrestricted_admin(user, conn) and admin_reaches_item(owner_id, user["id"], conn)
+
+
 # ---------------------------------------------------------------------------
 # God-mode observability
 # ---------------------------------------------------------------------------

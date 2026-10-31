@@ -292,9 +292,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "definition_changed": _designer("save the definition again as a new version"),
     "definition_invalid": _designer("fix the problem named above"),
     "contract_drift": _designer("review the step against the action's current contract and save a new version"),
-    "budget_redo_unfundable": _designer(
-        "give the step its own budget (for example budget: {usd: 0.5}) or raise the workflow budget"
-    ),
+    "budget_redo_unfundable": _designer("lower the budget of the step that is rewritten or raise the workflow budget"),
     "step_budget_exceeds_run": _designer("lower the step budgets or raise the workflow budget"),
     "data_sql_invalid": _designer("correct the SQL"),
     "data_table_access": _designer("query only tables the owner may read"),
@@ -406,6 +404,10 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "egress_not_enforced": _designer("remove the unsupported per-step egress_allow setting"),
     "network_not_enforced": _operator(
         "The operator of this deployment has to set chat.docker_egress_mode to none in the instance configuration file"
+    ),
+    "provider_cannot_confine": _operator(
+        "The operator of this deployment has to run chat sandboxes on the docker provider (chat.provider in the "
+        "instance configuration file, or AGNES_CHAT_PROVIDER in the server environment)"
     ),
     "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
     "replies_template_invalid": _admin("correct the reply address template"),

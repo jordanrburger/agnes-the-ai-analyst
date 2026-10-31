@@ -60,6 +60,26 @@ class KnowledgeRepositoriesPgRepository:
         out["local_only_paths"] = _paths(out["local_only_paths"])
         return out
 
+    def capture_state(self, *, reader: RepositoryReader) -> dict[str, Any] | None:
+        user_id = reader.require_capture()
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT user_id, indexed_sha, capture_sha FROM knowledge_repositories WHERE user_id = :u"),
+                    {"u": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row is not None else None
+
+    def set_capture_sha(self, user_id: str, capture_sha: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE knowledge_repositories SET capture_sha = :s WHERE user_id = :u"),
+                {"u": user_id, "s": capture_sha},
+            )
+
     def set_indexed_sha(self, user_id: str, indexed_sha: str | None) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -115,7 +135,13 @@ class KnowledgeRepositoriesPgRepository:
             )
         return bool(updated.rowcount)
 
-    def delete(self, user_id: str) -> bool:
-        with self._engine.begin() as conn:
-            deleted = conn.execute(sa.text("DELETE FROM knowledge_repositories WHERE user_id = :u"), {"u": user_id})
-        return bool(deleted.rowcount)
+    def delete(self, user_id: str, *, conn: Any = None) -> bool:
+        if conn is not None:
+            return bool(_delete_repository(conn, user_id))
+        with self._engine.begin() as owned:
+            return bool(_delete_repository(owned, user_id))
+
+
+def _delete_repository(conn: Any, user_id: str) -> int:
+    deleted = conn.execute(sa.text("DELETE FROM knowledge_repositories WHERE user_id = :u"), {"u": user_id})
+    return int(deleted.rowcount or 0)

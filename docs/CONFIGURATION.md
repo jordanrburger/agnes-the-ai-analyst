@@ -676,6 +676,7 @@ embedding above which naming waits. See
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 | Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
 | Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
+| Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
 | Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`

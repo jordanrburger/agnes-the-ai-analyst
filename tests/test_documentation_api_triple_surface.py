@@ -545,6 +545,26 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
+    "/api/artifacts/{artifact_id}/collection": ("artifact collection enable", "artifact_collection_set"),
+    "/api/artifacts/{artifact_id}/agent-content-grants": (
+        "artifact agent-access list",
+        "artifact_agent_content_grants",
+    ),
+    "/api/artifacts/{artifact_id}/agent-content-grants/{agent_id}": (
+        "artifact agent-access grant",
+        "artifact_agent_content_grant",
+    ),
+    "/api/artifacts/{artifact_id}/collection-members": ("artifact collection members", "artifact_collection_members"),
+    "/api/artifacts/{artifact_id}/collection-members/{member_id}": (
+        "artifact collection add",
+        "artifact_collection_member_add",
+    ),
+    "/api/artifacts/{artifact_id}/collections": ("artifact collection parents", "artifact_collections"),
+    "/api/artifacts/{artifact_id}/pages": ("artifact page list", "artifact_page_list"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}": ("artifact page show", "artifact_page_get"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/content": ("artifact page read", "artifact_page_read"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/versions": ("artifact page versions", "artifact_page_versions"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/restore": ("artifact page restore", "artifact_page_restore"),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
@@ -1460,6 +1480,15 @@ _EXEMPT: dict[str, str] = {
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
         "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
         "and are offered only in a Private Session"
+    ),
+    "/api/me/knowledge-repository/capture": (
+        "how far a person's own repository has been read into their personal notes is shown by "
+        "`agnes knowledge-repo capture status`; no MCP tool, because the notes it counts already reach the "
+        "person's own conversations as memory"
+    ),
+    "/api/me/knowledge-repository/capture/backfill": (
+        "pouring a person's whole repository into their memory is that person's own decision, started with "
+        "`agnes knowledge-repo capture backfill`; no agent tool may start it"
     ),
     "/api/me/knowledge-repository/local-only-paths": (
         "which folders never leave a person's computer is that person's own choice, made with "

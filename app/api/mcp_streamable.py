@@ -329,7 +329,7 @@ class _PublicClientRevocationHandler(RevocationHandler):
 
         loaders: list[Callable[[str], Awaitable[AccessToken | RefreshToken | None]]] = [
             self.provider.load_access_token_for_revocation,
-            partial(self.provider.load_refresh_token, client),
+            partial(self.provider.load_refresh_token_for_revocation, client),
         ]
         if revocation_request.token_type_hint == "refresh_token":
             loaders = list(reversed(loaders))

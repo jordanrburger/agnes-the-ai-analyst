@@ -83,7 +83,13 @@ class MemoryItemLinksPgRepository:
 
     def claim_note(self, permit: ScopeMovePermit, *, conn: Connection) -> None:
         from src.corporate_memory.scope import Scope
-        from src.corporate_memory.scope_moves import ScopeMovePermit, ScopeMoveRefused, refuse_leaving
+        from src.corporate_memory.scope_moves import (
+            ScopeMovePermit,
+            ScopeMoveRefused,
+            live_private,
+            live_shared,
+            refuse_leaving,
+        )
 
         if not isinstance(permit, ScopeMovePermit):
             raise TypeError("a promotion is submitted only through scope_moves")
@@ -105,6 +111,8 @@ class MemoryItemLinksPgRepository:
                 "private_source_at": item.private_source_at,
             },
             permit.target,
+            private_now=lambda note: live_private(note, conn=conn),
+            shared_now=lambda note: live_shared(note, conn=conn),
         )
 
     def _still_curates(self, conn: Connection, item: Any, actor_user_id: str | None) -> bool:

@@ -87,6 +87,10 @@ def resolve_prompt_user(user_email: str, conn: Optional[Any] = None) -> Optional
     return resolved
 
 
+def sandbox_reader(user: dict[str, Any]) -> dict[str, Any]:
+    return {**user, "credential_surface": "stack"}
+
+
 def render_sandbox_workspace_prompt(
     user_email: str,
     *,
@@ -149,7 +153,7 @@ def render_sandbox_workspace_prompt(
         # wording (e.g. the Charts section's inline-SVG-only rule).
         return render_claude_md(
             conn,
-            user=u,
+            user=sandbox_reader(u),
             server_url=effective_url,
             is_sandbox=True,
             has_cli=has_cli,

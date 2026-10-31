@@ -695,6 +695,18 @@ def test_list_resource_ids_for_user_returns_distinct_grants(rbac_repos):
     assert set(ids) == {finance_id, legal_id}
 
 
+def test_missing_resource_ids_names_only_the_absent_ids(rbac_repos):
+    repos, _, _ = rbac_repos
+    domain_id = repos["domains"].create(
+        name="Present", slug="present", description=None, icon=None, color=None, created_by="admin@x.com"
+    )
+
+    grants = repos["grants"]
+    assert grants.missing_resource_ids("memory_domain", [domain_id, "absent-1", "absent-2"]) == {"absent-1", "absent-2"}
+    assert grants.missing_resource_ids("memory_domain", []) == set()
+    assert grants.missing_resource_ids("collection", ["anything"]) == set()
+
+
 def test_list_resource_ids_for_user_empty_when_no_membership(rbac_repos):
     repos, _, _ = rbac_repos
     grants = repos["grants"]

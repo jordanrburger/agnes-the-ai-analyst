@@ -775,7 +775,17 @@ can never rescope a note. The refusals:
   person's own scope;
 - `422 private_source_note`: `memory_items.private_source_at` is set (its source
   was private when captured, or became private later, through `pin_private`), or
-  its repository source cannot be confirmed as not private.
+  its repository source cannot be confirmed as not private;
+- `422 repository_note_not_shared`: a repository note suggested for
+  organisation review whose page's front matter does not say
+  `federation_scope: org` right now, or cannot be read.
+
+A repository note reaches organisation review only through `promote`. The
+link claim reads the page's labels `FOR SHARE` in the promotion's own
+transaction, so a relabel either lands first and refuses it or waits until it
+commits; a later relabel pins the note and retracts the undecided promotion.
+`suggest_memory_note` refuses every repository note with `422
+repository_derived_note`.
 
 `write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
 note written with `replaces` keeps the provenance of the note it replaces.

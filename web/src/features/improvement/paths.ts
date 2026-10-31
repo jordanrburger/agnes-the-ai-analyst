@@ -42,6 +42,7 @@ export interface ReviewRoles {
   curatedDomainIds: readonly string[]
   questions: boolean
   skillProposals?: boolean
+  skillApply?: boolean
 }
 
 export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
@@ -55,6 +56,7 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     curatedDomainIds: roles?.curated_domain_ids ?? [],
     questions: roles?.questions ?? true,
     skillProposals: roles?.skill_proposals === true,
+    skillApply: roles?.skill_apply === true,
   }
 }
 

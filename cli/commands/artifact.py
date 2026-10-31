@@ -2611,3 +2611,15 @@ webhook_app.command("test-url")(_webhook_test_url)
 
 
 __all__ = ["artifact_app"]
+
+from cli.commands.artifact_collection import collection_app as _collection_app
+
+artifact_app.add_typer(_collection_app, name="collection", rich_help_panel=_SECTION_FIND)
+
+from cli.commands.artifact_page import page_app as _page_app
+
+artifact_app.add_typer(_page_app, name="page", rich_help_panel=_SECTION_FIND)
+
+from cli.commands.artifact_agent_access import agent_access_app as _agent_access_app
+
+artifact_app.add_typer(_agent_access_app, name="agent-access", rich_help_panel=_SECTION_SHARING)

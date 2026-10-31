@@ -145,7 +145,7 @@ def render_check_session_rules(session: Any) -> dict[str, str] | None:
         memory_checks_repo().mark_materialised(
             delivery.session_id,
             rules_fingerprint=rules_fingerprint(files),
-            overlay_fingerprint=delivery.overlay.fingerprint() if delivery.overlay else None,
+            overlay_fingerprint=delivery.overlay_fingerprint(),
             delivered_ids=[item["id"] for item in bundle.get("approved") or []],
         )
         return files

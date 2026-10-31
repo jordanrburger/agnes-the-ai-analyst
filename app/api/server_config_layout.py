@@ -1451,6 +1451,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "After each Topic check, decide for every Topic where work keeps failing whether a missing procedure is the cause and, if so, draft a skill for an admin to review on the Improvement page. Nothing is applied. One LLM call per flagged Topic. Off by default.",
     },
+    "session_analysis.skill_proposals.apply": {
+        "label": "Check and publish drafted skills",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Run each drafted skill on the default agent with and without it, inside the daily check budget, and let an admin publish an approved one to the Store for the groups they pick. Nothing is published without an admin. Off by default.",
+    },
     "session_analysis.findings.agent.gap_points": {
         "label": "Success gap that flags an agent",
         "area": "knowledge",
@@ -4585,13 +4592,22 @@ FIELDS: dict[str, _Field] = {
         "place, a laptop or a run in Agnes, may take it over.",
     },
     "features.knowledge_repository_capture": {
-        "label": "Deliver notes drawn from repositories",
+        "label": "Notes from repositories",
         "area": "knowledge",
         "group": "Personal Knowledge Repositories",
         "tier": "advanced",
-        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
-        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "help": "Reads each person's changed repository pages into their own personal notes after every push, and "
+        "delivers them only to their own private conversations on their default agent or an agent they own. Needs "
+        "repository hosting and chat user memory. Off by default.",
         "control": "toggle",
+    },
+    "knowledge_repository.capture_max_per_run": {
+        "label": "Notes per push",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "The most personal notes one push may add from a person's repository. The rest wait for the next "
+        "push or the person's own backfill.",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",

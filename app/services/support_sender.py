@@ -59,6 +59,7 @@ from typing import Any, BinaryIO
 import httpx
 
 from app import support_config
+from app.services.issue_responders import TRIAGE_CONTEXT_KEYS, triage_context
 from src.issue_privacy import withheld_from_sinks
 from src.issue_triage import held_from_tracker
 from src.models.issue_reports import (
@@ -445,9 +446,10 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
 
 def post_file(row: dict[str, Any]) -> SendResult:
     """File one report on the tracker. Returns its key on success."""
-    context = dict(row.get("context_json") or {})
+    context = {k: v for k, v in (row.get("context_json") or {}).items() if k not in TRIAGE_CONTEXT_KEYS}
     if row.get("page_url"):
         context["page_url"] = row["page_url"]
+    context.update(_triage_lines(row))
     payload: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "op": "file",
@@ -719,6 +721,14 @@ def _warn_not_linked(issue_id: str, external_id: str, current: dict[str, Any]) -
     else:
         advice = f"the report changed while it was being filed; check whether {external_id} is needed"
     logger.warning("issue %s was not linked to %s, which the tracker created: %s", issue_id, external_id, advice)
+
+
+def _triage_lines(row: dict[str, Any]) -> dict[str, str]:
+    try:
+        return triage_context(row)
+    except Exception:
+        logger.warning("issue %s: could not work out the triage lines; filing without them", row["id"], exc_info=True)
+        return {}
 
 
 def _deliver_report(issue_id: str) -> bool:

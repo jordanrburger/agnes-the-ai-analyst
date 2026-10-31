@@ -93,9 +93,13 @@ const couldNotCheck = (subject: CheckSubject, reason: string): CheckState => ({
   passed: false,
 })
 
+export const skillChecked = (subject: CheckSubject): boolean =>
+  subject.target_kind === 'skill' &&
+  (subject.status === 'evaluating' || Boolean(subject.evaluation))
+
 export const checkState = (subject: CheckSubject): CheckState => {
   const evaluation = subject.evaluation
-  if (subject.target_kind !== 'memory') return plain('not_checked')
+  if (subject.target_kind !== 'memory' && !skillChecked(subject)) return plain('not_checked')
   if (subject.status === 'evaluating' || evaluation?.status === 'running')
     return plain('checking', subject.check_wait ? checkWaitText(subject.check_wait) : undefined)
   const decidedWithout = DECIDED_WITHOUT[subject.status]

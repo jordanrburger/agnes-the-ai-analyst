@@ -23,6 +23,7 @@ class KnowledgeRepository(Base):
     indexed_sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     local_only_paths: Mapped[Any] = mapped_column(JSONB, server_default=sa.text("'[]'::jsonb"), nullable=False)
     lease_enforced_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    capture_sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
 
 
 class KnowledgeRepositoryFile(Base):
@@ -40,6 +41,7 @@ class KnowledgeRepositoryFile(Base):
     label: Mapped[Any] = mapped_column(JSONB, server_default=sa.text("'{}'::jsonb"), nullable=False)
     frontmatter: Mapped[Any] = mapped_column(JSONB, server_default=sa.text("'{}'::jsonb"), nullable=False)
     size_bytes: Mapped[int] = mapped_column(sa.BigInteger, server_default=sa.text("0"), nullable=False)
+    captured_blob_sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
     )

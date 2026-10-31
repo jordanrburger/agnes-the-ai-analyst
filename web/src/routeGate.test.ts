@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
 import { routeRecords } from '../gates/lib/pageRegistry'
-import { clientGate, createGateMemory, ENTITY_CHECKS } from './routeGate'
+import { clientGate, createGateMemory, ENTITY_CHECKS, OPEN } from './routeGate'
 
 function boot(extra: Partial<Bootstrap> = {}, isAdmin = false): Bootstrap {
   return {
@@ -70,6 +70,18 @@ describe('clientGate', () => {
     expect((await gate(boot(), '/wallet')).state).toBe('off')
     const flags = { ...boot().flags!, off: {} }
     expect(await gate(boot({ flags }), '/wallet')).toEqual({ state: 'forbidden' })
+  })
+
+  it('refuses an admin route the user does not pass, before any detail GET', async () => {
+    const fetch = answer(200)
+    const routes = [
+      { path: '/admin/users/{user_id}', spa: true, entity: 'user', requires: 'admin' },
+    ]
+    const flags = { ...boot().flags!, requires: { admin: false } }
+    expect(await gate(boot({ routes, flags }), '/admin/users/u1')).toEqual({ state: 'forbidden' })
+    expect(fetch).not.toHaveBeenCalled()
+    const allowed = { ...flags, requires: { admin: true } }
+    expect(await gate(boot({ routes, flags: allowed }), '/admin/users/u1')).toEqual(OPEN)
   })
 
   it('maps the detail GET to not-found, forbidden or login', async () => {
