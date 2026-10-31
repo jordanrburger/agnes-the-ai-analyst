@@ -339,6 +339,7 @@ features:
   chat_user_memory: true
   personal_artifact_agent_enabled: true
   telemetry_health: true
+  issue_triage: true
   agent_workflows: true
   cant_answer_reports: true
   chat_channels_enabled: true
