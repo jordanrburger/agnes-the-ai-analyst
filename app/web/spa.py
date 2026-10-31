@@ -30,6 +30,7 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -102,6 +103,8 @@ from app.web.router import (
 )
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
+from src.request_memo import active as request_memo_active
+from src.request_memo import request_memo, request_memo_scope
 
 log = logging.getLogger(__name__)
 
@@ -1760,6 +1763,17 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
     )
 
 
+def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
+    app_routes = app.router.routes
+    param_paths = tuple(r.path for r in routes if "{" in r.path)
+    key = (len(app_routes), param_paths)
+    cached = getattr(app.state, "spa_literal_siblings", None)
+    if cached is None or cached[0] != key:
+        cached = (key, {path: literal_siblings(app_routes, path) for path in param_paths})
+        app.state.spa_literal_siblings = cached
+    return cached[1]
+
+
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: bool = False) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
     if layout:
@@ -2125,57 +2139,53 @@ def render_shell(
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> Response:
-    token = get_or_mint_web_csrf(request)
-    ctx = _build_context(request, user=user)
-    # The dev server serves its own assets, so a built manifest is neither read
-    # nor needed there — a stale or missing one must not decide the tags. Only a
-    # value the shell can actually use replaces the manifest, though: a typo'd
-    # one is ignored downstream, and skipping the read for it would hide a built
-    # bundle behind the missing-build notice.
-    dev_server = dev_server_from_env()
-    siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
-    serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-    react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
-    one_document = react_chrome and ctx.get("nav_style") != "topbar"
-    chrome = "app" if one_document and route.chrome == "admin" else route.chrome
-    nav = rail_model(ctx, admin_attention=True) if react_chrome else None
-    ctx.update(
-        spa_react_chrome=react_chrome,
-        spa_admin_styles=one_document,
-        spa_title=route.title or route.path,
-        spa_stylesheets=list(route.stylesheets),
-        spa_sheet=route.sheet,
-        spa_full_width=route.full_width or chrome != route.chrome,
-        spa_app_screen=route.app_screen,
-        spa_bootstrap_json=bootstrap_json(
-            build_bootstrap(
-                user,
-                token,
-                route,
-                routes,
-                siblings,
-                can_chat=bool(ctx.get("can_chat")),
-                request=request,
-                off_page=off_page,
-                error_page=error_page,
-                nav=nav,
-                not_found=not_found,
-            )
-        ),
-        spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("")
-        if serving_from_dev or off_page or not_found or error_page
-        else page_skeleton(route.path),
-        spa_tokens_css=Markup(brand_tokens_css()),
-        spa_page_error=error_page["code"] if error_page else None,
-    )
-    status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
-    response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
-    set_web_csrf_cookie(response, request, token)
-    if route.private:
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Cache-Control"] = "no-store"
-    return response
+    with nullcontext() if request_memo_active() else request_memo():
+        token = get_or_mint_web_csrf(request)
+        ctx = _build_context(request, user=user)
+        dev_server = dev_server_from_env()
+        siblings = literal_siblings_map(request.app, routes)
+        serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
+        react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
+        one_document = react_chrome and ctx.get("nav_style") != "topbar"
+        chrome = "app" if one_document and route.chrome == "admin" else route.chrome
+        nav = rail_model(ctx, admin_attention=True) if react_chrome else None
+        ctx.update(
+            spa_react_chrome=react_chrome,
+            spa_admin_styles=one_document,
+            spa_title=route.title or route.path,
+            spa_stylesheets=list(route.stylesheets),
+            spa_sheet=route.sheet,
+            spa_full_width=route.full_width or chrome != route.chrome,
+            spa_app_screen=route.app_screen,
+            spa_bootstrap_json=bootstrap_json(
+                build_bootstrap(
+                    user,
+                    token,
+                    route,
+                    routes,
+                    siblings,
+                    can_chat=bool(ctx.get("can_chat")),
+                    request=request,
+                    off_page=off_page,
+                    error_page=error_page,
+                    nav=nav,
+                    not_found=not_found,
+                )
+            ),
+            spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
+            spa_skeleton=Markup("")
+            if serving_from_dev or off_page or not_found or error_page
+            else page_skeleton(route.path),
+            spa_tokens_css=Markup(brand_tokens_css()),
+            spa_page_error=error_page["code"] if error_page else None,
+        )
+        status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
+        response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
+        set_web_csrf_cookie(response, request, token)
+        if route.private:
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
 
 def render_state_shell(
@@ -2210,7 +2220,9 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     param = params[0] if params else None
     splat = is_splat(route.path)
 
-    async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
+    async def handler(
+        request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
+    ) -> Response:
         if route.session_only:
             if user is None:
                 if bearer_token(request.headers.get("authorization", "")):
