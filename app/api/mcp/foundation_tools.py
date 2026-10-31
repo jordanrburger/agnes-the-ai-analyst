@@ -15408,11 +15408,11 @@ def register_foundation_tools(
         created_path = f"/api/design-systems/{_path_segment(created['id'])}"
         try:
             version = await _artifact_call("post", f"{created_path}/versions", json={"bundle": bundle})
-        except httpx.HTTPError as exc:
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500:
+                raise
             try:
-                refused = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500
-                if refused or (await _artifact_call("get", created_path)).get("head_version") is None:
-                    await _artifact_call("delete", created_path)
+                await _artifact_call("delete", created_path)
             except httpx.HTTPError:
                 logger.warning("design_system_create could not remove %s after its bundle failed", created["id"])
             raise
