@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from typing import Literal
+from urllib.parse import parse_qsl, urlsplit
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
 from app.auth.dependencies import get_current_user
@@ -91,6 +92,51 @@ class HomePageData(BaseModel):
     agents: bool
 
 
+class NotSharedReason(BaseModel):
+    kind: Literal["not_shared"]
+    object_kind: str
+    name: str
+
+
+class BridgeReason(BaseModel):
+    kind: Literal["bridge"]
+    href: str
+    name: str
+
+
+class ViewAsSelfReason(BaseModel):
+    kind: Literal["view_as_self"]
+
+
+class ViewAsReason(BaseModel):
+    kind: Literal["view_as"]
+    target_email: str
+
+
+class AdminElevationPausedReason(BaseModel):
+    kind: Literal["admin_elevation_paused"]
+
+
+class ErrorDebug(BaseModel):
+    path: str
+    message: str
+    traceback: str | None
+
+
+class ErrorPage(BaseModel):
+    code: int
+    title: str
+    explain: str
+    tone: Literal["gone", "locked", "broken", "wait"]
+    reason: NotSharedReason | BridgeReason | ViewAsSelfReason | ViewAsReason | AdminElevationPausedReason | None
+    request_id: str | None
+    debug: ErrorDebug | None
+
+
+class RefusalPageData(BaseModel):
+    error: ErrorPage | None
+
+
 @router.get("/settings", response_model=SettingsPageData)
 def settings_page_data(request: Request, user: dict = Depends(get_current_user)):
     """Which of the caller's own settings areas the settings pages show."""
@@ -153,3 +199,21 @@ def home_page_data(_user: dict = Depends(get_current_user)):
     from app.web.spa import _home_features
 
     return _home_features()
+
+
+@router.get("/refusal", response_model=RefusalPageData)
+def refusal_page_data(
+    path: str = Query(..., max_length=2048, description="The page path, with its query string"),
+    user: dict = Depends(get_current_user),
+):
+    """The error page a document load of `path` would render for the caller, or `null` when it would not refuse."""
+    from app.web.error_page import error_page_payload
+    from app.web.spa import path_refusal
+
+    parts = urlsplit(path)
+    if not parts.path.startswith("/") or parts.scheme or parts.netloc:
+        return {"error": None}
+    refusal = path_refusal(parts.path, dict(parse_qsl(parts.query)), user)
+    if refusal is None:
+        return {"error": None}
+    return {"error": error_page_payload(parts.path, user, refusal.status_code, refusal.detail)}

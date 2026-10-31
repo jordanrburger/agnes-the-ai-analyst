@@ -1399,6 +1399,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/page-data/chat": "exempt:ui_support",
     "GET /api/page-data/personal-agent": "exempt:ui_support",
     "GET /api/page-data/home": "exempt:ui_support",
+    "GET /api/page-data/refusal": "exempt:ui_support",
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
     # -- app.api.activity --

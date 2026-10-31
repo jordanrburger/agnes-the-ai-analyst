@@ -25555,6 +25555,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/page-data/refusal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Refusal Page Data
+         * @description The error page a document load of `path` would render for the caller, or `null` when it would not refuse.
+         */
+        get: operations["refusal_page_data_api_page_data_refusal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/page-data/settings": {
         parameters: {
             query?: never;
@@ -36697,6 +36717,14 @@ export interface components {
              */
             revoked_grants: number;
         };
+        /** AdminElevationPausedReason */
+        AdminElevationPausedReason: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "admin_elevation_paused";
+        };
         /** AdminGroupReport */
         AdminGroupReport: {
             /** Error Code */
@@ -41901,6 +41929,18 @@ export interface components {
             summary: {
                 [key: string]: number;
             };
+        };
+        /** BridgeReason */
+        BridgeReason: {
+            /** Href */
+            href: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "bridge";
+            /** Name */
+            name: string;
         };
         /** BriefBullet */
         BriefBullet: {
@@ -49867,6 +49907,34 @@ export interface components {
             login: string;
             /** Ok */
             ok: boolean;
+        };
+        /** ErrorDebug */
+        ErrorDebug: {
+            /** Message */
+            message: string;
+            /** Path */
+            path: string;
+            /** Traceback */
+            traceback: string | null;
+        };
+        /** ErrorPage */
+        ErrorPage: {
+            /** Code */
+            code: number;
+            debug: components["schemas"]["ErrorDebug"] | null;
+            /** Explain */
+            explain: string;
+            /** Reason */
+            reason: components["schemas"]["NotSharedReason"] | components["schemas"]["BridgeReason"] | components["schemas"]["ViewAsSelfReason"] | components["schemas"]["ViewAsReason"] | components["schemas"]["AdminElevationPausedReason"] | null;
+            /** Request Id */
+            request_id: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "gone" | "locked" | "broken" | "wait";
         };
         /** EventWebhookOut */
         EventWebhookOut: {
@@ -59542,6 +59610,18 @@ export interface components {
             /** Unattributed Success Rate */
             unattributed_success_rate: number | null;
         };
+        /** NotSharedReason */
+        NotSharedReason: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "not_shared";
+            /** Name */
+            name: string;
+            /** Object Kind */
+            object_kind: string;
+        };
         /** NoteCreateRequest */
         NoteCreateRequest: {
             /** Client */
@@ -63369,6 +63449,10 @@ export interface components {
              * @default false
              */
             soft_failed: boolean;
+        };
+        /** RefusalPageData */
+        RefusalPageData: {
+            error: components["schemas"]["ErrorPage"] | null;
         };
         /**
          * RegisterRequest
@@ -73265,6 +73349,24 @@ export interface components {
              * @description The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's writing style (re-verified against its pinned digest); null removes it; a value replaces it. Must be a writing style.
              */
             writing_style?: string | null;
+        };
+        /** ViewAsReason */
+        ViewAsReason: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "view_as";
+            /** Target Email */
+            target_email: string;
+        };
+        /** ViewAsSelfReason */
+        ViewAsSelfReason: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "view_as_self";
         };
         /** ViewAsStartRequest */
         ViewAsStartRequest: {
@@ -128947,6 +129049,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonalAgentPageData"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refusal_page_data_api_page_data_refusal_get: {
+        parameters: {
+            query: {
+                /** @description The page path, with its query string */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefusalPageData"];
                 };
             };
             /** @description Not authenticated */

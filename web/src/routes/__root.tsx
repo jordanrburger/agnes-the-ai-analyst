@@ -4,6 +4,7 @@ import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
 import { ShellLayout } from '../chrome/ShellLayout'
 import { ErrorPage } from '../features/error-page/ErrorPage'
+import { FORBIDDEN } from '../features/error-page/forbidden'
 import { FeatureOff } from '../patterns/FeatureOff'
 import { StateView } from '../patterns/StateView'
 import type { Bootstrap } from '../bootstrap'
@@ -116,16 +117,7 @@ function GateState({ gate }: { gate: Gate }) {
       />
     )
   if (gate.state === 'not_found') return <PageNotFound />
-  if (gate.state === 'forbidden')
-    return (
-      <StateView
-        state="blocked"
-        size="page"
-        titleAs="h1"
-        title="You don’t have access to this page"
-        message="Ask an admin if you need it."
-      />
-    )
+  if (gate.state === 'forbidden') return <ErrorPage error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }
 

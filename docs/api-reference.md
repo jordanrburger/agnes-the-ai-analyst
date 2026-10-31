@@ -9044,6 +9044,7 @@ from audit as UI support.
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
 `GET /api/page-data/home` — `{artifacts, agents}`: which Home blocks have a feature behind them.
+`GET /api/page-data/refusal?path=` — `{error}`: the error page a document load of `path` (with its query) would render for the caller — the explained 403 (not shared, view-as, admin mode paused, the data-package bridge) — or `null` when it would not refuse. Client navigation draws it in place of the page.
 
 REST + web UI only: these describe how one page is drawn, so there is no CLI or MCP surface.
 
@@ -9053,6 +9054,7 @@ REST + web UI only: these describe how one page is drawn, so there is no CLI or 
 - /api/page-data/chat
 - /api/page-data/personal-agent
 - /api/page-data/home
+- /api/page-data/refusal
 
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 

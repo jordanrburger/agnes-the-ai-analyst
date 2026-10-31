@@ -4247,88 +4247,6 @@ def create_app() -> FastAPI:
             return False
         return path.startswith(_API_PATH_PREFIXES)
 
-    # Reader-facing copy for every status the error page can render, keyed by
-    # code: (headline, explanation, tone).
-    #
-    # The headline is a sentence about the situation, not the RFC's name for
-    # the status — "Forbidden" and "Too many requests" are protocol vocabulary,
-    # and a reader who hits one needs to know what to do, not what the spec
-    # calls it. The explanation is written HERE rather than taken from the
-    # raise site's ``detail``: half the raise sites pass a machine token
-    # (``access_denied``, ``csrf_check_failed``) and the page printed it
-    # verbatim, so the reader got the same fact twice in two vocabularies,
-    # neither of them theirs.
-    #
-    # `tone` drives the mark and the one colour decision. Only ``broken``
-    # (5xx — we failed) is coloured; ``wait``, ``locked`` and ``gone`` render
-    # in muted ink, because "come back in a minute", "ask your admin" and
-    # "that link is stale" are ordinary situations, and painting them like
-    # emergencies is what made a rate limit read as a crash.
-    _ERROR_COPY: dict[int, tuple[str, str, str]] = {
-        400: (
-            "That link isn’t valid",
-            "Part of the address is malformed. Check it, or start again from the Library.",
-            "gone",
-        ),
-        # Never rendered in practice — a 401 GET redirects to /login below —
-        # but a HEAD/POST can still land here, so it gets real copy too.
-        401: ("You need to sign in", "Sign in to continue where you left off.", "locked"),
-        403: (
-            "You don’t have access to this",
-            "It’s limited to a group you’re not in. Your workspace admins can add you — it takes one grant.",
-            "locked",
-        ),
-        404: (
-            "This page doesn’t exist",
-            "The link may be old, or whatever it pointed to was renamed or deleted.",
-            "gone",
-        ),
-        405: (
-            "That isn’t how this page opens",
-            "The address is right but the action isn’t. Start from the Library instead.",
-            "gone",
-        ),
-        408: ("That took too long", "The request timed out before it finished. Try again.", "wait"),
-        413: (
-            "That’s too large to accept",
-            "The upload is bigger than this instance allows. Try a smaller file.",
-            "gone",
-        ),
-        422: (
-            "Agnes couldn’t read that request",
-            "Something in it wasn’t in the expected shape. Check the address, or start again from the Library.",
-            "gone",
-        ),
-        429: (
-            "Too many requests in a row",
-            "You’ve hit a rate limit. It clears on its own in about a minute — nothing is broken.",
-            "wait",
-        ),
-        500: (
-            "Something broke on our side",
-            "This one isn’t you. It’s already been logged — quote the reference below if you report it.",
-            "broken",
-        ),
-        502: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
-        503: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
-        504: ("That took too long", "The request timed out upstream. Try again in a moment.", "wait"),
-    }
-    _ERROR_COPY_FALLBACK = (
-        "Something went wrong",
-        "Try again, or quote the reference below if it keeps happening.",
-        "broken",
-    )
-
-    _RIGHT_REFUSAL_COPY: dict[str, str] = {
-        "transcript_access_required": (
-            "It needs Transcript access, which only a super admin grants. Ask one of them if your work needs it."
-        ),
-        "audit_log_access_required": (
-            "It needs Audit log access, which only a super admin grants. Ask one of them if your work needs it."
-        ),
-        "super_admin_required": "Only a super admin can open or change this.",
-    }
-
     def _wants_html(request) -> bool:
         """True when the client looks like a browser (non-API path, explicit html).
 
@@ -4391,76 +4309,11 @@ def create_app() -> FastAPI:
     async def _render_error(request, code: int, message: str, traceback_str: str | None = None):
         from fastapi.concurrency import run_in_threadpool
 
-        from app.auth.view_as import active_ticket
-        from app.logging_config import request_id_var
-        from app.web.router import _is_debug
+        from app.web.error_page import error_page_payload
         from app.web.spa import render_state_shell
 
-        title, explain, tone = _ERROR_COPY.get(code, _ERROR_COPY_FALLBACK)
-        if code == 403 and isinstance(message, str) and message in _RIGHT_REFUSAL_COPY:
-            explain = _RIGHT_REFUSAL_COPY[message]
         user = await _resolve_error_user(request)
-        bridge = None
-        if code == 403 and user:
-            import re as _re
-
-            m = _re.match(r"^/admin/data-packages/([\w\-]+)$", request.url.path)
-            if m:
-                try:
-                    from contextlib import contextmanager
-
-                    from fastapi.concurrency import run_in_threadpool
-
-                    from app.api.stack_views import require_readable_package
-                    from app.auth.dependencies import _get_db
-                    from src.repositories import data_packages_repo as _dp_repo
-
-                    def _readable_package(pkg_id: str) -> dict | None:
-                        pkg = _dp_repo().get(pkg_id)
-                        if not pkg or not pkg.get("slug"):
-                            return None
-                        with contextmanager(_get_db)() as bridge_conn:
-                            require_readable_package(user, pkg, bridge_conn)
-                        return pkg
-
-                    _pkg = await run_in_threadpool(_readable_package, m.group(1))
-                    if _pkg:
-                        bridge = {
-                            "href": f"/catalog/p/{_pkg['slug']}",
-                            "name": _pkg.get("name") or _pkg["slug"],
-                        }
-                except Exception:  # noqa: BLE001 — the bridge is chrome; the 403 must render regardless
-                    bridge = None
-        detail = message if isinstance(message, str) else ""
-        ticket = active_ticket() if code == 403 else None
-        reason: dict[str, str] | None = None
-        if detail.startswith("not_shared:") and len(detail.split(":", 2)) == 3:
-            _, kind, name = detail.split(":", 2)
-            reason = {"kind": "not_shared", "object_kind": kind, "name": name}
-        elif detail.startswith("package_not_shared:"):
-            reason = {"kind": "not_shared", "object_kind": "data package", "name": detail.split(":", 1)[1]}
-        elif bridge:
-            reason = {"kind": "bridge", **bridge}
-        elif "view_as_self" in detail:
-            reason = {"kind": "view_as_self"}
-        elif ticket is not None:
-            reason = {"kind": "view_as", "target_email": ticket.target_email}
-        elif "admin_elevation_paused" in detail:
-            reason = {"kind": "admin_elevation_paused"}
-        debug = _is_debug()
-        error_page = {
-            "code": code,
-            "title": title,
-            "explain": explain,
-            "tone": tone,
-            "reason": reason,
-            "request_id": request_id_var.get() or None,
-            "debug": (
-                {"path": request.url.path, "message": detail, "traceback": traceback_str}
-                if traceback_str or debug
-                else None
-            ),
-        }
+        error_page = await run_in_threadpool(error_page_payload, request.url.path, user, code, message, traceback_str)
         return await run_in_threadpool(
             lambda: render_state_shell(request, user, f"Error {code}", error_page=error_page)
         )
