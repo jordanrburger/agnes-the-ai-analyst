@@ -58,7 +58,7 @@ from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from cli.lib.local_state import require_local_state
-from cli.lib.user_input import read_user_text, read_user_text_or_stdin
+from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
 
 
 def column_metadata_repo():
@@ -635,7 +635,7 @@ def register_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            source_query = read_user_text(sql_path).strip()
+            source_query = read_user_file(sql_path).strip()
         else:
             source_query = query.strip()
 
@@ -730,7 +730,7 @@ def register_table(
             if not wf_path.exists():
                 typer.echo(f"Error: where_filters file not found: {wf_path}", err=True)
                 raise typer.Exit(2)
-            wf_text = read_user_text(wf_path)
+            wf_text = read_user_file(wf_path)
         else:
             wf_text = where_filters_json
         try:
@@ -1243,7 +1243,7 @@ def update_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            payload["source_query"] = read_user_text(sql_path).strip()
+            payload["source_query"] = read_user_file(sql_path).strip()
         else:
             payload["source_query"] = query.strip()
     if policy is not None:
@@ -1254,7 +1254,7 @@ def update_table(
             if not policy_path.exists():
                 typer.echo(f"Error: policy SQL file not found: {policy_path}", err=True)
                 raise typer.Exit(2)
-            payload["access_policy_sql"] = read_user_text(policy_path).strip()
+            payload["access_policy_sql"] = read_user_file(policy_path).strip()
         else:
             typer.echo(
                 "Error: --policy requires `@path/to.sql` (inline SQL is not "
@@ -1491,7 +1491,7 @@ def table_policy_preview(
         if not sql_path.exists():
             typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
             raise typer.Exit(2)
-        payload["sql"] = read_user_text(sql_path).strip()
+        payload["sql"] = read_user_file(sql_path).strip()
 
     if matrix:
         payload["personas"] = personas
@@ -1692,15 +1692,25 @@ def metadata_apply(
 ):
     """Apply a metadata proposal JSON to DuckDB."""
     import os
+    from pathlib import Path
 
     if not os.path.exists(proposal_path):
         typer.echo(f"Proposal file not found: {proposal_path}", err=True)
         raise typer.Exit(1)
 
-    with open(proposal_path, "r", encoding="utf-8") as f:
-        proposal = json.load(f)
-
-    tables = proposal.get("tables", {})
+    try:
+        proposal = json.loads(Path(proposal_path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        unreadable(proposal_path, exc)
+    except UnicodeDecodeError as exc:
+        not_utf8(proposal_path, exc)
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Error: {proposal_path} is not valid JSON: {exc}", err=True)
+        raise typer.Exit(1) from None
+    tables = proposal.get("tables", {}) if isinstance(proposal, dict) else None
+    if not isinstance(tables, dict):
+        typer.echo(f"Error: {proposal_path} must hold a JSON object with a `tables` mapping", err=True)
+        raise typer.Exit(1)
     total = sum(len(t.get("columns", {})) for t in tables.values())
 
     if dry_run:
@@ -2419,7 +2429,10 @@ def grant_batch(
     A create item also takes ``requirement`` and ``scope``. When any item is
     refused nothing changes, and every refused item is listed with its error.
     """
-    raw = read_user_text_or_stdin(path)
+    try:
+        raw = read_user_text_or_stdin(path)
+    except OSError as exc:
+        unreadable(path, exc)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:

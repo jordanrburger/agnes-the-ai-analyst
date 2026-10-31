@@ -41,6 +41,13 @@ def read_user_text(path: str | Path) -> str:
         not_utf8(str(path), exc)
 
 
+def read_user_file(path: str | Path) -> str:
+    try:
+        return read_user_text(path)
+    except OSError as exc:
+        unreadable(path, exc)
+
+
 def read_user_text_or_stdin(source: str) -> str:
     if source != "-":
         return read_user_text(source)
