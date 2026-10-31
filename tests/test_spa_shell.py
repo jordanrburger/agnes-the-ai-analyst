@@ -883,7 +883,9 @@ def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
 
 @pytest.mark.parametrize("reader_on", [False, True])
 def test_artifacts_page_data_reads_the_instance_settings(
-    monkeypatch: pytest.MonkeyPatch, shared_app, reader_on: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    shared_app,
+    reader_on: bool,
 ) -> None:
     from app import instance_config
     from app.auth.dependencies import get_current_user

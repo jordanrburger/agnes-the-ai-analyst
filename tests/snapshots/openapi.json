@@ -18693,6 +18693,11 @@
             "title": "Apps",
             "type": "boolean"
           },
+          "collection_reader_enabled": {
+            "default": false,
+            "title": "Collection Reader Enabled",
+            "type": "boolean"
+          },
           "default_visibility": {
             "enum": [
               "instance",

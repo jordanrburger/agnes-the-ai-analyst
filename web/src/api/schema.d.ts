@@ -41115,6 +41115,11 @@ export interface components {
             /** Apps */
             apps: boolean;
             /**
+             * Collection Reader Enabled
+             * @default false
+             */
+            collection_reader_enabled: boolean;
+            /**
              * Default Visibility
              * @enum {string}
              */
