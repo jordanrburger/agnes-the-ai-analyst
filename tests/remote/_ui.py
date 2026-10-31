@@ -99,7 +99,7 @@ SETTLE_JS = """async (args) => {
     : el.getClientRects().length > 0;
   const loading = () => Array.from(document.querySelectorAll(args.placeholders)).some(rendered);
   const lastSeen = new WeakMap();
-  const restarted = new WeakMap();
+  let check = 0;
   const nameOf = (a) => `${a.effect.pseudoElement || ''}|${a.animationName || a.transitionProperty || a.id || ''}`;
   const isRestarted = (a) => {
     const target = a.effect.target;
@@ -108,16 +108,16 @@ SETTLE_JS = """async (args) => {
     const seen = lastSeen.get(target) || new Map();
     lastSeen.set(target, seen);
     const before = seen.get(name);
-    seen.set(name, a);
-    if (before && before !== a) {
-      const names = restarted.get(target) || new Set();
-      names.add(name);
-      restarted.set(target, names);
-    }
-    return Boolean(restarted.get(target)?.has(name));
+    const unbroken = Boolean(before) && before.check >= check - 1;
+    const chain = unbroken && (before.chain || before.animation !== a);
+    seen.set(name, {animation: a, check, chain});
+    return chain;
   };
-  const animating = () => document.getAnimations().filter(a => a.playState === 'running' && a.effect
-    && Number.isFinite(a.effect.getComputedTiming().endTime)).filter(a => !isRestarted(a));
+  const animating = () => {
+    check += 1;
+    return document.getAnimations().filter(a => a.playState === 'running' && a.effect
+      && Number.isFinite(a.effect.getComputedTiming().endTime)).filter(a => !isRestarted(a));
+  };
   for (;;) {
     if (!(await within(document.fonts.ready))) return 'web fonts still loading';
     while (loading()) {
