@@ -389,6 +389,7 @@ export function useArtifactDetailPage(
                     client={client}
                     artifactId={artifactId}
                     enabled={context.is_collection}
+                    collectionShareId={artifact.share_id}
                     readerEnabled={context.collection_reader_enabled}
                     readerUrl={artifact.url}
                     canEdit={can.manage}

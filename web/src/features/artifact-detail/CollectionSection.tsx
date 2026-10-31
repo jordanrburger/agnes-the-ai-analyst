@@ -5,6 +5,7 @@ import { TitleCell, ConfirmAction, IndexSection, Note, ResourcePicker } from '..
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { CollectionCuration } from './CollectionCuration'
+import { collectionManageHref, collectionReaderHref } from './model'
 
 export function CollectionSection({
   client,
@@ -13,6 +14,7 @@ export function CollectionSection({
   canEdit,
   readerEnabled,
   readerUrl,
+  collectionShareId,
 }: {
   client: ArtifactDetailApi
   artifactId: string
@@ -20,7 +22,9 @@ export function CollectionSection({
   canEdit: boolean
   readerEnabled: boolean
   readerUrl: string | null | undefined
+  collectionShareId?: string | null
 }) {
+  const parentShareId = readerEnabled ? collectionShareId : undefined
   const cache = useQueryClient()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [membershipDirty, setMembershipDirty] = useState(false)
@@ -84,7 +88,9 @@ export function CollectionSection({
             cell: (row) => (
               <TitleCell
                 href={
-                  readerEnabled && row.url ? row.url : `/artifacts/${encodeURIComponent(row.id)}`
+                  readerEnabled && row.url
+                    ? collectionReaderHref(row.url, readerUrl, parentShareId) ?? collectionManageHref(row.id, parentShareId)
+                    : collectionManageHref(row.id, parentShareId)
                 }
                 title={row.title}
               />
@@ -95,7 +101,7 @@ export function CollectionSection({
           menu: (row) =>
             canEdit
               ? [
-                  { label: 'Edit artifact', href: `/artifacts/${encodeURIComponent(row.id)}` },
+                  { label: 'Edit artifact', href: collectionManageHref(row.id, parentShareId) },
                   {
                     label: 'Remove from collection',
                     danger: true,
@@ -142,6 +148,7 @@ export function CollectionSection({
           client={client}
           artifactId={artifactId}
           readerUrl={readerUrl}
+          collectionShareId={parentShareId}
           members={members.data}
           onRemove={setRemoving}
           onDirtyChange={setMembershipDirty}

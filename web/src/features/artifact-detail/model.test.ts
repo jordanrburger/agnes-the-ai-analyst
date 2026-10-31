@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { ArtifactDetail, ArtifactVersion, PageContext } from './api'
 import {
   atLeast,
+  collectionManageHref,
+  collectionReaderHref,
   firstVersions,
   keywordsProblem,
   listHref,
@@ -57,6 +59,32 @@ describe('artifact detail model', () => {
       ).map((l) => l.label),
     ).toEqual(['reader', 'review', 'presentation', 'raw'])
     expect(shareLinks(artifact())).toEqual([])
+  })
+
+  it('retains the known collection share ID across member reading and management', () => {
+    const collection = 'parent-share-not-internal-id'
+    expect(collectionReaderHref(
+      'https://reader.example/p/child-share/v/3?vs=2&collection=old#s=private-draft',
+      'https://reader.example/p/parent-share-not-internal-id',
+      collection,
+    )).toBe('https://reader.example/p/child-share/v/3?vs=2&collection=parent-share-not-internal-id')
+    expect(collectionManageHref('child-internal-id', collection))
+      .toBe('/artifacts/child-internal-id?collection=parent-share-not-internal-id')
+    expect(collectionReaderHref(
+      'https://other.example/p/child-share',
+      'https://reader.example/p/parent-share-not-internal-id',
+      collection,
+    )).toBe('https://other.example/p/child-share')
+    expect(collectionReaderHref(
+      'https://reader.example/p/child-share/raw?v=3',
+      'https://reader.example/p/parent-share-not-internal-id',
+      collection,
+    )).toBe('https://reader.example/p/child-share/raw?v=3')
+    expect(collectionReaderHref('https://reader.example/p/child-share', undefined, undefined))
+      .toBe('https://reader.example/p/child-share')
+    expect(collectionManageHref('child-internal-id', undefined)).toBe('/artifacts/child-internal-id')
+    expect(collectionReaderHref('/p/child-share?v=7', 'https://reader.example/p/parent-share', collection))
+      .toBe('https://reader.example/p/child-share?v=7&collection=parent-share-not-internal-id')
   })
 
   it('shows the head plus the nine newest other versions', () => {

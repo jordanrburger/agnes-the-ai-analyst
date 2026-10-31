@@ -6,6 +6,7 @@ import { AppLink, ConfirmAction, EditableRows, Note, StateView, TitleCell } from
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
+import { collectionManageHref, collectionReaderHref } from './model'
 
 type Curation = Awaited<ReturnType<ArtifactDetailApi['collectionCuration']>>
 type Members = Awaited<ReturnType<ArtifactDetailApi['collectionMembers']>>
@@ -14,6 +15,7 @@ export function CollectionCuration({
   client,
   artifactId,
   readerUrl,
+  collectionShareId,
   members,
   onRemove,
   onDirtyChange,
@@ -23,6 +25,7 @@ export function CollectionCuration({
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
+  collectionShareId?: string | null
   members: Members | undefined
   onRemove: (member: { id: string; title: string }) => void
   onDirtyChange: (dirty: boolean) => void
@@ -56,6 +59,7 @@ export function CollectionCuration({
       client={client}
       artifactId={artifactId}
       readerUrl={readerUrl}
+      collectionShareId={collectionShareId}
       members={members}
       onRemove={onRemove}
       onDirtyChange={onDirtyChange}
@@ -74,6 +78,7 @@ function CurationDraft({
   client,
   artifactId,
   readerUrl,
+  collectionShareId,
   members,
   reload,
   onRemove,
@@ -84,6 +89,7 @@ function CurationDraft({
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
+  collectionShareId?: string | null
   members: Members | undefined
   reload: () => Promise<Curation>
   onRemove: (member: { id: string; title: string }) => void
@@ -236,7 +242,7 @@ function CurationDraft({
             return member ? (
               <TitleCell
                 title={member.title}
-                href={member.url ?? `/artifacts/${encodeURIComponent(row.id)}`}
+                href={collectionReaderHref(member.url, readerUrl, collectionShareId) ?? collectionManageHref(row.id, collectionShareId)}
               />
             ) : (
               'Unavailable artifact'
@@ -247,7 +253,7 @@ function CurationDraft({
           const member = members?.data.find((item) => item.id === row.id)
           return member ? (
             <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-              <AppLink href={`/artifacts/${encodeURIComponent(member.id)}`}>Manage</AppLink>
+              <AppLink href={collectionManageHref(member.id, collectionShareId)}>Manage</AppLink>
               <Button
                 variant="danger"
                 size="small"
