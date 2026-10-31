@@ -34,6 +34,17 @@ def test_index_filters_before_grouping_and_pages_the_same_markdown_members():
     assert first["partial"] and second["next_offset"] is None
     markdown = index_markdown(first) + index_markdown(second)
     assert "[three](</p/three>)" in markdown and "Private subject" not in markdown and "hidden" not in str(first)
+    visible["two"]["summary"] = "Žluťoučký přehled"
+    filtered = project_index(*args, limit=1, q="ZLUTOUCKY results")
+    assert [(group["label"], [item["id"] for item in group["items"]]) for group in filtered["groups"]] == [
+        ("Results", ["two"])
+    ]
+    assert filtered["next_offset"] is None
+    assert "[two](</p/two>)" in index_markdown(filtered)
+    assert project_index(*args, q="Private subject")["groups"] == []
+    with pytest.raises(ArtifactError) as invalid_query:
+        project_index(*args, q="x" * 201)
+    assert invalid_query.value.status == 400
     with pytest.raises(ArtifactError) as refusal:
         project_index(*args[:2], rows * 201, *args[3:])
     assert (refusal.value.status, refusal.value.code) == (409, "collection_index_too_large")

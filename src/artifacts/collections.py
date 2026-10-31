@@ -276,7 +276,7 @@ class Collections:
             )
         return self.curation(user=user, artifact_id=artifact_id)
 
-    def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0) -> dict:
+    def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0, q: str = "") -> dict:
         from app.artifacts.access import effective_level
         from app.instance_config import artifacts_config
         from src.artifacts.collection_index import project_index
@@ -318,6 +318,7 @@ class Collections:
             lambda member: reader_urls_for(member, config).get("url"),
             limit=limit,
             offset=offset,
+            q=q,
         )
 
 

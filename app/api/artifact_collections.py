@@ -172,12 +172,13 @@ def collection_index(
     representation: Literal["json", "markdown"] = "json",
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=100000),
+    q: str = Query(default="", max_length=200),
     user: Any = Depends(_require_read),
 ) -> dict:
     from src.artifacts.collection_index import index_markdown
 
     try:
-        projection = collections.service().index(user=user[0], artifact_id=artifact_id, limit=limit, offset=offset)
+        projection = collections.service().index(user=user[0], artifact_id=artifact_id, limit=limit, offset=offset, q=q)
         if representation == "markdown":
             projection["markdown"] = index_markdown(projection)
         return projection

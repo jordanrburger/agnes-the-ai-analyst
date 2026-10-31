@@ -148,7 +148,6 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
     "collection-reader.js": ("artifacts/collection-reader.js", "application/javascript; charset=utf-8"),
-    "collection-index.js": ("artifacts/collection-index.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
@@ -2316,6 +2315,10 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             raise NotFound("this artifact has no effective collection index")
         return None
     _require_version_visibility(ctx, int(ctx.artifact["head_version"]))
+    queries = request.query_params.getlist("q")
+    q = queries[0] if queries else ""
+    if len(queries) > 1 or len(q) > 200:
+        raise InvalidContent("Use one filter of at most 200 characters")
     values = {}
     for name, default in (("limit", "50"), ("offset", "0")):
         supplied = request.query_params.getlist(name)
@@ -2324,17 +2327,18 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             raise InvalidContent("Use a bounded numeric limit and offset")
         values[name] = int(value)
     projection = project_reader_index(
-        request, ctx, collection, memberships, limit=values["limit"], offset=values["offset"]
+        request, ctx, collection, memberships, limit=values["limit"], offset=values["offset"], q=q
     )
     parent = resolve_collection_context(request, ctx)
 
-    def url(offset: int, mode: str = representation) -> str:
+    def url(offset: int, mode: str = representation, query: str = q) -> str:
         return index_url(
             str(ctx.artifact["share_id"]),
             limit=values["limit"],
             offset=offset,
             representation=mode,
             parent=parent,
+            q=query,
         )
 
     previous = url(max(0, values["offset"] - values["limit"])) if values["offset"] else None
@@ -2356,12 +2360,14 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
                 following=following,
                 markdown_url=markdown_url,
                 parent=parent,
+                q=q,
+                filter_url=url(0, "html", ""),
             )
         )
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
-        "frame-src 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+        "frame-src 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
     )
     response.headers["cache-control"] = "private, no-store"
     response.headers["link"] = f'<{markdown_url}>; rel="alternate"; type="text/markdown"'
@@ -2381,6 +2387,14 @@ def cover(request: Request, share_id: str, ext: str) -> Response:
     except ReaderChallenge as denied:
         raise NotFound("no such cover") from denied
     data, content_type = _service().cover_bytes(ctx.artifact)
+    if collection_reader_enabled():
+        from src.images.variants import coerce_width, variant_bytes
+
+        widths = request.query_params.getlist("w")
+        width = coerce_width(widths[0]) if len(widths) == 1 else None
+        variant = variant_bytes(data, width) if width is not None else None
+        if variant is not None:
+            data, content_type = variant, "image/webp"
     response = Response(content=data, media_type=content_type)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"

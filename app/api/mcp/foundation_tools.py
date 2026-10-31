@@ -13061,6 +13061,7 @@ def register_foundation_tools(
         representation: str = "json",
         limit: int = 50,
         offset: int = 0,
+        q: str = "",
     ) -> dict:
         """Read the current independently authorized index, separate from immutable authored versions/source.
 
@@ -13068,6 +13069,8 @@ def register_foundation_tools(
         next_offset continues. At most 1000 memberships are supported; larger
         indexes return collection_index_too_large. Filtering precedes grouping;
         no hidden identities, counts or positions are returned. Server-only.
+        Optional q filters accessible titles, summaries and groups before pagination,
+        ignoring case and diacritics; every whitespace-separated term must match.
         Mirrors GET /api/artifacts/{id}/collection-index and agnes artifact collection index.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -13078,6 +13081,7 @@ def register_foundation_tools(
                 "representation": representation,
                 "limit": limit,
                 "offset": offset,
+                "q": q,
             },
         )
         return _collection_index_result(body)

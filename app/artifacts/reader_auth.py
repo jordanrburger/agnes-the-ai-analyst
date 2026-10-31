@@ -1025,6 +1025,9 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict[
         minimum = 1 if name == "limit" else 0
         if len(values) == 1 and re.fullmatch(r"[0-9]{1,6}", values[0]) and minimum <= int(values[0]) <= maximum:
             result[name] = str(int(values[0]))
+    queries = request.query_params.getlist("collection_q")
+    if len(queries) == 1 and len(queries[0]) <= 200:
+        result["q"] = queries[0]
     return result
 
 

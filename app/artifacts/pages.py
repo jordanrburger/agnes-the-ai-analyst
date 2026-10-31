@@ -42,7 +42,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -768,7 +768,7 @@ def collection_reader_script_tag(
     back = ""
     if parent is not None:
         href = "/p/" + quote(parent["share_id"], safe="")
-        query = {name: parent[name] for name in ("offset", "limit") if name in parent}
+        query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
         if "position" in parent:
             query["collection_position"] = parent["position"]
         if query:
@@ -789,6 +789,8 @@ def collection_index_page(
     following: str | None,
     markdown_url: str,
     parent: dict[str, str] | None,
+    q: str = "",
+    filter_url: str = "",
 ) -> str:
     escape = html.escape
     groups = []
@@ -798,7 +800,11 @@ def collection_index_page(
         for item in group["items"]:
             count += 1
             cover = (
-                f'<img src="{escape(item["cover_url"], quote=True)}" alt="" loading="lazy" width="1200" height="630">'
+                f'<img src="{escape(item["cover_url"], quote=True)}?w=480" '
+                f'srcset="{escape(item["cover_url"], quote=True)}?w=480 480w, '
+                f'{escape(item["cover_url"], quote=True)}?w=960 960w" '
+                'sizes="(max-width: 40rem) calc(100vw - 2.5rem), (max-width: 60rem) 45vw, 20rem" '
+                'alt="" loading="lazy" decoding="async" width="1200" height="630">'
                 if item.get("cover_url") and projection["index_layout"] == "cards"
                 else ""
             )
@@ -810,15 +816,27 @@ def collection_index_page(
             )
         heading = escape(str(group["label"] or "Other documents"))
         groups.append(f"<section data-index-group><h2>{heading}</h2><ul>{''.join(items)}</ul></section>")
+    filter_path = urlsplit(filter_url)
+    filter_fields = "".join(
+        f'<input type="hidden" name="{escape(key, quote=True)}" value="{escape(value, quote=True)}">'
+        for key, value in parse_qsl(filter_path.query)
+    )
     filters = (
-        '<div class="pubindex-filter"><label for="pubindex-query">Filter this page</label>'
-        '<input id="pubindex-query" type="search" autocomplete="off" aria-controls="pubindex-documents">'
-        '<button type="button" data-index-clear>Clear filter</button></div>'
-        if count > 6
+        f'<form method="get" action="{escape(filter_path.path, quote=True)}" class="pubindex-filter">'
+        '<label for="pubindex-query">Filter documents</label>'
+        f'<input id="pubindex-query" type="search" name="q" value="{escape(q, quote=True)}" '
+        'maxlength="200" autocomplete="off" aria-controls="pubindex-documents">'
+        f'{filter_fields}<button type="submit">Apply filter</button>'
+        f'<a href="{escape(filter_url, quote=True)}">Clear filter</a></form>'
+        if count or q or previous or following
         else ""
     )
     empty = (
-        "<p>No documents are available on this page. Ask the collection owner about access or use the previous page.</p>"
+        (
+            '<p role="status">No documents match. Clear the filter to see the collection.</p>'
+            if q
+            else "<p>No documents are available on this page. Ask the collection owner about access or use the previous page.</p>"
+        )
         if count == 0
         else ""
     )
@@ -837,10 +855,8 @@ def collection_index_page(
         f'<a href="{escape(markdown_url, quote=True)}">Read this index as Markdown</a></header>'
         f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
         f"{''.join(groups)}{empty}</div>"
-        '<p data-index-empty role="status" hidden>No documents match. Clear the filter to see this page.</p>'
         f"{partial}{navigation}</main>"
         + collection_reader_script_tag(share_id, parent=parent, authored_home=False, index_home=True)
-        + '<script src="/_static/collection-index.js"></script>'
     )
     css = """
 .pubindex { padding-bottom: 8rem; }

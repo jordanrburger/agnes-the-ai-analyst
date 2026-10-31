@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from unicodedata import category, normalize
 
 from src.artifacts.errors import ArtifactError, InvalidContent
 
@@ -15,11 +16,15 @@ def project_index(
     *,
     limit: int = 50,
     offset: int = 0,
+    q: str = "",
 ) -> dict:
     if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
         raise InvalidContent("Use a limit between 1 and 100 and an offset between 0 and 100000")
     if len(memberships) > 1000:
         raise ArtifactError("collection_index_too_large", 409, "This collection exceeds the supported index size")
+    if not isinstance(q, str) or len(q) > 200:
+        raise InvalidContent("Use a filter of at most 200 characters")
+    terms = _fold(q).split()
     grouped: dict[str | None, list[dict]] = {}
     partial = False
     for row in memberships:
@@ -28,6 +33,9 @@ def project_index(
             partial = True
             continue
         label = row.get("group_label") or None
+        text = _fold(" ".join((str(member["title"]), str(member.get("summary") or ""), str(label or ""))))
+        if not all(term in text for term in terms):
+            continue
         grouped.setdefault(label, []).append(
             {
                 "id": member["id"],
@@ -53,6 +61,10 @@ def project_index(
         "partial": partial,
         "next_offset": offset + limit if len(ordered) > offset + limit else None,
     }
+
+
+def _fold(value: str) -> str:
+    return "".join(char for char in normalize("NFD", value.casefold()) if category(char) != "Mn")
 
 
 def _text(value: str) -> str:

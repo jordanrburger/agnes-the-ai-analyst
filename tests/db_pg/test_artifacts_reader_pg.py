@@ -329,6 +329,46 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
     assert source.content == b"".join(service.read_html(parent["id"], 1))
     metadata = client.get(path + "/meta").json()
     assert metadata["collection"]["effective_markdown_url"] == path + "?representation=markdown"
+    filtered = client.get(path, params={"limit": 1, "q": "quarterly"})
+    filtered_page = BeautifulSoup(filtered.text, "html.parser")
+    assert [link.h3.get_text() for link in filtered_page.select("[data-index-item] a")] == [member["title"]]
+    filtered_markdown = client.get(filtered_page.find("a", string="Read this index as Markdown")["href"])
+    assert member["title"] in filtered_markdown.text and other["title"] not in filtered_markdown.text
+    filtered_member = filtered_page.select_one("[data-index-item] a")["href"]
+    assert parse_qs(urlsplit(filtered_member).query)["collection_q"] == ["quarterly"]
+    return_page = BeautifulSoup(client.get(filtered_member).text, "html.parser")
+    return_url = return_page.select_one('nav[aria-label="Collection"] a')["href"]
+    assert parse_qs(urlsplit(return_url).query)["q"] == ["quarterly"]
+
+
+def test_reader_cover_variants_are_real_and_reauthorize_before_cache(client, published, reader_collection, monkeypatch):
+    from io import BytesIO
+
+    from PIL import Image
+
+    member = published["artifact"]
+    path = f"/p/{member['share_id']}/cover.png"
+    original = client.get(path)
+    assert original.status_code == 200
+    for width, height in ((480, 252), (960, 504)):
+        variant = client.get(path, params={"w": width})
+        assert variant.status_code == 200 and variant.headers["content-type"] == "image/webp"
+        with Image.open(BytesIO(variant.content)) as image:
+            assert image.size == (width, height)
+        assert variant.content != original.content
+    assert client.get(path, params={"w": 700}).content == original.content
+    published["service"].set_visibility(actor={"id": OWNER}, artifact_id=member["id"], visibility="instance")
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    denied = client.get(path, params={"w": 480})
+    assert denied.status_code == 404
+    published["service"].set_visibility(actor={"id": OWNER}, artifact_id=member["id"], visibility="public")
+    from app import switches
+
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "artifact_collection_reader" else real_switch(name)
+    )
+    assert client.get(path, params={"w": 480}).content == original.content
 
 
 def test_collection_return_position_and_page_are_bounded_presentation_hints(client, published, reader_collection):

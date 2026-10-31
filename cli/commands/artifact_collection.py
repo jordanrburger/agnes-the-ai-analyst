@@ -129,6 +129,7 @@ def index(
     markdown: bool = typer.Option(False, "--markdown"),
     limit: int = typer.Option(50, min=1, max=100),
     offset: int = typer.Option(0, min=0, max=100000),
+    q: str = typer.Argument("", metavar="QUERY", help="Filter accessible titles, summaries and groups."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Read the current collection index without changing authored history.
@@ -144,6 +145,7 @@ def index(
             "representation": "markdown" if markdown else "json",
             "limit": limit,
             "offset": offset,
+            "q": q,
         },
     )
     _check(response, artifact_id)
