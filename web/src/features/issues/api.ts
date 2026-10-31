@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type {
   IssueComment,
   IssueDetail,
+  IssueDuplicateResult,
   IssueParticipantAdded,
   IssueQueueRow,
   IssueQueueStatus,
@@ -108,6 +109,18 @@ export function issuesApi(api: ApiClient) {
         api.POST('/api/issues/{issue_id}/reassign', {
           params: { path: { issue_id: id } },
           body: { to, reason, version },
+        }),
+      ),
+    markDuplicate: (
+      id: string,
+      of: string,
+      reason: string,
+      version: number,
+    ): Promise<IssueDuplicateResult> =>
+      unwrap(
+        api.POST('/api/issues/{issue_id}/duplicate', {
+          params: { path: { issue_id: id } },
+          body: { of, reason, version },
         }),
       ),
     detail: (id: string): Promise<IssueDetail> =>

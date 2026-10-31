@@ -385,6 +385,34 @@ def reassign(
         typer.echo(f"Sent to support again: support reopens {body['relinked_key']}, or opens a new ticket")
 
 
+@issue_app.command("duplicate")
+def mark_duplicate(
+    issue_id: str = typer.Argument(..., help="The duplicate: id (iss_…), number (42) or #number"),
+    of: str = typer.Option(..., "--of", help="The original report: id, number or #number"),
+    reason: str = typer.Option(..., "--reason", help="Why it is a duplicate. Only staff see it"),
+    version: int = typer.Option(..., "--version", help="The duplicate's triage version, from: agnes issue show --json"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Mark an issue report a duplicate of another: it is resolved and its people join the original.
+
+    A duplicate the support tracker holds is withdrawn from it: the ticket is closed as withdrawn.
+    """
+    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/duplicate", json={"of": of, "reason": reason, "version": version})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Marked #{body['number']} a duplicate of #{body['duplicate_of']['number']}")
+    typer.echo(f"Joined #{body['duplicate_of']['number']}: {len(body['added'])}")
+    for person in body["left_out"]:
+        why = "the report is full" if person["reason"] == "limit" else "cannot see it"
+        typer.echo(f"Left out: {person.get('email') or person['user_id']} ({why})")
+    if body.get("withdrawn_key"):
+        typer.echo(f"Withdrawn from support: {body['withdrawn_key']} is closed as withdrawn")
+
+
 @issue_app.command("shared")
 def list_shared(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),

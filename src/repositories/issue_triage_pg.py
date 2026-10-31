@@ -9,6 +9,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.issue_duplicates import MOVE_DUPLICATE
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
     MOVE_DECLINE,
@@ -50,7 +51,7 @@ KEY_NOT_RELEASED_SQL = (
 )
 
 
-def _insert_move(
+def insert_move(
     conn: Connection,
     issue_id: str,
     *,
@@ -62,15 +63,16 @@ def _insert_move(
     reason: str | None,
     actor_id: str | None,
     actor_name: str | None = None,
+    related_issue_id: str | None = None,
 ) -> str:
     move_id = f"irm_{uuid4().hex[:16]}"
     conn.execute(
         sa.text(
             """INSERT INTO issue_responder_moves
                  (id, issue_id, move, from_responder_id, to_responder_id, to_responder_kind,
-                  confidence, reason, actor_id, actor_name, created_at)
+                  confidence, reason, actor_id, actor_name, related_issue_id, created_at)
                VALUES (:id, :issue_id, :move, :from_id, :to_id, :to_kind, :confidence, :reason, :actor,
-                       :actor_name, current_timestamp)"""
+                       :actor_name, :related, current_timestamp)"""
         ),
         {
             "id": move_id,
@@ -83,9 +85,22 @@ def _insert_move(
             "reason": reason,
             "actor": actor_id,
             "actor_name": actor_name,
+            "related": related_issue_id,
         },
     )
     return move_id
+
+
+def release_for_withdraw(conn: Connection, issue_id: str, key: str, move_id: str) -> None:
+    conn.execute(
+        sa.text(
+            """INSERT INTO issue_released_keys
+                 (issue_id, external_key, cause, move_id, released_at, withdraw_next_attempt_at)
+               VALUES (:id, :key, 'withdraw', :move_id, current_timestamp,
+                       current_timestamp + make_interval(secs => :grace))"""
+        ),
+        {"id": issue_id, "key": key, "move_id": move_id, "grace": WITHDRAW_SEND_GRACE_SECONDS},
+    )
 
 
 def tracker_triage(conn: Connection, issue_id: str) -> tuple[bool, str | None]:
@@ -107,13 +122,13 @@ def record_status_move(
     version: int | None = None,
     reason: str | None = None,
 ) -> bool:
-    current = _lock_triage(conn, issue_id)
+    current = lock_triage(conn, issue_id)
     if current is None:
         return version is None
     if version is not None and current["version"] != version:
         return False
     if current["responder_id"] is not None:
-        _insert_move(
+        insert_move(
             conn,
             issue_id,
             move=move,
@@ -142,7 +157,7 @@ def record_decline(
         ),
         {"id": issue_id, "responder_id": responder.id, "responder_kind": responder.kind},
     )
-    move_id = _insert_move(
+    move_id = insert_move(
         conn,
         issue_id,
         move=MOVE_DECLINE,
@@ -201,7 +216,7 @@ def write_initial_triage(conn: Connection, issue_id: str, plan: InitialTriage) -
         },
     )
     if responder is not None:
-        _insert_move(
+        insert_move(
             conn,
             issue_id,
             move=MOVE_TRIAGE,
@@ -304,7 +319,11 @@ class IssueTriagePgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM issue_responder_moves WHERE issue_id = :id ORDER BY created_at, id"),
+                    sa.text(
+                        "SELECT m.*, o.number AS related_number FROM issue_responder_moves m "
+                        "LEFT JOIN issue_reports o ON o.id = m.related_issue_id "
+                        "WHERE m.issue_id = :id ORDER BY m.created_at, m.id"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -395,10 +414,10 @@ class IssueTriagePgRepository:
         from_states: tuple[str, ...],
     ) -> int | None:
         with self._engine.begin() as conn:
-            current = _lock_triage(conn, issue_id)
+            current = lock_triage(conn, issue_id)
             if current is None or current["state"] not in from_states:
                 return None
-            version, _ = _set_responder(
+            version, _ = set_responder(
                 conn,
                 issue_id,
                 current,
@@ -431,7 +450,7 @@ class IssueTriagePgRepository:
                 .mappings()
                 .first()
             )
-            current = _lock_triage(conn, issue_id) if report is not None else None
+            current = lock_triage(conn, issue_id) if report is not None else None
             if report is None or current is None or current["state"] == "waiting":
                 raise ReassignRefused(REFUSED_NOT_TRIAGED)
             if current["version"] != version:
@@ -494,7 +513,7 @@ class IssueTriagePgRepository:
                 raise ReassignRefused(REFUSED_WITHDRAWN if released == "withdraw" else REFUSED_DECLINED)
             if withdraws and not (allow_withdraw and current["responder_kind"] == "support_tracker"):
                 raise ReassignRefused(REFUSED_WITHDRAW)
-            new_version, move_id = _set_responder(
+            new_version, move_id = set_responder(
                 conn,
                 issue_id,
                 current,
@@ -507,15 +526,7 @@ class IssueTriagePgRepository:
             )
             if not withdraws:
                 return Reassigned(new_version)
-            conn.execute(
-                sa.text(
-                    """INSERT INTO issue_released_keys
-                         (issue_id, external_key, cause, move_id, released_at, withdraw_next_attempt_at)
-                       VALUES (:id, :key, 'withdraw', :move_id, current_timestamp,
-                               current_timestamp + make_interval(secs => :grace))"""
-                ),
-                {"id": issue_id, "key": key, "move_id": move_id, "grace": WITHDRAW_SEND_GRACE_SECONDS},
-            )
+            release_for_withdraw(conn, issue_id, key, move_id)
             return Reassigned(new_version, withdrawn_key=key)
 
     @staticmethod
@@ -535,7 +546,7 @@ class IssueTriagePgRepository:
             sa.text("DELETE FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL AND from_key <> :key"),
             {"id": issue_id, "key": from_key},
         )
-        new_version, move_id = _set_responder(
+        new_version, move_id = set_responder(
             conn,
             issue_id,
             current,
@@ -573,7 +584,7 @@ class IssueTriagePgRepository:
     def withdraw_unlinked_ticket(self, issue_id: str, key: str) -> bool:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR NO KEY UPDATE"), {"id": issue_id})
-            current = _lock_triage(conn, issue_id)
+            current = lock_triage(conn, issue_id)
             if current is None or current["responder_kind"] in (None, "support_tracker"):
                 return False
             move_id = conn.execute(
@@ -726,17 +737,22 @@ class IssueTriagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT {_WITHDRAW_COLUMNS}, r.number AS issue_number, m.reason, u.name AS actor_name
+                    f"""SELECT {_WITHDRAW_COLUMNS}, r.number AS issue_number,
+                               CASE WHEN m.move = :duplicate AND o.number IS NOT NULL
+                                    THEN 'Duplicate of #' || o.number || ': ' || COALESCE(m.reason, '')
+                                    ELSE m.reason END AS reason,
+                               u.name AS actor_name
                           FROM issue_released_keys k
                           JOIN issue_reports r ON r.id = k.issue_id
                           JOIN issue_responder_moves m ON m.id = k.move_id
+                          LEFT JOIN issue_reports o ON o.id = m.related_issue_id
                           LEFT JOIN users u ON u.id = m.actor_id
                          WHERE k.cause = 'withdraw' AND k.withdraw_answered_at IS NULL
                            AND k.withdraw_error IS NULL AND {where}
                          ORDER BY k.withdraw_next_attempt_at, k.released_at
                          LIMIT :limit"""
                 ),
-                {**params, "limit": limit},
+                {**params, "limit": limit, "duplicate": MOVE_DUPLICATE},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -775,7 +791,7 @@ _WITHDRAW_COLUMNS = (
 )
 
 
-def _lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
+def lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
     row = (
         conn.execute(
             sa.text(
@@ -789,7 +805,7 @@ def _lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
     return dict(row) if row else None
 
 
-def _set_responder(
+def set_responder(
     conn: Connection,
     issue_id: str,
     current: Mapping[str, Any],
@@ -800,6 +816,7 @@ def _set_responder(
     reason: str | None,
     actor_id: str | None,
     move: str,
+    related_issue_id: str | None = None,
 ) -> tuple[int, str]:
     version = int(current["version"]) + 1
     conn.execute(
@@ -819,7 +836,7 @@ def _set_responder(
             "version": version,
         },
     )
-    move_id = _insert_move(
+    move_id = insert_move(
         conn,
         issue_id,
         move=move,
@@ -829,6 +846,7 @@ def _set_responder(
         confidence=confidence,
         reason=reason,
         actor_id=actor_id,
+        related_issue_id=related_issue_id,
     )
     return version, move_id
 

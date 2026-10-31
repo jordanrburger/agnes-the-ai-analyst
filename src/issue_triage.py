@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from connectors.llm.prompt_text import fenced, plain_text
+from src.issue_duplicates import MOVE_DUPLICATE
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
@@ -52,10 +53,12 @@ HistoryMove = Literal[
     "support_resolve",
     "support_reopen",
     "support_follow_up",
+    "duplicate",
+    "duplicate_merged",
 ]
 RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
 PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)
-RESOLVED_MOVES = (MOVE_RESOLVE, MOVE_SUPPORT_RESOLVE)
+RESOLVED_MOVES = (MOVE_RESOLVE, MOVE_SUPPORT_RESOLVE, MOVE_DUPLICATE)
 
 REFUSED_NOT_TRIAGED = "not_triaged"
 REFUSED_CHANGED = "changed_meanwhile"

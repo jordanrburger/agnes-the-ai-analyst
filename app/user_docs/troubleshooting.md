@@ -360,6 +360,16 @@ someone the support team adds on their side joins the report here when they
 use {{ brand }}. From the command line: `agnes issue shared` and
 `agnes issue participants add <report> <email>`.
 
+If your admin has also turned on duplicates, the team that answers a report
+(or an admin) can mark it a duplicate of another report about the same
+problem: open it, and under **Mark as duplicate** give the other report's
+number and a short reason. The duplicate is resolved and reads "Tracked in #N"
+with a button to open the other report, and it takes no more replies. Its
+reporter and the people on it join the other report, up to its 20 people; the
+answer says who was left out. If a support team had the duplicate, its ticket
+is closed as withdrawn. The reporter does not see the reason. From the command
+line: `agnes issue duplicate <report> --of <other report> --reason "..."`.
+
 In a chat, you can also ask {{ brand }} to report the problem for you. A
 screenshot or file you added to that conversation, or a chart it made there,
 can go with the report or a comment on it: say which one.

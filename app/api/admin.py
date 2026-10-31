@@ -7794,6 +7794,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "report. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_duplicates": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_duplicates", False),
+            "hint": (
+                "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
+                "another: it is resolved, its people join the original as participants, and a duplicate the support "
+                "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),

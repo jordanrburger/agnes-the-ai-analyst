@@ -349,6 +349,33 @@ function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: (
   )
 }
 
+function TrackedElsewhere({
+  original,
+  onOpenReport,
+}: {
+  original: NonNullable<IssueDetail['duplicate_of']>
+  onOpenReport?: (id: string) => void
+}) {
+  return (
+    <Alert>
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3" id="iss-duplicate-of">
+        <p>
+          {'This report is a duplicate of #' +
+            original.number +
+            ' and is tracked there. Follow it and reply on #' +
+            original.number +
+            '.'}
+        </p>
+        {onOpenReport && (
+          <Button type="button" variant="secondary" onClick={() => onOpenReport(original.id)}>
+            {'Open #' + original.number}
+          </Button>
+        )}
+      </div>
+    </Alert>
+  )
+}
+
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
@@ -358,6 +385,7 @@ export interface IssueDetailSheetBodyProps {
   adminPanel?: ReactNode
   participantsPanel?: ReactNode
   onReportNew?: () => void
+  onOpenReport?: (id: string) => void
 }
 
 export function IssueDetailSheetBody({
@@ -369,6 +397,7 @@ export function IssueDetailSheetBody({
   adminPanel,
   participantsPanel,
   onReportNew,
+  onOpenReport,
 }: IssueDetailSheetBodyProps) {
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -466,7 +495,11 @@ export function IssueDetailSheetBody({
 
         {detail.replies_open === false ? (
           <div className="tw:flex tw:flex-col tw:gap-2">
-            <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            {detail.duplicate_of ? (
+              <TrackedElsewhere original={detail.duplicate_of} onOpenReport={onOpenReport} />
+            ) : (
+              <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            )}
             <PendingChips attachments={attachments} closed />
           </div>
         ) : (

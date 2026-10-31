@@ -20932,6 +20932,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/{issue_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Duplicate
+         * @description Mark a report a duplicate of another, the original, with a reason, on the record.
+         *
+         *     A member of the responder group that has the report, or an admin, who can also see the original. `version` is
+         *     the `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the
+         *     duplicate is resolved here (its reporter reads "Tracked in #N", and replies on it answer `409 marked_duplicate`),
+         *     and its reporter and participants join the original as participants up to its 20: whoever would pass the limit
+         *     (`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's
+         *     participant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):
+         *     the ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.
+         *     The mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,
+         *     `404 issue_not_found` (either report), `409 same_report`, `409 original_is_duplicate` (mark it a duplicate of
+         *     that report's original instead), `409 withdraw_not_available` (the support tracker holds it and withdraw is
+         *     off), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
+         *     duplicates on (`404 not_found`).
+         */
+        post: operations["mark_duplicate_api_issues__issue_id__duplicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}/participants": {
         parameters: {
             query?: never;
@@ -54171,6 +54204,8 @@ export interface components {
             created_by: string;
             /** Created By Email */
             created_by_email?: string | null;
+            /** @description The original report, when this one was marked its duplicate: tracked there. */
+            duplicate_of?: components["schemas"]["IssueReportRef"] | null;
             /** External Attempts */
             external_attempts: number;
             /** External Category */
@@ -54249,6 +54284,59 @@ export interface components {
             webhook_delivered_at?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** IssueDuplicateLeftOut */
+        IssueDuplicateLeftOut: {
+            /** Email */
+            email?: string | null;
+            /**
+             * Reason
+             * @description `limit` (the original already had 20 participants) or `no_access` (they cannot see it).
+             */
+            reason: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** IssueDuplicateMark */
+        IssueDuplicateMark: {
+            /**
+             * Of
+             * @description The original report: its number (`#12` or `12`) or its id.
+             */
+            of: string;
+            /**
+             * Reason
+             * @description Why it is a duplicate. Required; staff-only.
+             */
+            reason: string;
+            /**
+             * Version
+             * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
+             */
+            version: number;
+        };
+        /** IssueDuplicateResult */
+        IssueDuplicateResult: {
+            /**
+             * Added
+             * @description User ids who joined the original as participants.
+             */
+            added: string[];
+            duplicate_of: components["schemas"]["IssueReportRef"];
+            /**
+             * Left Out
+             * @description People of the duplicate who did not join the original, and why.
+             */
+            left_out: components["schemas"]["IssueDuplicateLeftOut"][];
+            /** Number */
+            number: number;
+            /** Version */
+            version: number;
+            /**
+             * Withdrawn Key
+             * @description The support tracker key the duplicate was withdrawn from, when it was.
+             */
+            withdrawn_key?: string | null;
         };
         /** IssueMirrorGap */
         IssueMirrorGap: {
@@ -54550,6 +54638,13 @@ export interface components {
             /** State */
             state: string;
         };
+        /** IssueReportRef */
+        IssueReportRef: {
+            /** Id */
+            id: string;
+            /** Number */
+            number: number;
+        };
         /** IssueResolve */
         IssueResolve: {
             /** Resolution Note */
@@ -54583,6 +54678,11 @@ export interface components {
             move: string;
             /** Reason */
             reason?: string | null;
+            /**
+             * Related Number
+             * @description The other report a `duplicate` move names (the original) or a `duplicate_merged` move names (the duplicate).
+             */
+            related_number?: number | null;
             /** To Kind */
             to_kind: string;
             /** To Name */
@@ -54602,6 +54702,12 @@ export interface components {
          * @description Who has the report and how it got there. Only the report's responders and admins get it.
          */
         IssueTriageView: {
+            /**
+             * Marks Duplicate
+             * @description The caller can mark it a duplicate of another report now.
+             * @default false
+             */
+            marks_duplicate: boolean;
             /** Moves */
             moves: components["schemas"]["IssueResponderMoveView"][];
             /** Reassign To */
@@ -64761,6 +64867,11 @@ export interface components {
             number: number;
             /** Reason */
             reason?: string | null;
+            /**
+             * Related Number
+             * @description The other report a `duplicate` move names (the original) or a `duplicate_merged` move names (the duplicate).
+             */
+            related_number?: number | null;
             /** Report Id */
             report_id: string;
             /** Title */
@@ -84014,7 +84125,7 @@ export interface operations {
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
                 /** @description Only these move kinds. */
-                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up")[];
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_merged")[];
                 /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;
@@ -119640,6 +119751,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_duplicate_api_issues__issue_id__duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueDuplicateMark"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueDuplicateResult"];
                 };
             };
             /** @description Not authenticated */

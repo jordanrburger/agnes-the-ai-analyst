@@ -59,6 +59,7 @@ from app.services.issue_file_links import (
 )
 from app.utils import get_data_dir
 from src import url_safety
+from src.issue_duplicates import REFUSED_ORIGINAL_IS_DUPLICATE, REFUSED_SAME_REPORT
 from src.issue_participants import MAX_PARTICIPANTS, may_see, participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
@@ -270,6 +271,42 @@ class IssueReassignResult(BaseModel):
     )
 
 
+class IssueDuplicateMark(BaseModel):
+    of: str = Field(
+        min_length=1, max_length=64, description="The original report: its number (`#12` or `12`) or its id."
+    )
+    reason: str = Field(
+        max_length=MAX_REASSIGN_REASON_CHARS, description="Why it is a duplicate. Required; staff-only."
+    )
+    version: int = Field(description="The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.")
+
+
+class IssueReportRef(BaseModel):
+    id: str
+    number: int
+
+
+class IssueDuplicateLeftOut(BaseModel):
+    user_id: str
+    email: str | None = None
+    reason: str = Field(
+        description="`limit` (the original already had 20 participants) or `no_access` (they cannot see it)."
+    )
+
+
+class IssueDuplicateResult(BaseModel):
+    number: int
+    version: int
+    duplicate_of: IssueReportRef
+    withdrawn_key: str | None = Field(
+        default=None, description="The support tracker key the duplicate was withdrawn from, when it was."
+    )
+    added: list[str] = Field(description="User ids who joined the original as participants.")
+    left_out: list[IssueDuplicateLeftOut] = Field(
+        description="People of the duplicate who did not join the original, and why."
+    )
+
+
 class IssueResponderMoveView(BaseModel):
     move: str
     from_name: str | None = None
@@ -284,6 +321,11 @@ class IssueResponderMoveView(BaseModel):
     )
     from_support: bool = Field(
         default=False, description="The move came from the support tracker: a decline, or its resolve or reopen."
+    )
+    related_number: int | None = Field(
+        default=None,
+        description="The other report a `duplicate` move names (the original) or a `duplicate_merged` move names "
+        "(the duplicate).",
     )
     created_at: datetime
 
@@ -333,6 +375,9 @@ class IssueTriageView(BaseModel):
         "opens a new one.",
     )
     relink: IssueRelinkView | None = None
+    marks_duplicate: bool = Field(
+        default=False, description="The caller can mark it a duplicate of another report now."
+    )
 
 
 class IssueQueueRow(BaseModel):
@@ -476,6 +521,9 @@ class IssueDetail(IssueQueueRow):
     triage: IssueTriageView | None = None
     participants: IssueParticipantsView | None = None
     participant_history: list[IssueParticipantEventView] | None = None
+    duplicate_of: IssueReportRef | None = Field(
+        default=None, description="The original report, when this one was marked its duplicate: tracked there."
+    )
 
 
 class IssueParticipantAdd(BaseModel):
@@ -545,12 +593,20 @@ def _replies_open(row: dict) -> bool:
 
 
 def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
-    from src.repositories.issue_reports_pg import IssueRepliesClosed
+    from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
         return repo.add_comment(issue_id, replies_on_closed=_follow_up_on(), **fields)
     except IssueRepliesClosed:
         raise _replies_closed() from None
+    except IssueMarkedDuplicate as duplicate:
+        n = duplicate.original_number
+        raise _err(
+            409,
+            "marked_duplicate",
+            f"This report is a duplicate of #{n} and is tracked there. Reply on #{n}.",
+            hint=f"agnes issue comment {n} '<text>'",
+        ) from None
 
 
 def _create_upload(repo: Any, **fields: Any) -> dict | None:
@@ -2012,14 +2068,16 @@ async def get_issue(
     admin = _is_admin(user)
     triage = staff_view(row, user, is_admin=admin)
     participants, history = _participants_view(repo, row, user, staff=admin or triage is not None)
+    duplicate_of = repo.duplicate_of(row["id"])
     return {
         **row,
         "comments": comments,
         "max_upload_bytes": _upload_cap(),
-        "replies_open": _replies_open(row),
+        "replies_open": _replies_open(row) and duplicate_of is None,
         "triage": triage,
         "participants": participants,
         "participant_history": history,
+        "duplicate_of": duplicate_of,
     }
 
 
@@ -2516,6 +2574,124 @@ async def reassign_issue(
         "responder": responder_ref(target),
         "withdrawn_key": moved.withdrawn_key,
         "relinked_key": moved.relinked_key,
+    }
+
+
+def _duplicates_off() -> HTTPException:
+    return _err(404, "not_found", "Marking reports as duplicates is off on this instance.")
+
+
+_DUPLICATE_REFUSALS: dict[str, tuple[str, str | None]] = {
+    REFUSED_SAME_REPORT: ("#{n} cannot be a duplicate of itself.", None),
+    REFUSED_ORIGINAL_IS_DUPLICATE: (
+        "#{o} is itself a duplicate of #{root}.",
+        "Mark #{n} a duplicate of #{root} instead.",
+    ),
+    REFUSED_WITHDRAW: (
+        (
+            "#{n} is with the support tracker on a ticket, so marking it a duplicate withdraws it there, which this "
+            "instance cannot do: withdraw is off."
+        ),
+        "Ask support to close the ticket, or turn issue withdraw on.",
+    ),
+    REFUSED_RELINK_PENDING: (_REASSIGN_REFUSALS[REFUSED_RELINK_PENDING][0], None),
+    REFUSED_CHANGED: _REASSIGN_REFUSALS[REFUSED_CHANGED],
+    REFUSED_NOT_TRIAGED: _REASSIGN_REFUSALS[REFUSED_NOT_TRIAGED],
+    REFUSED_RESOLVED: ("#{n} is resolved. Only an open report is marked a duplicate.", None),
+}
+
+
+@router.post("/api/issues/{issue_id}/duplicate", response_model=IssueDuplicateResult)
+async def mark_duplicate(
+    issue_id: str,
+    body: IssueDuplicateMark,
+    background: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Mark a report a duplicate of another, the original, with a reason, on the record.
+
+    A member of the responder group that has the report, or an admin, who can also see the original. `version` is
+    the `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the
+    duplicate is resolved here (its reporter reads "Tracked in #N", and replies on it answer `409 marked_duplicate`),
+    and its reporter and participants join the original as participants up to its 20: whoever would pass the limit
+    (`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's
+    participant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):
+    the ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.
+    The mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,
+    `404 issue_not_found` (either report), `409 same_report`, `409 original_is_duplicate` (mark it a duplicate of
+    that report's original instead), `409 withdraw_not_available` (the support tracker holds it and withdraw is
+    off), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
+    duplicates on (`404 not_found`).
+    """
+    from src.issue_duplicates import DuplicateRefused, duplicates_on
+
+    if not duplicates_on():
+        raise _duplicates_off()
+    row, _ = await run_in_threadpool(_staffed, repo, issue_id, user)
+    reason = _clean(body.reason)
+    if not reason:
+        raise _err(400, "missing_reason", "reason is required: it is what the responder history records")
+    original = await run_in_threadpool(_owned_or_admin, repo, body.of.strip(), user)
+    rubric = active_rubric()
+    if rubric is None:
+        raise _queues_off()
+    from src.issue_triage import default_responder, withdraw_on
+
+    try:
+        marked = await run_in_threadpool(
+            lambda: repo.mark_duplicate(
+                row["id"],
+                original_id=original["id"],
+                reason=reason,
+                actor_id=user["id"],
+                resolved_by=user.get("email") or user["id"],
+                version=body.version,
+                default_responder=default_responder(rubric),
+                allow_withdraw=withdraw_on(),
+            )
+        )
+    except DuplicateRefused as refused:
+        message, hint = _DUPLICATE_REFUSALS[refused.code]
+        names = {"n": row["number"], "o": original["number"], "root": refused.original_number}
+        if refused.original_number == row["number"]:
+            hint = None
+        raise _err(409, refused.code, message.format(**names), hint=hint.format(**names) if hint else None) from refused
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=user["id"],
+        action="issue.marked_duplicate",
+        resource=row["id"],
+        params={
+            "original_id": original["id"],
+            "version": marked.version,
+            "added": len(marked.added),
+            "left_out": len(marked.left_out),
+            **({"withdrawn_key": marked.withdrawn_key} if marked.withdrawn_key else {}),
+        },
+    )
+    from app.services.issue_reply_notify import notify_participant_added
+    from app.services.issue_responders import RESOLVED, close_items
+    from app.services.support_sender import send_pending_participants
+
+    await run_in_threadpool(close_items, row["id"], RESOLVED)
+    for user_id in marked.added:
+        background.add_task(notify_participant_added, original, user_id)
+    if marked.added:
+        background.add_task(send_pending_participants, issue_id=original["id"])
+    if marked.withdrawn_key:
+        from app.services.support_sender import deliver_withdraw
+
+        background.add_task(deliver_withdraw, row["id"])
+    return {
+        "number": row["number"],
+        "version": marked.version,
+        "duplicate_of": {"id": original["id"], "number": original["number"]},
+        "withdrawn_key": marked.withdrawn_key,
+        "added": list(marked.added),
+        "left_out": [{"user_id": p.user_id, "email": p.email, "reason": p.reason} for p in marked.left_out],
     }
 
 

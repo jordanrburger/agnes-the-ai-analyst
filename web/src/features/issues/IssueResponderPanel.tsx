@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Label, Select, Textarea } from '@keboola/design'
+import { Button, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { Note, Timestamp } from '../../patterns'
 import { ResolveBox } from './IssueAdminPanel'
 import { PANEL } from './styles'
@@ -35,13 +35,22 @@ export const MOVE_KIND_LABELS: Record<string, string> = {
   reassign: 'Reassigned',
   decline: 'Support declined it',
   withdraw: 'Withdrawn from support',
+  duplicate: 'Marked a duplicate',
+  duplicate_merged: 'A duplicate merged in',
   ...STATUS_LABELS,
 }
 
+function duplicateText(m: Pick<Move, 'move' | 'related_number'>): string | undefined {
+  const n = m.related_number == null ? '' : ' #' + m.related_number
+  if (m.move === 'duplicate') return 'Marked a duplicate of' + n
+  if (m.move === 'duplicate_merged') return 'Duplicate' + n + ' merged in'
+  return undefined
+}
+
 export function moveText(
-  m: Pick<Move, 'move' | 'to_name' | 'from_name' | 'actor' | 'actor_source'>,
+  m: Pick<Move, 'move' | 'to_name' | 'from_name' | 'actor' | 'actor_source' | 'related_number'>,
 ): string {
-  const status = STATUS_LABELS[m.move]
+  const status = duplicateText(m) ?? STATUS_LABELS[m.move]
   const what = status ?? (MOVE_LABELS[m.move] ?? m.move + ' to') + ' ' + m.to_name
   const from = !status && m.from_name ? ' from ' + m.from_name : ''
   const by = m.actor
@@ -57,6 +66,59 @@ export interface IssueResponderPanelProps {
   reassigning: boolean
   onResolve: (note: string, version: number) => void
   resolving: boolean
+  onMarkDuplicate: (of: string, reason: string, version: number) => void
+  markingDuplicate: boolean
+}
+
+function MarkDuplicate({
+  detail,
+  triage,
+  onMarkDuplicate,
+  markingDuplicate,
+}: Pick<IssueResponderPanelProps, 'detail' | 'triage' | 'onMarkDuplicate' | 'markingDuplicate'>) {
+  const [of, setOf] = useState('')
+  const [reason, setReason] = useState('')
+  if (!triage.marks_duplicate) return null
+  const original = of.trim().replace(/^#/, '')
+  const armed = /^\d+$/.test(original) && reason.trim() !== '' && !markingDuplicate
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2" id="iss-duplicate">
+      <Note tone="neutral" id="iss-duplicate-note">
+        {'Marking it a duplicate resolves it here and adds its reporter and participants to the original.' +
+          (triage.withdraws
+            ? ' It is tracked as ' +
+              detail.external_key +
+              ": support's ticket is closed as withdrawn, and nothing more is sent to it."
+            : '')}
+      </Note>
+      <Label htmlFor="iss-duplicate-of">Duplicate of report</Label>
+      <TextInput
+        id="iss-duplicate-of"
+        value={of}
+        onValueChange={setOf}
+        placeholder="Report number, such as 42"
+        inputMode="numeric"
+      />
+      <Label htmlFor="iss-duplicate-reason">Reason</Label>
+      <Textarea
+        id="iss-duplicate-reason"
+        value={reason}
+        onValueChange={setReason}
+        placeholder="Why it is the same problem, in a sentence. Only staff see it."
+        maxLength={REASSIGN_REASON_MAX_LENGTH}
+      />
+      <div>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={!armed}
+          onClick={() => onMarkDuplicate(original, reason.trim(), triage.version)}
+        >
+          Mark as duplicate
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 function Reassign({
@@ -244,6 +306,8 @@ export function IssueResponderPanel({
   reassigning,
   onResolve,
   resolving,
+  onMarkDuplicate,
+  markingDuplicate,
 }: IssueResponderPanelProps) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
@@ -263,6 +327,12 @@ export function IssueResponderPanel({
             reassigning={reassigning}
           />
         ) : null}
+        <MarkDuplicate
+          detail={detail}
+          triage={triage}
+          onMarkDuplicate={onMarkDuplicate}
+          markingDuplicate={markingDuplicate}
+        />
         <History triage={triage} />
       </section>
       <ResolveBox
