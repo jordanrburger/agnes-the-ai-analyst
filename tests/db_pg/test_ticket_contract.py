@@ -39,7 +39,7 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -213,3 +213,42 @@ def test_revoke_session_scopes_unknown_is_idempotent(repo):
     bystander = repo.mint("chat_bystander", "main")
     repo.revoke_session_scopes("never-existed", ["main"])
     assert repo.resolve(bystander) is not None
+
+
+def test_rotate_session_scopes_retires_previous_set_and_spares_other_scopes(repo):
+    credential = repo.mint("chat_rot", "kai_session")
+    first = repo.rotate_session_scopes("chat_rot", ["llm", "kai_mcp"], ttl_seconds=3600)
+    second = repo.rotate_session_scopes("chat_rot", ["llm", "kai_mcp"], ttl_seconds=3600)
+
+    assert set(second) == {"llm", "kai_mcp"}
+    assert all(repo.resolve(token) is None for token in first.values())
+    assert all(repo.resolve(token)["scope"] == scope for scope, token in second.items())
+    assert repo.resolve(credential) is not None
+
+
+def test_concurrent_rotations_leave_exactly_one_live_set(repo):
+    import threading
+
+    rounds = 8
+    barrier = threading.Barrier(rounds)
+    results: list[dict[str, str]] = []
+    errors: list[BaseException] = []
+
+    def rotate() -> None:
+        barrier.wait()
+        try:
+            results.append(repo.rotate_session_scopes("chat_race", ["llm", "kai_mcp", "kai_otlp"], ttl_seconds=3600))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=rotate) for _ in range(rounds)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert not errors
+    live_sets = [tickets for tickets in results if any(repo.resolve(token) for token in tickets.values())]
+    assert len(results) == rounds
+    assert len(live_sets) == 1
+    assert all(repo.resolve(token) is not None for token in live_sets[0].values())
