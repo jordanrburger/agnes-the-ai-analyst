@@ -84,9 +84,7 @@ export function CollectionSection({
             cell: (row) => (
               <TitleCell
                 href={
-                  readerEnabled && row.url
-                    ? row.url
-                    : `/artifacts/${encodeURIComponent(row.id)}`
+                  readerEnabled && row.url ? row.url : `/artifacts/${encodeURIComponent(row.id)}`
                 }
                 title={row.title}
               />
