@@ -1042,7 +1042,9 @@ def _row_to_client_info(row: dict) -> OAuthClientInformationFull:
     """Convert a repo row to an ``OAuthClientInformationFull`` instance."""
     from app.secrets import decrypt_client_secret
 
-    meta: dict = row.get("client_metadata") or {}
+    meta: dict = dict(row.get("client_metadata") or {})
+    if meta.get("scope") is None:
+        meta["scope"] = " ".join(MCP_OAUTH_DEFAULT_SCOPES)
     redirect_uris = row.get("redirect_uris") or []
     return OAuthClientInformationFull(
         client_id=row["client_id"],

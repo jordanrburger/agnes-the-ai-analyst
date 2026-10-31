@@ -1193,6 +1193,15 @@ def test_authorize_without_scope_issues_the_default_scope(seeded_app):
     assert r.json().get("scope") == "read"
 
 
+@pytest.mark.parametrize("scope", [None, "read"])
+def test_seeded_vscode_client_gets_the_default_scope(seeded_app, scope):
+    client = seeded_app["client"]
+    tok = _authorize_and_mint(
+        client, seeded_app["admin_token"], {"client_id": "vscode-mcp"}, "https://vscode.dev/redirect", scope=scope
+    )
+    assert tok.get("scope") == "read", tok
+
+
 def test_registration_with_auth_method_none_issues_no_secret(seeded_app):
     """RFC 7591: a public client (token_endpoint_auth_method='none') must not
     be issued a client_secret."""
