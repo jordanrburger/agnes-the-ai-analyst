@@ -732,6 +732,9 @@ from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
+from app.api.artifact_collections import router as artifact_collections_router
+from app.api.artifact_content_grants import router as artifact_content_grants_router
+from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
@@ -4047,6 +4050,9 @@ def create_app() -> FastAPI:
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
+    app.include_router(artifact_collections_router)
+    app.include_router(artifact_content_grants_router)
+    app.include_router(artifact_pages_router)
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)

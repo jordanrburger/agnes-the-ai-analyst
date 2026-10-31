@@ -834,6 +834,13 @@ class ArtifactsService:
             )
         return html_bytes
 
+    def _upload_version_blobs(
+        self, *, html_key: str, html_bytes: bytes, source_key: str | None, source_bytes: bytes | None
+    ) -> None:
+        self.store.put_bytes(html_key, html_bytes, _md5(html_bytes))
+        if source_key and source_bytes is not None:
+            self.store.put_bytes(source_key, source_bytes, _md5(source_bytes))
+
     def _write_version(
         self,
         *,
@@ -857,6 +864,8 @@ class ArtifactsService:
         publish_token: str | None = None,
         snapshot_cover: covers.NormalizedCover | None = None,
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
+        page_id: str | None = None,
+        create_page: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -878,6 +887,19 @@ class ArtifactsService:
         on the row in transaction B. That is what makes a version's data
         contract immutable with its content — a reader can never reach a
         version whose queries are half-recorded."""
+        if page_id is not None:
+            from src.artifacts.pages import ArtifactPagesService
+
+            return ArtifactPagesService(self).write_version(
+                artifact_id=artifact_id,
+                page_id=page_id,
+                actor=actor,
+                built=built,
+                note=note,
+                base_version=base_version,
+                publish_token=publish_token,
+                create_page=create_page,
+            )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
         self._check_retention(artifact_id, state)
@@ -928,9 +950,9 @@ class ArtifactsService:
             )
 
         try:  # upload
-            self.store.put_bytes(html_key, html_bytes, _md5(html_bytes))
-            if source_key and source_bytes is not None:
-                self.store.put_bytes(source_key, source_bytes, _md5(source_bytes))
+            self._upload_version_blobs(
+                html_key=html_key, html_bytes=html_bytes, source_key=source_key, source_bytes=source_bytes
+            )
             if queries_key and queries is not None:
                 queries_bytes = queries.to_json()
                 self.store.put_bytes(queries_key, queries_bytes, _md5(queries_bytes))
@@ -1150,7 +1172,7 @@ class ArtifactsService:
     ) -> Iterator[None]:
         try:
             yield
-        except DesignSystemUnavailable:
+        except (DesignSystemUnavailable, InsufficientLevel, NotFound, InvalidState, Finalized):
             self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
             raise
         except Exception:
@@ -1460,7 +1482,6 @@ class ArtifactsService:
         serializes concurrent publishes, so a publish that lands between the
         caller's read and this call cannot be overwritten. ``False`` is the
         explicit override for publishing on purpose from an older base."""
-        from app.artifacts.access import at_least
 
         change = RefChange.of(design_system_ref)
         artifact = self._require(artifact_id)
@@ -1470,12 +1491,45 @@ class ArtifactsService:
             from src.workflows.lifecycle import refuse_generic_publish
 
             refuse_generic_publish(artifact_id)
-        if not at_least(self._level(actor, artifact), "manage"):
-            raise InsufficientLevel(
-                "only an Editor publishes versions of this artifact",
-                hint="send a document comment instead (it may carry your complete suggested text)",
-            )
+        from src.artifacts.content_access import ArtifactContentAccess
+
+        ArtifactContentAccess(self).require_edit(actor, artifact)
+        content_grant_only = False
+        try:
+            self._reauthorize(actor, artifact, "manage")
+        except (InsufficientLevel, NotFound):
+            content_grant_only = True
+            if (
+                queries is not None
+                or actions is not None
+                or title is not None
+                or change.kind != "omitted"
+                or not require_head
+                or RefChange.of(content_system_ref).kind != "omitted"
+                or RefChange.of(writing_style_ref).kind != "omitted"
+            ):
+                raise InsufficientLevel(
+                    "Agent content grants permit current-version document edits; changing queries, actions, title, system references or overriding the current version requires Editor access"
+                ) from None
+            original_version_txn = in_version_txn
+
+            def recheck_content_grant(conn: Connection, published_id: str, number: int) -> None:
+                current = self.repo.get_in(conn, published_id, for_update=True)
+                if current is None:
+                    raise NotFound("Artifact not found")
+                self._refuse_if_trashed(current)
+                self._refuse_if_finalized(current)
+                ArtifactContentAccess(self).require_edit(actor, current)
+                if original_version_txn is not None:
+                    original_version_txn(conn, published_id, number)
+
+            in_version_txn = recheck_content_grant
         base = self._check_base_version(artifact_id, base_version)
+        if content_grant_only:
+            header_change = self._merge_design_header(content, change, self._design_repo(content, change))
+            header_ref = header_change.value if header_change.kind == "replace" else None
+            if header_change.kind != "omitted" and header_ref != base.get("design_system_ref"):
+                raise InsufficientLevel("Changing the design system requires Editor access")
         checked = self.validate_version_input(
             title=title,
             note=note,
@@ -1499,6 +1553,8 @@ class ArtifactsService:
         design_ref, design_state = self.resolve_design_system_ref(
             effective, base, self._design_systems_for(effective, base)
         )
+        if content_grant_only and design_ref != base.get("design_system_ref"):
+            raise InsufficientLevel("Changing the design system requires Editor access")
         content_system = self.resolve_content_system_ref(
             RefChange.of(content_system_ref), base, self.content_system_viewer(actor)
         )

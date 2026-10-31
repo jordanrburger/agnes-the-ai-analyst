@@ -77,9 +77,19 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         knowledge.links_view, "public_links", lambda links: {"related": [{"id": "x" * 24, "title": "t" * 100}] * 30}
     )
     pub = {"id": "abc", "title": "T" * 500, "head_version": 40, "data_mode": "none"}
+    space = {
+        "pages": [{"id": str(n), "title": "p" * 500, "head_version": 1, "mcp": "read", "cli": "read"} for n in range(80)],
+        "collection": {
+            "is_collection": True,
+            "partial": True,
+            "members": [{"id": str(n), "title": "m" * 500, "mcp": "read", "cli": "read"} for n in range(80)],
+        },
+    }
     for max_chars in (5_000, 8_000, 30_000):
-        bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars)
+        bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars, space=space)
         assert knowledge._size(bundle) <= max_chars
+        assert bundle["collection"]["partial"]
+        assert any(o["section"] == "collection.members" for o in bundle["omitted"])
         assert any(o["section"] == "artifact.head_summary" for o in bundle["omitted"])
     roomy = knowledge.build(Svc(), None, pub, "read", {}, max_chars=200_000)
     assert roomy["versions"]["data"]

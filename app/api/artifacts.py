@@ -1254,7 +1254,16 @@ def get_knowledge(
 
     user, pub, level = ctx
     try:
-        return knowledge.build(svc, user, pub, level, _actor(user, level=level), max_chars=max_chars)
+        actor = _actor(user, level=level)
+        return knowledge.build(
+            svc,
+            user,
+            pub,
+            level,
+            actor,
+            max_chars=max_chars,
+            space=knowledge.space_context(svc, user, pub, actor),
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

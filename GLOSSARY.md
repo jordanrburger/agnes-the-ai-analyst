@@ -315,8 +315,18 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 
 ## Artifacts
 
+**Artifact Page**:
+A page within an Artifact, with a stable identity and its own version history. Pages share the Artifact's access rules; its original document is the Home Page.
+
+**Artifact Collection**:
+A set of independently shared Artifacts introduced by a Home Page with its own content and links. An Artifact may belong to several Artifact Collections; membership grants no access to the other Artifacts.
+Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
+
+**Home Page**:
+The introductory page of an Artifact or Artifact Collection. Existing Artifact links and document history continue to identify its Home Page.
+
 **Artifact**:
-A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+A shared knowledge space published at a stable link, with an HTML or Markdown Home Page, optional Markdown Pages, versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Current version**:

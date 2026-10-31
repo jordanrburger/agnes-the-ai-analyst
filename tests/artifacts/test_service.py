@@ -71,10 +71,19 @@ def store() -> FakeObjectStore:
 
 
 @pytest.fixture
-def make_svc(pg_engine, store):
+def make_svc(pg_engine, store, monkeypatch):
     """Factory so a test can build a service with tighter limits or config."""
     _upgrade(pg_engine)
     _seed(pg_engine)
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from src.repositories.resource_grants_pg import ResourceGrantsPgRepository
+    from src.repositories.user_group_members_pg import UserGroupMembersPgRepository
+    from src.repositories.user_groups_pg import UserGroupsPgRepository
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: ArtifactsPgRepository(pg_engine))
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: ResourceGrantsPgRepository(pg_engine))
+    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: UserGroupsPgRepository(pg_engine))
+    monkeypatch.setattr("src.repositories.user_group_members_repo", lambda: UserGroupMembersPgRepository(pg_engine))
 
     def _build(*, limits: dict | None = None, config: dict | None = None, unreadable: list[str] | None = None):
         from src.artifacts.service import ArtifactsService
@@ -361,7 +370,9 @@ def test_owner_submits_live_and_the_head_follows(svc):
 
 def test_an_editor_publishes_live(svc):
     pub = _create(svc)
-    version = _submit(svc, pub, actor={"id": "u2", "level": "manage"})
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
+    version = _submit(svc, pub, actor={"id": "u2"})
     assert version["state"] == "live"
     assert svc.repo.get(pub["id"])["head_version"] == version["number"]
 
@@ -369,8 +380,10 @@ def test_an_editor_publishes_live(svc):
 @pytest.mark.parametrize("level", ["read", "contribute"])
 def test_a_reader_or_commenter_cannot_publish_and_is_pointed_at_a_comment(svc, level):
     pub = _create(svc)
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": level}, actor_id="u1")
     with pytest.raises(ArtifactError) as exc:
-        _submit(svc, pub, actor={"id": "u2", "level": level})
+        _submit(svc, pub, actor={"id": "u2"})
     assert exc.value.code == "insufficient_level"
     assert "comment" in (exc.value.hint or "")
     assert svc.repo.get(pub["id"])["head_version"] == 1
@@ -481,7 +494,9 @@ def test_the_daily_version_counter_rejects_and_stays_at_the_cap(make_svc):
 def test_the_version_counter_is_charged_per_actor(make_svc):
     svc = make_svc(limits=_limits(max_versions_per_day=1))
     pub = _create(svc)
-    assert _submit(svc, pub, actor={"id": "u2", "level": "manage"})["state"] == "live"
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
+    assert _submit(svc, pub, actor={"id": "u2"})["state"] == "live"
 
 
 def test_oversized_html_is_refused_before_anything_is_stored(make_svc, store):
