@@ -407,6 +407,10 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "network_not_enforced": _operator(
         "The operator of this deployment has to set chat.docker_egress_mode to none in the instance configuration file"
     ),
+    "provider_cannot_confine": _operator(
+        "The operator of this deployment has to run chat sandboxes on the docker provider (chat.provider in the "
+        "instance configuration file, or AGNES_CHAT_PROVIDER in the server environment)"
+    ),
     "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
     "replies_template_invalid": _admin("correct the reply address template"),
     "replies_authserv_missing": _admin("set the trusted authentication server id for replies"),

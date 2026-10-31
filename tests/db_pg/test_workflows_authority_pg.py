@@ -36,6 +36,7 @@ def _artifacts_env(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr(readiness_mod, "_sandbox_config", lambda: SimpleNamespace(provider="docker", docker_images={}))
 
 
 @pytest.fixture
@@ -253,7 +254,9 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
         ],
     }
     monkeypatch.setattr(
-        readiness_mod, "_sandbox_config", lambda: SimpleNamespace(docker_images={}, docker_egress_mode="open")
+        readiness_mod,
+        "_sandbox_config",
+        lambda: SimpleNamespace(provider="docker", docker_images={}, docker_egress_mode="open"),
     )
     run = readiness_mod._Run("a", datetime.now(UTC))
     readiness_mod._sandbox_checks(run, definition)

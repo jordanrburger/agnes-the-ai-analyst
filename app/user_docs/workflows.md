@@ -100,6 +100,8 @@ What an agent step may and may not do:
 - Where a tool looks (a Linear project, for example) is fixed by the step's
   input, not chosen by the agent. If the agent has its own limits on a tool,
   those still apply.
+- It runs only where chat sandboxes use the docker provider; on any other
+  provider the readiness check is red and the workflow cannot be activated.
 - It has no shell, files, web, delegation or wallet tools, and cannot reach other
   data than the listed tools. Where your administrator has turned it on, a step
   before it can read {{ brand }} tables or a collection and pass the result in as
