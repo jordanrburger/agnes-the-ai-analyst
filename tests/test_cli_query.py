@@ -241,6 +241,19 @@ class TestLocalQuery:
         assert "\\u001b]0;pwned\\u0007\\u009bx" in result.output
         assert not any(ch in result.output for ch in "\x1b\x07\x9b")
 
+    def test_local_query_error_escapes_control_characters(self, tmp_config):
+        import duckdb
+
+        db_dir = tmp_config / "local" / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        duckdb.connect(str(db_dir / "analytics.duckdb")).close()
+
+        sql = "SELECT (chr(27) || ']0;pwned' || chr(7))::INTEGER"
+        result = runner.invoke(app, ["query", sql, "--scope", "local"])
+        assert result.exit_code == 1
+        assert "\\u001b]0;pwned\\u0007" in result.output
+        assert not any(ch in result.output for ch in "\x1b\x07")
+
     def test_local_query_no_db(self, tmp_config):
         """`--scope local` query without DuckDB exits with guidance that leads
         with the no-download `--remote` path (and still mentions `agnes

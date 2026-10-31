@@ -18,6 +18,7 @@ from cli.lib.query_scope import (
     no_local_data_note,
     table_miss_note,
 )
+from cli.lib.terminal_text import terminal_plain
 from cli.profile import WorkspaceProfileMismatch
 from cli.query_hints import refuse_profile_mismatch, remote_table_hint, row_scope_note
 
@@ -261,12 +262,12 @@ def _query_local(sql: str, fmt: str, limit: int):
         )
         raise typer.Exit(1)
     except _LocalTableMiss as miss:
-        typer.echo(f"Query error: {miss.original}", err=True)
+        typer.echo(f"Query error: {terminal_plain(miss.original)}", err=True)
         typer.echo("", err=True)
-        typer.echo(remote_table_hint(miss.table, surface="cli"), err=True)
+        typer.echo(remote_table_hint(terminal_plain(miss.table), surface="cli"), err=True)
         raise typer.Exit(1)
     except Exception as e:
-        typer.echo(f"Query error: {e}", err=True)
+        typer.echo(f"Query error: {terminal_plain(e)}", err=True)
         raise typer.Exit(1)
 
 
@@ -283,10 +284,10 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
         typer.echo(no_local_data_note(), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except _LocalTableMiss as miss:
-        typer.echo(table_miss_note(miss.table), err=True)
+        typer.echo(table_miss_note(terminal_plain(miss.table)), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except Exception as e:
-        typer.echo(f"Query error: {e}", err=True)
+        typer.echo(f"Query error: {terminal_plain(e)}", err=True)
         raise typer.Exit(1)
 
 
@@ -323,7 +324,7 @@ def _dry_run(sql: str, fmt: str, scope: str):
             runs_here, missing = local_scope(sql, resolve_data_workspace())
             if not runs_here:
                 if missing:
-                    typer.echo(table_miss_note(missing), err=True)
+                    typer.echo(table_miss_note(terminal_plain(missing)), err=True)
                 _dry_run_remote(sql, fmt)
                 return
         _print_dry_run(local_report(sql), fmt)
@@ -343,7 +344,7 @@ def _dry_run_remote(sql: str, fmt: str):
             body = resp.json()
         except Exception:
             body = resp.text
-        typer.echo(render_error(resp.status_code, body), err=True)
+        typer.echo(terminal_plain(render_error(resp.status_code, body)), err=True)
         raise typer.Exit(1)
     data = resp.json()
     if data.get("dry_run") is not True:
@@ -565,7 +566,7 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
         ):
             if _try_auto_snapshot_fallback(sql, fmt, limit, body["detail"]):
                 return
-        typer.echo(render_error(resp.status_code, body), err=True)
+        typer.echo(terminal_plain(render_error(resp.status_code, body)), err=True)
         raise typer.Exit(1)
 
     data = resp.json()

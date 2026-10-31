@@ -209,7 +209,7 @@ def _explore_auto(table: str, as_json: bool):
         typer.echo(no_local_data_note(), err=True)
         _explore_remote(table, as_json)
     except _LocalTableMiss as miss:
-        typer.echo(table_miss_note(miss.table), err=True)
+        typer.echo(table_miss_note(terminal_plain(miss.table)), err=True)
         _explore_remote(table, as_json)
 
 
@@ -218,7 +218,7 @@ def _explore_remote(table: str, as_json: bool):
 
     resp = api_get(f"/api/catalog/profile/{table}")
     if resp.status_code != 200:
-        typer.echo(f"Profile not found: {error_detail(resp)}", err=True)
+        typer.echo(f"Profile not found: {terminal_plain(error_detail(resp))}", err=True)
         raise typer.Exit(1)
 
     if as_json:
