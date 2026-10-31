@@ -364,4 +364,24 @@ export default defineConfig([
     files: nativeElementFiles,
     rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
   },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/api/sessionExpiry.ts',
+      'src/test-setup.ts',
+      '**/*.test.{ts,tsx}',
+      '**/testing/**',
+      '**/testSupport.tsx',
+    ],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        {
+          name: 'fetch',
+          message:
+            'Call `sessionFetch` from web/src/api/sessionExpiry (or the API client): a 401 then sends the reader to sign in instead of failing in place (TEAG-1141).',
+        },
+      ],
+    },
+  },
 ])

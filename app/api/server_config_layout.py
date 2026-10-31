@@ -2377,6 +2377,16 @@ FIELDS: dict[str, _Field] = {
         "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
         "control": "toggle",
     },
+    "features.issue_relink": {
+        "label": "Send released issue reports back to the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
+        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
+        "intake that takes relinks. Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",

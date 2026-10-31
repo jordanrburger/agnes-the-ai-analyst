@@ -5,8 +5,9 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
-import { sessionExpiry } from './api/sessionExpiry'
+import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
+import { routeLinkClick } from './clientLinks'
 import { ToastHost } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
@@ -28,9 +29,11 @@ window.addEventListener('vite:preloadError', (event) => {
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
 if (bootstrap.client_navigation && bootstrap.user.id)
-  api.use(sessionExpiry((href) => window.location.assign(href)))
+  watchSessionExpiry((href) => window.location.assign(href))
 const queryClient = createQueryClient()
 const router = createAppRouter(bootstrap, api)
+if (bootstrap.client_navigation)
+  window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')

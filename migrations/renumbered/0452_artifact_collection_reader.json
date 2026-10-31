@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0452_issue_withdraw_sends"
+    "0452_issue_withdraw_sends",
+    "0453_issue_relinks"
   ],
-  "stamp": "0453_artifact_collection_reader"
+  "stamp": "0454_artifact_collection_reader"
 }

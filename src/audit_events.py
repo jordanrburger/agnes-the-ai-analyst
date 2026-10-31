@@ -3368,6 +3368,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The support tracker answered a withdraw of an issue report, and the report's link to its ticket was cleared",
     ),
+    "issue.external_relinked": AuditEvent(
+        "issue.external_relinked",
+        "mutation",
+        "The support tracker took back an issue report sent to it again, and the report was linked to its ticket",
+    ),
     "issue.external_rebound": AuditEvent(
         "issue.external_rebound",
         "mutation",

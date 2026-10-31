@@ -740,6 +740,8 @@ class IssueReportsPgRepository:
                            resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
                      WHERE id = :id AND status <> 'resolved'
                        AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
+                       AND NOT EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id
+                                       AND l.answered_at IS NULL AND l.error IS NULL)
                     """
                 ),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note},
@@ -748,7 +750,9 @@ class IssueReportsPgRepository:
                 row = (
                     conn.execute(
                         sa.text(
-                            f"SELECT status, external_key, {KEY_NOT_RELEASED_SQL} AS owned "
+                            f"SELECT status, external_key, {KEY_NOT_RELEASED_SQL} AS owned, "
+                            "(SELECT l.from_key FROM issue_relinks l WHERE l.issue_id = r.id "
+                            "AND l.answered_at IS NULL AND l.error IS NULL LIMIT 1) AS relinking "
                             "FROM issue_reports r WHERE id = :id"
                         ),
                         {"id": issue_id},
@@ -763,6 +767,8 @@ class IssueReportsPgRepository:
                 # "resolve it over there" is the actionable answer.
                 if row["external_key"] and row["owned"]:
                     raise IssueExternallyManaged(row["external_key"])
+                if row["relinking"] and row["status"] != "resolved":
+                    raise IssueExternallyManaged(row["relinking"])
                 raise IssueAlreadyResolved(issue_id)
             if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
                 raise IssueChangedMeanwhile(issue_id)
@@ -859,6 +865,15 @@ class IssueReportsPgRepository:
                     prior_key,
                 )
                 return self._not_applied("other_ticket", linked_key=prior_key)
+            if external_key is not None and self._stale_for_relink(
+                conn, issue_id, external_key, status=status, declined_at=decline.at if decline else None
+            ):
+                logger.warning(
+                    "support change for %s (ticket %s) ignored: the report was sent to support again after it",
+                    issue_id,
+                    external_key,
+                )
+                return self._not_applied("stale", linked_key=prior_key)
             from_responder_id = None
             if decline is not None and prior:
                 with_tracker, from_responder_id = tracker_triage(conn, issue_id)
@@ -972,6 +987,20 @@ class IssueReportsPgRepository:
 
             close_items(issue_id, RESOLVED)
         return outcome
+
+    @staticmethod
+    def _stale_for_relink(conn: Any, issue_id: str, key: str, *, status: str, declined_at: datetime | None) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND from_key = :key "
+                    "AND (released_at >= CAST(:at AS timestamptz) "
+                    "OR ((:resolved OR fence_old_key) AND answered_at IS NULL))"
+                ),
+                {"id": issue_id, "key": key, "at": declined_at, "resolved": status == "resolved"},
+            ).first()
+            is not None
+        )
 
     def _announce_decline(self, issue_id: str, decline: Decline) -> None:
         from app.services.issue_responders import announce_assignment
@@ -2464,55 +2493,104 @@ class IssueReportsPgRepository:
         return True
 
     def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
-        params = {"id": issue_id, "from_key": from_key, "to_key": to_key}
         with self._engine.begin() as conn:
-            if from_key == to_key:
-                return bool(
-                    conn.execute(
-                        sa.text(
-                            "UPDATE issue_reports SET external_replies_closed = false, updated_at = current_timestamp "
-                            "WHERE id = :id AND external_key = :from_key AND external_replies_closed"
-                        ),
-                        params,
-                    ).rowcount
-                )
-            moved = conn.execute(
-                sa.text(
-                    """
-                    UPDATE issue_reports
-                       SET external_key = :to_key,
-                           external_key_history = array_append(external_key_history, CAST(:from_key AS text)),
-                           external_replies_closed = false,
-                           removed_attachment_ids = NULL,
-                           last_activity_at = current_timestamp,
-                           updated_at = current_timestamp
-                     WHERE id = :id AND external_key = :from_key
-                    """
-                ),
-                params,
-            ).rowcount
-            if not moved:
-                return False
-            reopened = conn.execute(
-                sa.text(
-                    "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
-                    "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
-                ),
-                params,
-            ).rowcount
-            if reopened:
-                record_status_move(conn, issue_id, move=MOVE_SUPPORT_FOLLOW_UP, reason=f"follow-up ticket {to_key}")
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
-                    "       attempts = 0, next_attempt_at = current_timestamp "
-                    "  FROM issue_comments c "
-                    " WHERE c.id = u.comment_id AND u.issue_id = :id "
-                    "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
-                    "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
-                ),
-                params,
+            return self._rebind(conn, issue_id, from_key=from_key, to_key=to_key)
+
+    @staticmethod
+    def _rebind(conn: Any, issue_id: str, *, from_key: str, to_key: str) -> bool:
+        params = {"id": issue_id, "from_key": from_key, "to_key": to_key}
+        if from_key == to_key:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET external_replies_closed = false, updated_at = current_timestamp "
+                        "WHERE id = :id AND external_key = :from_key AND external_replies_closed"
+                    ),
+                    params,
+                ).rowcount
             )
+        moved = conn.execute(
+            sa.text(
+                """
+                UPDATE issue_reports
+                   SET external_key = :to_key,
+                       external_key_history = array_append(external_key_history, CAST(:from_key AS text)),
+                       external_replies_closed = false,
+                       removed_attachment_ids = NULL,
+                       last_activity_at = current_timestamp,
+                       updated_at = current_timestamp
+                 WHERE id = :id AND external_key = :from_key
+                """
+            ),
+            params,
+        ).rowcount
+        if not moved:
+            return False
+        reopened = conn.execute(
+            sa.text(
+                "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
+                "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
+            ),
+            params,
+        ).rowcount
+        if reopened:
+            record_status_move(conn, issue_id, move=MOVE_SUPPORT_FOLLOW_UP, reason=f"follow-up ticket {to_key}")
+        conn.execute(
+            sa.text(
+                "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                "       attempts = 0, next_attempt_at = current_timestamp "
+                "  FROM issue_comments c "
+                " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
+                "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
+            ),
+            params,
+        )
+        return True
+
+    def record_relink_answer(self, issue_id: str, *, from_key: str, answered_key: str) -> bool:
+        with self._engine.begin() as conn:
+            report = (
+                conn.execute(
+                    sa.text("SELECT external_key, status FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            answered = conn.execute(
+                sa.text(
+                    """UPDATE issue_relinks
+                          SET answered_at = current_timestamp, answered_key = :to_key, error = NULL,
+                              next_attempt_at = NULL
+                        WHERE issue_id = :id AND from_key = :from_key AND answered_at IS NULL
+                    RETURNING issue_id"""
+                ),
+                {"id": issue_id, "from_key": from_key, "to_key": answered_key},
+            ).first()
+            if answered is None or report is None:
+                return False
+            linked = report["external_key"]
+            if linked is None and report["status"] == "resolved":
+                logger.warning(
+                    "issue %s was resolved here while support took it again as %s; not linking it",
+                    issue_id,
+                    answered_key,
+                )
+            elif linked is None or linked == answered_key:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET external_key = :to_key, "
+                        "external_filed_at = COALESCE(external_filed_at, current_timestamp), "
+                        "external_key_history = array_remove(external_key_history, CAST(:to_key AS text)), "
+                        "last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+                    ),
+                    {"id": issue_id, "to_key": answered_key},
+                )
+            elif linked != from_key or not self._rebind(conn, issue_id, from_key=from_key, to_key=answered_key):
+                logger.warning(
+                    "issue %s is linked to %s, so the relink's answer %s was not linked", issue_id, linked, answered_key
+                )
         return True
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:

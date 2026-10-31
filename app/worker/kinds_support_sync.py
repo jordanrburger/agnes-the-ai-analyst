@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 _REPORT_BATCH = 50
 _WITHDRAW_BATCH = 20
 _WITHDRAW_SHARE = 0.15
+_RELINK_BATCH = 20
+_RELINK_SHARE = 0.1
 _COMMENT_BATCH = 100
 
 #: The most of one tick's comment window a SINGLE issue may occupy. Groups are
@@ -141,6 +143,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     overall_deadline = started + budget
     summary: dict[str, Any] = {
         "withdrawals_answered": 0,
+        "relinks_answered": 0,
         "reports_sent": 0,
         "uploads_sent": 0,
         "comments_sent": 0,
@@ -148,7 +151,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         "deadline_reached": False,
     }
 
-    from app.services.support_sender import deliver_withdraw
+    from app.services.support_sender import deliver_relink, deliver_withdraw
     from src.repositories import issue_triage_repo
 
     withdraw_deadline = started + budget * _WITHDRAW_SHARE
@@ -158,6 +161,13 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
             break
         if deliver_withdraw(str(pending["issue_id"]), pending):
             summary["withdrawals_answered"] += 1
+    relink_deadline = started + budget * (_WITHDRAW_SHARE + _RELINK_SHARE)
+    for pending in issue_triage_repo().list_pending_relinks(limit=_RELINK_BATCH):
+        if time.monotonic() >= relink_deadline:
+            summary["relinks_deferred"] = True
+            break
+        if deliver_relink(str(pending["issue_id"]), pending):
+            summary["relinks_answered"] += 1
 
     # Reports first: a comment cannot land until its report has filed, so
     # doing comments first would spend the window on sends refused locally.

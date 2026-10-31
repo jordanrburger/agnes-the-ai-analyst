@@ -379,6 +379,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_relink",
+        purpose="rollout",
+        issue=6157,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_relink"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Send an issue report that left the support tracker back to it, with issue responders on: "
+            "reassigning a report support declined, or one withdrawn here, to the support tracker lifts the "
+            "release of its key in the same move (no new ticket is filed meanwhile), tells the support intake to "
+            "take the report again (op rebind naming the released key, retried until it answers), and links the "
+            "report to the key the intake answers, so held replies and files flow there. Support reopens its "
+            "ticket, or opens a follow-up. A withdraw still being sent refuses the move with withdraw_pending. "
+            "Needs a support intake that takes relinks (reopens a declined ticket and files a follow-up for a "
+            "withdrawn one on op rebind): turn it on only once it does. Off: such a move is refused with "
+            "declined_by_support or withdrawn_from_support, as before. A relink already recorded is still sent. "
+            "Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
