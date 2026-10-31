@@ -144,12 +144,12 @@ export function RunsTab({
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
-  const { form, checking, unknown } = useStartForm(
+  const { form, formError, checking, unknown } = useStartForm(
     client,
     show,
     isOwner && show.active_version != null,
   )
-  const hasNoForm = form.error instanceof ApiError && form.error.status === 404
+  const hasNoForm = formError instanceof ApiError && formError.status === 404
   const start = useMutation({
     mutationFn: () => client.startTestRun(id),
     onSuccess: async (run) => {
@@ -269,14 +269,14 @@ export function RunsTab({
               size="small"
               disabled={start.isPending || checking}
               onClick={() => {
-                if (form.data) {
+                if (form) {
                   void router.navigate({
                     href: `/workflows/${encodeURIComponent(id)}/form?test=1`,
                   })
                 } else if (unknown) {
                   toast.error(workflowError(unknown))
-                } else if (form.isError && !hasNoForm) {
-                  toast.error(workflowError(form.error))
+                } else if (formError && !hasNoForm) {
+                  toast.error(workflowError(formError))
                 } else {
                   start.mutate()
                 }

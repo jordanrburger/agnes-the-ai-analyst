@@ -124,7 +124,7 @@ function WorkflowRoute() {
   const controls = useWorkflowControls(api, show, state, role)
   const runNowAvailable =
     !query.isError && role === 'owner' && show?.active_version != null && state.kind === 'active'
-  const startsFromForm = useStartForm(client, show, runNowAvailable).form.data !== undefined
+  const startsFromForm = useStartForm(client, show, runNowAvailable).form !== undefined
   const schedule = runsPage.data?.schedule
   const scheduleFact = schedule ? scheduleFactOf(schedule) : null
   const runNowButton = startsFromForm ? (

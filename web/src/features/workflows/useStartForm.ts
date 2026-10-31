@@ -24,14 +24,16 @@ export function useStartForm(
   const definition = activeShown
     ? show?.version?.definition
     : activeFetched.data?.version?.definition
+  const declares = declaresForm(definition)
   const form = useQuery({
     queryKey: FORM_KEY(id),
     queryFn: () => client.form(id),
-    enabled: enabled && id !== '' && declaresForm(definition),
+    enabled: enabled && id !== '' && declares,
     retry: false,
   })
   return {
-    form,
+    form: declares ? form.data : undefined,
+    formError: declares ? form.error : null,
     checking: activeFetched.isLoading || form.isLoading,
     unknown: activeFetched.error,
   }
