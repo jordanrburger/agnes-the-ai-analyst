@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
@@ -423,6 +423,32 @@ def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytes
     assert r.status_code == 200
 
 
+def test_refusal_answers_only_what_a_document_load_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.requests import Request
+
+    monkeypatch.setitem(
+        ENTITIES,
+        "shy_thing",
+        EntityLookup(lambda _id, _user: True, "thing_not_found", denied=lambda _id, _user: "not_shared:thing:secret"),
+    )
+    monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
+    monkeypatch.setattr(
+        spa,
+        "SPA_ROUTES",
+        [
+            SpaRoute(path="/things/{thing_id}", spa=True, admin=False, entity="shy_thing"),
+            SpaRoute(path="/off/{thing_id}", spa=True, admin=False, entity="shy_thing", guard="always_off"),
+        ],
+    )
+
+    def at(path: str) -> Request:
+        return Request({"type": "http", "method": "GET", "path": path, "query_string": b"", "headers": []})
+
+    refusal = spa.path_refusal(at("/things/t1"), PLAIN_USER)
+    assert refusal is not None and (refusal.status_code, refusal.detail) == (403, "not_shared:thing:secret")
+    assert spa.path_refusal(at("/off/t1"), PLAIN_USER) is None
+
+
 def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.api import mcp_passthrough
 
@@ -781,12 +807,29 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa.static_url("css/icon_btn.css")]},
-            {"path": "/admin/gated", "spa": True, "guard": "always_off"},
+            {
+                "path": "/admin/widgets",
+                "spa": True,
+                "stylesheets": [spa.static_url("css/icon_btn.css")],
+                "requires": "admin",
+            },
+            {"path": "/admin/gated", "spa": True, "guard": "always_off", "requires": "admin"},
             {"path": "/me", "spa": True},
-            {"path": "/admin/still-jinja", "spa": False},
-            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "always_exists"},
-            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "never_exists"},
+            {"path": "/admin/still-jinja", "spa": False, "requires": "admin"},
+            {
+                "path": "/admin/things/{thing_id}",
+                "spa": True,
+                "literal_siblings": [],
+                "entity": "always_exists",
+                "requires": "admin",
+            },
+            {
+                "path": "/admin/other-things/{thing_id}",
+                "spa": True,
+                "literal_siblings": [],
+                "entity": "never_exists",
+                "requires": "admin",
+            },
         ],
         "flags": {"guards": {}},
     }
@@ -796,11 +839,18 @@ def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest
     monkeypatch.setattr(spa, "GUARDS", {"on": lambda: True, "off": lambda: False, "broken": lambda: 1 / 0})
     monkeypatch.setattr(spa, "REQUEST_GUARDS", {"chat": lambda request, user: user is not None})
     monkeypatch.setattr(spa, "ACCESS", {"wallet": lambda user: True})
+
+    def refuse(user, conn):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    monkeypatch.setattr(spa, "REQUIRES", {"admin": refuse, "transcript_access": lambda user, conn: user})
     flags = spa.client_flags(None, PLAIN_USER)
     assert flags["guards"] == {"on": True, "off": False, "broken": False, "chat": False}
     assert flags["access"] == {"wallet": True}
+    assert flags["requires"] == {"admin": False, "transcript_access": True}
     assert flags["not_found"] == sorted(spa.NOT_FOUND_GUARDS)
     assert spa.client_flags(None, None)["access"] == {"wallet": False}
+    assert spa.client_flags(None, None)["requires"] == {"admin": False, "transcript_access": False}
 
 
 def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: pytest.MonkeyPatch) -> None:

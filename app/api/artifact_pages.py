@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Response
+from pydantic import BaseModel, Field
+
+from app.api.artifacts import _actor, _require_knowledge_spaces, _require_read, _service, _translate
+from app.artifacts.access import require_artifacts_enabled
+from app.cursor import MAX_OFFSET
+from src.artifacts.errors import ArtifactError
+
+router = APIRouter(
+    prefix="/api/artifacts",
+    tags=["artifacts"],
+    dependencies=[Depends(require_artifacts_enabled), Depends(_require_knowledge_spaces)],
+)
+
+
+class PageItem(BaseModel):
+    id: str
+    artifact_id: str
+    title: str
+    head_version: int | None = None
+    latest_version: int | None = None
+    position: int = 0
+    trashed_at: datetime | None = None
+
+
+class PageList(BaseModel):
+    data: list[PageItem]
+
+
+class PageCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    markdown: str = Field(min_length=1)
+
+
+class PagePublish(BaseModel):
+    markdown: str = Field(min_length=1)
+    base_version: int = Field(ge=1)
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    note: str | None = None
+
+
+class PageContent(BaseModel):
+    artifact_id: str
+    page_id: str
+    title: str
+    version: int
+    representation: str
+    sha256: str
+    total_chars: int
+    offset: int
+    truncated: bool
+    next_offset: int | None = None
+    content: str
+
+
+def _pages(svc: Any = Depends(_service)) -> Any:
+    from src.artifacts.pages import ArtifactPagesService
+
+    return ArtifactPagesService(svc)
+
+
+@router.get("/{artifact_id}/pages", response_model=PageList)
+def list_pages(
+    artifact_id: str,
+    include_trashed: bool = False,
+    user: Any = Depends(_require_read),
+    svc: Any = Depends(_pages),
+) -> dict:
+    try:
+        return {
+            "data": svc.list(
+                actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, include_trashed=include_trashed
+            )
+        }
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.post("/{artifact_id}/pages", status_code=201, response_model=PageItem)
+def create_page(
+    artifact_id: str, body: PageCreate, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
+) -> dict:
+    try:
+        return svc.create(
+            actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, title=body.title, markdown=body.markdown
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/pages/{page_id}", response_model=PageItem)
+def get_page(artifact_id: str, page_id: str, user: Any = Depends(_require_read), svc: Any = Depends(_pages)) -> dict:
+    try:
+        return svc.get(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/pages/{page_id}/content", response_model=PageContent)
+def read_page(
+    artifact_id: str,
+    page_id: str,
+    version: int | None = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    limit: int = Query(default=40000, ge=1, le=200000),
+    user: Any = Depends(_require_read),
+    svc: Any = Depends(_pages),
+) -> dict:
+    try:
+        return svc.read(
+            actor=_actor(user[0], level=user[2]),
+            artifact_id=artifact_id,
+            page_id=page_id,
+            version=version,
+            offset=offset,
+            limit=limit,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.post("/{artifact_id}/pages/{page_id}/versions", status_code=201, response_model=PageItem)
+def publish_page(
+    artifact_id: str,
+    page_id: str,
+    body: PagePublish,
+    user: Any = Depends(_require_read),
+    svc: Any = Depends(_pages),
+) -> dict:
+    try:
+        svc.publish(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id, **body.model_dump())
+        return svc.get(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.delete("/{artifact_id}/pages/{page_id}", status_code=204)
+def trash_page(
+    artifact_id: str, page_id: str, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
+) -> Response:
+    try:
+        svc.trash(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return Response(status_code=204)
+
+
+@router.post("/{artifact_id}/pages/{page_id}/restore", status_code=204)
+def restore_page(
+    artifact_id: str, page_id: str, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
+) -> Response:
+    try:
+        svc.restore(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return Response(status_code=204)
+
+
+class PageVersion(BaseModel):
+    number: int
+    title: str
+    note: str | None = None
+    author_user_id: str | None = None
+    author_agent_id: str | None = None
+    finalized_at: datetime | None = None
+
+
+class PageVersions(BaseModel):
+    data: list[PageVersion]
+
+
+@router.get("/{artifact_id}/pages/{page_id}/versions", response_model=PageVersions)
+def list_page_versions(
+    artifact_id: str, page_id: str, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
+) -> dict:
+    try:
+        return {"data": svc.versions(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)}
+    except ArtifactError as exc:
+        raise _translate(exc) from exc

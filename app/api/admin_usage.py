@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -24,7 +25,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.super_admin import reads_transcript_derived
+from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -42,16 +43,19 @@ from connectors.llm.factory import (
 from connectors.llm.routing import (
     CLAUDE_ONLY_WORKLOADS,
     TIERS,
+    call_site_defaults,
     context_window,
+    follows_routes,
     resolve_route,
     resolve_target,
     resolve_tier,
+    route_model,
     routing_enabled,
     tier_of,
 )
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
-from src.llm_pricing import known_model
+from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price_key
 from src.next_actions import extract_next_actions, normalize_suggestion
 from src.usage_events import collect_server_events
 from src.repositories import (
@@ -226,6 +230,12 @@ def _stream_parquet(cols, rows):
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-5-5")
+
+
+def ask_legacy_model() -> str:
+    return _ASK_MODEL
+
+
 _ASK_ROW_CAP = 1000
 _ASK_TIMEOUT_MS = 30_000
 
@@ -274,11 +284,12 @@ def ask_usage(
         # escaped exception here would surface as an unhandled 500 instead
         # of this endpoint's documented LLM-failure response. t0 is taken
         # after construction so the reported llm_ms stays the API call.
+        model = route_model("admin_ask", "telemetry_ask", legacy_model=ask_legacy_model())
         extractor: AnthropicExtractor
         if vertex:
-            extractor = create_vertex_extractor(_ASK_MODEL)
+            extractor = create_vertex_extractor(model)
         else:
-            extractor = AnthropicExtractor(api_key=api_key, model=_ASK_MODEL)
+            extractor = AnthropicExtractor(api_key=api_key, model=model)
         t0 = time.monotonic()
         with llm_context(workload="admin_ask", purpose="telemetry_ask", user_id=user.get("id")):
             llm_out = extractor.extract_json(
@@ -622,7 +633,8 @@ def chat_cost(
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
 
 PERSONAL_CALLS_NOTE = (
-    "Calls made for a person's own memory are listed only to that person; llm-cost totals include them."
+    "Calls made for a person's own memory are listed only to that person, and a standing instruction's capture "
+    "call only to that person and to whoever may read that conversation; llm-cost totals include them."
 )
 
 
@@ -805,7 +817,16 @@ def llm_cost(
 
     groups: list[dict[str, Any]] = []
     totals: dict[str, Any] = {
-        k: 0 for k in ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+        k: 0
+        for k in (
+            "calls",
+            "failed_calls",
+            "incomplete_calls",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+        )
     }
     totals["cost_usd"] = 0.0
     for g in repo.cost_summary(since=since, by=by):
@@ -825,7 +846,9 @@ def llm_cost(
 
     notes = [
         "cost_usd is priced at write time with the rates stored on each row (priced_as); a group whose "
-        "priced_models include an unknown model was priced at the default tier."
+        "priced_models include an unknown model was priced at the default tier.",
+        "calls counts only calls that completed; failed_calls and incomplete_calls count the rest, "
+        "while tokens and cost_usd cover every call.",
     ]
     if not groups:
         notes.append("No LLM calls recorded in this window.")
@@ -849,8 +872,13 @@ class LlmRouteRow(BaseModel):
     source: str
     observed_models: list[str]
     calls: int
+    ok_calls: int
     cost_usd: float
     format_failures: int
+    escalations: int
+    escalation_rate: float | None
+    cost_per_call_usd: float | None
+    cascade_only_cost_per_call_usd: float | None
     max_input_tokens: int
     warnings: list[str]
 
@@ -895,6 +923,10 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
             for target in (routes.get(key), cascades.get(key))
         ):
             codes.append("claude_only_non_claude")
+        if not follows_routes(*_split_route_key(key)):
+            codes.append("route_not_followed")
+        elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
+            codes.append("cascade_not_followed")
         found[key] = codes
     return found
 
@@ -913,10 +945,12 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
                 "workload": workload,
                 "purpose": purpose,
                 "calls": 0,
+                "ok_calls": 0,
                 "cost_usd": 0.0,
                 "max_input_tokens": 0,
                 "format_failures": 0,
                 "models": [],
+                "by_model": [],
                 "warnings": [],
             }
         if not seen:
@@ -926,7 +960,17 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
 
     rows: list[dict[str, Any]] = []
     for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        decision = resolve_route(workload, purpose, ai_config=ai, enabled=enabled)
+        legacy_model, default_tier = call_site_defaults(workload, purpose)
+        decision = resolve_route(
+            workload,
+            purpose,
+            ai_config=ai,
+            enabled=enabled and follows_routes(workload, purpose),
+            legacy_model=legacy_model,
+            default_tier=default_tier,
+        )
+        if workload in CLAUDE_ONLY_WORKLOADS and decision.cascade_model is not None:
+            decision = replace(decision, cascade_model=None)
         warnings = list(row["warnings"])
         observed = list(row["models"])
         checked = list(dict.fromkeys([decision.model, *observed]))
@@ -935,6 +979,37 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
             warnings.append("unknown_model")
         if any((w := context_window(m)) is not None and row["max_input_tokens"] > w for m in checked):
             warnings.append("context_window")
+        ok_calls = row["ok_calls"]
+        by_model = {m["model"]: m for m in row["by_model"]}
+        cascade = decision.cascade_model if decision.cascade_model not in (None, decision.model) else None
+        escalations = by_model[cascade]["ok_calls"] if cascade in by_model else 0
+        cost_per_call = round(row["cost_usd"] / ok_calls, 6) if ok_calls else None
+        cascade_only = None
+        primary = by_model.get(decision.model)
+        if (
+            cascade is not None
+            and ok_calls
+            and primary is not None
+            and resolve_price_key(cascade, external_rates=True) is not None
+        ):
+            cascade_spend = by_model[cascade]["cost_usd"] if cascade in by_model else 0.0
+            cascade_only = round(
+                (
+                    aggregate_cost_usd(
+                        model=cascade,
+                        input_tokens=primary["ok_input_tokens"],
+                        output_tokens=primary["ok_output_tokens"],
+                        cache_read_tokens=primary["ok_cache_read_tokens"],
+                        cache_creation_tokens=primary["ok_cache_creation_tokens"],
+                        external_rates=True,
+                    )
+                    + cascade_spend
+                )
+                / ok_calls,
+                6,
+            )
+        if cost_per_call is not None and cascade_only is not None and cost_per_call > cascade_only:
+            warnings.append("cascade_costs_more")
         rows.append(
             {
                 "workload": workload,
@@ -944,8 +1019,13 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
                 "source": decision.source,
                 "observed_models": observed,
                 "calls": row["calls"],
+                "ok_calls": ok_calls,
                 "cost_usd": round(row["cost_usd"], 6),
                 "format_failures": row["format_failures"],
+                "escalations": escalations,
+                "escalation_rate": round(escalations / ok_calls, 6) if ok_calls else None,
+                "cost_per_call_usd": cost_per_call,
+                "cascade_only_cost_per_call_usd": cascade_only,
                 "max_input_tokens": row["max_input_tokens"],
                 "warnings": warnings,
             }
@@ -1109,8 +1189,10 @@ def llm_calls(
     exact boundary timestamp are never skipped between pages. ``before``
     alone still works (single-column cursor, kept for compatibility).
 
-    Calls made for a person's own memory are listed only to that person;
-    ``llm-cost`` totals include them.
+    Calls made for a person's own memory are listed only to that person, a
+    standing instruction's capture call only to that person and to a viewer
+    who may read that conversation's transcript; ``llm-cost`` totals include
+    them.
     """
     if not any([session_id, turn_id, job_id, user_id]):
         raise HTTPException(status_code=400, detail="one of session_id, turn_id, job_id, user_id is required")
@@ -1121,6 +1203,7 @@ def llm_calls(
         except ValueError:
             raise HTTPException(status_code=400, detail=f"invalid before: {before}")
 
+    viewer = audit_viewer_id(admin)
     rows = repo.list_calls(
         session_id=session_id,
         turn_id=turn_id,
@@ -1129,7 +1212,8 @@ def llm_calls(
         limit=limit,
         before=before_dt,
         before_id=before_id,
-        viewer_user_id=admin.get("id"),
+        viewer_user_id=viewer or None,
+        viewer_reads_transcripts=bool(viewer) and can_read_transcripts(viewer),
     )
     next_before = rows[-1]["created_at"] if rows else None
     next_before_id = rows[-1]["id"] if rows else None

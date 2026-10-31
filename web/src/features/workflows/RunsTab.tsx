@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -20,11 +20,12 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
-import { FORM_KEY, RUNS_KEY, RUNS_PAGE } from './keys'
+import { RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunsFilterBar } from './RunsFilterBar'
 import { RunDetail } from './RunDetail'
 import { useNow } from './useNow'
 import { useRuns, useRunsSummary } from './useRuns'
+import { useStartForm } from './useStartForm'
 import {
   defaultRange,
   filterKey,
@@ -143,13 +144,12 @@ export function RunsTab({
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
-  const form = useQuery({
-    queryKey: FORM_KEY(id),
-    queryFn: () => client.form(id),
-    enabled: isOwner && show.active_version != null,
-    retry: false,
-  })
-  const hasNoForm = form.error instanceof ApiError && form.error.status === 404
+  const { form, formError, checking, unknown } = useStartForm(
+    client,
+    show,
+    isOwner && show.active_version != null,
+  )
+  const hasNoForm = formError instanceof ApiError && formError.status === 404
   const start = useMutation({
     mutationFn: () => client.startTestRun(id),
     onSuccess: async (run) => {
@@ -267,14 +267,16 @@ export function RunsTab({
               type="button"
               variant="secondary"
               size="small"
-              disabled={start.isPending || form.isPending}
+              disabled={start.isPending || checking}
               onClick={() => {
-                if (form.data) {
+                if (form) {
                   void router.navigate({
                     href: `/workflows/${encodeURIComponent(id)}/form?test=1`,
                   })
-                } else if (form.isError && !hasNoForm) {
-                  toast.error(workflowError(form.error))
+                } else if (unknown) {
+                  toast.error(workflowError(unknown))
+                } else if (formError && !hasNoForm) {
+                  toast.error(workflowError(formError))
                 } else {
                   start.mutate()
                 }

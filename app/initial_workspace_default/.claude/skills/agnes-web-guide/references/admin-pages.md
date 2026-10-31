@@ -126,6 +126,12 @@ who receives it:
     named agents with low success on the same Topics too, each with whether it
     qualifies for an Instruction Proposal. `agnes admin session-analysis
     findings list|dismiss` does the same from the CLI.
+  - Skill proposals (on the Improvement list, admins only, while
+    `session_analysis.skill_proposals.enabled` is on): skills drafted from a
+    low-success Topic Finding whose failures are procedural, marked Skill.
+    They are never applied automatically; for now an admin reads the draft
+    and can only reject it. The Skill column on Topic Findings says what was
+    decided for each Topic and why.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 
@@ -159,6 +165,10 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
+  While the `issue_triage` switch is on, its menu opens **Issue triage**:
+  each responder's open reports and how long the oldest has waited, the
+  reports waiting for triage, and how often triage was unsure or failed
+  over the last 7 days.
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag

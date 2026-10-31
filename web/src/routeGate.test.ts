@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
 import { routeRecords } from '../gates/lib/pageRegistry'
-import { clientGate, createGateMemory, ENTITY_CHECKS } from './routeGate'
+import { clientGate, createGateMemory, ENTITY_CHECKS, OPEN } from './routeGate'
 
 function boot(extra: Partial<Bootstrap> = {}, isAdmin = false): Bootstrap {
   return {
@@ -41,7 +41,7 @@ async function gate(bootstrap: Bootstrap, pathname: string, search = '') {
 }
 
 function answer(status: number, body: unknown = {}) {
-  const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }))
+  const fetch = vi.fn(async (_request: Request) => new Response(JSON.stringify(body), { status }))
   vi.stubGlobal('fetch', fetch)
   return fetch
 }
@@ -70,6 +70,35 @@ describe('clientGate', () => {
     expect((await gate(boot(), '/wallet')).state).toBe('off')
     const flags = { ...boot().flags!, off: {} }
     expect(await gate(boot({ flags }), '/wallet')).toEqual({ state: 'forbidden' })
+  })
+
+  it('refuses an admin route the user does not pass, asking only why', async () => {
+    const error = {
+      code: 403,
+      title: 'You don’t have access to this',
+      explain: 'Paused.',
+      tone: 'locked',
+      reason: { kind: 'admin_elevation_paused' },
+      request_id: null,
+      debug: null,
+    }
+    const fetch = answer(200, { error })
+    const routes = [
+      { path: '/admin/users/{user_id}', spa: true, entity: 'user', requires: 'admin' },
+    ]
+    const flags = { ...boot().flags!, requires: { admin: false } }
+    expect(await gate(boot({ routes, flags }), '/admin/users/u1', '?tab=a')).toEqual({
+      state: 'forbidden',
+      error,
+    })
+    const asked = new URL(fetch.mock.calls[0]![0].url)
+    expect([fetch.mock.calls.length, asked.pathname, asked.searchParams.get('path')]).toEqual([
+      1,
+      '/api/page-data/refusal',
+      '/admin/users/u1?tab=a',
+    ])
+    const allowed = { ...flags, requires: { admin: true } }
+    expect(await gate(boot({ routes, flags: allowed }), '/admin/users/u1')).toEqual(OPEN)
   })
 
   it('maps the detail GET to not-found, forbidden or login', async () => {

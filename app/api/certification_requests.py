@@ -31,6 +31,9 @@ from src.semantic.metric_approval import evaluate_approval, policy_fields
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["certification-requests"], dependencies=[Depends(require_metric_governance)])
+admin_router = APIRouter(
+    tags=["certification-requests"], dependencies=[Depends(require_admin), Depends(require_metric_governance)]
+)
 
 RESOLUTION_KINDS = ("approved_metric", "certified_query", "duplicate", "declined")
 MAX_SUGGESTIONS = 10
@@ -434,7 +437,7 @@ def vote_certification_request(
     return _redacted(repo.get(request_id), user, artifact_access.human_id(user))
 
 
-@router.get("/api/admin/certification-requests", response_model=CertificationRequestList)
+@admin_router.get("/api/admin/certification-requests", response_model=CertificationRequestList)
 def list_certification_requests(
     status: Literal["open", "resolved", "all"] = Query("open"),
     repo: Any = Depends(_admin_repo),
@@ -522,7 +525,7 @@ def _notify_resolution(row: dict[str, Any], repo: Any, kind: str, ref: str | Non
         logger.warning("certification request notification dropped for %s", row.get("id"), exc_info=True)
 
 
-@router.post("/api/admin/certification-requests/{request_id}/resolve", response_model=CertificationRequestAdmin)
+@admin_router.post("/api/admin/certification-requests/{request_id}/resolve", response_model=CertificationRequestAdmin)
 @refreshes_admin_queue
 def resolve_certification_request(
     request_id: str,

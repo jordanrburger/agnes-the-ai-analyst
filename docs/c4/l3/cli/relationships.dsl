@@ -76,6 +76,7 @@ cliAgents -> apiWalletApi "Wallet allowances, mandates, merchants and purchases"
 cliAgents -> cliSharedContracts "Transcript-part caps" "in-process"
 
 cliPublish -> apiArtifacts "Artifacts, design systems and content systems" "HTTPS"
+cliPublish -> apiArtifactKnowledgeSpaces "Pages, Artifact Collection membership and explicit owner-managed agent content editing grants" "HTTPS"
 cliPublish -> apiStackApi "Sharing" "HTTPS"
 cliPublish -> apiDataApps "Hosted data apps" "HTTPS"
 cliPublish -> apiMarketplaceApi "Publishes content systems as Store entities" "HTTPS"

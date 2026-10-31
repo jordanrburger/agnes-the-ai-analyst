@@ -4076,6 +4076,20 @@
         "title": "AdminDisableResponse",
         "type": "object"
       },
+      "AdminElevationPausedReason": {
+        "properties": {
+          "kind": {
+            "const": "admin_elevation_paused",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "AdminElevationPausedReason",
+        "type": "object"
+      },
       "AdminGroupReport": {
         "properties": {
           "error_code": {
@@ -5323,6 +5337,51 @@
           "slots"
         ],
         "title": "AgentBuilderTurnOut",
+        "type": "object"
+      },
+      "AgentContentGrant": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "granted_by": {
+            "title": "Granted By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "agent_id",
+          "granted_by",
+          "created_at"
+        ],
+        "title": "AgentContentGrant",
+        "type": "object"
+      },
+      "AgentContentGrants": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AgentContentGrant"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AgentContentGrants",
         "type": "object"
       },
       "AgentFindingQualification": {
@@ -13008,6 +13067,60 @@
         "title": "ArtifactKnowledgeAsOf",
         "type": "object"
       },
+      "ArtifactKnowledgeCollection": {
+        "properties": {
+          "is_collection": {
+            "title": "Is Collection",
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeCollectionMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "is_collection",
+          "partial",
+          "members"
+        ],
+        "title": "ArtifactKnowledgeCollection",
+        "type": "object"
+      },
+      "ArtifactKnowledgeCollectionMember": {
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mcp": {
+            "title": "Mcp",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "mcp",
+          "cli"
+        ],
+        "title": "ArtifactKnowledgeCollectionMember",
+        "type": "object"
+      },
       "ArtifactKnowledgeComment": {
         "properties": {
           "addressed_in_version": {
@@ -13457,6 +13570,66 @@
         "title": "ArtifactKnowledgeOutline",
         "type": "object"
       },
+      "ArtifactKnowledgePage": {
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mcp": {
+            "title": "Mcp",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "mcp",
+          "cli"
+        ],
+        "title": "ArtifactKnowledgePage",
+        "type": "object"
+      },
+      "ArtifactKnowledgePages": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgePage"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "data"
+        ],
+        "title": "ArtifactKnowledgePages",
+        "type": "object"
+      },
       "ArtifactKnowledgeQuery": {
         "properties": {
           "description": {
@@ -13545,6 +13718,9 @@
           "as_of": {
             "$ref": "#/components/schemas/ArtifactKnowledgeAsOf"
           },
+          "collection": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeCollection"
+          },
           "comments": {
             "$ref": "#/components/schemas/ArtifactKnowledgeComments"
           },
@@ -13578,11 +13754,16 @@
           "outline": {
             "$ref": "#/components/schemas/ArtifactKnowledgeOutline"
           },
+          "pages": {
+            "$ref": "#/components/schemas/ArtifactKnowledgePages"
+          },
           "versions": {
             "$ref": "#/components/schemas/ArtifactKnowledgeVersions"
           }
         },
         "required": [
+          "pages",
+          "collection",
           "artifact",
           "outline",
           "decisions",
@@ -15488,12 +15669,27 @@
             "description": "Chat that folds a comment into a new version; Editors on a live artifact only.",
             "title": "Fold Url"
           },
+          "has_pages": {
+            "default": false,
+            "title": "Has Pages",
+            "type": "boolean"
+          },
+          "is_collection": {
+            "default": false,
+            "title": "Is Collection",
+            "type": "boolean"
+          },
           "is_owner": {
             "title": "Is Owner",
             "type": "boolean"
           },
           "is_page_admin": {
             "title": "Is Page Admin",
+            "type": "boolean"
+          },
+          "knowledge_spaces_enabled": {
+            "default": false,
+            "title": "Knowledge Spaces Enabled",
             "type": "boolean"
           },
           "level": {
@@ -20864,6 +21060,30 @@
         "title": "BpmnReportOut",
         "type": "object"
       },
+      "BridgeReason": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "kind": {
+            "const": "bridge",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "href",
+          "name"
+        ],
+        "title": "BridgeReason",
+        "type": "object"
+      },
       "BriefBullet": {
         "properties": {
           "sources": {
@@ -21066,6 +21286,11 @@
           },
           "instruction_history": {
             "title": "Instruction History",
+            "type": "boolean"
+          },
+          "model_routing": {
+            "default": false,
+            "title": "Model Routing",
             "type": "boolean"
           },
           "report_actions": {
@@ -21802,6 +22027,50 @@
           "changes"
         ],
         "title": "CaptureOut",
+        "type": "object"
+      },
+      "CaptureProgress": {
+        "description": "How far your Personal Knowledge Repository has been read into your own personal notes: the entity, topic, project and source pages it reads, how many of them are read at their current version, and the notes drawn from them that are saved or wait for you.",
+        "properties": {
+          "active_notes": {
+            "title": "Active Notes",
+            "type": "integer"
+          },
+          "captured_files": {
+            "title": "Captured Files",
+            "type": "integer"
+          },
+          "eligible_files": {
+            "title": "Eligible Files",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "queued": {
+            "default": false,
+            "title": "Queued",
+            "type": "boolean"
+          },
+          "remaining_files": {
+            "title": "Remaining Files",
+            "type": "integer"
+          },
+          "waiting_notes": {
+            "title": "Waiting Notes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "eligible_files",
+          "captured_files",
+          "remaining_files",
+          "active_notes",
+          "waiting_notes"
+        ],
+        "title": "CaptureProgress",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -28823,6 +29092,78 @@
         "title": "CollectionFolderReindex",
         "type": "object"
       },
+      "CollectionItem": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CollectionItem",
+        "type": "object"
+      },
+      "CollectionItems": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "partial": {
+            "default": false,
+            "title": "Partial",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CollectionItems",
+        "type": "object"
+      },
       "CollectionListOut": {
         "properties": {
           "items": {
@@ -28837,6 +29178,24 @@
           "items"
         ],
         "title": "CollectionListOut",
+        "type": "object"
+      },
+      "CollectionMemberInput": {
+        "properties": {
+          "position": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "title": "CollectionMemberInput",
         "type": "object"
       },
       "CollectionOut": {
@@ -29232,6 +29591,19 @@
           "facts_available"
         ],
         "title": "CollectionPageResponse",
+        "type": "object"
+      },
+      "CollectionSettings": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "CollectionSettings",
         "type": "object"
       },
       "CollectionStatusCount": {
@@ -32621,6 +32993,17 @@
               }
             ],
             "title": "Role"
+          },
+          "run_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Review"
           },
           "runtime": {
             "anyOf": [
@@ -44194,6 +44577,117 @@
         "title": "EntraTestResult",
         "type": "object"
       },
+      "ErrorDebug": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "traceback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traceback"
+          }
+        },
+        "required": [
+          "path",
+          "message",
+          "traceback"
+        ],
+        "title": "ErrorDebug",
+        "type": "object"
+      },
+      "ErrorPage": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "integer"
+          },
+          "debug": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDebug"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "explain": {
+            "title": "Explain",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotSharedReason"
+              },
+              {
+                "$ref": "#/components/schemas/BridgeReason"
+              },
+              {
+                "$ref": "#/components/schemas/ViewAsSelfReason"
+              },
+              {
+                "$ref": "#/components/schemas/ViewAsReason"
+              },
+              {
+                "$ref": "#/components/schemas/AdminElevationPausedReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "enum": [
+              "gone",
+              "locked",
+              "broken",
+              "wait"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "explain",
+          "tone",
+          "reason",
+          "request_id",
+          "debug"
+        ],
+        "title": "ErrorPage",
+        "type": "object"
+      },
       "EventWebhookOut": {
         "properties": {
           "configured": {
@@ -54735,6 +55229,32 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueAssignedResolve": {
+        "properties": {
+          "resolution_note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "version": {
+            "description": "The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "IssueAssignedResolve",
+        "type": "object"
+      },
       "IssueAttachmentRef": {
         "properties": {
           "filename": {
@@ -55766,6 +56286,22 @@
             ],
             "title": "Actor"
           },
+          "actor_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agnes",
+                  "support_tracker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "title": "Actor Source"
+          },
           "confidence": {
             "anyOf": [
               {
@@ -55792,6 +56328,12 @@
               }
             ],
             "title": "From Name"
+          },
+          "from_support": {
+            "default": false,
+            "description": "The move came from the support tracker: a decline, or its resolve or reopen.",
+            "title": "From Support",
+            "type": "boolean"
           },
           "move": {
             "title": "Move",
@@ -59511,9 +60053,46 @@
             ],
             "title": "Cascade Model"
           },
+          "cascade_only_cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cascade Only Cost Per Call Usd"
+          },
+          "cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Call Usd"
+          },
           "cost_usd": {
             "title": "Cost Usd",
             "type": "number"
+          },
+          "escalation_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalation Rate"
+          },
+          "escalations": {
+            "title": "Escalations",
+            "type": "integer"
           },
           "format_failures": {
             "title": "Format Failures",
@@ -59533,6 +60112,10 @@
             },
             "title": "Observed Models",
             "type": "array"
+          },
+          "ok_calls": {
+            "title": "Ok Calls",
+            "type": "integer"
           },
           "purpose": {
             "anyOf": [
@@ -59569,8 +60152,13 @@
           "source",
           "observed_models",
           "calls",
+          "ok_calls",
           "cost_usd",
           "format_failures",
+          "escalations",
+          "escalation_rate",
+          "cost_per_call_usd",
+          "cascade_only_cost_per_call_usd",
           "max_input_tokens",
           "warnings"
         ],
@@ -65700,6 +66288,23 @@
             "description": "The title the approver was looking at; a different current one is `409 statement_changed`.",
             "title": "Expected Title"
           },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Skill proposals only: the groups a new skill is installed for when it is published to the Store (`everyone` for the whole workspace). Required for a new skill; refused for an update.",
+            "title": "Groups"
+          },
           "new_text": {
             "anyOf": [
               {
@@ -66242,6 +66847,17 @@
             "title": "Signal Kinds",
             "type": "object"
           },
+          "skill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkillProposalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a skill proposal (target_kind=skill): the drafted skill and the finding it answers."
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -66327,7 +66943,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps."
+            "description": "Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings, source gaps and skill proposals."
           }
         },
         "required": [
@@ -66653,6 +67269,17 @@
             "title": "Signal Kinds",
             "type": "object"
           },
+          "skill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkillProposalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a skill proposal (target_kind=skill): the drafted skill and the finding it answers."
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -66720,7 +67347,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps."
+            "description": "Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings, source gaps and skill proposals."
           }
         },
         "required": [
@@ -67060,6 +67687,17 @@
               }
             ],
             "title": "Review Status"
+          },
+          "skill_proposals": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Proposals"
           },
           "topic_findings": {
             "anyOf": [
@@ -67887,6 +68525,12 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "stopped_early": {
+            "default": false,
+            "description": "The check stopped once the proposal could no longer pass, so the remaining runs were not paid for. A null `baseline_rate` or `candidate_rate` is an arm whose runs did not finish.",
+            "title": "Stopped Early",
+            "type": "boolean"
           },
           "worse_checks": {
             "description": "Checks that got more answers wrong with the proposal than without it.",
@@ -70755,6 +71399,30 @@
           "unattributed_success_rate"
         ],
         "title": "NodeImpactOut",
+        "type": "object"
+      },
+      "NotSharedReason": {
+        "properties": {
+          "kind": {
+            "const": "not_shared",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "object_kind": {
+            "title": "Object Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "object_kind",
+          "name"
+        ],
+        "title": "NotSharedReason",
         "type": "object"
       },
       "NoteCreateRequest": {
@@ -74889,6 +75557,96 @@
         "title": "PackageTurnRequest",
         "type": "object"
       },
+      "PageContent": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "representation": {
+            "title": "Representation",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "title",
+          "version",
+          "representation",
+          "sha256",
+          "total_chars",
+          "offset",
+          "truncated",
+          "content"
+        ],
+        "title": "PageContent",
+        "type": "object"
+      },
+      "PageCreate": {
+        "properties": {
+          "markdown": {
+            "minLength": 1,
+            "title": "Markdown",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "markdown"
+        ],
+        "title": "PageCreate",
+        "type": "object"
+      },
       "PageInfo": {
         "properties": {
           "limit": {
@@ -74910,6 +75668,207 @@
           "total"
         ],
         "title": "PageInfo",
+        "type": "object"
+      },
+      "PageItem": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "position": {
+            "default": 0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "title"
+        ],
+        "title": "PageItem",
+        "type": "object"
+      },
+      "PageList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PageItem"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "PageList",
+        "type": "object"
+      },
+      "PagePublish": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "markdown": {
+            "minLength": 1,
+            "title": "Markdown",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "markdown",
+          "base_version"
+        ],
+        "title": "PagePublish",
+        "type": "object"
+      },
+      "PageVersion": {
+        "properties": {
+          "author_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Agent Id"
+          },
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
+          "finalized_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalized At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title"
+        ],
+        "title": "PageVersion",
+        "type": "object"
+      },
+      "PageVersions": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PageVersion"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "PageVersions",
         "type": "object"
       },
       "PanelChannel": {
@@ -81761,6 +82720,25 @@
           "applied"
         ],
         "title": "RefreshGroupsResponse",
+        "type": "object"
+      },
+      "RefusalPageData": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "RefusalPageData",
         "type": "object"
       },
       "RegisterRequest": {
@@ -96261,6 +97239,109 @@
         "title": "SignalVolumeOut",
         "type": "object"
       },
+      "SkillAppliedOut": {
+        "properties": {
+          "destination": {
+            "description": "store: published to the Store; marketplace_manual: recorded for the curated marketplace's maintainers to apply by hand.",
+            "enum": [
+              "store",
+              "marketplace_manual"
+            ],
+            "title": "Destination",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For store: the Store item the skill was published to or revised.",
+            "title": "Entity Id"
+          },
+          "groups": {
+            "description": "For a new Store skill: the groups it is installed for (`everyone` included).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "groups_failed": {
+            "description": "Groups whose install grant could not be written; an admin adds them on the Access page.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups Failed",
+            "type": "array"
+          },
+          "marketplace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketplace Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For marketplace_manual: the SKILL.md path inside the repository.",
+            "title": "Path"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin"
+          },
+          "store_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For store: the Store's own review state of the latest submission, read live (`approved`, `pending_llm`, `blocked_llm`, ...).",
+            "title": "Store Review"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "destination"
+        ],
+        "title": "SkillAppliedOut",
+        "type": "object"
+      },
       "SkillContributionWeek": {
         "properties": {
           "label": {
@@ -96365,6 +97446,164 @@
           "body"
         ],
         "title": "SkillEntry",
+        "type": "object"
+      },
+      "SkillProposalOut": {
+        "properties": {
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkillAppliedOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an approved skill went. Absent until approved."
+          },
+          "body": {
+            "description": "The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.",
+            "title": "Body",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "finding_id": {
+            "description": "The Topic Finding the draft answers.",
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "overlap_checked": {
+            "description": "False when the marketplace or the Store could not be listed in full (a marketplace SKILL.md that could not be read counts), so an overlapping skill may exist.",
+            "title": "Overlap Checked",
+            "type": "boolean"
+          },
+          "routing_reason": {
+            "description": "Why the drafter judged the finding's failures procedural.",
+            "title": "Routing Reason",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/SkillProposalTargetOut"
+          },
+          "topic_name": {
+            "title": "Topic Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "body",
+          "target",
+          "finding_id",
+          "node_id",
+          "topic_name",
+          "routing_reason",
+          "overlap_checked"
+        ],
+        "title": "SkillProposalOut",
+        "type": "object"
+      },
+      "SkillProposalTargetOut": {
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a Store skill: the Store item id.",
+            "title": "Entity Id"
+          },
+          "kind": {
+            "description": "new when no existing skill covers the procedure, update when the draft improves an existing one.",
+            "enum": [
+              "new",
+              "update"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "marketplace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketplace Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a marketplace skill: its SKILL.md path inside the repository.",
+            "title": "Path"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "marketplace",
+                  "store"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an update: whether the existing skill is in a curated marketplace or the Store.",
+            "title": "Source"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SkillProposalTargetOut",
         "type": "object"
       },
       "SkillUsageRow": {
@@ -106021,6 +107260,7 @@
                 "type": "null"
               }
             ],
+            "description": "The skill proposal drafted from a low-success Topic Finding, once there is one.",
             "title": "Proposal Id"
           },
           "qualification": {
@@ -106033,6 +107273,17 @@
               }
             ],
             "description": "On an agent finding, whether it qualifies for an Instruction Proposal, rechecked by each daily run while it is open. Null on a Topic Finding."
+          },
+          "routing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopicFindingRouting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a low-success Topic Finding: whether the drafter sent it to a skill or left it with memory, and why. Absent until the drafter has read it, always for a Category, and while the `session_analysis_skill_proposals` switch is off, when a skill proposal's `proposal_id` is left out too."
           },
           "status": {
             "enum": [
@@ -106109,6 +107360,73 @@
           "reason"
         ],
         "title": "TopicFindingAvailability",
+        "type": "object"
+      },
+      "TopicFindingRouting": {
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "description": "rule: the sampled failure types alone ruled a procedure out, with no LLM call.",
+            "enum": [
+              "rule",
+              "model"
+            ],
+            "title": "Decided By",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "enum": [
+                  "incomplete_draft",
+                  "copies_conversation",
+                  "unusable_output"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "route": {
+            "description": "skill: the failures are procedural and a skill proposal was drafted (see proposal_id). memory: they are about what is true, so the finding stays with memory. held: judged procedural, but the draft was refused (see problem).",
+            "enum": [
+              "skill",
+              "memory",
+              "held"
+            ],
+            "title": "Route",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route",
+          "reason",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "TopicFindingRouting",
         "type": "object"
       },
       "TopicFindings": {
@@ -107390,6 +108708,200 @@
         "title": "TransferResponse",
         "type": "object"
       },
+      "TriageHealth": {
+        "description": "Who holds the open reports, how triage decided lately, and what still waits for it.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "rates": {
+            "$ref": "#/components/schemas/TriageRates"
+          },
+          "responders": {
+            "items": {
+              "$ref": "#/components/schemas/TriageResponderLoad"
+            },
+            "title": "Responders",
+            "type": "array"
+          },
+          "since": {
+            "description": "Start of the window: 7 days back, or the rubric's last save if later.",
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "waiting": {
+            "description": "The 50 oldest reports waiting.",
+            "items": {
+              "$ref": "#/components/schemas/TriageReportRef"
+            },
+            "title": "Waiting",
+            "type": "array"
+          },
+          "waiting_count": {
+            "title": "Waiting Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "since",
+          "rates",
+          "waiting_count",
+          "waiting",
+          "responders"
+        ],
+        "title": "TriageHealth",
+        "type": "object"
+      },
+      "TriageRates": {
+        "description": "How triage decided over the window: picked a responder, was unsure, or failed.",
+        "properties": {
+          "decided": {
+            "title": "Decided",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failure_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Rate"
+          },
+          "triaged": {
+            "title": "Triaged",
+            "type": "integer"
+          },
+          "unsure": {
+            "title": "Unsure",
+            "type": "integer"
+          },
+          "unsure_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unsure Rate"
+          }
+        },
+        "required": [
+          "triaged",
+          "decided",
+          "unsure",
+          "failed",
+          "unsure_rate",
+          "failure_rate"
+        ],
+        "title": "TriageRates",
+        "type": "object"
+      },
+      "TriageReportRef": {
+        "description": "One open report, oldest first.",
+        "properties": {
+          "assigned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the report got its current responder; null while it waits for triage.",
+            "title": "Assigned At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "created_at"
+        ],
+        "title": "TriageReportRef",
+        "type": "object"
+      },
+      "TriageResponderLoad": {
+        "description": "The open reports one responder has.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "oldest_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Created At"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "reports": {
+            "description": "The 10 oldest.",
+            "items": {
+              "$ref": "#/components/schemas/TriageReportRef"
+            },
+            "title": "Reports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "open",
+          "oldest_created_at",
+          "reports"
+        ],
+        "title": "TriageResponderLoad",
+        "type": "object"
+      },
       "TriggerDeliveryListResponse": {
         "properties": {
           "data": {
@@ -108496,6 +110008,17 @@
               }
             ],
             "title": "Role"
+          },
+          "run_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Review"
           },
           "runtime": {
             "anyOf": [
@@ -111752,6 +113275,39 @@
           "base_version"
         ],
         "title": "VersionSubmit",
+        "type": "object"
+      },
+      "ViewAsReason": {
+        "properties": {
+          "kind": {
+            "const": "view_as",
+            "title": "Kind",
+            "type": "string"
+          },
+          "target_email": {
+            "title": "Target Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target_email"
+        ],
+        "title": "ViewAsReason",
+        "type": "object"
+      },
+      "ViewAsSelfReason": {
+        "properties": {
+          "kind": {
+            "const": "view_as_self",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ViewAsSelfReason",
         "type": "object"
       },
       "ViewAsStartRequest": {
@@ -129120,6 +130676,62 @@
         "summary": "Admin Sync If Configured",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/admin/issue-triage/health": {
+      "get": {
+        "description": "Triage health: each responder's open reports and their age, how often triage was unsure or failed over the\nlast 7 days (or since the rubric was last saved), and the reports still waiting for triage. Reports from pages\nthe caller has no right to read are left out.",
+        "operationId": "get_health_api_admin_issue_triage_health_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageHealth"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Health",
+        "tags": [
+          "issue-triage"
         ]
       }
     },
@@ -154234,7 +155846,7 @@
     },
     "/api/admin/telemetry/llm-calls": {
       "get": {
-        "description": "Detail rows for one session/turn/job/user from the ``llm_calls``\nledger, newest first \u2014 the drill-down under ``llm-cost``'s aggregates.\n\nRequires at least one of ``session_id``/``turn_id``/``job_id``/\n``user_id`` so this never becomes an unbounded dump of every call the\ninstance ever made. ``before``/``before_id`` are the pagination cursor:\npass the previous page's ``next_before``/``next_before_id`` together to\nfetch the next older page via the composite keyset \u2014 rows sharing the\nexact boundary timestamp are never skipped between pages. ``before``\nalone still works (single-column cursor, kept for compatibility).\n\nCalls made for a person's own memory are listed only to that person;\n``llm-cost`` totals include them.",
+        "description": "Detail rows for one session/turn/job/user from the ``llm_calls``\nledger, newest first \u2014 the drill-down under ``llm-cost``'s aggregates.\n\nRequires at least one of ``session_id``/``turn_id``/``job_id``/\n``user_id`` so this never becomes an unbounded dump of every call the\ninstance ever made. ``before``/``before_id`` are the pagination cursor:\npass the previous page's ``next_before``/``next_before_id`` together to\nfetch the next older page via the composite keyset \u2014 rows sharing the\nexact boundary timestamp are never skipped between pages. ``before``\nalone still works (single-column cursor, kept for compatibility).\n\nCalls made for a person's own memory are listed only to that person, a\nstanding instruction's capture call only to that person and to a viewer\nwho may read that conversation's transcript; ``llm-cost`` totals include\nthem.",
         "operationId": "llm_calls_api_admin_telemetry_llm_calls_get",
         "parameters": [
           {
@@ -161115,6 +162727,200 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/agent-content-grants": {
+      "get": {
+        "operationId": "list_grants_api_artifacts__artifact_id__agent_content_grants_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentContentGrants"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Grants",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/agent-content-grants/{agent_id}": {
+      "delete": {
+        "operationId": "revoke_content_access_api_artifacts__artifact_id__agent_content_grants__agent_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Content Access",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "grant_content_access_api_artifacts__artifact_id__agent_content_grants__agent_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grant Content Access",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/ask-context": {
       "get": {
         "description": "What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is.",
@@ -161357,6 +163163,341 @@
           }
         },
         "summary": "Rerun Code Review",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collection": {
+      "put": {
+        "operationId": "set_collection_api_artifacts__artifact_id__collection_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Collection",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collection-members": {
+      "get": {
+        "operationId": "list_collection_members_api_artifacts__artifact_id__collection_members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionItems"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Collection Members",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collection-members/{member_id}": {
+      "delete": {
+        "operationId": "remove_collection_member_api_artifacts__artifact_id__collection_members__member_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_id",
+            "required": true,
+            "schema": {
+              "title": "Member Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Collection Member",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "put_collection_member_api_artifacts__artifact_id__collection_members__member_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_id",
+            "required": true,
+            "schema": {
+              "title": "Member Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionMemberInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Collection Member",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collections": {
+      "get": {
+        "operationId": "list_artifact_collections_api_artifacts__artifact_id__collections_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionItems"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Artifact Collections",
         "tags": [
           "artifacts"
         ]
@@ -163668,6 +165809,623 @@
           }
         },
         "summary": "Get Artifact Page Context",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages": {
+      "get": {
+        "operationId": "list_pages_api_artifacts__artifact_id__pages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_trashed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Trashed",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Pages",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "operationId": "create_page_api_artifacts__artifact_id__pages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}": {
+      "delete": {
+        "operationId": "trash_page_api_artifacts__artifact_id__pages__page_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trash Page",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "operationId": "get_page_api_artifacts__artifact_id__pages__page_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/content": {
+      "get": {
+        "operationId": "read_page_api_artifacts__artifact_id__pages__page_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 40000,
+              "maximum": 200000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageContent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/restore": {
+      "post": {
+        "operationId": "restore_page_api_artifacts__artifact_id__pages__page_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/versions": {
+      "get": {
+        "operationId": "list_page_versions_api_artifacts__artifact_id__pages__page_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageVersions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Page Versions",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "operationId": "publish_page_api_artifacts__artifact_id__pages__page_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PagePublish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Page",
         "tags": [
           "artifacts"
         ]
@@ -180710,7 +183468,7 @@
     },
     "/api/issues/{issue_id}/resolve": {
       "post": {
-        "description": "Close a report assigned to a responder group the caller is in, or any report as admin.\n\nThe admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support\ntracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a\nreport the caller does not respond to.",
+        "description": "Close a report assigned to a responder group the caller is in, or any report as admin.\n\nThe admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support\ntracker holds, `409 already_resolved`). `version` is the `triage.version` the caller read: a report reassigned,\ndeclined or triaged since then answers `409 changed_meanwhile`, so a former responder cannot resolve a report that\nmoved away from them. Needs responder queues on (`404 not_found`); `404 issue_not_found` for a report the caller\ndoes not respond to.",
         "operationId": "resolve_assigned_issue_api_issues__issue_id__resolve_post",
         "parameters": [
           {
@@ -180743,7 +183501,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IssueResolve"
+                "$ref": "#/components/schemas/IssueAssignedResolve"
               }
             }
           },
@@ -187762,6 +190520,118 @@
         ]
       }
     },
+    "/api/me/knowledge-repository/capture": {
+      "get": {
+        "description": "How far your repository has been read into your own personal notes, and how many notes drawn from it are saved or wait for you.",
+        "operationId": "get_capture_progress_api_me_knowledge_repository_capture_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Capture Progress",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/capture/backfill": {
+      "post": {
+        "description": "Start reading the pages of your repository not read yet into your own personal notes, ten pages at a time, through the same checks as after a push. Follow it with `GET /capture`. `409 personal_memory_off` while memory about you is off, `503 capture_backfill_not_queued` when it could not be queued.",
+        "operationId": "start_capture_backfill_api_me_knowledge_repository_capture_backfill_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Capture Backfill",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
     "/api/me/knowledge-repository/files/{path}": {
       "get": {
         "description": "Read one file of your own Personal Knowledge Repository at its latest commit, 20,000 characters at a time.\n\nThe same rule as search applies: only you, and inside chat only in a conversation that is yours\nalone, which this read makes private. The path is relative to the repository root, as search\nreturns it; `..` and absolute paths are refused. The answer carries the file's frontmatter and its\nprivacy label (`visibility`, `federation_scope`), read exactly as Scout reads them.",
@@ -192872,7 +195742,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in\nany of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,\n`verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and\nkeeps the proposals matching any of its values. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the\nproposals each value of that filter would show with the other filters kept. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only, and answers\n`404 skill_proposals_disabled` while the `session_analysis_skill_proposals` switch is off. `action`\nnarrows the list to proposal actions, e.g. `resolve_conflict`, `domain_id` to proposals in\nany of the given domains (`none`: proposals with no domain) and `check` to check states (`queued`, `checking`,\n`verified`, `no_gain`, `failed`, `could_not_check`, `decided_without`, `not_checked`); each may repeat and\nkeeps the proposals matching any of its values. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. `total` counts every match, and `action_counts`, `domain_counts` and `check_counts` count the\nproposals each value of that filter would show with the other filters kept. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -192956,7 +195826,8 @@
               "enum": [
                 "memory",
                 "semantic_model",
-                "source_gap"
+                "source_gap",
+                "skill"
               ],
               "title": "Target Kind",
               "type": "string"
@@ -193152,7 +196023,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -193302,7 +196173,7 @@
     },
     "/api/memory/proposals/{proposal_id}/evaluations": {
       "post": {
-        "description": "Queue an unverified or verified memory proposal so the next check tick evaluates it again.",
+        "description": "Queue an unverified or verified memory proposal, or a skill proposal while skill checks and apply are on, so\nthe next check tick evaluates it again.",
         "operationId": "request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post",
         "parameters": [
           {
@@ -196067,6 +198938,74 @@
           }
         },
         "summary": "Personal Agent Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/refusal": {
+      "get": {
+        "description": "The error page a document load of `path` would render for the caller, or `null` when it would not refuse.",
+        "operationId": "refusal_page_data_api_page_data_refusal_get",
+        "parameters": [
+          {
+            "description": "The page path, with its query string",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "The page path, with its query string",
+              "maxLength": 2048,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refusal Page Data",
         "tags": [
           "page-data"
         ]

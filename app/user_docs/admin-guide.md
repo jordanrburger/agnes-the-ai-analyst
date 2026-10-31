@@ -662,8 +662,15 @@ With **Route AI calls by task** on, `agnes admin telemetry llm-routes`
 models actually used in the window, the calls, cost and failed answers, and any
 warning, such as a route that no call has used (a typo), a model whose
 context window is smaller than the largest input it was sent, or a route for a
-workload that only works with Claude whose model is not Claude (that call
-ignores the route).
+workload that only works with Claude whose model is not Claude, or a route
+for a call that always runs its own fixed model (both calls ignore the route).
+
+For a route with a cascade, the view also shows how often the stronger model
+had to step in (the escalation rate), what one completed call cost, and what it
+would have cost had the cascade model answered every call (the cascade-only
+cost per call). When the cascade alone would be cheaper, the route carries the
+`cascade_costs_more` warning: send that purpose back to the cascade model's
+tier and drop the cheaper first attempt.
 
 ## SharePoint read model
 
@@ -1362,7 +1369,15 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   report it is unsure of, or cannot read, goes to the coordinators. The
   model and how sure it must be are **issue_triage** settings in Instance
   settings. Reports filed before you switched the
-  rubric on are sent as before.
+  rubric on are sent as before. A report sent to the support team also
+  tells them which responder triage picked and, when one of your people
+  reassigned it there, that person's name, when they did, and when the
+  report was filed; never a reason or an email address.
+  **Issue triage** in the Issue reports menu
+  shows how many open reports each team has and how long the oldest has
+  waited, the reports still waiting for triage, and how often triage was
+  unsure or failed over the last 7 days (also `agnes admin issue
+  triage-health`).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and
@@ -1387,6 +1402,31 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   no knowledge or skill proposal on the same conversations is still waiting,
   and its instructions can be edited. Private conversations are never
   counted. Nothing is changed yet; `--level agent` lists only these.
+- Skill proposals: if you also turn on **skill proposals** under session
+  analysis in [Instance settings](/admin/server-config), {{ brand }} reads
+  each Topic where work keeps failing and decides whether a missing
+  procedure is the cause. When it is, it drafts a skill, or an update to a
+  skill your marketplace or the Store already has, and lists it on
+  [Improvement](/admin/improvement) with the other proposals, marked
+  **Skill**. The drafter is told to leave out names and personal details; it
+  removes email addresses and phone numbers and refuses a draft that copies
+  conversation text, but read each draft before you keep it. A draft is
+  never applied automatically. If you also turn on **checking and publishing
+  drafted skills**, each draft is first tried on your default assistant with
+  and without the skill, inside the daily check budget. Then **Approve…**
+  does one of three things:
+  - a new skill is published to the Store as an organisation skill once the
+    Store's safety review passes. Anyone can find it there, and it is
+    installed for the groups you pick;
+  - an update to a Store skill becomes a new version under review, once the
+    Store's safety review passes;
+  - an update to a skill in a curated marketplace is shown with its file path,
+    for that marketplace's maintainers to apply.
+
+  A draft whose checks made something worse can only be rejected. The
+  **Skill** column on the Topic Findings tab says what was decided for
+  each Topic and why. `agnes admin memory proposals list --target skill`
+  lists the drafts.
 
 ### Hide weak search results
 

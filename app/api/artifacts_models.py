@@ -1189,7 +1189,35 @@ class ArtifactKnowledgeAsOf(_Out):
     generated_at: str
 
 
+class ArtifactKnowledgePage(_Out):
+    id: str
+    title: str
+    head_version: int | None = None
+    mcp: str
+    cli: str
+
+
+class ArtifactKnowledgePages(_Out):
+    total: int
+    data: list[ArtifactKnowledgePage]
+
+
+class ArtifactKnowledgeCollectionMember(_Out):
+    id: str
+    title: str
+    mcp: str
+    cli: str
+
+
+class ArtifactKnowledgeCollection(_Out):
+    is_collection: bool
+    partial: bool
+    members: list[ArtifactKnowledgeCollectionMember]
+
+
 class ArtifactKnowledgeResponse(_Out):
+    pages: ArtifactKnowledgePages
+    collection: ArtifactKnowledgeCollection
     artifact: ArtifactKnowledgeArtifact
     outline: ArtifactKnowledgeOutline
     decisions: ArtifactKnowledgeDecisions
@@ -1299,6 +1327,9 @@ class ArtifactAskContext(_Out):
 
 
 class ArtifactPageContext(_Out):
+    knowledge_spaces_enabled: bool = False
+    is_collection: bool = False
+    has_pages: bool = False
     level: Literal["read", "contribute", "manage", "owner", "admin"]
     is_owner: bool
     is_page_admin: bool

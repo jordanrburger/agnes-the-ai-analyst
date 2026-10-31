@@ -1,5 +1,6 @@
 import { Badge } from '@keboola/design'
-import { Timestamp, type Column } from '../../patterns'
+import { AppLink, InfoTip, Timestamp, type Column } from '../../patterns'
+import { proposalPath } from './paths'
 import type { TopicFinding } from './types'
 
 const STATUS_LABELS: Record<TopicFinding['status'], string> = {
@@ -112,3 +113,47 @@ export const CLOSED_FINDING_COLUMNS: Column<TopicFinding>[] = [
   { id: 'status', header: 'Closed as', cell: (row) => STATUS_LABELS[row.status] },
   { id: 'updated', header: 'Updated', cell: (row) => <Timestamp value={row.updated_at} /> },
 ]
+
+const ROUTE_LABELS: Record<NonNullable<TopicFinding['routing']>['route'], string> = {
+  skill: 'Skill proposal',
+  memory: 'Left with memory',
+  held: 'Draft refused',
+}
+
+const PROBLEM_TEXT: Record<string, string> = {
+  incomplete_draft: 'The draft came back incomplete.',
+  copies_conversation: 'The draft repeated text from the conversations, so it was not proposed.',
+  unusable_output: 'The drafting call returned nothing usable.',
+}
+
+function skillCell(row: TopicFinding) {
+  const routing = row.routing
+  if (!routing) return '–'
+  const text = ROUTE_LABELS[routing.route]
+  const detail = [routing.reason, routing.problem ? PROBLEM_TEXT[routing.problem] : '']
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      {row.proposal_id ? <AppLink href={proposalPath(row.proposal_id)}>{text}</AppLink> : text}
+      {detail && <InfoTip label={`Why: ${text}`}>{detail}</InfoTip>}
+    </span>
+  )
+}
+
+export const SKILL_COLUMN: Column<TopicFinding> = {
+  id: 'skill',
+  header: 'Skill',
+  headTitle:
+    'For low success in a Conversation Topic: whether the failures point at a missing procedure',
+  cell: skillCell,
+}
+
+export function withSkillColumn(
+  columns: Column<TopicFinding>[],
+  on: boolean,
+): Column<TopicFinding>[] {
+  if (!on) return columns
+  const at = columns.findIndex((column) => column.id === 'what') + 1
+  return [...columns.slice(0, at), SKILL_COLUMN, ...columns.slice(at)]
+}

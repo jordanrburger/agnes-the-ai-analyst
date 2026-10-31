@@ -30,16 +30,19 @@ def test_set_and_get_audience(state_backend, seeded_app_both):
     assert r.status_code == 200
     assert r.json()["group_ids"] is None
 
+    groups = sorted(
+        c.post("/api/admin/groups", json={"name": name}, headers=admin).json()["id"] for name in ("svc-g1", "svc-g2")
+    )
     r2 = c.put(
         f"/api/admin/service-accounts/{account_id}/artifact-audience",
-        json={"group_ids": ["g1", "g2"]},
+        json={"group_ids": groups},
         headers=admin,
     )
     assert r2.status_code == 200
-    assert sorted(r2.json()["group_ids"]) == ["g1", "g2"]
+    assert sorted(r2.json()["group_ids"]) == groups
 
     r3 = c.get(f"/api/admin/service-accounts/{account_id}/artifact-audience", headers=admin)
-    assert sorted(r3.json()["group_ids"]) == ["g1", "g2"]
+    assert sorted(r3.json()["group_ids"]) == groups
 
     # None clears it back out — distinct from [] ("may serve no group").
     r4 = c.put(

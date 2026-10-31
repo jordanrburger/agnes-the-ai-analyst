@@ -7,8 +7,13 @@ const FIRST: Partial<Record<RailMenuKey, string>> = {
   chats: '.cloud-chat-list-link, [data-chats-flyout-all]',
 }
 
-export function useRailMenu(navRef: RefObject<HTMLElement | null>) {
+export function useRailMenu(navRef: RefObject<HTMLElement | null>, location: string) {
   const [open, setOpen] = useState<RailMenuKey | null>(null)
+  const [openedAt, setOpenedAt] = useState(location)
+  if (openedAt !== location) {
+    setOpenedAt(location)
+    setOpen(null)
+  }
   const triggers = useRef(new Map<RailMenuKey, HTMLElement | null>())
   const panels = useRef(new Map<RailMenuKey, HTMLDivElement | null>())
   const roots = useRef(new Map<RailMenuKey, HTMLElement | null>())

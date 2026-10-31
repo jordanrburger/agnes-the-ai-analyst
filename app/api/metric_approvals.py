@@ -55,6 +55,7 @@ def require_metric_governance(user: Any = Depends(get_current_user)) -> None:
 
 
 router = APIRouter(tags=["metrics"], dependencies=[Depends(require_metric_governance)])
+admin_router = APIRouter(tags=["metrics"], dependencies=[Depends(require_admin), Depends(require_metric_governance)])
 
 MAX_AGE_CEILING_S = 5 * 365 * 24 * 3600
 
@@ -263,7 +264,7 @@ def _resolve_owner(reference: str) -> dict[str, Any]:
     return row
 
 
-@router.put(
+@admin_router.put(
     "/api/admin/metric-owners/{metric_id:path}",
     response_model=OwnerAssignment,
     dependencies=[Depends(require_person_credential)],
@@ -298,7 +299,7 @@ def assign_metric_owner(
     }
 
 
-@router.delete(
+@admin_router.delete(
     "/api/admin/metric-owners/{metric_id:path}", status_code=204, dependencies=[Depends(require_person_credential)]
 )
 def remove_metric_owner(

@@ -4,11 +4,12 @@ import { useCallback, useMemo, useState } from 'react'
 import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
-import { hasSemanticTarget } from '../../../features/improvement/bulk'
+import { hasSemanticTarget, hasSkillTarget } from '../../../features/improvement/bulk'
 import { ApproveProposalDialog } from '../../../features/improvement/ApproveProposalDialog'
 import { withItemsInvolved } from '../../../features/improvement/conflict-columns'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
+import { SKILL_NOT_APPLIED } from '../../../features/improvement/format'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
@@ -67,6 +68,9 @@ const VIEW_STATUS: Record<ProposalView, 'open' | 'applied' | 'rejected'> = {
   applied: 'applied',
   rejected: 'rejected',
 }
+
+const SKILL_BULK_REASON =
+  'Approve a skill proposal from its own page, where you choose the groups that get it.'
 
 const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
@@ -295,8 +299,12 @@ function ReviewRoute() {
           actions={[
             {
               label: 'Approve',
-              disabled: hasSemanticTarget(chosen),
-              disabledReason: SEMANTIC_BULK_REASON,
+              disabled: hasSemanticTarget(chosen) || hasSkillTarget(chosen),
+              disabledReason: hasSkillTarget(chosen)
+                ? roles.skillApply
+                  ? SKILL_BULK_REASON
+                  : SKILL_NOT_APPLIED
+                : SEMANTIC_BULK_REASON,
               onClick: () => setDialog({ kind: 'approve-many', proposals: chosen }),
             },
             {
@@ -333,6 +341,7 @@ function ReviewRoute() {
         <RejectDialog
           open
           count={dialog.kind === 'reject-many' ? dialog.proposals.length : 1}
+          skill={dialog.kind === 'reject-one' && dialog.proposal.target_kind === 'skill'}
           busy={decisions.busy}
           progress={decisions.progress}
           onCancel={cancelDialog}

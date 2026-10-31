@@ -194,12 +194,11 @@ def artifact_ask_target(artifact_id: str, user: dict, v: str | None) -> tuple[di
 
 def artifact_ask_redirect(request: Request, user: dict, artifact_id: str, pub: dict, number: int | None) -> str | None:
     from app.web.route_helpers import artifact_askable, bound_artifact_chat_supported
-    from app.web.router import _bound_artifact_chat_url
 
     if pub.get("head_version") is None or not artifact_askable(request, user, pub):
         return None
     if bound_artifact_chat_supported():
-        return _bound_artifact_chat_url(artifact_id, number)
+        return bound_artifact_chat_url(artifact_id, number)
     return f"/chat?artifact={quote(str(artifact_id), safe='')}"
 
 
@@ -220,3 +219,8 @@ def artifact_ask_refusal(request: Request, user: dict, pub: dict) -> dict:
             f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
         ),
     }
+
+
+def bound_artifact_chat_url(ref: str, version: int | None) -> str:
+    url = f"/chat?artifact={quote(str(ref), safe='')}&ask=1"
+    return url if version is None else f"{url}&v={int(version)}"

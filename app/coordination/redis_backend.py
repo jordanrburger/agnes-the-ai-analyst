@@ -127,6 +127,27 @@ class RedisCoordinationBackend(CoordinationBackend):
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis incr failed: {exc}") from exc
 
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
+        try:
+            with self._client.pipeline() as pipe:
+                for _ in range(_MAX_CAS_RETRIES):
+                    try:
+                        pipe.watch(key)
+                        if not pipe.exists(key):
+                            pipe.unwatch()
+                            return None
+                        pipe.multi()
+                        pipe.incrby(key, amount)
+                        (new_value,) = pipe.execute()
+                        return int(new_value)
+                    except redis_lib.exceptions.WatchError:
+                        continue
+                raise CoordinationUnavailable(
+                    f"redis incr_existing on {key!r} did not converge after {_MAX_CAS_RETRIES} retries"
+                )
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis incr_existing failed: {exc}") from exc
+
     # -- Leases -------------------------------------------------------------------
 
     def lease_acquire(self, name: str, holder_id: str, *, ttl_s: int) -> bool:

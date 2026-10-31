@@ -176,7 +176,7 @@ _SKILL_AUTHOR = ChatProfile(
         "- Run a dry-run before Publish and address any advisory lint findings "
         "(bloat, weak triggers, likely duplicates) — they never block "
         "publishing but they improve discoverability. See "
-        "`/docs/skill-guidelines`.\n"
+        "`/documentation/skill-guidelines`.\n"
         "- Use the `agnes-skill-authoring` skill for the contract and endpoints.\n"
     ),
     skill_name="agnes-skill-authoring",

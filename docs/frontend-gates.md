@@ -126,6 +126,18 @@ AGNES_GATES_PORT=8100 web/gates/serve.sh start
 AGNES_GATES_BASE_URL=$(AGNES_GATES_PORT=8100 web/gates/serve.sh url) pnpm --dir web gates
 ```
 
+The gate server's app-state is Postgres, so the Postgres-only pages
+(Artifacts, the wallet, decisions, Improvement, the inbox and the rest) are
+gated like any other. `start` boots the Postgres bundled with the `dev` extra
+(`pixeltable-pgserver`, the one `tests/db_pg` uses) in
+`output/pg-<port>`, recreates the database `agnes_gates_<port>` on it, and
+`stop` stops it; no Docker and no system Postgres are needed, in CI or
+locally. To use a server of your own instead, set `AGNES_GATES_PG_URL` to a
+URL of a role that may drop and create that database. The `instance.yaml` it
+writes turns on Artifacts (with the `local` object-store backend under the
+data directory, so no bucket either) and the Postgres-only feature switches
+those pages sit behind.
+
 `start` refuses a port something is already listening on, and its pidfile,
 log and data directory all name that port
 (`output/uvicorn-<port>.{pid,log}`, `output/data-<port>`; override the last
@@ -448,12 +460,7 @@ The kinds of exception, each with an example:
   an admin session, which is the same thing that makes every other page
   renderable. `/login/email` and `/login/password` do render and are gated.
 - **off behind a switch the gate server does not set** — the two
-  `_debug` routes (`DEBUG=1`), `/admin/linked-apps` (`data_apps.enabled`),
-  and the three `/artifacts*` routes, whose startup guard wants Postgres
-  app-state plus a reader host and an object-store bucket.
-- **Postgres-only under the A3 ratchet** — `/me/issues` and
-  `/admin/issues` redirect home on the DuckDB-backed gate server.
-  Unblocked by pointing `serve.sh` at Postgres.
+  `_debug` routes (`DEBUG=1`) and `/admin/linked-apps` (`data_apps.enabled`).
 - **self-referential** — `/admin/activity` is the audit log of the
   instance's own activity, and every page view the gates make is audited,
   so the table gains rows between the two renders and the capture changes

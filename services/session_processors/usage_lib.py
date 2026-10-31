@@ -44,6 +44,7 @@ from datetime import UTC, datetime
 from functools import cached_property
 from typing import Any
 
+from src.audit_events import names_owner_only_tool
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index_from_repos, lookup_bare_name
 from src.repositories import marketplace_plugins_repo, store_entities_repo
 
@@ -321,6 +322,8 @@ def iter_events(
 
                     tool_id = item.get("id", "")
                     tool_name = item.get("name") or ""
+                    if names_owner_only_tool(tool_name):
+                        continue
                     inp = item.get("input") or {}
                     is_error = error_map.get(tool_id, False)
 

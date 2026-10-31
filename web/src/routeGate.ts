@@ -1,12 +1,18 @@
 import type { ApiClient } from './api/client'
-import { type Bootstrap, type FeatureOffInfo, routeEntryFor } from './bootstrap'
+import {
+  type Bootstrap,
+  type FeatureOffInfo,
+  type PageError,
+  PageErrorSchema,
+  routeEntryFor,
+} from './bootstrap'
 import { templateParams } from './routePattern'
 
 export type Gate =
   | { state: 'open' }
   | { state: 'off'; off: FeatureOffInfo }
   | { state: 'not_found' }
-  | { state: 'forbidden' }
+  | { state: 'forbidden'; error?: PageError }
   | { state: 'leave'; href: string }
 
 export const OPEN: Gate = { state: 'open' }
@@ -351,6 +357,7 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
     if (flags.not_found.includes(entry.guard)) return { state: 'not_found' }
     return { state: 'leave', href: '/' }
   }
+  if (entry.requires && flags.requires?.[entry.requires] === false) return { state: 'forbidden' }
   if (entry.access && flags.access[entry.access] === false) {
     const off = WALLET_ACCESS.has(entry.access) ? offFor(bootstrap, 'wallet', pathname) : undefined
     return off ? { state: 'off', off } : { state: 'forbidden' }
@@ -389,6 +396,22 @@ export async function entityGate(
   }
 }
 
+export async function explainRefusal(
+  api: ApiClient,
+  pathname: string,
+  searchStr: string,
+): Promise<Gate> {
+  try {
+    const { data } = await api.GET('/api/page-data/refusal', {
+      params: { query: { path: pathname + searchStr } },
+    })
+    const error = PageErrorSchema.safeParse(data?.error)
+    return error.success ? { state: 'forbidden', error: error.data } : { state: 'forbidden' }
+  } catch {
+    return { state: 'forbidden' }
+  }
+}
+
 export function gateKey(entry: RouteEntry, pathname: string, search: URLSearchParams): string {
   const keys = (entry.entity && ENTITY_CHECKS[entry.entity]?.searchKeys) || []
   return [pathname, ...keys.map((key) => `${key}=${search.get(key) ?? ''}`)].join('&')
@@ -423,10 +446,13 @@ export async function clientGate(
   const redirect = clientRedirect(bootstrap, entry, search, pathname)
   if (redirect) return { state: 'leave', href: redirect }
   const feature = featureGate(bootstrap, entry, pathname)
+  if (feature.state === 'forbidden') return explainRefusal(api, pathname, searchStr)
   if (feature.state !== 'open') return feature
   const key = gateKey(entry, pathname, search)
   if (memory.key === key) return memory.gate
-  const gate = await entityGate(api, entry, pathname, search)
+  const checked = await entityGate(api, entry, pathname, search)
+  const gate =
+    checked.state === 'forbidden' ? await explainRefusal(api, pathname, searchStr) : checked
   memory.key = key
   memory.gate = gate
   return gate

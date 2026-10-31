@@ -90,6 +90,16 @@ class MemoryCoordinationBackend(CoordinationBackend):
             self._kv[key] = (str(new_value), expiry)  # TTL untouched
             return new_value
 
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
+        with self._lock:
+            entry = self._kv.get(key)
+            if entry is None or entry[1] <= self._now():
+                return None
+            value, expiry = entry
+            new_value = int(value) + amount
+            self._kv[key] = (str(new_value), expiry)
+            return new_value
+
     # -- Leases -------------------------------------------------------------------
 
     def lease_acquire(self, name: str, holder_id: str, *, ttl_s: int) -> bool:

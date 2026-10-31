@@ -43,7 +43,8 @@ def _insert_move(
     *,
     move: str,
     from_responder_id: str | None,
-    responder: Responder,
+    to_id: str,
+    to_kind: str,
     confidence: float | None,
     reason: str | None,
     actor_id: str | None,
@@ -63,8 +64,8 @@ def _insert_move(
             "issue_id": issue_id,
             "move": move,
             "from_id": from_responder_id,
-            "to_id": responder.id,
-            "to_kind": responder.kind,
+            "to_id": to_id,
+            "to_kind": to_kind,
             "confidence": confidence,
             "reason": reason,
             "actor": actor_id,
@@ -82,6 +83,35 @@ def tracker_triage(conn: Connection, issue_id: str) -> tuple[bool, str | None]:
     if row is None:
         return True, None
     return row[0] in (None, "support_tracker"), row[1]
+
+
+def record_status_move(
+    conn: Connection,
+    issue_id: str,
+    *,
+    move: str,
+    actor_id: str | None = None,
+    version: int | None = None,
+    reason: str | None = None,
+) -> bool:
+    current = _lock_triage(conn, issue_id)
+    if current is None:
+        return version is None
+    if version is not None and current["version"] != version:
+        return False
+    if current["responder_id"] is not None:
+        _insert_move(
+            conn,
+            issue_id,
+            move=move,
+            from_responder_id=None,
+            to_id=current["responder_id"],
+            to_kind=current["responder_kind"],
+            confidence=None,
+            reason=reason,
+            actor_id=actor_id,
+        )
+    return True
 
 
 def record_decline(
@@ -104,7 +134,8 @@ def record_decline(
         issue_id,
         move=MOVE_DECLINE,
         from_responder_id=from_responder_id,
-        responder=responder,
+        to_id=responder.id,
+        to_kind=responder.kind,
         confidence=None,
         reason=decline.reason,
         actor_id=None,
@@ -162,7 +193,8 @@ def write_initial_triage(conn: Connection, issue_id: str, plan: InitialTriage) -
             issue_id,
             move=MOVE_TRIAGE,
             from_responder_id=None,
-            responder=responder,
+            to_id=responder.id,
+            to_kind=responder.kind,
             confidence=None,
             reason=plan.reason,
             actor_id=None,
@@ -411,7 +443,9 @@ class IssueTriagePgRepository:
 def _lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
     row = (
         conn.execute(
-            sa.text("SELECT state, responder_id, version FROM issue_triage WHERE issue_id = :id FOR UPDATE"),
+            sa.text(
+                "SELECT state, responder_id, responder_kind, version FROM issue_triage WHERE issue_id = :id FOR UPDATE"
+            ),
             {"id": issue_id},
         )
         .mappings()
@@ -455,7 +489,8 @@ def _set_responder(
         issue_id,
         move=move,
         from_responder_id=current["responder_id"],
-        responder=responder,
+        to_id=responder.id,
+        to_kind=responder.kind,
         confidence=confidence,
         reason=reason,
         actor_id=actor_id,

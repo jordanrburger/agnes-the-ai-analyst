@@ -98,7 +98,7 @@ def signals_list(
     typer.echo(f"Totals: {counts or 'none'}")
 
 
-_PROPOSAL_TARGETS = ("memory", "semantic_model", "source_gap")
+_PROPOSAL_TARGETS = ("memory", "semantic_model", "source_gap", "skill")
 _PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 
 
@@ -126,7 +126,7 @@ def proposals_list(
     status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected, applied or merged"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
-    target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model or source_gap"),
+    target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model, source_gap or skill"),
     action: str | None = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
 ):
     """List memory proposals."""
@@ -177,6 +177,21 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
     for evidence in row["evidence"]:
         origin = "/".join(_plain_excerpt(evidence.get(k)) for k in ("source", "thread_id") if evidence.get(k)) or "-"
         typer.echo(f'  - {origin}: "{_plain_excerpt(evidence["evidence_quote"])}"')
+    skill = row.get("skill")
+    if skill:
+        target = skill["target"]
+        where = "new skill" if target["kind"] == "new" else f"update of {_plain_excerpt(target.get('name'))}"
+        typer.echo(f"Skill: {_plain_excerpt(skill['name'])} ({where}), from Topic Finding {_plain_excerpt(skill['finding_id'])}")
+        typer.echo(f"Why: {_plain_excerpt(skill['routing_reason'])}")
+        applied = skill.get("applied")
+        if applied and applied.get("destination") == "store":
+            groups = ", ".join(_plain_excerpt(g) for g in applied.get("groups") or []) or "(unchanged)"
+            review = _plain_excerpt(applied.get("store_review") or "unknown")
+            typer.echo(f"Published to the Store as {_plain_excerpt(applied.get('entity_id'))} for {groups}; review: {review}")
+        elif applied:
+            typer.echo(f"Hand to the marketplace maintainers: {_plain_excerpt(applied.get('path'))}")
+        for line in str(skill["body"]).splitlines():
+            typer.echo(f"  {_plain_excerpt(line)}")
     semantic = row.get("semantic")
     if semantic:
         typer.echo(f"Address: {_plain_excerpt(semantic['address'])}  ({_plain_excerpt(semantic['op'])})")
@@ -216,9 +231,17 @@ def proposals_approve(
     as_new_item: bool = typer.Option(
         False, "--as-new-item", help="The item it changes was retired: add the statement as a new item instead"
     ),
+    group: list[str] = typer.Option(
+        [], "--group", help="Skill proposal: a group the new skill is installed for ('everyone' for all); repeat"
+    ),
 ):
-    """Approve a memory proposal, optionally editing it first."""
+    """Approve a memory proposal, optionally editing it first.
+
+    Approving a skill proposal publishes it; pass --group for a new skill.
+    """
     body: dict = {"decision": "approve"}
+    if group:
+        body["groups"] = list(group)
     if expected is not None:
         body["expected_statement"] = expected
     if as_new_item:

@@ -7,7 +7,8 @@ from urllib.parse import quote, urlencode
 import duckdb
 from fastapi import HTTPException
 
-from app.auth.access import is_unrestricted_admin, is_user_admin
+from app.auth.access import is_unrestricted_admin, unrestricted_admin_reaches
+from app.auth.super_admin import admin_reaches_item
 from app.library_model import _human_size
 from app.library_page import facts_repo_if_available
 from app.web.nav_availability import artifacts_nav_enabled
@@ -22,6 +23,10 @@ def refuse_restricted_principal(user: Any, detail: str) -> None:
 
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=404, detail=detail)
+
+
+def _manages(is_admin: bool, owner_id: str | None, user: dict, conn: duckdb.DuckDBPyConnection) -> bool:
+    return owner_id == user["id"] or (is_admin and admin_reaches_item(owner_id, user["id"], conn))
 
 
 def resolve_library_file(
@@ -39,8 +44,10 @@ def resolve_library_file(
     if not row or row.get("corpus_id") != col["id"]:
         raise HTTPException(status_code=404, detail="file_not_found")
 
-    is_admin = is_user_admin(user["id"], conn)
-    can_parent = is_unrestricted_admin(user, conn) or can_user_access_collection(user, col["id"], conn)
+    is_admin = is_unrestricted_admin(user, conn)
+    can_parent = unrestricted_admin_reaches(user, col.get("created_by"), conn) or can_user_access_collection(
+        user, col["id"], conn
+    )
     file_granted = False
     if not can_parent:
         try:
@@ -80,8 +87,8 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
         file_size_display=_human_size(size) if size else None,
         file_source_url=source_urls_for_files(url_scope, [file_id]).get(file_id),
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
-        can_share=is_admin or col.get("created_by") == user["id"],
-        can_manage=is_admin or col.get("created_by") == user["id"],
+        can_share=_manages(is_admin, col.get("created_by"), user, conn),
+        can_manage=_manages(is_admin, col.get("created_by"), user, conn),
         can_edit=can_user_edit_collection(user, col["id"], conn),
         source_managed_by=managing_name,
         facts_lazy_url=(
@@ -185,9 +192,10 @@ def readable_collection_by_slug(
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_user_admin(user["id"], conn)
+    is_admin = is_unrestricted_admin(user, conn)
     if (
-        not is_unrestricted_admin(user, conn) and not can_user_access_collection(user, col["id"], conn)
+        not unrestricted_admin_reaches(user, col.get("created_by"), conn)
+        and not can_user_access_collection(user, col["id"], conn)
     ) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
     return col, is_admin
@@ -314,8 +322,8 @@ def collection_page_state(
         pager_qs=pager_qs,
         owner_name=(_resolve_owner_display(owner_id) if owner_id else None),
         collection_visibility=visibility_for(ResourceType.COLLECTION.value, col["id"]),
-        can_share=is_admin or owner_id == user["id"],
-        can_manage=is_admin or owner_id == user["id"],
+        can_share=_manages(is_admin, owner_id, user, conn),
+        can_manage=_manages(is_admin, owner_id, user, conn),
         can_edit=can_user_edit_collection(user, col["id"], conn),
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,

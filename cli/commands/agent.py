@@ -89,6 +89,12 @@ class RuntimeChoice(StrEnum):
     tools = "tools"
 
 
+class RunReviewChoice(StrEnum):
+    off = "off"
+    background = "background"
+    always = "always"
+
+
 class MemoryWriteModeChoice(StrEnum):
     off = "off"
     propose = "propose"
@@ -328,6 +334,12 @@ def _print_agent(row: dict) -> None:
     typer.echo(
         f"runtime:           {runtime}"
         + ("" if effective == runtime else f" (runs use {effective}: the tools runtime is off on this instance)")
+    )
+    run_review = row.get("run_review") or "off"
+    reviewed = row.get("effective_run_review") or run_review
+    typer.echo(
+        f"run_review:        {run_review}"
+        + ("" if reviewed == run_review else " (not reviewed now: needs the tools runtime and Route AI calls by task)")
     )
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
@@ -742,6 +754,11 @@ def create_agent(
         "--runtime",
         help="Where unattended runs execute: sandbox (default) or tools (Agnes tools only, no sandbox)",
     ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off (default), background (runs nobody waits for) or always",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -765,6 +782,7 @@ def create_agent(
         "template_entity_id": template,
         "graph_mode": graph_mode,
         "runtime": runtime,
+        "run_review": run_review,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
     if prompt_file is not None:
@@ -809,6 +827,11 @@ def update_agent(
         "--runtime",
         help="Where unattended runs execute: sandbox or tools (Agnes tools only, no sandbox)",
     ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off, background (runs nobody waits for) or always",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings.
@@ -835,6 +858,7 @@ def update_agent(
         "memory_mode": memory_mode,
         "graph_mode": graph_mode,
         "runtime": runtime,
+        "run_review": run_review,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
     if description == "":
@@ -849,7 +873,7 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review.",
             err=True,
         )
         raise typer.Exit(2)

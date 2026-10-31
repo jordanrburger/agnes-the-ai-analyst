@@ -772,9 +772,12 @@ def _converge_plugins_stage(report: list[dict]) -> None:
 def _converge_user_plugins(report: list[dict]) -> None:
     from cli.commands.refresh_marketplace import (
         _EXIT_MARKETPLACE_DRIFT,
-        clone_dir,
-        refresh_marketplace,
+        _register_clone_with_claude,
+        _registered_marketplaces,
         _verify_profile_marketplace,
+        clone_dir,
+        marketplace_name,
+        refresh_marketplace,
         run_user_scope_reconcile,
     )
 
@@ -814,6 +817,21 @@ def _converge_user_plugins(report: list[dict]) -> None:
         # permanent.
         _mark_clone_checked(clone_dir())
 
+    if (
+        (clone_dir() / ".git").is_dir()
+        and (registered := _registered_marketplaces()) is not None
+        and marketplace_name() not in registered
+    ):
+        ok = _register_clone_with_claude(clone_dir())
+        report.append(
+            {
+                "stage": "marketplace",
+                "status": "registered" if ok else "error",
+                "detail": f"Claude Code had no marketplace '{marketplace_name()}'; "
+                + (f"registered {clone_dir()}" if ok else f"`claude plugin marketplace add {clone_dir()}` failed"),
+            }
+        )
+
     if not (clone_dir() / ".git").is_dir():
         report.append({"stage": "plugins", "status": "skipped", "detail": f"no marketplace clone at {clone_dir()}"})
     elif (unverified := _verify_profile_marketplace()) is not None:
@@ -827,16 +845,27 @@ def _converge_user_plugins(report: list[dict]) -> None:
     else:
         try:
             events = run_user_scope_reconcile(quiet=True)
+            failed = events.pop("failed", [])
             changed = sum(len(v) for v in events.values())
-            report.append(
-                {
-                    "stage": "plugins",
-                    "status": "reconciled" if changed else "ok",
-                    "detail": json.dumps({k: v for k, v in events.items() if v})
-                    if changed
-                    else "user-scope plugins current",
-                }
-            )
+            if failed:
+                report.append(
+                    {
+                        "stage": "plugins",
+                        "status": "error",
+                        "detail": "; ".join(failed)
+                        + (f"; done: {json.dumps({k: v for k, v in events.items() if v})}" if changed else ""),
+                    }
+                )
+            else:
+                report.append(
+                    {
+                        "stage": "plugins",
+                        "status": "reconciled" if changed else "ok",
+                        "detail": json.dumps({k: v for k, v in events.items() if v})
+                        if changed
+                        else "user-scope plugins current",
+                    }
+                )
         except Exception as exc:  # noqa: BLE001 — convergence must not abort
             report.append(
                 {"stage": "plugins", "status": "error", "detail": _exception_detail(exc, "global plugins convergence")}

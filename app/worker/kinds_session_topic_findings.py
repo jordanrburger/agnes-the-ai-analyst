@@ -74,6 +74,9 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             outcome["agents"] = _run_agents(
                 findings, cfg=agent_cfg, since=since, now=now, last_run=_last_run(now, agents=True)
             )
+    from app.worker.kinds_skill_draft import enqueue_after_findings
+
+    enqueue_after_findings(now)
     return {"status": "ok", "baseline_conversations": baseline.conversations, **outcome}
 
 

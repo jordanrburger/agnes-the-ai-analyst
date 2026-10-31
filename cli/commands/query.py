@@ -18,6 +18,7 @@ from cli.lib.query_scope import (
     no_local_data_note,
     table_miss_note,
 )
+from cli.lib.terminal_text import terminal_plain
 from cli.profile import WorkspaceProfileMismatch
 from cli.query_hints import refuse_profile_mismatch, remote_table_hint, row_scope_note
 
@@ -261,12 +262,12 @@ def _query_local(sql: str, fmt: str, limit: int):
         )
         raise typer.Exit(1)
     except _LocalTableMiss as miss:
-        typer.echo(f"Query error: {miss.original}", err=True)
+        typer.echo(f"Query error: {terminal_plain(miss.original)}", err=True)
         typer.echo("", err=True)
-        typer.echo(remote_table_hint(miss.table, surface="cli"), err=True)
+        typer.echo(remote_table_hint(terminal_plain(miss.table), surface="cli"), err=True)
         raise typer.Exit(1)
     except Exception as e:
-        typer.echo(f"Query error: {e}", err=True)
+        typer.echo(f"Query error: {terminal_plain(e)}", err=True)
         raise typer.Exit(1)
 
 
@@ -283,10 +284,10 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
         typer.echo(no_local_data_note(), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except _LocalTableMiss as miss:
-        typer.echo(table_miss_note(miss.table), err=True)
+        typer.echo(table_miss_note(terminal_plain(miss.table)), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except Exception as e:
-        typer.echo(f"Query error: {e}", err=True)
+        typer.echo(f"Query error: {terminal_plain(e)}", err=True)
         raise typer.Exit(1)
 
 
@@ -323,7 +324,7 @@ def _dry_run(sql: str, fmt: str, scope: str):
             runs_here, missing = local_scope(sql, resolve_data_workspace())
             if not runs_here:
                 if missing:
-                    typer.echo(table_miss_note(missing), err=True)
+                    typer.echo(table_miss_note(terminal_plain(missing)), err=True)
                 _dry_run_remote(sql, fmt)
                 return
         _print_dry_run(local_report(sql), fmt)
@@ -343,7 +344,7 @@ def _dry_run_remote(sql: str, fmt: str):
             body = resp.json()
         except Exception:
             body = resp.text
-        typer.echo(render_error(resp.status_code, body), err=True)
+        typer.echo(terminal_plain(render_error(resp.status_code, body)), err=True)
         raise typer.Exit(1)
     data = resp.json()
     if data.get("dry_run") is not True:
@@ -565,7 +566,7 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
         ):
             if _try_auto_snapshot_fallback(sql, fmt, limit, body["detail"]):
                 return
-        typer.echo(render_error(resp.status_code, body), err=True)
+        typer.echo(terminal_plain(render_error(resp.status_code, body)), err=True)
         raise typer.Exit(1)
 
     data = resp.json()
@@ -641,8 +642,12 @@ def _output(columns: list, rows: list, fmt: str):
         # record view ("─── row 1 ───\n  col: val\n…") when the column
         # count exceeds what the terminal can sensibly render.
         import shutil
+
         from rich.console import Console
         from rich.table import Table
+        from rich.text import Text
+
+        from cli.lib.terminal_text import terminal_text
 
         term_cols = shutil.get_terminal_size((120, 24)).columns
         # Conservative threshold: rich's column overhead (separators +
@@ -650,17 +655,19 @@ def _output(columns: list, rows: list, fmt: str):
         # unreadable. Switch to vertical when columns × 6 > terminal.
         too_wide = len(columns) * 6 > term_cols
         console = Console()
+        headers = [terminal_text(col) for col in columns]
         if too_wide:
+            pad = max(header.cell_len for header in headers)
             for i, row in enumerate(rows, 1):
                 console.print(f"─── row {i} ───", style="dim")
-                pad = max(len(c) for c in columns)
-                for col, val in zip(columns, row):
-                    rendered = "" if val is None else str(val)
-                    console.print(f"  {col:<{pad}} : {rendered}")
+                for header, val in zip(headers, row):
+                    console.print(Text.assemble(
+                        "  ", header, " " * (pad - header.cell_len), " : ", terminal_text(val),
+                    ))
             return
         table = Table()
-        for col in columns:
-            table.add_column(col)
+        for header in headers:
+            table.add_column(header)
         for row in rows:
-            table.add_row(*(str(v) if v is not None else "" for v in row))
+            table.add_row(*(terminal_text(v) for v in row))
         console.print(table)

@@ -50,7 +50,7 @@ from src.sharepoint_access.scope import ReadScope
 router = APIRouter(
     prefix="/api/admin/ontology",
     tags=["ontology"],
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled)],
 )
 
 # Document text is capped before it reaches the dry-run prompt, same

@@ -1293,6 +1293,7 @@ def _run_agent_response(payload: dict) -> dict:
             owner_user_id=payload.get("owner_user_id"),
             origin=_agent_response_origin(payload),
             start_guard=start_deadline_guard(payload.get(JOB_CREATED_AT_PAYLOAD_KEY)),
+            background=True,
             **mandate_kwargs,
             **bind_kwargs,
         )
@@ -1519,6 +1520,12 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     from src.artifacts.summaries import run_summarize_job
 
     return run_summarize_job(payload)
+
+
+def _run_knowledge_repository_capture(payload: dict) -> dict:
+    from src.knowledge_repository.capture import run
+
+    return run(payload)
 
 
 def _run_knowledge_repository_index(payload: dict) -> dict:
@@ -2318,6 +2325,12 @@ def _run_session_topic_findings(payload: dict) -> dict:
     return run()
 
 
+def _run_skill_draft(payload: dict) -> dict:
+    from app.worker.kinds_skill_draft import run
+
+    return run()
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -2891,6 +2904,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=120,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-repository-capture",
+            handler=_run_knowledge_repository_capture,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=600,
         )
     )
     register_kind(
@@ -3698,6 +3720,15 @@ def register_all_kinds() -> None:
             handler=_run_session_topic_findings,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="skill-draft",
+            handler=_run_skill_draft,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=3600,
         )
     )

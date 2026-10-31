@@ -18,6 +18,7 @@ import {
 } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
+import { ResponderHistory } from '../../features/issues/IssueResponderPanel'
 import {
   IssueDetailSheetBody,
   issueDetailSubtitle,
@@ -157,6 +158,10 @@ function AdminIssuesRoute() {
         eyebrow: `${bootstrap.instance.brand || 'Agnes'} Content`,
         title: 'Issue reports',
         subtitle: SUBJECT,
+        menu:
+          bootstrap.issue_triage === true
+            ? [{ label: 'Issue triage', href: '/admin/issues/triage' }]
+            : undefined,
       }}
       notice={<MirrorGapNote gap={issues.data?.mirrorGap ?? []} />}
       filter={
@@ -201,13 +206,16 @@ function AdminIssuesRoute() {
           viewer="admin"
           adminPanel={
             detail.data ? (
-              <IssueAdminPanel
-                detail={detail.data}
-                onResolve={(note) => resolve.mutate(note)}
-                resolving={resolve.isPending}
-                onUnlink={(reason) => unlink.mutate(reason)}
-                unlinking={unlink.isPending}
-              />
+              <>
+                {detail.data.triage ? <ResponderHistory triage={detail.data.triage} /> : null}
+                <IssueAdminPanel
+                  detail={detail.data}
+                  onResolve={(note) => resolve.mutate(note)}
+                  resolving={resolve.isPending}
+                  onUnlink={(reason) => unlink.mutate(reason)}
+                  unlinking={unlink.isPending}
+                />
+              </>
             ) : null
           }
         />

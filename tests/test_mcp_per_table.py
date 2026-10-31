@@ -114,7 +114,7 @@ def test_query_table_limit_caps_to_max(seeded_app):
     )
     assert r.status_code == 200
     body = r.json()
-    assert body["truncated"] is True
+    assert body["truncated"] is False
     assert body["row_count"] == 5  # only 5 rows in the source, even though cap is 1000
 
 

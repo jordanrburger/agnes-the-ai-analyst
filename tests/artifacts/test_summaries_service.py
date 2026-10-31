@@ -147,8 +147,12 @@ def test_a_reader_who_is_neither_author_nor_manager_is_refused(svc, jobs):
 
 def test_the_version_author_may_edit_their_own_version_even_after_losing_editor(svc, jobs):
     pub = _create(svc)
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
     version = _submit(svc, pub, actor=U2_EDITOR)
     assert version["state"] == "live"
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "read"}, actor_id="u1")
     row = svc.set_version_summary(actor=U2_READER, artifact_id=pub["id"], number=version["number"], summary="Fix.")
     assert row["summary"] == "Fix."
     with pytest.raises(InsufficientLevel):

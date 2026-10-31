@@ -138,10 +138,10 @@ def test_the_requested_version_rides_along(web_client, owner_headers, fake_servi
 
 
 def test_the_ref_is_percent_encoded_in_the_redirect(web_client, owner_headers, fake_service, chat_on, on_pg):
-    from app.web.router import _bound_artifact_chat_url
+    from app.web.artifact_page_state import bound_artifact_chat_url
 
-    assert _bound_artifact_chat_url("a&b=c/d", None) == "/chat?artifact=a%26b%3Dc%2Fd&ask=1"
-    assert _bound_artifact_chat_url("shr", 3) == "/chat?artifact=shr&ask=1&v=3"
+    assert bound_artifact_chat_url("a&b=c/d", None) == "/chat?artifact=a%26b%3Dc%2Fd&ask=1"
+    assert bound_artifact_chat_url("shr", 3) == "/chat?artifact=shr&ask=1&v=3"
 
 
 def test_on_the_duckdb_backend_ask_opens_the_unbound_discuss_conversation(

@@ -330,6 +330,17 @@ CATALOG: dict[str, AuditEvent] = {
         "Session analysis wrote a note it captured from a person's conversation into their notebook. "
         "Only that person sees the row; it carries the note and its status, never the conversation, signal or turns.",
     ),
+    "memory.repository_capture": AuditEvent(
+        "memory.repository_capture",
+        "mutation",
+        "A note drawn from a person's Personal Knowledge Repository was written into their own notebook.",
+    ),
+    "memory.repository_withdrawn": AuditEvent(
+        "memory.repository_withdrawn",
+        "mutation",
+        "A note drawn from a person's Personal Knowledge Repository was retired because the page it cites was "
+        "deleted, moved out of the repository or no longer says it.",
+    ),
     "memory.agent_capture": AuditEvent(
         "memory.agent_capture",
         "mutation",
@@ -2598,6 +2609,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person extended the writer lease they hold on their own repository; params carry the generation.",
     ),
+    "knowledge_repository.capture_backfill_started": AuditEvent(
+        "knowledge_repository.capture_backfill_started",
+        "mutation",
+        "A person started reading the unread pages of their own Personal Knowledge Repository into their personal notes.",
+    ),
     "knowledge_repository.lease_released": AuditEvent(
         "knowledge_repository.lease_released",
         "mutation",
@@ -3405,6 +3421,9 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.responder_queue_read": AuditEvent(
         "issue.responder_queue_read", "read", "A responder read the issue reports assigned to their groups"
     ),
+    "issue.triage_health_read": AuditEvent(
+        "issue.triage_health_read", "read", "An admin read issue triage health: open reports per responder and rates"
+    ),
     "issue.file_link_download": AuditEvent(
         "issue.file_link_download",
         "read",
@@ -3444,6 +3463,25 @@ CATALOG: dict[str, AuditEvent] = {
     # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
+    "artifact.collection.set": AuditEvent("artifact.collection.set", "mutation", "Artifact Collection status changed."),
+    "artifact.collection.member.add": AuditEvent(
+        "artifact.collection.member.add", "mutation", "An artifact was added to a collection."
+    ),
+    "artifact.collection.member.remove": AuditEvent(
+        "artifact.collection.member.remove", "mutation", "An artifact was removed from a collection."
+    ),
+    "artifact.page.create": AuditEvent("artifact.page.create", "mutation", "An artifact page was created."),
+    "artifact.page.version.create": AuditEvent(
+        "artifact.page.version.create", "mutation", "An artifact page version was published."
+    ),
+    "artifact.page.trash": AuditEvent("artifact.page.trash", "mutation", "An artifact page was moved to the bin."),
+    "artifact.page.restore": AuditEvent("artifact.page.restore", "mutation", "An artifact page was restored."),
+    "artifact.agent_content.grant": AuditEvent(
+        "artifact.agent_content.grant", "mutation", "An artifact owner granted an agent content editing access."
+    ),
+    "artifact.agent_content.revoke": AuditEvent(
+        "artifact.agent_content.revoke", "mutation", "An artifact owner revoked an agent content editing access."
+    ),
     "artifact.create": AuditEvent("artifact.create", "mutation", "An artifact was created (version 1 submitted)."),
     "artifact.version.submit": AuditEvent(
         "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."
@@ -4454,6 +4492,10 @@ DYNAMIC_ACTION_PREFIXES: tuple[str, ...] = (
 OWNER_ONLY_ACTIONS: frozenset[str] = frozenset({"memory.personal_capture", "standing_instruction.capture"})
 
 OWNER_ONLY_TOOLS: frozenset[str] = frozenset({"remember_standing_instruction"})
+
+
+def names_owner_only_tool(tool: object) -> bool:
+    return str(tool or "").rsplit("__", 1)[-1] in OWNER_ONLY_TOOLS
 
 
 def is_cataloged(action: str) -> bool:

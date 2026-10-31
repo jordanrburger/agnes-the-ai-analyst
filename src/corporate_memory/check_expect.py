@@ -6,11 +6,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-EXPECT_KEYS = ("must_contain", "must_not_contain", "must_state", "tables", "metrics", "expected_source")
+EXPECT_KEYS = ("must_contain", "must_not_contain", "must_state", "tables", "metrics", "expected_source", "rubric")
 MAX_LITERALS = 5
 MAX_LITERAL_CHARS = 120
 MAX_STATE_CHARS = 300
 MAX_IDS = 5
+MAX_RUBRIC = 4
 _ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,200}$")
 SOURCE_KINDS = ("memory_item", "annotation")
 BENCHMARK_ITEM_KEY = "memory_item_for"
@@ -30,6 +31,7 @@ class CheckExpect:
     metrics: tuple[str, ...]
     expected_source: dict | None
     must_state: str | None = None
+    rubric: tuple[str, ...] = ()
 
 
 def normalise_text(text: str) -> str:
@@ -75,6 +77,18 @@ def _state(raw: Any) -> str | None:
     return raw
 
 
+def _rubric(raw: Any) -> tuple[str, ...]:
+    values = _strings(raw, "invalid_rubric")
+    if len(values) > MAX_RUBRIC:
+        raise ExpectError("too_many_criteria")
+    for value in values:
+        if not value.strip():
+            raise ExpectError("empty_criterion")
+        if len(value) > MAX_STATE_CHARS:
+            raise ExpectError("criterion_too_long")
+    return tuple(values)
+
+
 def _source(raw: Any) -> dict | None:
     if raw is None:
         return None
@@ -98,8 +112,9 @@ def parse_expect(raw: Mapping) -> CheckExpect:
         metrics=_ids(raw.get("metrics")),
         expected_source=_source(raw.get("expected_source")),
         must_state=_state(raw.get("must_state")),
+        rubric=_rubric(raw.get("rubric")),
     )
-    if not expect.must_contain and not expect.must_not_contain and not expect.must_state:
+    if not expect.must_contain and not expect.must_not_contain and not expect.must_state and not expect.rubric:
         raise ExpectError("answer_expectation_required")
     return expect
 
@@ -114,6 +129,8 @@ def expect_to_json(expect: CheckExpect) -> dict:
     }
     if expect.must_state:
         block["must_state"] = expect.must_state
+    if expect.rubric:
+        block["rubric"] = list(expect.rubric)
     return block
 
 

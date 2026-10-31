@@ -138,6 +138,7 @@ from connectors.sharepoint.document_dates import document_date
 from connectors.sharepoint.document_dates import now_iso as _now_iso
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
+from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 
 logger = logging.getLogger(__name__)
@@ -1041,30 +1042,6 @@ def _batch_poll_s() -> float:
             DEFAULT_BATCH_POLL_S,
         )
         return DEFAULT_BATCH_POLL_S
-
-
-def _model() -> str:
-    """The model for this pass.
-
-    ``extraction.facts.model`` wins when set (a pass over a whole corpus is
-    the one place an operator may legitimately want a different tier from
-    the anonymizer's); otherwise the SAME resolution
-    ``src.anonymization_ner.default_model`` performs —
-    ``corporate_memory.extraction.model`` then ``extraction.model``, tier
-    names resolved by the shared factory — defaulting to Haiku.
-    """
-    from src.anonymization_ner import routed_extraction_model
-
-    raw = ""
-    try:
-        from app.instance_config import get_value
-
-        value = get_value("extraction", "facts", "model", default="")
-        if isinstance(value, str) and value.strip():
-            raw = value.strip()
-    except Exception:  # noqa: BLE001 — no config package/instance.yaml is fine
-        raw = ""
-    return routed_extraction_model(raw)
 
 
 #: ``extraction.facts.retry_mode`` values (cost-levers task, retry lever).
