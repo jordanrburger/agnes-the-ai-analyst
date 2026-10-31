@@ -102,7 +102,8 @@ from app.web.router import (
 )
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
-from src.request_memo import request_memo_scope
+from src.request_memo import active as request_memo_active
+from src.request_memo import request_memo, request_memo_scope
 
 log = logging.getLogger(__name__)
 
@@ -2136,6 +2137,21 @@ def render_shell(
     off_page: Mapping[str, Any] | None = None,
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
+) -> Response:
+    if request_memo_active():
+        return _render_shell(request, user, route, routes, off_page, error_page, not_found)
+    with request_memo():
+        return _render_shell(request, user, route, routes, off_page, error_page, not_found)
+
+
+def _render_shell(
+    request: Request,
+    user: dict | None,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+    off_page: Mapping[str, Any] | None,
+    error_page: Mapping[str, Any] | None,
+    not_found: bool,
 ) -> Response:
     token = get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
