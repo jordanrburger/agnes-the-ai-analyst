@@ -194,8 +194,6 @@ def test_collection_return_rechecks_direct_membership_without_changing_document_
 
 
 def test_optional_collection_never_challenges_or_grants_member_authority(client, published, reader_collection):
-    from src.artifacts.secrets import hash_secret
-
     parent, _ = reader_collection
     member = published["artifact"]
     path = f"/p/{member['share_id']}?collection={parent['share_id']}"
@@ -207,16 +205,17 @@ def test_optional_collection_never_challenges_or_grants_member_authority(client,
         invalid = client.get(f"/p/{member['share_id']}?{query}")
         assert invalid.status_code == 200
         assert parent["title"] not in invalid.text
-    published["repo"].update_settings(parent["id"], password_hash=hash_secret("parent-secret"), password_epoch=1)
+    published["service"].set_password(actor={"id": OWNER}, artifact_id=parent["id"], password="parent-secret")
     locked_parent = client.get(path)
     assert locked_parent.status_code == 200
     assert parent["title"] not in locked_parent.text
-    published["repo"].update_settings(parent["id"], password_hash=None, visibility="instance")
+    published["service"].set_password(actor={"id": OWNER}, artifact_id=parent["id"], password=None)
+    published["service"].set_visibility(actor={"id": OWNER}, artifact_id=parent["id"], visibility="instance")
     denied_parent = client.get(path)
     assert denied_parent.status_code == 200
     assert parent["title"] not in denied_parent.text
-    published["repo"].update_settings(parent["id"], visibility="public")
-    published["repo"].update_settings(member["id"], visibility="instance")
+    published["service"].set_visibility(actor={"id": OWNER}, artifact_id=parent["id"], visibility="public")
+    published["service"].set_visibility(actor={"id": OWNER}, artifact_id=member["id"], visibility="instance")
     denied_member = client.get(path, headers={"Accept": "application/json"})
     assert denied_member.status_code == 401
     assert denied_member.json()["error"] == "authentication_required"
@@ -225,11 +224,9 @@ def test_optional_collection_never_challenges_or_grants_member_authority(client,
 def test_password_retry_preserves_only_safe_member_version_context(client, published, reader_collection):
     from bs4 import BeautifulSoup
 
-    from src.artifacts.secrets import hash_secret
-
     parent, _ = reader_collection
     member = published["artifact"]
-    published["repo"].update_settings(member["id"], password_hash=hash_secret("member-secret"), password_epoch=1)
+    published["service"].set_password(actor={"id": OWNER}, artifact_id=member["id"], password="member-secret")
     destination = f"/p/{member['share_id']}/v/1?collection={parent['share_id']}&view=reading"
     headers = {"Accept": "text/html", "Origin": BASE_URL}
     gate = client.get(destination, headers=headers)

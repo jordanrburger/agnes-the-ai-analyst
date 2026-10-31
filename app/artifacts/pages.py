@@ -855,6 +855,7 @@ def collection_index_page(
 .pubindex li p { font-size: .9rem; margin-bottom: 0; overflow-wrap: anywhere; }
 .pubindex-cards ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.25rem; }
 .pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .pubindex-cards li a > div { padding: 1rem; }
 .pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
 .pubindex-list li { border-bottom: 1px solid var(--line); }

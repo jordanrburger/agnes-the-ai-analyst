@@ -50,7 +50,7 @@
   function enhance() {
     if (!home || !share) return;
     document.querySelectorAll("a[href]").forEach(function (anchor) {
-      if (anchor.hasAttribute("download")) return;
+      if (anchor.hasAttribute("download") || anchor.closest(".pubcollection-return")) return;
       var url;
       try {
         url = new URL(anchor.getAttribute("href"), document.URL);
