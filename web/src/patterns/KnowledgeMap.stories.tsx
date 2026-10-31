@@ -75,6 +75,39 @@ export const BareInPanel: Story = {
   ),
 }
 
+const ringGroups = [
+  { key: 'center', label: 'This artifact', count: 1 },
+  { key: 'artifact', label: 'Artifacts', count: 6 },
+  { key: 'decision', label: 'Decisions', count: 22 },
+]
+
+const ringNodes: KnowledgeMapNode[] = [
+  { id: 'r', label: 'Q4 pricing strategy review', group: 'center', weight: 4 },
+  ...Array.from({ length: 6 }, (_, i) => ({
+    id: `ra${i}`,
+    label: `Related artifact ${i + 1}`,
+    group: 'artifact',
+    weight: 1,
+  })),
+  ...Array.from({ length: 22 }, (_, i) => ({
+    id: `rd${i}`,
+    label: `Decision number ${i + 1} about pricing`,
+    group: 'decision',
+    weight: 2,
+  })),
+]
+
+export const RingsInPanel: Story = {
+  args: {
+    bare: true,
+    rings: true,
+    height: 540,
+    nodes: ringNodes,
+    links: ringNodes.slice(1).map((node) => ({ source: 'r', target: node.id })),
+    groups: ringGroups,
+  },
+}
+
 export const Loading: Story = { args: { loading: true } }
 
 export const Collapsed: Story = { args: { collapsed: true, onCollapsedChange: () => undefined } }

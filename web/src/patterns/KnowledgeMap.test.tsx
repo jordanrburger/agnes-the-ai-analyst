@@ -1,0 +1,65 @@
+import { render, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import {
+  KnowledgeMap,
+  boxesOverlap,
+  ringLayout,
+  type KnowledgeMapGroup,
+  type KnowledgeMapNode,
+} from './KnowledgeMap'
+
+const GROUPS: KnowledgeMapGroup[] = [
+  { key: 'center', label: 'This artifact', count: 1 },
+  { key: 'artifact', label: 'Artifacts', count: 6 },
+  { key: 'decision', label: 'Decisions', count: 22 },
+]
+
+const NODES: KnowledgeMapNode[] = [
+  { id: 'c', label: 'Centre', group: 'center' },
+  ...Array.from({ length: 6 }, (_, i) => ({
+    id: `a${i}`,
+    label: `Artifact ${i}`,
+    group: 'artifact',
+  })),
+  ...Array.from({ length: 22 }, (_, i) => ({
+    id: `d${i}`,
+    label: `Decision ${i}`,
+    group: 'decision',
+  })),
+]
+
+const NODE_RADIUS = 10
+
+describe('KnowledgeMap rings layout', () => {
+  it('keeps every node of a 29-node map clear of every other', () => {
+    const points = ringLayout(NODES, GROUPS, 90, 1.5)
+    expect(points.size).toBe(NODES.length)
+    const boxes = [...points.values()].map(
+      ({ x, y }) =>
+        [x - NODE_RADIUS, y - NODE_RADIUS, 2 * NODE_RADIUS, 2 * NODE_RADIUS] as [
+          number,
+          number,
+          number,
+          number,
+        ],
+    )
+    boxes.forEach((box, i) =>
+      boxes.slice(i + 1).forEach((other) => expect(boxesOverlap(box, other)).toBe(false)),
+    )
+  })
+
+  it('puts the first group in the middle and later groups further out', () => {
+    const points = ringLayout(NODES, GROUPS, 90)
+    const distance = (id: string) => Math.hypot(points.get(id)!.x, points.get(id)!.y)
+    expect(distance('c')).toBe(0)
+    expect(distance('d0')).toBeGreaterThan(distance('a0'))
+  })
+})
+
+describe('KnowledgeMap bare', () => {
+  it('shows the legend with each type and its count', () => {
+    render(<KnowledgeMap bare label="Knowledge map" nodes={NODES} links={[]} groups={GROUPS} />)
+    const legend = screen.getByRole('list', { name: 'Show or hide a type on the map' })
+    expect(within(legend).getByRole('button', { name: /22\s*Decisions/ })).toBeInTheDocument()
+  })
+})
