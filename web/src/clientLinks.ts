@@ -8,7 +8,7 @@ interface History {
 const modified = (event: MouseEvent) =>
   event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
 
-export function clientHref(anchor: HTMLAnchorElement, here: Location): string | null {
+export function clientHref(anchor: HTMLAnchorElement, here: URL | Location): string | null {
   if (anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self')) return null
   const url = new URL(anchor.href, here.href)
   if (url.origin !== here.origin) return null
