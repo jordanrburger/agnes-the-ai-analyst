@@ -249,7 +249,7 @@ class Collections:
 
         require_reader_enabled()
         artifact = self._require(user, artifact_id)
-        collection = self.repo.get(artifact_id)
+        collection, memberships = self.repo.index_state(artifact_id)
         if collection is None:
             raise NotFound("no such Artifact Collection")
         config = artifacts_config()
@@ -265,7 +265,7 @@ class Collections:
             return {**member, "summary": version.get("summary"), "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': version.get('cover_key')})}" if url else None}
 
         return project_index(
-            collection, artifact, self.repo.list_index_members(artifact_id), resolve,
+            collection, artifact, memberships, resolve,
             lambda member: reader_urls_for(member, config).get("url"), limit=limit, offset=offset,
         )
 

@@ -22,12 +22,12 @@ class ArtifactCollectionsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def get(self, artifact_id: str, *, conn: Connection | None = None, for_update: bool = False) -> dict[str, Any] | None:
+    def get(self, artifact_id: str, *, conn: Connection | None = None, for_update: bool = False, for_share: bool = False) -> dict[str, Any] | None:
         if conn is None:
             with self._engine.connect() as opened:
-                return self.get(artifact_id, conn=opened, for_update=for_update)
+                return self.get(artifact_id, conn=opened, for_update=for_update, for_share=for_share)
         row = (
-            conn.execute(sa.text("SELECT * FROM artifact_collections WHERE artifact_id = :id" + (" FOR UPDATE" if for_update else "")), {"id": artifact_id})
+            conn.execute(sa.text("SELECT * FROM artifact_collections WHERE artifact_id = :id" + (" FOR UPDATE" if for_update else " FOR SHARE" if for_share else "")), {"id": artifact_id})
             .mappings()
             .first()
         )
@@ -103,6 +103,11 @@ class ArtifactCollectionsPgRepository:
             sa.text("SELECT * FROM artifact_collection_members WHERE collection_artifact_id = :id ORDER BY position, created_at, member_artifact_id LIMIT 1001"),
             {"id": artifact_id},
         ).mappings()]
+
+    def index_state(self, artifact_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        with self._engine.begin() as conn:
+            collection = self.get(artifact_id, conn=conn, for_share=True)
+            return collection, self.list_index_members(artifact_id, conn=conn) if collection is not None else []
 
     def list_collections(self, member_artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -212,7 +217,7 @@ class ArtifactCollectionsPgRepository:
         self, artifact_id: str, *, home_mode: str, index_layout: str, members: list[dict],
         created_by: str | None, conn: Connection,
     ) -> bool:
-        current = self.get(artifact_id, conn=conn)
+        current = self.get(artifact_id, conn=conn, for_update=True)
         if current is None:
             raise CollectionNotFound()
         existing = self.list_members(artifact_id, conn=conn)
