@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Select } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import { AppLink, ConfirmAction, EditableRows, Note, StateView, TitleCell } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
@@ -18,6 +18,7 @@ export function CollectionCuration({
   onRemove,
   onDirtyChange,
   membershipBusy,
+  errorFallback,
 }: {
   client: ArtifactDetailApi
   artifactId: string
@@ -26,6 +27,7 @@ export function CollectionCuration({
   onRemove: (member: { id: string; title: string }) => void
   onDirtyChange: (dirty: boolean) => void
   membershipBusy: boolean
+  errorFallback: ReactNode
 }) {
   const curation = useQuery({
     queryKey: ['artifact-detail', artifactId, 'collection-curation'],
@@ -34,14 +36,18 @@ export function CollectionCuration({
   if (curation.isPending) return <StateView state="loading" message="Loading collection settings" />
   if (curation.error && !curation.data)
     return (
-      <Note
-        tone="neutral"
-        icon="danger"
-        details={{ summary: 'Technical details', body: curation.error.message }}
-        actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
-      >
-        Could not load collection settings. Retry to continue.
-      </Note>
+      <>
+        <Note
+          tone="neutral"
+          icon="danger"
+          details={{ summary: 'Technical details', body: curation.error.message }}
+          actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
+        >
+          Could not load collection settings. You can still open, manage or remove accessible
+          members below, then retry.
+        </Note>
+        {errorFallback}
+      </>
     )
   if (!curation.data) return null
   return (

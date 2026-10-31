@@ -59,6 +59,57 @@ export function CollectionSection({
       setMembershipGeneration((value) => value + 1)
     },
   })
+  const memberList = (
+    <IndexSection
+      title="Artifacts in this collection"
+      query={{ ...members, data: members.data?.data }}
+      search={{
+        label: 'Find an artifact',
+        value: memberSearch,
+        onChange: setMemberSearch,
+        searchText: (row) => row.title,
+      }}
+      empty="No artifacts added yet. Editors can use Add documents to link an artifact."
+      body={{
+        messages: {
+          loading: 'Loading…',
+          empty: 'No records yet.',
+          failed: 'Could not load records.',
+        },
+        rowKey: (row) => row.id,
+        columns: [
+          {
+            id: 'title',
+            header: 'Artifact',
+            cell: (row) => (
+              <TitleCell
+                href={
+                  readerEnabled && row.url
+                    ? row.url
+                    : `/artifacts/${encodeURIComponent(row.id)}`
+                }
+                title={row.title}
+              />
+            ),
+          },
+        ],
+        rowActions: {
+          menu: (row) =>
+            canEdit
+              ? [
+                  { label: 'Edit artifact', href: `/artifacts/${encodeURIComponent(row.id)}` },
+                  {
+                    label: 'Remove from collection',
+                    danger: true,
+                    onSelect: () => setRemoving(row),
+                  },
+                ]
+              : [],
+          label: (row) => `Actions for ${row.title}`,
+        },
+      }}
+    />
+  )
   return (
     <>
       {change.error && <Note tone="danger">{change.error.message}</Note>}
@@ -97,59 +148,10 @@ export function CollectionSection({
           onRemove={setRemoving}
           onDirtyChange={setMembershipDirty}
           membershipBusy={change.isPending}
+          errorFallback={memberList}
         />
       )}
-      {enabled && !(readerEnabled && canEdit) && (
-        <IndexSection
-          title="Artifacts in this collection"
-          query={{ ...members, data: members.data?.data }}
-          search={{
-            label: 'Find an artifact',
-            value: memberSearch,
-            onChange: setMemberSearch,
-            searchText: (row) => row.title,
-          }}
-          empty="No artifacts added yet. Editors can use Add documents to link an artifact."
-          body={{
-            messages: {
-              loading: 'Loading…',
-              empty: 'No records yet.',
-              failed: 'Could not load records.',
-            },
-            rowKey: (row) => row.id,
-            columns: [
-              {
-                id: 'title',
-                header: 'Artifact',
-                cell: (row) => (
-                  <TitleCell
-                    href={
-                      readerEnabled && row.url
-                        ? row.url
-                        : `/artifacts/${encodeURIComponent(row.id)}`
-                    }
-                    title={row.title}
-                  />
-                ),
-              },
-            ],
-            rowActions: {
-              menu: (row) =>
-                canEdit
-                  ? [
-                      { label: 'Edit artifact', href: `/artifacts/${encodeURIComponent(row.id)}` },
-                      {
-                        label: 'Remove from collection',
-                        danger: true,
-                        onSelect: () => setRemoving(row),
-                      },
-                    ]
-                  : [],
-              label: (row) => `Actions for ${row.title}`,
-            },
-          }}
-        />
-      )}
+      {enabled && !(readerEnabled && canEdit) && memberList}
       {members.data?.partial && (
         <Note tone="neutral">
           Some artifacts are unavailable to you. Collection membership does not change their access.
