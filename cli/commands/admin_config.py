@@ -27,6 +27,7 @@ import yaml
 
 from cli.client import api_get, api_post
 from cli.lib.user_input import read_user_text
+from src.overlay_merge import merge_overlay_sections
 
 admin_config_app = typer.Typer(help="Export/apply the server-config overlay as reviewable YAML", no_args_is_help=True)
 
@@ -185,7 +186,9 @@ def _drop_retired_keys(sections: dict[str, Any], retired: list[str]) -> list[str
 @admin_config_app.command("apply")
 def apply_config(
     file: Path = typer.Argument(..., help="YAML file previously produced by `agnes admin config export`"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show the diff vs the current overlay; write nothing"),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show what the apply would change in the current overlay; write nothing"
+    ),
     confirm_danger: bool = typer.Option(
         False,
         "--confirm-danger",
@@ -207,6 +210,10 @@ def apply_config(
 
     It goes through the same
     validated path as the admin UI: POST /api/admin/server-config.
+
+    A partial file changes only what it names: a key left out of the file
+    keeps its current value, and a key set to null is removed. --dry-run shows
+    exactly that result.
 
     Section allowlisting, deep-merge, danger-zone confirmation, and audit
     logging all happen server-side exactly as they would for a form save —
@@ -294,7 +301,8 @@ def apply_config(
         raise typer.Exit(1)
 
     diff_current = {section: current_overlay.get(section, {}) for section in sections}
-    diff_rows = _diff(diff_current, sections)
+    merged = merge_overlay_sections(diff_current, sections)
+    diff_rows = _diff(diff_current, {section: merged.get(section, {}) for section in sections})
 
     if dry_run:
         if as_json:

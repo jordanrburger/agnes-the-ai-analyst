@@ -43,7 +43,6 @@ from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET, MIN_INT4
-from app.instance_overlay import deep_merge as _deep_merge
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
 from app.instance_overlay import write_overlay_sections as _write_overlay_sections
@@ -79,6 +78,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
+from src.overlay_merge import deep_merge as _deep_merge
 from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,

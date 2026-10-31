@@ -195,6 +195,47 @@ class TestApplyDryRun:
         assert isinstance(rows, list)
         assert any(row.get("before") == "Old Name" and row.get("after") == "New Name" for row in rows)
 
+    def test_dry_run_shows_what_the_server_merge_writes_for_a_partial_file(self, tmp_path):
+        from app.instance_overlay import write_overlay_sections
+
+        current = {
+            "instance": {"name": "Old Name", "brand": "Kept", "subtitle": "Removed"},
+            "theme": {"primary": "#111111"},
+        }
+        f = tmp_path / "overlay.yaml"
+        f.write_text(yaml.dump({"instance": {"name": "New Name", "subtitle": None, "copyright": None}}))
+
+        def get_side_effect(path, **kwargs):
+            if path == "/api/admin/server-config":
+                return _resp(200, _SERVER_CONFIG_META)
+            if path == "/api/admin/server-config/overlay":
+                return _resp(200, {"sections": current})
+            raise AssertionError(f"unexpected GET {path}")
+
+        with (
+            patch("cli.commands.admin_config.api_get", side_effect=get_side_effect),
+            patch(
+                "cli.commands.admin_config.api_post",
+                return_value=_resp(200, {"restart_required": False, "sections_effect": {}}),
+            ) as post,
+        ):
+            dry = runner.invoke(app, ["admin", "config", "apply", str(f), "--dry-run", "--json"])
+            applied = runner.invoke(app, ["admin", "config", "apply", str(f)])
+        assert dry.exit_code == 0, dry.output
+        assert applied.exit_code == 0, applied.output
+        assert json.loads(dry.output) == [
+            {"path": "instance.name", "before": "Old Name", "after": "New Name"},
+            {"path": "instance.subtitle", "before": "Removed", "after": None},
+        ]
+
+        overlay_file = tmp_path / "instance.yaml"
+        overlay_file.write_text(yaml.dump(current))
+        write_overlay_sections(overlay_file, post.call_args.kwargs["json"]["sections"])
+        assert yaml.safe_load(overlay_file.read_text()) == {
+            "instance": {"name": "New Name", "brand": "Kept"},
+            "theme": {"primary": "#111111"},
+        }
+
 
 class TestApplyPosts:
     def test_apply_reports_danger_field_touched(self, tmp_path):
