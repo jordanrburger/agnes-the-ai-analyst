@@ -20953,9 +20953,12 @@ export interface paths {
          *     participant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):
          *     the ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.
          *     The mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,
-         *     `404 issue_not_found` (either report), `409 same_report`, `409 original_is_duplicate` (mark it a duplicate of
-         *     that report's original instead), `409 withdraw_not_available` (the support tracker holds it and withdraw is
-         *     off), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
+         *     `403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its
+         *     responders and admins can), `404 issue_not_found` (either report), `409 same_report`,
+         *     `409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other
+         *     reports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,
+         *     `409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not
+         *     with the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
          *     duplicates on (`404 not_found`).
          */
         post: operations["mark_duplicate_api_issues__issue_id__duplicate_post"];
@@ -54205,7 +54208,7 @@ export interface components {
             /** Created By Email */
             created_by_email?: string | null;
             /** @description The original report, when this one was marked its duplicate: tracked there. */
-            duplicate_of?: components["schemas"]["IssueReportRef"] | null;
+            duplicate_of?: components["schemas"]["IssueDuplicateOf"] | null;
             /** External Attempts */
             external_attempts: number;
             /** External Category */
@@ -54314,6 +54317,22 @@ export interface components {
              * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
              */
             version: number;
+        };
+        /** IssueDuplicateOf */
+        IssueDuplicateOf: {
+            /**
+             * Can Open
+             * @description The caller can open the original.
+             * @default true
+             */
+            can_open: boolean;
+            /**
+             * Id
+             * @description The original's id; left out when the caller cannot open it.
+             */
+            id?: string | null;
+            /** Number */
+            number: number;
         };
         /** IssueDuplicateResult */
         IssueDuplicateResult: {
@@ -54680,7 +54699,7 @@ export interface components {
             reason?: string | null;
             /**
              * Related Number
-             * @description The other report a `duplicate` move names (the original) or a `duplicate_merged` move names (the duplicate).
+             * @description The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).
              */
             related_number?: number | null;
             /** To Kind */
@@ -64869,7 +64888,7 @@ export interface components {
             reason?: string | null;
             /**
              * Related Number
-             * @description The other report a `duplicate` move names (the original) or a `duplicate_merged` move names (the duplicate).
+             * @description The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).
              */
             related_number?: number | null;
             /** Report Id */
@@ -84125,7 +84144,7 @@ export interface operations {
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
                 /** @description Only these move kinds. */
-                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_merged")[];
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received")[];
                 /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;

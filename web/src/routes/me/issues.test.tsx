@@ -1317,7 +1317,7 @@ describe('Assigned to my teams', () => {
     const button = await within(panel).findByRole('button', { name: 'Mark as duplicate' })
     expect(button).toBeDisabled()
     await userEvent.type(within(panel).getByLabelText('Duplicate of report'), '#7')
-    await userEvent.type(within(panel).getAllByLabelText('Reason')[1], 'same table')
+    await userEvent.type(within(panel).getAllByLabelText('Reason').at(-1)!, 'same table')
     await userEvent.click(button)
     await waitFor(() => expect(posted).toEqual({ of: '7', reason: 'same table', version: 3 }))
     await toastShown('Marked #42 a duplicate of #7. 1 person could not join #7.')
