@@ -43,7 +43,6 @@ from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET, MIN_INT4
-from app.instance_overlay import deep_merge as _deep_merge
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
 from app.instance_overlay import write_overlay_sections as _write_overlay_sections
@@ -79,6 +78,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
+from src.overlay_merge import deep_merge as _deep_merge
 from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
@@ -10176,7 +10176,7 @@ async def get_server_config_overlay(
         for section in _EDITABLE_SECTIONS
         if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
-    _hide_retired_keys(sections)
+    hidden_retired_keys = _hide_retired_keys(sections)
     sections = {section: patch for section, patch in sections.items() if patch}
     log_safe(
         user_id=user.get("id"),
@@ -10189,6 +10189,7 @@ async def get_server_config_overlay(
         "editable_sections": list(_EDITABLE_SECTIONS),
         "omitted_keys": sorted(omitted),
         "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
+        "hidden_retired_keys": hidden_retired_keys,
     }
 
 
@@ -10315,13 +10316,16 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
 }
 
 
-def _hide_retired_keys(sections: dict[str, Any]) -> None:
+def _hide_retired_keys(sections: dict[str, Any]) -> list[str]:
+    hidden: list[str] = []
     for path in _RETIRED_CONFIG_KEYS:
         node: Any = sections.get(path[0])
         for key in path[1:-1]:
             node = node.get(key) if isinstance(node, dict) else None
-        if isinstance(node, dict):
-            node.pop(path[-1], None)
+        if isinstance(node, dict) and path[-1] in node:
+            node.pop(path[-1])
+            hidden.append(".".join(path))
+    return sorted(hidden)
 
 
 def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None:

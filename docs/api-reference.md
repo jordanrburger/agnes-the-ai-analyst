@@ -897,7 +897,12 @@ opaque token segment) is omitted everywhere else too. The response's
 POST above into a round-trip: export the overlay to a file (the CLI prints
 a comment header + stderr note listing anything `omitted_keys` reported),
 review/edit it, commit it, and `apply` it to a new or existing instance
-through the exact same validated path an admin's form save would use. This
+through the exact same validated path an admin's form save would use. A
+partial file changes only what it names: a key left out keeps its current
+value and a key set to `null` is removed (a secret-named key is never sent,
+`null` included). `apply --dry-run` previews that merge on the exported
+overlay, showing a stored value the export leaves out (`omitted_keys`, or
+`hidden_retired_keys` for a stored retired key) as `<not exported>`. This
 is the "onboard a new client via a reviewed PR" building block — REST+CLI
 only, never MCP-exposed (same reasoning as the sections above: it is a
 one-call dump of the instance's editable config surface).
