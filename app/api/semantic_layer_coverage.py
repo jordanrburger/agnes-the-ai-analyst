@@ -475,19 +475,6 @@ class MuteCreate(BaseModel):
 
 
 def _parsed_scope(raw: str) -> tuple[str, str | None]:
-    """Normalize + validate a scope, returning ``(scope, source_id)``, or raise
-    the typed 400.
-
-    A malformed scope is refused rather than stored: the row would otherwise
-    sit in the muted list looking like a silenced check while the check it
-    meant to silence carries on firing — the one outcome worse than either
-    "muted" or "not muted".
-
-    The domain half must name a coverage domain: the roll-up matches the stored
-    scope string against those names, so any other domain would silence nothing.
-    Only the source half comes back, for the caller to check against the
-    connections table.
-    """
     from src.semantic.coverage import DOMAINS
 
     scope = (raw or "").strip()

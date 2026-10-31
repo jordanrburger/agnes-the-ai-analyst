@@ -44,17 +44,6 @@ _SCOPE_PART = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 
 
 def parse_mute_scope(scope: str) -> Tuple[Optional[str], Optional[str]]:
-    """Split a scope into ``(source_id, domain)``; raise ``ValueError`` if it
-    names neither.
-
-    Validation lives here, next to the column, because a malformed scope is the
-    one failure mode this feature cannot tolerate quietly: the row would sit in
-    the muted list looking like a silenced check while the check it meant to
-    silence carries on firing. Better a ``400`` at the moment of muting.
-
-    The grammar guarantees the SHAPE only; ``POST /api/admin/semantic-layer/
-    mutes`` also checks that ``domain`` is one of the coverage domains.
-    """
     raw = (scope or "").strip()
     if not raw:
         raise ValueError(f"scope is required — one of {', '.join(MUTE_SCOPE_FORMS)}")
