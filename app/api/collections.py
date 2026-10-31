@@ -1098,8 +1098,12 @@ async def delete_collection(
         raise HTTPException(status_code=404, detail="collection_not_found")
     if not admin_override and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
     _schedule_derived_purge(collection_id)
     file_corpora_repo().soft_delete(collection_id)
+    resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     logger.info("collection deleted id=%s by=%s", collection_id, user.get("email"))
 
 
