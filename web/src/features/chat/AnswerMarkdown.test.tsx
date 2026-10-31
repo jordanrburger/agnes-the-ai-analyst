@@ -75,6 +75,6 @@ describe('AnswerMarkdown diagram images', () => {
     await waitFor(() => expect(container.querySelector('svg')).not.toBeNull(), { timeout: 10000 })
     expect(container.innerHTML).not.toContain('evil.example.com')
     expect(container.textContent).toContain('Done')
-    expect(container.querySelector('svg style')?.textContent).not.toBe('')
+    expect(container.querySelectorAll('svg [style]').length).toBeGreaterThan(0)
   })
 })
