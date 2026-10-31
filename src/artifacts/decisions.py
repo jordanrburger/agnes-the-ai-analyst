@@ -68,7 +68,7 @@ class Decisions:
         self.repo = repo
 
     def list_decisions(self, *, actor: Any, artifact_id: str) -> dict:
-        from app.artifacts.access import at_least
+        from src.artifacts.content_access import ArtifactContentAccess
 
         artifact = self.svc._require(artifact_id)
         rows = self.repo.list(artifact_id)
@@ -76,8 +76,9 @@ class Decisions:
         names = self._decision_names(rows)
         return {
             "data": [self._public_decision(artifact, row, threads, names) for row in rows],
-            "may_manage": bool(self.svc._user_id(actor, required=False))
-            and at_least(self.svc._level(actor, artifact), "manage"),
+            "may_manage": artifact.get("status") != "trashed"
+            and bool(self.svc._user_id(actor, required=False))
+            and ArtifactContentAccess(self.svc).may_edit(actor, artifact),
             "artifact_status": artifact.get("status"),
         }
 
