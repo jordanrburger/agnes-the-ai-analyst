@@ -28,6 +28,7 @@
   "everything": [
     "web/gates/**",
     "web/playwright.config.ts",
+    "web/playwright.nav.config.ts",
     "web/package.json",
     "web/pnpm-lock.yaml",
     "web/pnpm-workspace.yaml",

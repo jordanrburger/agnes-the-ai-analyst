@@ -491,14 +491,17 @@ def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
 
 
-def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+def _local_dev_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
-    from app.auth._common import resolve_post_login_redirect
+    from app.auth._common import resolve_post_login_redirect, safe_next_path
     from app.auth.dependencies import _get_local_dev_user
 
     dev_user = _get_local_dev_user()
-    return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
+    if not dev_user:
+        return None
+    landing = resolve_post_login_redirect(dev_user["id"])
+    return safe_next_path(request.query_params.get("next", ""), default=landing, user_id=dev_user["id"])
 
 
 def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -1800,6 +1803,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: boo
     for key in ("guard", "access", "entity", "redirect"):
         if getattr(route, key):
             entry[key] = getattr(route, key)
+    if route.admin:
+        entry["requires"] = route.requires
     return entry
 
 
@@ -1809,6 +1814,17 @@ def _flag(name: str, check: Callable[[], bool]) -> bool:
     except Exception:
         log.exception("bootstrap flag %s failed", name)
         return False
+
+
+def _passes(dependency: Callable[..., Any], user: dict[str, Any]) -> bool:
+    try:
+        dependency(user, None)
+    except HTTPException:
+        return False
+    except Exception:
+        log.exception("bootstrap requires check %s failed", getattr(dependency, "__name__", dependency))
+        return False
+    return True
 
 
 def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[str, Any]:
@@ -1822,7 +1838,13 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
     access = {
         name: isinstance(user, dict) and _flag(name, lambda check=check: check(user)) for name, check in ACCESS.items()
     }
-    flags: dict[str, Any] = {"guards": guards, "not_found": sorted(NOT_FOUND_GUARDS), "access": access}
+    requires = {name: isinstance(user, dict) and _passes(dependency, user) for name, dependency in REQUIRES.items()}
+    flags: dict[str, Any] = {
+        "guards": guards,
+        "not_found": sorted(NOT_FOUND_GUARDS),
+        "access": access,
+        "requires": requires,
+    }
     if look_next(request):
         flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name, user))}
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}

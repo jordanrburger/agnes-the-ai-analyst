@@ -127,7 +127,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const on = activeRows(nav, place)
   const is = (row: RailRow) => on.has(row)
   const navRef = useRef<HTMLElement>(null)
-  const menus = useRailMenu(navRef)
+  const menus = useRailMenu(navRef, pathname + searchStr)
   const tabRef = useRef<HTMLSpanElement>(null)
   useRailTab(navRef, tabRef)
   const [collapsed, setCollapsed] = useState(storedCollapsed)
