@@ -35,9 +35,18 @@ def project_reader_index(
         return {**member.artifact, "summary": version.get("summary"), "cover_url": cover_url}
 
     def member_url(member: dict) -> str:
-        return "/p/" + quote(str(member["share_id"]), safe="") + "?" + urlencode({
-            "collection": share, "collection_offset": offset, "collection_limit": limit,
-        })
+        return (
+            "/p/"
+            + quote(str(member["share_id"]), safe="")
+            + "?"
+            + urlencode(
+                {
+                    "collection": share,
+                    "collection_offset": offset,
+                    "collection_limit": limit,
+                }
+            )
+        )
 
     return project_index(
         collection,

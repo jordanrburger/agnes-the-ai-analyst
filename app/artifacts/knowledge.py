@@ -253,7 +253,8 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
 
 
 def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
-    from src.artifacts.collections import reader_enabled, service as collections_service
+    from src.artifacts.collections import reader_enabled
+    from src.artifacts.collections import service as collections_service
     from src.artifacts.pages import ArtifactPagesService
 
     aid = pub["id"]
@@ -274,16 +275,20 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         )
     collections = collections_service()
     is_collection = collections.repo.get(aid) is not None
-    members, partial = collections.list_members(user=user, artifact_id=aid) if is_collection and not reader_enabled() else ([], False)
+    members, partial = (
+        collections.list_members(user=user, artifact_id=aid) if is_collection and not reader_enabled() else ([], False)
+    )
     reader_context = {}
     if is_collection and reader_enabled():
         projection = collections.index(user=user, artifact_id=aid, limit=100)
         members = [item for group in projection["groups"] for item in group["items"]]
         partial = projection["partial"]
         reader_context = {
-            "home_mode": projection["home_mode"], "index_layout": projection["index_layout"],
-            "revision": projection["revision"], "next_offset": projection["next_offset"],
-            "index_mcp": f"artifact_collection_index(artifact_id={json.dumps(aid)}, representation=\"markdown\", offset=0)",
+            "home_mode": projection["home_mode"],
+            "index_layout": projection["index_layout"],
+            "revision": projection["revision"],
+            "next_offset": projection["next_offset"],
+            "index_mcp": f'artifact_collection_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
             "index_cli": f"agnes artifact collection index {aid} --markdown --offset 0",
         }
     return {

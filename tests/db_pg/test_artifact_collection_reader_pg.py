@@ -16,17 +16,27 @@ def collection(pg_engine_with_schema, monkeypatch):
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
     monkeypatch.setattr("app.switches.switch_value", lambda name, **kwargs: True)
     with pg_engine_with_schema.begin() as conn:
-        conn.execute(sa.text("INSERT INTO users (id, email, created_at) VALUES ('curator', 'curator@example.com', now())"))
+        conn.execute(
+            sa.text("INSERT INTO users (id, email, created_at) VALUES ('curator', 'curator@example.com', now())")
+        )
         for aid in ("collection", "visible", "hidden"):
-            conn.execute(sa.insert(Artifact).values(
-                id=aid, share_id=f"share-{aid}", title=aid, owner_user_id="curator",
-                created_by_agent_id="curator-agent" if aid == "collection" else None,
-            ))
+            conn.execute(
+                sa.insert(Artifact).values(
+                    id=aid,
+                    share_id=f"share-{aid}",
+                    title=aid,
+                    owner_user_id="curator",
+                    created_by_agent_id="curator-agent" if aid == "collection" else None,
+                )
+            )
     repo = ArtifactCollectionsPgRepository(pg_engine_with_schema)
     svc = Collections(repo, ArtifactsPgRepository(pg_engine_with_schema))
     principal = AgentPrincipal(
-        session_id="curation-session", agent_id="curator-agent", owner_user_id="curator",
-        owner_email="curator@example.com", intersection={"artifact": frozenset({"collection", "visible"})},
+        session_id="curation-session",
+        agent_id="curator-agent",
+        owner_user_id="curator",
+        owner_email="curator@example.com",
+        intersection={"artifact": frozenset({"collection", "visible"})},
     )
     svc.enable(user=principal, artifact_id="collection")
     return svc, principal
@@ -34,8 +44,13 @@ def collection(pg_engine_with_schema, monkeypatch):
 
 def _change(svc, principal, state, members):
     return svc.curate(
-        user=principal, artifact_id="collection", base_revision=state["revision"],
-        base_incarnation=state["incarnation"], home_mode="index", index_layout="list", members=members,
+        user=principal,
+        artifact_id="collection",
+        base_revision=state["revision"],
+        base_incarnation=state["incarnation"],
+        home_mode="index",
+        index_layout="list",
+        members=members,
     )
 
 
@@ -52,7 +67,9 @@ def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(collec
     assert (stale.value.status, stale.value.code) == (409, "collection_curation_conflict")
     changed = _change(svc, principal, current, [{"id": "visible", "group_label": "Methods"}])
     assert (changed["home_mode"], changed["index_layout"], changed["members"]) == (
-        "index", "list", [{"id": "visible", "group_label": "Methods"}],
+        "index",
+        "list",
+        [{"id": "visible", "group_label": "Methods"}],
     )
     assert changed["revision"] == current["revision"] + 1
     assert _change(svc, principal, changed, changed["members"])["revision"] == changed["revision"]

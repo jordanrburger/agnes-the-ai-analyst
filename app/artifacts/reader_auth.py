@@ -1434,7 +1434,6 @@ def csrf_ok(request: Request, supplied: str) -> bool:
 
 
 __all__ = [
-    "AccessRequestable",
     "CSRF_COOKIE",
     "CSRF_FIELD",
     "DATA_TOKEN_TTL_SECONDS",
@@ -1446,6 +1445,7 @@ __all__ = [
     "UNLOCK_COOKIE_PREFIX",
     "UNLOCK_PER_ARTIFACT_PER_HOUR",
     "VIEWER_COOKIE",
+    "AccessRequestable",
     "DataContext",
     "HandoffRequired",
     "HandoffUnavailable",

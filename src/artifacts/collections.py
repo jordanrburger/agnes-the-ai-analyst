@@ -38,7 +38,8 @@ def incarnation(collection: dict) -> str:
 
 def curation_conflict() -> ArtifactError:
     return ArtifactError(
-        "collection_curation_conflict", 409,
+        "collection_curation_conflict",
+        409,
         "The collection changed or cannot be completely curated with your current access",
         hint="Re-read the collection and review access before applying changes.",
     )
@@ -67,7 +68,12 @@ class Collections:
 
     @contextmanager
     def _mutation(
-        self, user: Any, artifact_id: str, member_id: str | None = None, *, member_ids: list[str] | None = None,
+        self,
+        user: Any,
+        artifact_id: str,
+        member_id: str | None = None,
+        *,
+        member_ids: list[str] | None = None,
     ) -> Iterator[tuple[Connection, dict, Any]]:
         from app.artifacts.access import at_least, effective_level
         from app.auth.elevation import admin_reach
@@ -92,13 +98,13 @@ class Collections:
         from app.artifacts.access import human_id
 
         self._require(user, artifact_id, editor=True)
-        with self._mutation(user, artifact_id) as (conn, _, fresh):
+        with self._mutation(user, artifact_id) as (conn, _, _fresh):
             return self.repo.enable(artifact_id, human_id(user), conn=conn)
 
     def disable(self, *, user: Any, artifact_id: str) -> None:
         self._require(user, artifact_id, editor=True)
         try:
-            with self._mutation(user, artifact_id) as (conn, _, fresh):
+            with self._mutation(user, artifact_id) as (conn, _, _fresh):
                 self.repo.disable(artifact_id, conn=conn)
         except CollectionNotEmpty as exc:
             raise InvalidState("remove the collection's members before disabling it") from exc
@@ -159,7 +165,7 @@ class Collections:
         if position is not None and (isinstance(position, bool) or not isinstance(position, int) or position < 0):
             raise InvalidContent("position must be a non-negative integer")
         try:
-            with self._mutation(user, artifact_id, member_artifact_id) as (conn, member, fresh):
+            with self._mutation(user, artifact_id, member_artifact_id) as (conn, member, _fresh):
                 row = self.repo.put_member(
                     artifact_id, member_artifact_id, position=position, created_by=human_id(user), conn=conn
                 )
@@ -176,9 +182,8 @@ class Collections:
     def remove_member(self, *, user: Any, artifact_id: str, member_artifact_id: str) -> None:
         self._require(user, artifact_id, editor=True)
         self._require_collection(artifact_id)
-        with self._mutation(user, artifact_id) as (conn, _, fresh):
+        with self._mutation(user, artifact_id) as (conn, _, _fresh):
             self.repo.remove_member(artifact_id, member_artifact_id, conn=conn)
-
 
     def curation(self, *, user: Any, artifact_id: str) -> dict:
         require_reader_enabled()
@@ -193,14 +198,24 @@ class Collections:
             visible, partial = self._visible(user, rows, "member_artifact_id")
         labels = {row["member_artifact_id"]: row.get("group_label") for row in rows}
         return {
-            "home_mode": current["home_mode"], "index_layout": current["index_layout"],
-            "revision": current["revision"], "incarnation": incarnation(current), "partial": partial,
+            "home_mode": current["home_mode"],
+            "index_layout": current["index_layout"],
+            "revision": current["revision"],
+            "incarnation": incarnation(current),
+            "partial": partial,
             "members": [{"id": row["id"], "group_label": labels[row["id"]]} for row in visible],
         }
 
     def curate(
-        self, *, user: Any, artifact_id: str, base_revision: int, base_incarnation: str, home_mode: str,
-        index_layout: str, members: list[dict],
+        self,
+        *,
+        user: Any,
+        artifact_id: str,
+        base_revision: int,
+        base_incarnation: str,
+        home_mode: str,
+        index_layout: str,
+        members: list[dict],
     ) -> dict:
         from app.artifacts.access import effective_level, human_id
 
@@ -235,8 +250,12 @@ class Collections:
                 if member is None or member.get("status") == "trashed" or effective_level(fresh, member) is None:
                     raise curation_conflict()
             self.repo.replace_curation(
-                artifact_id, home_mode=home_mode, index_layout=index_layout,
-                members=normalized, created_by=human_id(user), conn=conn,
+                artifact_id,
+                home_mode=home_mode,
+                index_layout=index_layout,
+                members=normalized,
+                created_by=human_id(user),
+                conn=conn,
             )
         return self.curation(user=user, artifact_id=artifact_id)
 
@@ -258,15 +277,30 @@ class Collections:
             member = self.artifacts.get(member_id)
             if member is None or member.get("status") == "trashed" or effective_level(user, member) is None:
                 return None
-            version = self.artifacts.get_version(member_id, member.get("head_version")) if member.get("head_version") else None
+            version = (
+                self.artifacts.get_version(member_id, member.get("head_version"))
+                if member.get("head_version")
+                else None
+            )
             if version is None or version.get("state") != "live":
                 return None
             url = reader_urls_for(member, config).get("url")
-            return {**member, "summary": version.get("summary"), "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': version.get('cover_key')})}" if url else None}
+            return {
+                **member,
+                "summary": version.get("summary"),
+                "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': version.get('cover_key')})}"
+                if url
+                else None,
+            }
 
         return project_index(
-            collection, artifact, memberships, resolve,
-            lambda member: reader_urls_for(member, config).get("url"), limit=limit, offset=offset,
+            collection,
+            artifact,
+            memberships,
+            resolve,
+            lambda member: reader_urls_for(member, config).get("url"),
+            limit=limit,
+            offset=offset,
         )
 
 

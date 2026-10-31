@@ -156,7 +156,9 @@ def get_collection_curation(artifact_id: str, user: Any = Depends(_require_read)
 
 @router.put("/{artifact_id}/collection-curation", response_model=CollectionCuration)
 def curate_collection(
-    artifact_id: str, body: CollectionCurationInput, user: Any = Depends(_require_manage),
+    artifact_id: str,
+    body: CollectionCurationInput,
+    user: Any = Depends(_require_manage),
 ) -> dict:
     try:
         return collections.service().curate(user=user[0], artifact_id=artifact_id, **body.model_dump())
@@ -166,8 +168,10 @@ def curate_collection(
 
 @router.get("/{artifact_id}/collection-index", response_model=CollectionIndex)
 def collection_index(
-    artifact_id: str, representation: Literal["json", "markdown"] = "json",
-    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000),
+    artifact_id: str,
+    representation: Literal["json", "markdown"] = "json",
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
     user: Any = Depends(_require_read),
 ) -> dict:
     from src.artifacts.collection_index import index_markdown

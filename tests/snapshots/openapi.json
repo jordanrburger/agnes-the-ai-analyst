@@ -13060,6 +13060,58 @@
       },
       "ArtifactKnowledgeCollection": {
         "properties": {
+          "home_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "authored",
+                  "index"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Mode"
+          },
+          "index_cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Cli"
+          },
+          "index_layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cards",
+                  "list"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Layout"
+          },
+          "index_mcp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Mcp"
+          },
           "is_collection": {
             "title": "Is Collection",
             "type": "boolean"
@@ -13071,9 +13123,31 @@
             "title": "Members",
             "type": "array"
           },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
           "partial": {
             "title": "Partial",
             "type": "boolean"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
           }
         },
         "required": [
@@ -13090,6 +13164,17 @@
             "title": "Cli",
             "type": "string"
           },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -13101,6 +13186,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "required": [
@@ -15626,6 +15722,11 @@
           "chat_switch": {
             "default": false,
             "title": "Chat Switch",
+            "type": "boolean"
+          },
+          "collection_reader_enabled": {
+            "default": false,
+            "title": "Collection Reader Enabled",
             "type": "boolean"
           },
           "data_panel": {
@@ -28556,6 +28657,130 @@
         "title": "CollaboratorsOut",
         "type": "object"
       },
+      "CollectionCuration": {
+        "properties": {
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "incarnation": {
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionCurationMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "home_mode",
+          "index_layout",
+          "revision",
+          "incarnation",
+          "members",
+          "partial"
+        ],
+        "title": "CollectionCuration",
+        "type": "object"
+      },
+      "CollectionCurationInput": {
+        "properties": {
+          "base_incarnation": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Base Incarnation",
+            "type": "string"
+          },
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionCurationMember"
+            },
+            "maxItems": 1000,
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_revision",
+          "base_incarnation",
+          "home_mode",
+          "index_layout",
+          "members"
+        ],
+        "title": "CollectionCurationInput",
+        "type": "object"
+      },
+      "CollectionCurationMember": {
+        "properties": {
+          "group_label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "CollectionCurationMember",
+        "type": "object"
+      },
       "CollectionFact": {
         "properties": {
           "claim_count": {
@@ -29058,8 +29283,186 @@
         "title": "CollectionFolderReindex",
         "type": "object"
       },
+      "CollectionIndex": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionIndexGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "home_mode",
+          "index_layout",
+          "revision",
+          "groups",
+          "partial",
+          "next_offset"
+        ],
+        "title": "CollectionIndex",
+        "type": "object"
+      },
+      "CollectionIndexGroup": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionIndexItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "label",
+          "items"
+        ],
+        "title": "CollectionIndexGroup",
+        "type": "object"
+      },
+      "CollectionIndexItem": {
+        "properties": {
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CollectionIndexItem",
+        "type": "object"
+      },
       "CollectionItem": {
         "properties": {
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -29100,6 +29503,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "required": [
@@ -119191,7 +119605,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -162665,6 +163079,244 @@
           }
         },
         "summary": "Set Collection",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collection-curation": {
+      "get": {
+        "operationId": "get_collection_curation_api_artifacts__artifact_id__collection_curation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionCuration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Collection Curation",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "curate_collection_api_artifacts__artifact_id__collection_curation_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionCurationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionCuration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Curate Collection",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collection-index": {
+      "get": {
+        "operationId": "collection_index_api_artifacts__artifact_id__collection_index_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "representation",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "title": "Representation",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionIndex"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collection Index",
         "tags": [
           "artifacts"
         ]

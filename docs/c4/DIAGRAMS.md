@@ -1713,6 +1713,7 @@ flowchart LR
   e_apiArtifacts -->|"Owner and admin checks under the Reader, Commenter and Editor role model…"| e_apiAccess
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
+  e_apiArtifactsReader -->|"Reads current collection curation and projects available member links using…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
   e_apiArtifactsReader -->|"Streams head documents [S3]"| e_objectStore
   e_apiArtifactsReader -->|"Reader-session end markers, view-as epochs and the spending of embed and…"| e_coordination

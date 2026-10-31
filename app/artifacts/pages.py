@@ -776,7 +776,7 @@ def collection_reader_script_tag(
         back = (
             '<nav class="pubcollection-return" aria-label="Collection">'
             f'<a href="{html.escape(href, quote=True)}">'
-            f'Back to {html.escape(parent["title"])}</a></nav>'
+            f"Back to {html.escape(parent['title'])}</a></nav>"
         )
     return back + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
 
@@ -802,14 +802,14 @@ def collection_index_page(
                 if item.get("cover_url") and projection["index_layout"] == "cards"
                 else ""
             )
-            summary = f'<p>{escape(item["summary"])}</p>' if item.get("summary") else ""
+            summary = f"<p>{escape(item['summary'])}</p>" if item.get("summary") else ""
             items.append(
-                '<li data-index-item>'
+                "<li data-index-item>"
                 f'<a href="{escape(item["url"], quote=True)}">{cover}'
-                f'<div><h3>{escape(item["title"])}</h3>{summary}</div></a></li>'
+                f"<div><h3>{escape(item['title'])}</h3>{summary}</div></a></li>"
             )
         heading = escape(str(group["label"] or "Other documents"))
-        groups.append(f'<section data-index-group><h2>{heading}</h2><ul>{"".join(items)}</ul></section>')
+        groups.append(f"<section data-index-group><h2>{heading}</h2><ul>{''.join(items)}</ul></section>")
     filters = (
         '<div class="pubindex-filter"><label for="pubindex-query">Filter this page</label>'
         '<input id="pubindex-query" type="search" autocomplete="off" aria-controls="pubindex-documents">'
@@ -818,11 +818,11 @@ def collection_index_page(
         else ""
     )
     empty = (
-        '<p>No documents are available on this page. Ask the collection owner about access or use the previous page.</p>'
+        "<p>No documents are available on this page. Ask the collection owner about access or use the previous page.</p>"
         if count == 0
         else ""
     )
-    partial = '<p>Some connected artifacts are unavailable.</p>' if projection["partial"] else ""
+    partial = "<p>Some connected artifacts are unavailable.</p>" if projection["partial"] else ""
     pagination = []
     if previous:
         pagination.append(f'<a rel="prev" href="{escape(previous, quote=True)}">Previous documents</a>')
@@ -831,14 +831,14 @@ def collection_index_page(
     navigation = f'<nav class="pubindex-pagination" aria-label="Index pages">{"".join(pagination)}</nav>'
     body = (
         '<main class="pubindex">'
-        f'<header><h1>{escape(projection["title"])}</h1>'
-        f'<p>Collection index · curation revision {int(projection["revision"])}</p>'
-        '<p>This overview shows current connected documents. Document versions retain the authored homepage.</p>'
+        f"<header><h1>{escape(projection['title'])}</h1>"
+        f"<p>Collection index · curation revision {int(projection['revision'])}</p>"
+        "<p>This overview shows current connected documents. Document versions retain the authored homepage.</p>"
         f'<a href="{escape(markdown_url, quote=True)}">Read this index as Markdown</a></header>'
         f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
-        f'{"".join(groups)}{empty}</div>'
+        f"{''.join(groups)}{empty}</div>"
         '<p data-index-empty role="status" hidden>No documents match. Clear the filter to see this page.</p>'
-        f'{partial}{navigation}</main>'
+        f"{partial}{navigation}</main>"
         + collection_reader_script_tag(share_id, parent=parent, authored_home=False, index_home=True)
         + '<script src="/_static/collection-index.js"></script>'
     )
@@ -1167,7 +1167,13 @@ def live_data_script_tag(
 
 
 def unlock_page(
-    share_id: str, error: str | None, *, csrf_token: str, base_url: str = "", instructions: str = "", next_path: str = ""
+    share_id: str,
+    error: str | None,
+    *,
+    csrf_token: str,
+    base_url: str = "",
+    instructions: str = "",
+    next_path: str = "",
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 

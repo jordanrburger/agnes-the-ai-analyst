@@ -13011,12 +13011,18 @@ def register_foundation_tools(
         Mirrors GET /api/artifacts/{id}/collection-curation and agnes artifact collection curation.
         """
         artifact_id = await _artifact_id(artifact_id)
-        return _collection_index_result(await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-curation"))
+        return _collection_index_result(
+            await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-curation")
+        )
 
     @tool(read_only=False, title="Update Artifact Collection Organization")
     async def artifact_collection_curate(
-        artifact_id: str, base_revision: int, base_incarnation: str,
-        home_mode: str, index_layout: str, members: list[dict],
+        artifact_id: str,
+        base_revision: int,
+        base_incarnation: str,
+        home_mode: str,
+        index_layout: str,
+        members: list[dict],
     ) -> dict:
         """Atomically curate a collection as an Editor using both tokens from the current curation read.
 
@@ -13028,15 +13034,25 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         resolved = [{**row, "id": await _artifact_id(row["id"])} for row in members]
-        body = await _artifact_call("put", f"/api/artifacts/{_path_segment(artifact_id)}/collection-curation", json={
-            "base_revision": base_revision, "base_incarnation": base_incarnation,
-            "home_mode": home_mode, "index_layout": index_layout, "members": resolved,
-        })
+        body = await _artifact_call(
+            "put",
+            f"/api/artifacts/{_path_segment(artifact_id)}/collection-curation",
+            json={
+                "base_revision": base_revision,
+                "base_incarnation": base_incarnation,
+                "home_mode": home_mode,
+                "index_layout": index_layout,
+                "members": resolved,
+            },
+        )
         return _collection_index_result(body)
 
     @tool(read_only=True, title="Read Effective Artifact Collection Index")
     async def artifact_collection_index(
-        artifact_id: str, representation: str = "json", limit: int = 50, offset: int = 0,
+        artifact_id: str,
+        representation: str = "json",
+        limit: int = 50,
+        offset: int = 0,
     ) -> dict:
         """Read the current independently authorized index, separate from immutable authored versions/source.
 
@@ -13047,9 +13063,15 @@ def register_foundation_tools(
         Mirrors GET /api/artifacts/{id}/collection-index and agnes artifact collection index.
         """
         artifact_id = await _artifact_id(artifact_id)
-        body = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-index", params={
-            "representation": representation, "limit": limit, "offset": offset,
-        })
+        body = await _artifact_call(
+            "get",
+            f"/api/artifacts/{_path_segment(artifact_id)}/collection-index",
+            params={
+                "representation": representation,
+                "limit": limit,
+                "offset": offset,
+            },
+        )
         return _collection_index_result(body)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Collection")

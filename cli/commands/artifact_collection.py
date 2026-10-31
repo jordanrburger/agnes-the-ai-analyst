@@ -3,11 +3,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from cli.lib.user_input import read_user_text
-
 import typer
 
 from cli.client import api_delete, api_get, api_put
+from cli.lib.user_input import read_user_text
 
 collection_app = typer.Typer(help="Organize independently shared artifacts around a homepage.", no_args_is_help=True)
 
@@ -139,9 +138,14 @@ def index(
     """
     from src.artifacts.agent_access import fence_untrusted
 
-    response = api_get(f"/api/artifacts/{artifact_id}/collection-index", params={
-        "representation": "markdown" if markdown else "json", "limit": limit, "offset": offset,
-    })
+    response = api_get(
+        f"/api/artifacts/{artifact_id}/collection-index",
+        params={
+            "representation": "markdown" if markdown else "json",
+            "limit": limit,
+            "offset": offset,
+        },
+    )
     _check(response, artifact_id)
     body = response.json()
     if body.get("markdown") is not None:

@@ -1525,12 +1525,15 @@ def _collection_curate(ctx: _Ctx) -> None:
     if isinstance(members, list):
         labels = [
             f"{_other_artifact_label(ctx, row.get('id'))} ({row.get('group_label') or 'ungrouped'})"
-            for row in members[:20] if isinstance(row, dict)
+            for row in members[:20]
+            if isinstance(row, dict)
         ]
         ctx.fact("Ordered members", "; ".join(labels) if labels else "Empty collection")
         if len(members) > 20:
             ctx.note("Only the first 20 submitted members are shown; inspect Technical details for the complete order.")
-    ctx.note("Replaces the complete order and groups atomically. Independent sharing and authored document history stay unchanged.")
+    ctx.note(
+        "Replaces the complete order and groups atomically. Independent sharing and authored document history stay unchanged."
+    )
 
 
 def _collection_member_add(ctx: _Ctx) -> None:

@@ -12,12 +12,25 @@ def test_index_filters_before_grouping_and_pages_the_same_markdown_members():
         {"member_artifact_id": "two", "group_label": "Results"},
         {"member_artifact_id": "three", "group_label": "Methods"},
     ]
-    visible = {key: {"id": key, "title": key, "summary": f"About {key}"} for key in ("one", "two", "three", "ungrouped")}
-    args = ({"home_mode": "index", "index_layout": "cards", "revision": 4}, {"id": "collection", "title": "Guide"}, rows, visible.get, lambda member: f"/p/{member['id']}")
+    visible = {
+        key: {"id": key, "title": key, "summary": f"About {key}"} for key in ("one", "two", "three", "ungrouped")
+    }
+    args = (
+        {"home_mode": "index", "index_layout": "cards", "revision": 4},
+        {"id": "collection", "title": "Guide"},
+        rows,
+        visible.get,
+        lambda member: f"/p/{member['id']}",
+    )
     first = project_index(*args, limit=2)
     second = project_index(*args, limit=2, offset=first["next_offset"])
-    assert [(group["label"], [item["id"] for item in group["items"]]) for group in first["groups"]] == [("Methods", ["one", "three"])]
-    assert [(group["label"], [item["id"] for item in group["items"]]) for group in second["groups"]] == [("Results", ["two"]), (None, ["ungrouped"])]
+    assert [(group["label"], [item["id"] for item in group["items"]]) for group in first["groups"]] == [
+        ("Methods", ["one", "three"])
+    ]
+    assert [(group["label"], [item["id"] for item in group["items"]]) for group in second["groups"]] == [
+        ("Results", ["two"]),
+        (None, ["ungrouped"]),
+    ]
     assert first["partial"] and second["next_offset"] is None
     markdown = index_markdown(first) + index_markdown(second)
     assert "[three](</p/three>)" in markdown and "Private subject" not in markdown and "hidden" not in str(first)

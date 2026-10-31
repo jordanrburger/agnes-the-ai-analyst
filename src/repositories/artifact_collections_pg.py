@@ -22,12 +22,20 @@ class ArtifactCollectionsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def get(self, artifact_id: str, *, conn: Connection | None = None, for_update: bool = False, for_share: bool = False) -> dict[str, Any] | None:
+    def get(
+        self, artifact_id: str, *, conn: Connection | None = None, for_update: bool = False, for_share: bool = False
+    ) -> dict[str, Any] | None:
         if conn is None:
             with self._engine.connect() as opened:
                 return self.get(artifact_id, conn=opened, for_update=for_update, for_share=for_share)
         row = (
-            conn.execute(sa.text("SELECT * FROM artifact_collections WHERE artifact_id = :id" + (" FOR UPDATE" if for_update else " FOR SHARE" if for_share else "")), {"id": artifact_id})
+            conn.execute(
+                sa.text(
+                    "SELECT * FROM artifact_collections WHERE artifact_id = :id"
+                    + (" FOR UPDATE" if for_update else " FOR SHARE" if for_share else "")
+                ),
+                {"id": artifact_id},
+            )
             .mappings()
             .first()
         )
@@ -35,10 +43,15 @@ class ArtifactCollectionsPgRepository:
 
     def has_member(self, collection_artifact_id: str, member_artifact_id: str) -> bool:
         with self._engine.connect() as conn:
-            return conn.execute(
-                sa.text("SELECT 1 FROM artifact_collection_members WHERE collection_artifact_id = :collection AND member_artifact_id = :member"),
-                {"collection": collection_artifact_id, "member": member_artifact_id},
-            ).first() is not None
+            return (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM artifact_collection_members WHERE collection_artifact_id = :collection AND member_artifact_id = :member"
+                    ),
+                    {"collection": collection_artifact_id, "member": member_artifact_id},
+                ).first()
+                is not None
+            )
 
     def enable(self, artifact_id: str, created_by: str | None, *, conn: Connection | None = None) -> dict[str, Any]:
         if conn is None:
@@ -99,10 +112,15 @@ class ArtifactCollectionsPgRepository:
         if conn is None:
             with self._engine.connect() as opened:
                 return self.list_index_members(artifact_id, conn=opened)
-        return [dict(row) for row in conn.execute(
-            sa.text("SELECT * FROM artifact_collection_members WHERE collection_artifact_id = :id ORDER BY position, created_at, member_artifact_id LIMIT 1001"),
-            {"id": artifact_id},
-        ).mappings()]
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text(
+                    "SELECT * FROM artifact_collection_members WHERE collection_artifact_id = :id ORDER BY position, created_at, member_artifact_id LIMIT 1001"
+                ),
+                {"id": artifact_id},
+            ).mappings()
+        ]
 
     def index_state(self, artifact_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         with self._engine.begin() as conn:
@@ -214,8 +232,14 @@ class ArtifactCollectionsPgRepository:
         )
 
     def replace_curation(
-        self, artifact_id: str, *, home_mode: str, index_layout: str, members: list[dict],
-        created_by: str | None, conn: Connection,
+        self,
+        artifact_id: str,
+        *,
+        home_mode: str,
+        index_layout: str,
+        members: list[dict],
+        created_by: str | None,
+        conn: Connection,
     ) -> bool:
         current = self.get(artifact_id, conn=conn, for_update=True)
         if current is None:
@@ -229,7 +253,9 @@ class ArtifactCollectionsPgRepository:
         for row in existing:
             if row["member_artifact_id"] not in wanted:
                 conn.execute(
-                    sa.text("DELETE FROM artifact_collection_members WHERE collection_artifact_id = :id AND member_artifact_id = :member"),
+                    sa.text(
+                        "DELETE FROM artifact_collection_members WHERE collection_artifact_id = :id AND member_artifact_id = :member"
+                    ),
                     {"id": artifact_id, "member": row["member_artifact_id"]},
                 )
         for position, row in enumerate(members):
@@ -239,10 +265,18 @@ class ArtifactCollectionsPgRepository:
                     "VALUES (:id, :member, :position, :label, :by) ON CONFLICT (collection_artifact_id, member_artifact_id) "
                     "DO UPDATE SET position = EXCLUDED.position, group_label = EXCLUDED.group_label"
                 ),
-                {"id": artifact_id, "member": row["id"], "position": position, "label": row.get("group_label"), "by": created_by},
+                {
+                    "id": artifact_id,
+                    "member": row["id"],
+                    "position": position,
+                    "label": row.get("group_label"),
+                    "by": created_by,
+                },
             )
         conn.execute(
-            sa.text("UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, revision = revision + 1 WHERE artifact_id = :id"),
+            sa.text(
+                "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, revision = revision + 1 WHERE artifact_id = :id"
+            ),
             {"id": artifact_id, "mode": home_mode, "layout": index_layout},
         )
         return True

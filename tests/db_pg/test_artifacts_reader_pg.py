@@ -258,9 +258,7 @@ def test_password_retry_preserves_only_safe_member_version_context(client, publi
 
 
 @pytest.mark.parametrize("layout", ["cards", "list"])
-def test_reader_index_and_markdown_share_filtered_groups_and_continuation(
-    client, published, reader_collection, layout
-):
+def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client, published, reader_collection, layout):
     from bs4 import BeautifulSoup
 
     parent, memberships = reader_collection
@@ -268,9 +266,15 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(
 
     def create(title, visibility):
         return service.create(
-            actor={"id": OWNER}, title=title, content={"markdown": "# Retained authored body"},
-            visibility=visibility, instance_audience="shared", comments_open=False,
-            reader_menu=False, password=None, design_system_ref=None,
+            actor={"id": OWNER},
+            title=title,
+            content={"markdown": "# Retained authored body"},
+            visibility=visibility,
+            instance_audience="shared",
+            comments_open=False,
+            reader_menu=False,
+            password=None,
+            design_system_ref=None,
         )
 
     private = create("Private member must remain hidden", "instance")
@@ -278,7 +282,11 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(
     member = published["artifact"]
     with memberships.engine.begin() as conn:
         memberships.replace_curation(
-            parent["id"], home_mode="index", index_layout=layout, created_by=OWNER, conn=conn,
+            parent["id"],
+            home_mode="index",
+            index_layout=layout,
+            created_by=OWNER,
+            conn=conn,
             members=[
                 {"id": private["id"], "group_label": "Private group must remain hidden"},
                 {"id": other["id"], "group_label": "First visible group"},
@@ -294,7 +302,9 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(
     member_path = urlsplit(documents[0]["href"])
     assert member_path.path == f"/p/{other['share_id']}"
     assert parse_qs(member_path.query) == {
-        "collection": [parent["share_id"]], "collection_offset": ["0"], "collection_limit": ["1"],
+        "collection": [parent["share_id"]],
+        "collection_offset": ["0"],
+        "collection_limit": ["1"],
     }
     markdown_path = page.find("a", string="Read this index as Markdown")["href"]
     markdown = client.get(markdown_path)
@@ -324,18 +334,28 @@ def test_collection_return_position_and_page_are_bounded_presentation_hints(clie
     parent, _ = reader_collection
     member = published["artifact"]
     path = f"/p/{member['share_id']}"
-    response = client.get(path, params={
-        "collection": parent["share_id"], "collection_position": 420,
-        "collection_offset": 50, "collection_limit": 25,
-    })
+    response = client.get(
+        path,
+        params={
+            "collection": parent["share_id"],
+            "collection_position": 420,
+            "collection_offset": 50,
+            "collection_limit": 25,
+        },
+    )
     anchor = BeautifulSoup(response.text, "html.parser").select_one('nav[aria-label="Collection"] a')
     destination = urlsplit(anchor["href"])
     assert destination.path == f"/p/{parent['share_id']}"
     assert parse_qs(destination.query) == {"offset": ["50"], "limit": ["25"], "collection_position": ["420"]}
-    invalid = client.get(path, params={
-        "collection": parent["share_id"], "collection_position": "10000001",
-        "collection_offset": "https://untrusted.invalid", "collection_limit": 101,
-    })
+    invalid = client.get(
+        path,
+        params={
+            "collection": parent["share_id"],
+            "collection_position": "10000001",
+            "collection_offset": "https://untrusted.invalid",
+            "collection_limit": 101,
+        },
+    )
     fallback = BeautifulSoup(invalid.text, "html.parser").select_one('nav[aria-label="Collection"] a')
     assert fallback["href"] == f"/p/{parent['share_id']}"
 
