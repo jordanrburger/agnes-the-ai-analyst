@@ -1,15 +1,16 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
 import {
   issueTriageApi,
   type ResponderHistory,
   type TriageHealth,
 } from '../../features/admin-issue-triage/api'
 import {
-  MOVE_KINDS,
   historyFilters,
   historySections,
+  moveKinds,
   type HistorySearch,
+  type MoveKind,
 } from '../../features/admin-issue-triage/history'
 import { triageSections } from '../../features/admin-issue-triage/sections'
 import { DetailPage, Note, StateView } from '../../patterns'
@@ -20,10 +21,8 @@ function day(raw: unknown): string | undefined {
   return typeof raw === 'string' && DAY.test(raw) ? raw : undefined
 }
 
-function moves(raw: unknown): string[] | undefined {
-  const list = (Array.isArray(raw) ? raw : [raw]).filter((value): value is string =>
-    (MOVE_KINDS as readonly unknown[]).includes(value),
-  )
+function moves(raw: unknown): MoveKind[] | undefined {
+  const list = moveKinds(Array.isArray(raw) ? raw : [raw])
   return list.length > 0 ? list : undefined
 }
 
@@ -41,20 +40,11 @@ export const Route = createFileRoute('/admin/issues_/triage')({
   component: AdminIssueTriageRoute,
 })
 
-function hrefFor(search: HistorySearch, patch: Partial<HistorySearch>): string {
-  const params = new URLSearchParams()
-  for (const [key, value] of Object.entries({ ...search, ...patch })) {
-    if (value === undefined || value === '') continue
-    params.set(key, Array.isArray(value) ? JSON.stringify(value) : String(value))
-  }
-  const query = params.toString()
-  return query ? `/admin/issues/triage?${query}#moves` : '/admin/issues/triage#moves'
-}
-
 function AdminIssueTriageRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const router = useRouter()
   const query = useQuery({
     queryKey: ['admin-issue-triage-health'],
     queryFn: () => issueTriageApi(api).health(),
@@ -99,7 +89,12 @@ function AdminIssueTriageRoute() {
               resetScroll: false,
               search: (prev) => ({ ...prev, ...patch }),
             }),
-          hrefFor: (patch) => hrefFor(search, patch),
+          hrefFor: (patch) =>
+            router.buildLocation({
+              to: '/admin/issues/triage',
+              search: { ...search, ...patch },
+              hash: 'moves',
+            }).href,
         }),
       ]}
       wide

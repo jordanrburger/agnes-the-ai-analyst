@@ -5199,22 +5199,26 @@ admin issue triage-health`; MCP `admin_issue_triage_health`.
 `GET /api/admin/issue-triage/history` (admin) answers `{since, until,
 responders: [{id, name, kind, received, passed_on, declined, withdrawn,
 resolved}], total, moves: [...], next_cursor}`: the responder history across
-reports over a period. Query: `since` and `until` (ISO 8601; default the last
-30 days, `until` exclusive), `responder` (moves to or from one responder id),
-`move` (repeatable; `triage`, `triage_unsure`, `triage_failed`, `reassign`,
-`withdraw`, `relink`, `decline`, `resolve`, `support_resolve`,
-`support_reopen`, `support_follow_up`), `limit` (default 100, at most 500) and
-`cursor` (the previous page's `next_cursor`). `moves` are newest first, each
+reports over a period. Query: `since` and `until` (ISO 8601; `until`
+exclusive and default now, `since` default 30 days before `until`),
+`responder` (moves to or from one responder id), `move` (repeatable;
+`triage`, `triage_unsure`, `triage_failed`, `reassign`, `withdraw`, `relink`,
+`decline`, `resolve`, `support_resolve`, `support_reopen`,
+`support_follow_up`; another value answers `422`), `q` (reports whose title
+holds every word, case-insensitive; `#42` or `42` also matches report 42),
+`limit` (default 100, at most 500) and `cursor` (the previous page's
+`next_cursor`, null when no older move matches). `moves` are newest first, each
 the panel's move fields (`move`, `from_name`, `to_name`, `to_kind`, `reason`,
 `actor`, `actor_source`, `from_support`, `created_at`) plus `id`, `report_id`,
 `number`, `title`, `from_id` and `to_id`; `total` counts the moves the filters
-match. `responders` ignores the `responder` and `move` filters: each live
+match. `responders` and `total` come on the first page only (empty and null
+with a `cursor`). `responders` ignores the `responder`, `move` and `q` filters: each live
 responder of the rubric, then any other responder a move in the period names,
 with counts of distinct reports it received (triaged, reassigned, withdrawn,
 relinked or declined to it), passed on (reassigned or relinked away from it),
 had declined or withdrawn (the support tracker), and resolved while holding
 them. Reports from a restricted page the caller has no right to read are left
-out. `400 invalid_move` or `400 invalid_period`; `404` while the
+out. `400 invalid_period` or `400 invalid_cursor`; `404` while the
 `issue_triage` switch is off. Audited `issue.triage_history_read`. CLI `agnes
 admin issue triage-history`; MCP `admin_issue_triage_history`.
 

@@ -30,7 +30,13 @@ import type {
 
 export const HISTORY_DAYS = 30
 
-export const MOVE_KINDS = [
+export type MoveKind = HistoryFilters['move'][number]
+
+export function moveKinds(values: readonly unknown[]): MoveKind[] {
+  return MOVE_KINDS.filter((kind) => values.includes(kind))
+}
+
+export const MOVE_KINDS: readonly MoveKind[] = [
   'triage',
   'triage_unsure',
   'triage_failed',
@@ -42,7 +48,7 @@ export const MOVE_KINDS = [
   'support_resolve',
   'support_reopen',
   'support_follow_up',
-] as const
+]
 
 const PERIOD_PRESETS = [
   { label: 'Last 7 days', days: 7 },
@@ -55,7 +61,7 @@ export interface HistorySearch {
   since?: string
   until?: string
   responder?: string
-  move?: string[]
+  move?: MoveKind[]
   q?: string
 }
 
@@ -173,7 +179,7 @@ function MovesToolbar({
   const onChange = (next: FacetSelection) =>
     setSearch({
       responder: next.responder?.[0],
-      move: next.move?.length ? [...next.move] : undefined,
+      move: next.move?.length ? moveKinds(next.move) : undefined,
     })
   return (
     <>
@@ -203,10 +209,10 @@ function MovesTable({ query, filtered }: { query: HistoryQuery; filtered: boolea
   const state =
     query.isPending || query.isPlaceholderData
       ? 'loading'
-      : query.isError
-        ? 'failed'
-        : rows.length > 0
-          ? 'ready'
+      : rows.length > 0
+        ? 'ready'
+        : query.isError
+          ? 'failed'
           : filtered
             ? 'nothing_found'
             : 'empty'
@@ -233,13 +239,25 @@ function MovesTable({ query, filtered }: { query: HistoryQuery; filtered: boolea
           shown={{ count: rows.length, noun: 'moves' }}
         />
       )}
+      {rows.length > 0 && query.isFetchNextPageError && (
+        <StateView state="failed" message="Failed to load more moves. Try Load more again." />
+      )}
     </>
   )
 }
 
-function SummaryTable({ query, hrefFor }: { query: HistoryQuery; hrefFor: HistoryHref }) {
+function SummaryTable({
+  query,
+  since,
+  hrefFor,
+}: {
+  query: HistoryQuery
+  since: string
+  hrefFor: HistoryHref
+}) {
   const first = query.data?.pages[0]
-  if (!first) {
+  const stale = first !== undefined && Date.parse(first.since) !== Date.parse(since)
+  if (!first || stale) {
     return query.isError ? (
       <StateView state="failed" message="Failed to load responder history." />
     ) : (
@@ -289,16 +307,16 @@ export function historySections({
           }}
         />
       ),
-      body: <SummaryTable query={query} hrefFor={hrefFor} />,
+      body: <SummaryTable query={query} since={historyFilters(search).since} hrefFor={hrefFor} />,
     },
     {
       id: 'moves',
       title: 'Moves',
       meta: first
-        ? `${first.total} ${first.total === 1 ? MOVES.one : MOVES.other} ${filtered ? 'match' : 'in the period'}, newest first.`
+        ? `${first.total ?? 0} ${first.total === 1 ? MOVES.one : MOVES.other} ${filtered ? 'match' : 'in the period'}, newest first.`
         : undefined,
       actions:
-        filtered || (shown && shown.total > 0) ? (
+        filtered || (shown?.total ?? 0) > 0 ? (
           <MovesToolbar
             responders={responders}
             search={search}

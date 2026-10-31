@@ -84917,6 +84917,7 @@
             "title": "Next Cursor"
           },
           "responders": {
+            "description": "Per responder; on the first page only.",
             "items": {
               "$ref": "#/components/schemas/ResponderHistorySummary"
             },
@@ -84929,9 +84930,16 @@
             "type": "string"
           },
           "total": {
-            "description": "Moves matching the filters in the period.",
-            "title": "Total",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Moves matching the filters in the period; on the first page only.",
+            "title": "Total"
           },
           "until": {
             "format": "date-time",
@@ -84943,7 +84951,6 @@
           "since",
           "until",
           "responders",
-          "total",
           "moves"
         ],
         "title": "ResponderHistory",
@@ -131034,7 +131041,7 @@
         "operationId": "get_history_api_admin_issue_triage_history_get",
         "parameters": [
           {
-            "description": "Start of the period; default 30 days ago.",
+            "description": "Start of the period; default 30 days before `until`.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -131048,7 +131055,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Start of the period; default 30 days ago.",
+              "description": "Start of the period; default 30 days before `until`.",
               "title": "Since"
             }
           },
@@ -131090,18 +131097,50 @@
             }
           },
           {
-            "description": "Only these move kinds: triage, triage_unsure, triage_failed, reassign, withdraw, relink, decline, resolve, support_resolve, support_reopen, support_follow_up.",
+            "description": "Only these move kinds.",
             "in": "query",
             "name": "move",
             "required": false,
             "schema": {
               "default": [],
-              "description": "Only these move kinds: triage, triage_unsure, triage_failed, reassign, withdraw, relink, decline, resolve, support_resolve, support_reopen, support_follow_up.",
+              "description": "Only these move kinds.",
               "items": {
+                "enum": [
+                  "triage",
+                  "triage_unsure",
+                  "triage_failed",
+                  "reassign",
+                  "withdraw",
+                  "relink",
+                  "decline",
+                  "resolve",
+                  "support_resolve",
+                  "support_reopen",
+                  "support_follow_up"
+                ],
                 "type": "string"
               },
               "title": "Move",
               "type": "array"
+            }
+          },
+          {
+            "description": "Only reports whose title holds every word, case-insensitive; `#42` or `42` also matches report 42.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only reports whose title holds every word, case-insensitive; `#42` or `42` also matches report 42.",
+              "title": "Q"
             }
           },
           {

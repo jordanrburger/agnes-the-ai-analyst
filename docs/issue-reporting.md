@@ -842,7 +842,7 @@ report over a chosen period (the last 30 days by default): per responder, how
 many reports it received, passed on, had declined or withdrawn by the support
 tracker, and resolved; then every move, newest first, with who made it and
 when, each linking to its report, filtered by responder (the support tracker
-included) and by move kind. It reads the same `issue_responder_moves` rows as
+included) and by move kind, and searchable by report title or `#number`. It reads the same `issue_responder_moves` rows as
 the per-report history, so it is staff-only like them and never reaches the
 analyst tables. CLI: `agnes admin issue triage-history`; MCP:
 `admin_issue_triage_history`.

@@ -64509,7 +64509,10 @@ export interface components {
              * @description Pass as `cursor` for the next, older page.
              */
             next_cursor?: string | null;
-            /** Responders */
+            /**
+             * Responders
+             * @description Per responder; on the first page only.
+             */
             responders: components["schemas"]["ResponderHistorySummary"][];
             /**
              * Since
@@ -64518,9 +64521,9 @@ export interface components {
             since: string;
             /**
              * Total
-             * @description Moves matching the filters in the period.
+             * @description Moves matching the filters in the period; on the first page only.
              */
-            total: number;
+            total?: number | null;
             /**
              * Until
              * Format: date-time
@@ -83816,14 +83819,16 @@ export interface operations {
     get_history_api_admin_issue_triage_history_get: {
         parameters: {
             query?: {
-                /** @description Start of the period; default 30 days ago. */
+                /** @description Start of the period; default 30 days before `until`. */
                 since?: string | null;
                 /** @description End of the period, exclusive; default now. */
                 until?: string | null;
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
-                /** @description Only these move kinds: triage, triage_unsure, triage_failed, reassign, withdraw, relink, decline, resolve, support_resolve, support_reopen, support_follow_up. */
-                move?: string[];
+                /** @description Only these move kinds. */
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up")[];
+                /** @description Only reports whose title holds every word, case-insensitive; `#42` or `42` also matches report 42. */
+                q?: string | null;
                 limit?: number;
                 /** @description `next_cursor` of the previous page. */
                 cursor?: string | null;

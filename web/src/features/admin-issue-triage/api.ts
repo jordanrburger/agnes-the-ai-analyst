@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import type { components } from '../../api/schema'
+import type { components, operations } from '../../api/schema'
 
 export type TriageHealth = components['schemas']['TriageHealth']
 export type TriageReportRef = components['schemas']['TriageReportRef']
@@ -11,11 +11,15 @@ export type ResponderHistorySummary = components['schemas']['ResponderHistorySum
 
 export const HISTORY_PAGE = 100
 
+type HistoryQuery = NonNullable<
+  operations['get_history_api_admin_issue_triage_history_get']['parameters']['query']
+>
+
 export interface HistoryFilters {
   since: string
   until: string
   responder?: string
-  move: string[]
+  move: NonNullable<HistoryQuery['move']>
   q?: string
 }
 
