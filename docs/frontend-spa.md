@@ -279,6 +279,25 @@ so it renders in React at its own URL with no extra step. To preview a page whos
 entry is still `spa: false`, flip it in your working copy and restart uvicorn;
 the `route` records are read once at import.
 
+### Client-navigation smoke
+
+`web/gates/client-navigation.nav.ts` proves `spa_client_navigation` once per
+page archetype (list, detail with id, admin, settings or sub-section,
+query-param deep link, full-screen app): a cold deep link, a section crossing
+with back/forward and no document reload, a 401 that goes to `/login?next=`
+and back, the 403 state for a member (through view-as) and the 404 state for an
+unknown id and an unknown path. Every case runs with the switch on and then
+off; a case that cannot apply with the switch off is skipped with its reason.
+It flips the switch on the server, so it runs on its own after the gates, never
+next to them:
+
+```bash
+web/gates/serve.sh start && pnpm --dir web gates:nav; web/gates/serve.sh stop
+```
+
+A page whose shape fits none of these archetypes gets an entry in `ARCHETYPES`;
+a page that fits one is covered by it and by the per-page gates.
+
 ### Patterns Storybook
 
 Every module in `web/src/patterns/` has a sibling `<Module>.stories.tsx`.
