@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import reprlib
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ TRACKER_ID = re.compile(r"^(?:TEAG-[1-9][0-9]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[
 _TEARDOWN_KEY = pytest.StashKey[list[str]]()
 _KEPT_KEY = pytest.StashKey[list[str]]()
 _SEEDER_KEY = pytest.StashKey[Seeder]()
+ASSERT_OPERAND_MAX_CHARS = 240
+_OPERAND_REPR = reprlib.Repr(maxstring=ASSERT_OPERAND_MAX_CHARS, maxother=ASSERT_OPERAND_MAX_CHARS)
 
 
 class RemoteSeedTeardownWarning(UserWarning):
@@ -142,6 +145,24 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
     entry = item.stash.get(_KNOWN_KEY, None)
     if entry is not None:
         hold_to_known_issue(outcome.get_result(), call, entry)
+
+
+def _is_body(value: object) -> bool:
+    return isinstance(value, (str, bytes)) and len(value) > ASSERT_OPERAND_MAX_CHARS
+
+
+def _operand(value: object) -> str:
+    if isinstance(value, bytes) and _is_body(value):
+        return f"<{len(value)} bytes>"
+    if isinstance(value, str) and _is_body(value):
+        return f"<text of {len(value)} characters>"
+    return _OPERAND_REPR.repr(value)
+
+
+def pytest_assertrepr_compare(config: pytest.Config, op: str, left: object, right: object) -> list[str] | None:
+    if not (_is_body(left) or _is_body(right)):
+        return None
+    return [f"{_operand(left)} {op} {_operand(right)}"]
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus: int, config: pytest.Config) -> None:
