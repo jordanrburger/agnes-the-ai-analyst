@@ -83827,7 +83827,7 @@ export interface operations {
                 responder?: string | null;
                 /** @description Only these move kinds. */
                 move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up")[];
-                /** @description Only reports whose title holds every word, case-insensitive; `#42` or `42` also matches report 42. */
+                /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;
                 /** @description `next_cursor` of the previous page. */

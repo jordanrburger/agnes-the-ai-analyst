@@ -131125,7 +131125,7 @@
             }
           },
           {
-            "description": "Only reports whose title holds every word, case-insensitive; `#42` or `42` also matches report 42.",
+            "description": "Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -131139,7 +131139,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only reports whose title holds every word, case-insensitive; `#42` or `42` also matches report 42.",
+              "description": "Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42.",
               "title": "Q"
             }
           },

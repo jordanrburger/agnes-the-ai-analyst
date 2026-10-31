@@ -382,7 +382,7 @@ async def get_history(
     q: str | None = Query(
         default=None,
         max_length=200,
-        description="Only reports whose title holds every word, case-insensitive; `#42` or `42` also matches report 42.",
+        description="Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42.",
     ),
     limit: int = Query(default=HISTORY_PAGE, ge=1, le=HISTORY_MAX_PAGE),
     cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),

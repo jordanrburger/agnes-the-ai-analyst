@@ -5205,7 +5205,7 @@ exclusive and default now, `since` default 30 days before `until`),
 `triage`, `triage_unsure`, `triage_failed`, `reassign`, `withdraw`, `relink`,
 `decline`, `resolve`, `support_resolve`, `support_reopen`,
 `support_follow_up`; another value answers `422`), `q` (reports whose title
-holds every word, case-insensitive; `#42` or `42` also matches report 42),
+holds every word, ignoring case and accents; `#42` or `42` also matches report 42),
 `limit` (default 100, at most 500) and `cursor` (the previous page's
 `next_cursor`, null when no older move matches). `moves` are newest first, each
 the panel's move fields (`move`, `from_name`, `to_name`, `to_kind`, `reason`,

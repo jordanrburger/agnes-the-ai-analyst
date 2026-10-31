@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
@@ -52,7 +53,20 @@ from src.repositories.issue_triage_pg import (
 
 logger = logging.getLogger(__name__)
 
-HISTORY_SEARCH_TERMS = 8
+
+def _accent_table() -> tuple[str, str]:
+    accented, plain = [], []
+    for code in range(0xC0, 0x250):
+        letter = chr(code)
+        base = unicodedata.normalize("NFD", letter)[0]
+        if letter == letter.lower() and base != letter and base.isascii() and base.isalpha():
+            accented.append(letter)
+            plain.append(base)
+    return "".join(accented), "".join(plain)
+
+
+_ACCENTED, _PLAIN = _accent_table()
+_FOLDED_TITLE = "translate(lower(r.title), :accented, :plain)"
 _HISTORY_FROM = "FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id"
 
 
@@ -428,15 +442,19 @@ class IssueReportsPgRepository:
         if moves:
             where += " AND m.move = ANY(:moves)"
             params["moves"] = list(moves)
-        for i, term in enumerate((search or "").split()[:HISTORY_SEARCH_TERMS]):
+        terms = (search or "").split()
+        if terms:
+            params |= {"accented": _ACCENTED, "plain": _PLAIN}
+        for i, term in enumerate(terms):
             escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params[f"term{i}"] = f"%{escaped}%"
+            match = f"{_FOLDED_TITLE} LIKE translate(lower(:term{i}), :accented, :plain) ESCAPE '\\'"
             number = _NUMBER_RE.match(term)
             if number:
-                where += f" AND (r.title ILIKE :term{i} ESCAPE '\\' OR r.number = :number{i})"
+                where += f" AND ({match} OR r.number = :number{i})"
                 params[f"number{i}"] = int(number.group(1))
             else:
-                where += f" AND r.title ILIKE :term{i} ESCAPE '\\'"
+                where += f" AND {match}"
         with self._engine.connect() as conn:
             if cursor:
                 at = conn.execute(

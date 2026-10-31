@@ -513,6 +513,12 @@ def test_admins_read_which_reports_went_to_whom_and_how_they_moved(env):
     rest = _get(env, f"{path}?limit=3&cursor={first['next_cursor']}", env["admin_token"]).json()
     assert [m["id"] for m in first["moves"] + rest["moves"]] == [m["id"] for m in body["moves"]]
     assert (rest["next_cursor"], rest["total"], rest["responders"]) == (None, None, [])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET title = 'Tábles réndér raw' WHERE id = :id"), {"id": declined["id"]}
+        )
+    folded = _get(env, f"{path}?q=TABLES+render+raw", env["admin_token"]).json()
+    assert folded["total"] == 5
     found = _get(env, f"{path}?q=%23{moved['number']}", env["admin_token"]).json()
     assert [m["move"] for m in found["moves"]] == ["resolve", "reassign", "triage"]
     future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
