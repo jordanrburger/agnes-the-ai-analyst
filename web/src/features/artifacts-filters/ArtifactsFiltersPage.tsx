@@ -785,6 +785,10 @@ export function ArtifactsFiltersPage({
     newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
+  const openNewCollectionDialog = () => {
+    newArtifactOpener.current = dialogOpener()
+    setNewCollectionOpen(true)
+  }
   const [needsChannel, setNeedsChannel] = useState(false)
   const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
   const [sharingApp, setSharingApp] = useState<ArtifactRowData | null>(null)
@@ -1134,7 +1138,7 @@ export function ArtifactsFiltersPage({
             <NewReportButton />
             <NewArtifactButton />
             {instanceSettings?.collection_reader_enabled && !isLibrary && (
-              <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>
+              <Button variant="secondary" onClick={openNewCollectionDialog}>
                 New collection
               </Button>
             )}
@@ -1158,7 +1162,7 @@ export function ArtifactsFiltersPage({
           <NewReportButton />
           <NewArtifactButton />
           {instanceSettings?.collection_reader_enabled && !isLibrary && (
-            <Button variant="secondary" onClick={() => setNewCollectionOpen(true)}>
+            <Button variant="secondary" onClick={openNewCollectionDialog}>
               New collection
             </Button>
           )}
@@ -1828,10 +1832,7 @@ export function ArtifactsFiltersPage({
               ? [
                   {
                     label: 'New collection',
-                    onClick: () => {
-                      newArtifactOpener.current = dialogOpener()
-                      setNewCollectionOpen(true)
-                    },
+                    onClick: openNewCollectionDialog,
                   },
                 ]
               : []),
