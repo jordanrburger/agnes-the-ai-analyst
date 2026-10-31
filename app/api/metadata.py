@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import duckdb
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.api.v2_catalog import invalidate_for_table
@@ -250,8 +251,7 @@ async def push_metadata_to_source(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Push column metadata to Keboola Storage API. Admin only."""
-    registry_repo = table_registry_repo()
-    table = registry_repo.get(table_id)
+    table = await run_in_threadpool(lambda: table_registry_repo().get(table_id))
     if not table:
         raise HTTPException(status_code=404, detail=f"Table not found: {table_id}")
 
@@ -274,8 +274,7 @@ async def push_metadata_to_source(
             detail="KBC_STACK_URL and KBC_STORAGE_TOKEN must be set",
         )
 
-    metadata_repo = column_metadata_repo()
-    columns = metadata_repo.list_for_table(table_id)
+    columns = await run_in_threadpool(lambda: column_metadata_repo().list_for_table(table_id))
     if not columns:
         return {"status": "ok", "pushed": 0, "message": "No column metadata to push"}
 
