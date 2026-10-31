@@ -1,7 +1,7 @@
 """Issue triage: the withdraw message to the support tracker, sent and retried from its released key
 
-Revision ID: 0451_issue_withdraw_sends
-Revises: 0450_artifact_spaces
+Revision ID: 0452_issue_withdraw_sends
+Revises: 0451_standing_capture_telemetry
 Create Date: 2026-10-31
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0451_issue_withdraw_sends"
-down_revision: str | Sequence[str] | None = "0450_artifact_spaces"
+revision: str = "0452_issue_withdraw_sends"
+down_revision: str | Sequence[str] | None = "0451_standing_capture_telemetry"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
