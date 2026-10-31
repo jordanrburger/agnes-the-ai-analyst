@@ -292,9 +292,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "definition_changed": _designer("save the definition again as a new version"),
     "definition_invalid": _designer("fix the problem named above"),
     "contract_drift": _designer("review the step against the action's current contract and save a new version"),
-    "budget_redo_unfundable": _designer(
-        "give the step its own budget (for example budget: {usd: 0.5}) or raise the workflow budget"
-    ),
+    "budget_redo_unfundable": _designer("lower the budget of the step that is rewritten or raise the workflow budget"),
     "step_budget_exceeds_run": _designer("lower the step budgets or raise the workflow budget"),
     "data_sql_invalid": _designer("correct the SQL"),
     "data_table_access": _designer("query only tables the owner may read"),
