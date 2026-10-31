@@ -881,10 +881,16 @@ def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
     assert "framed" not in plain
 
 
+@pytest.mark.parametrize("reader_on", [False, True])
 def test_artifacts_page_data_reads_the_instance_settings(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, shared_app, reader_on: bool,
 ) -> None:
     from app import instance_config
+    from app.auth.dependencies import get_current_user
+    from src.artifacts import collections
+
+    monkeypatch.setattr(collections, "reader_enabled", lambda: reader_on)
+    monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
         instance_config,
@@ -894,6 +900,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from app.api import page_data
 
     assert page_data.artifacts_page_data(PLAIN_USER) == {
+        "collection_reader_enabled": reader_on,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -905,6 +912,9 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "apps": False,
         "metric_governance": False,
     }
+    response = TestClient(shared_app).get("/api/page-data/artifacts")
+    assert response.status_code == 200
+    assert response.json()["collection_reader_enabled"] is reader_on
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
