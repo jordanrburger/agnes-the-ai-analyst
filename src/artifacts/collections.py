@@ -256,9 +256,11 @@ class Collections:
         if len(ids) != len(set(ids)) or artifact_id in ids:
             raise InvalidContent("Members must be unique artifacts other than the collection itself")
         self._require(user, artifact_id, editor=True)
-        with self._mutation(
-            user, artifact_id, member_ids=ids, curation_base=(base_revision, base_incarnation)
-        ) as (conn, _, fresh):
+        with self._mutation(user, artifact_id, member_ids=ids, curation_base=(base_revision, base_incarnation)) as (
+            conn,
+            _,
+            fresh,
+        ):
             existing = self.repo.list_index_members(artifact_id, conn=conn)
             if len(existing) > 1000:
                 raise curation_conflict()

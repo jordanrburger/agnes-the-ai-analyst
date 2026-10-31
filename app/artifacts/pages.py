@@ -797,13 +797,25 @@ def collection_index_page(
     count = 0
     for group in projection["groups"]:
         items = []
+        sizes = (
+            "(max-width: 35.75rem) calc(100vw - 2.5rem), "
+            "(max-width: 53rem) calc((100vw - 3.75rem) / 2), "
+            "(max-width: 60rem) calc((100vw - 5rem) / 3), 18.333rem"
+        )
+        if len(group["items"]) == 1:
+            sizes = "(max-width: 60rem) calc(100vw - 2.5rem), 57.5rem"
+        elif len(group["items"]) == 2:
+            sizes = (
+                "(max-width: 35.75rem) calc(100vw - 2.5rem), "
+                "(max-width: 60rem) calc((100vw - 3.75rem) / 2), 28.125rem"
+            )
         for item in group["items"]:
             count += 1
             cover = (
                 f'<img src="{escape(item["cover_url"], quote=True)}?w=480" '
                 f'srcset="{escape(item["cover_url"], quote=True)}?w=480 480w, '
                 f'{escape(item["cover_url"], quote=True)}?w=960 960w" '
-                'sizes="(max-width: 40rem) calc(100vw - 2.5rem), (max-width: 60rem) 45vw, 20rem" '
+                f'sizes="{sizes}" '
                 'alt="" loading="lazy" decoding="async" width="1200" height="630">'
                 if item.get("cover_url") and projection["index_layout"] == "cards"
                 else ""

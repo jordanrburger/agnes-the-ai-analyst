@@ -9,7 +9,14 @@ from src.artifacts.errors import ArtifactError
 
 
 def project_reader_index(
-    request: Request, ctx: ReaderContext, collection: dict, memberships: list[dict], *, limit: int, offset: int, q: str = ""
+    request: Request,
+    ctx: ReaderContext,
+    collection: dict,
+    memberships: list[dict],
+    *,
+    limit: int,
+    offset: int,
+    q: str = "",
 ) -> dict:
     from src.artifacts.collection_index import project_index
     from src.artifacts.covers import cover_extension
@@ -62,7 +69,13 @@ def project_reader_index(
 
 
 def index_url(
-    share_id: str, *, limit: int, offset: int, representation: str = "html", parent: dict[str, str] | None = None, q: str = ""
+    share_id: str,
+    *,
+    limit: int,
+    offset: int,
+    representation: str = "html",
+    parent: dict[str, str] | None = None,
+    q: str = "",
 ) -> str:
     query: dict[str, str | int] = {"limit": limit, "offset": offset}
     if q:

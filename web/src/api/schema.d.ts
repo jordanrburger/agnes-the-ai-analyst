@@ -105437,6 +105437,7 @@ export interface operations {
                 representation?: "json" | "markdown";
                 limit?: number;
                 offset?: number;
+                q?: string;
             };
             header?: {
                 authorization?: string | null;
