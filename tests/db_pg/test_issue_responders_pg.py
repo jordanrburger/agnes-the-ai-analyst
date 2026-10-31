@@ -55,7 +55,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
     filed: list[str] = []
     during_filing: list = []
 
-    def _file(row, triage_lines=None):
+    def _file(row):
         filed.append(row["id"])
         for step in during_filing:
             step(row)
@@ -259,7 +259,7 @@ def test_the_filing_names_who_triage_picked_and_who_passed_the_report_on(env, mo
 
     env["flags"]["issue_triage"] = False
     report = repo().get(picked["id"])
-    sender.post_file(report, sender._triage_lines(report))
+    sender.post_file(report)
     assert TRIAGE_LINES & sent[2].keys() == set()
 
 

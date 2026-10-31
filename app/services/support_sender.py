@@ -49,7 +49,7 @@ import atexit
 import base64
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -444,12 +444,12 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
         return None
 
 
-def post_file(row: dict[str, Any], triage_lines: Mapping[str, str] | None = None) -> SendResult:
+def post_file(row: dict[str, Any]) -> SendResult:
     """File one report on the tracker. Returns its key on success."""
     context = {k: v for k, v in (row.get("context_json") or {}).items() if k not in TRIAGE_CONTEXT_KEYS}
     if row.get("page_url"):
         context["page_url"] = row["page_url"]
-    context.update(triage_lines or {})
+    context.update(_triage_lines(row))
     payload: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "op": "file",
@@ -799,7 +799,7 @@ def _deliver_report(issue_id: str) -> bool:
         )
         return False
 
-    result = post_file(row, _triage_lines(row))
+    result = post_file(row)
     if result.ok and result.external_id:
         # The status was checked above, but `post_file` can run for 30
         # seconds and `resolve()` is free to win during it — so the link is
