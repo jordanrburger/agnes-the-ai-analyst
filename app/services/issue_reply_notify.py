@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from typing import Any
+from uuid import uuid4
 
 from app.notifications import clip_text, publish_notification
 from src.models.issue_reports import issue_ref
@@ -20,6 +21,10 @@ TRANSITION_EVENTS = {
 }
 
 
+PARTICIPANT_KIND = "issue_participant"
+ADDED_EVENT = "You were added to this report"
+
+
 def _payload(report: dict, event: str, event_key: str) -> dict:
     return {
         "kind": "issue_support_reply",
@@ -30,6 +35,27 @@ def _payload(report: dict, event: str, event_key: str) -> dict:
         "target_type": "issue_report",
         "target_id": report["id"],
     }
+
+
+def _for_participant(payload: dict, report: dict) -> dict:
+    return {**payload, "kind": PARTICIPANT_KIND, "url": f"/me/issues?scope=shared&report={report['id']}"}
+
+
+def _participants(report: dict) -> list[str]:
+    from src.issue_participants import may_see, participants_on
+
+    if not participants_on():
+        return []
+    people = issue_reports_repo().list_participants(report["id"])
+    return [p["user_id"] for p in people if p.get("active") and may_see(report, p["user_id"])]
+
+
+def notify_participant_added(report: dict, user_id: str) -> None:
+    try:
+        payload = _payload(report, ADDED_EVENT, f"issue_participant:{report['id']}:{user_id}:{uuid4().hex[:8]}")
+        publish_notification(user_id, _for_participant(payload, report))
+    except Exception:
+        logger.warning("participant notification dropped for issue %s", report.get("id"), exc_info=True)
 
 
 def reply_payload(report: dict, *, external_comment_id: str) -> dict:
@@ -70,5 +96,7 @@ def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
                 else reply_payload(report, external_comment_id=update["reply"])
             )
             publish_notification(report["created_by"], payload)
+            for participant in _participants(report):
+                publish_notification(participant, _for_participant(payload, report))
         except Exception:
             logger.warning("issue report notification dropped for issue %s", issue_id, exc_info=True)

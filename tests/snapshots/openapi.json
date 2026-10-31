@@ -55900,7 +55900,7 @@
       },
       "IssueDetail": {
         "additionalProperties": true,
-        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.",
+        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
         "properties": {
           "body": {
             "anyOf": [
@@ -56066,6 +56066,30 @@
               }
             ],
             "title": "Page Url"
+          },
+          "participant_history": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueParticipantEventView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant History"
+          },
+          "participants": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueParticipantsView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "removed_attachment_ids": {
             "anyOf": [
@@ -56237,6 +56261,259 @@
         "title": "IssueOut",
         "type": "object"
       },
+      "IssueParticipantAdd": {
+        "properties": {
+          "email": {
+            "description": "The email of a user of this instance.",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "IssueParticipantAdd",
+        "type": "object"
+      },
+      "IssueParticipantAdded": {
+        "properties": {
+          "added": {
+            "description": "False when the user already took part in the report.",
+            "title": "Added",
+            "type": "boolean"
+          },
+          "participant": {
+            "$ref": "#/components/schemas/IssueParticipantView"
+          }
+        },
+        "required": [
+          "added",
+          "participant"
+        ],
+        "title": "IssueParticipantAdded",
+        "type": "object"
+      },
+      "IssueParticipantEventView": {
+        "properties": {
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Email"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "event": {
+            "description": "`added`, `removed` (by someone else), `left` (the participant themselves), `skipped` (support listed someone this report did not take) or `not_on_ticket` (support has no account for them).",
+            "title": "Event",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a `skipped` person was not added: `not_a_user`, `limit` or `no_access`.",
+            "title": "Reason"
+          },
+          "source": {
+            "default": "agnes",
+            "title": "Source",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "user_id",
+          "at"
+        ],
+        "title": "IssueParticipantEventView",
+        "type": "object"
+      },
+      "IssueParticipantView": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By"
+          },
+          "added_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By Email"
+          },
+          "added_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "default": "agnes",
+            "description": "`agnes`, or `support_tracker` for someone support added.",
+            "title": "Source",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "you": {
+            "default": false,
+            "title": "You",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "user_id",
+          "added_at"
+        ],
+        "title": "IssueParticipantView",
+        "type": "object"
+      },
+      "IssueParticipantsView": {
+        "description": "Who takes part in the report besides the reporter, and what the caller may change.\n\n``can_invite`` and ``can_remove`` hold for the reporter, a responder of the report and an admin;\n``you`` marks the caller's own row, which they can always leave.",
+        "properties": {
+          "can_invite": {
+            "title": "Can Invite",
+            "type": "boolean"
+          },
+          "can_remove": {
+            "title": "Can Remove",
+            "type": "boolean"
+          },
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/IssueParticipantView"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people",
+          "max",
+          "can_invite",
+          "can_remove"
+        ],
+        "title": "IssueParticipantsView",
+        "type": "object"
+      },
       "IssueQueueEnvelope": {
         "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out.",
         "properties": {
@@ -56286,6 +56563,17 @@
               }
             ],
             "title": "Responder Queue"
+          },
+          "shared_with_me": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared With Me"
           },
           "truncated": {
             "anyOf": [
@@ -183820,9 +184108,91 @@
         ]
       }
     },
+    "/api/issues/shared": {
+      "get": {
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Needs participants on\n(`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.",
+        "operationId": "list_shared_issues_api_issues_shared_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Shared Issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}": {
       "get": {
-        "description": "One report and its comment thread \u2014 the reporter's own, one assigned to a responder group the caller is in, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
+        "description": "One report and its comment thread \u2014 the reporter's own, one assigned to a responder group the caller is in, one the caller takes part in, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
         "operationId": "get_issue_api_issues__issue_id__get",
         "parameters": [
           {
@@ -183959,7 +184329,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
+        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -184124,6 +184494,148 @@
           }
         },
         "summary": "Post Comment Upload",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/participants": {
+      "post": {
+        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`. Needs participants on (`404 not_found` otherwise).",
+        "operationId": "add_participant_api_issues__issue_id__participants_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueParticipantAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueParticipantAdded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Participant",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/participants/{participant}": {
+      "delete": {
+        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see. Needs\nparticipants on (`404 not_found` otherwise).",
+        "operationId": "remove_participant_api_issues__issue_id__participants__participant__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "participant",
+            "required": true,
+            "schema": {
+              "title": "Participant",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Participant",
         "tags": [
           "issues"
         ]

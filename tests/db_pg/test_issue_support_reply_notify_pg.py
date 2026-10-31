@@ -88,6 +88,31 @@ def test_a_support_reply_lands_in_the_reporters_inbox(env):
 
 
 @PG_ONLY
+def test_a_participant_gets_what_the_reporter_gets(env, monkeypatch):
+    from app import switches
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_participants" or real(name))
+    users_repo().create(id="colleague1", email="colleague@test.com", name="Colleague")
+    colleague = {"Authorization": f"Bearer {create_access_token('colleague1', 'colleague@test.com')}"}
+    report = env["report"]
+    r = env["c"].post(
+        f"/api/issues/{report['id']}/participants", json={"email": "colleague@test.com"}, headers=env["analyst"]
+    )
+    assert r.status_code == 200, r.text
+    assert _push(env, comments=[_comment("100")], status="resolved").status_code == 200
+
+    items = env["c"].get("/api/notifications", headers=colleague).json()["items"]
+    shared = [i for i in items if i["kind"] == "issue_participant"]
+    assert {i["body"] for i in shared} == {f"You were added to this report · #{report['number']}", _line("resolved")}
+    assert {i["url"] for i in shared} == {f"/me/issues?scope=shared&report={report['id']}"}
+    assert {i["reason"] for i in shared} == {"You take part in this report"}
+    assert [i["body"] for i in _inbox(env)] == [_line("resolved")]
+
+
+@PG_ONLY
 def test_waiting_for_the_reporter_says_so(env):
     assert _push(env, comments=[_comment("100")], status="awaiting_customer").status_code == 200
 

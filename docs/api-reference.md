@@ -4957,6 +4957,9 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/assigned
 - /api/issues/{issue_id}/resolve
 - /api/issues/{issue_id}/reassign
+- /api/issues/shared
+- /api/issues/{issue_id}/participants
+- /api/issues/{issue_id}/participants/{participant}
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
@@ -5245,6 +5248,30 @@ switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
 the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
 `issue_reassign`, hidden from `tools/list` while responder queues are off.
 See `docs/issue-reporting.md` (Responder queues).
+
+Participants, behind the `issue_participants` switch (all `404` while it is
+off). `POST /api/issues/{issue_id}/participants` with `{email}` adds a user of
+this instance to a report, by the reporter, a responder of the report or an
+admin, answering `{added, participant}` (`added: false` when they already take
+part); `403 cannot_add_participants` for anyone else who can see the report,
+`404 participant_user_not_found`, `409 participant_is_reporter`,
+`409 participant_cannot_see` (the report needs an access right they lack),
+`409 participants_full` past 20. `DELETE
+/api/issues/{issue_id}/participants/{participant}` (a user id, an email, or
+`me` to leave) answers `204`; removing someone else needs the reporter, a
+responder or an admin (`403 cannot_remove_participants`),
+`404 participant_not_found` when they take no part. A participant reads the
+report through `GET /api/issues/{issue_id}`, which carries `participants`
+(`people`, `max`, `can_invite`, `can_remove`) while the switch is on and, for
+responders and admins only, `participant_history`; comments with
+`author_kind: participant`. `GET /api/issues/shared` lists the reports the
+caller takes part in, as `/api/issues/mine` lists their own (audited
+`issue.shared_read`); `/api/issues/mine` says `shared_with_me: true` while the
+switch is on. Audited `issue.participant_added` and `issue.participant_removed`.
+CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
+MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
+`issue_participant_remove`, hidden from `tools/list` while the switch is off.
+See `docs/issue-reporting.md` (Participants).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships

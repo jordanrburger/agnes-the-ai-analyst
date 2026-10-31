@@ -1094,6 +1094,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
     "POST /api/issues/{issue_id}/resolve": "issue.resolved",
     "POST /api/issues/{issue_id}/reassign": "issue.reassigned",
+    "POST /api/issues/{issue_id}/participants": "issue.participant_added",
+    "DELETE /api/issues/{issue_id}/participants/{participant}": "issue.participant_removed",
     "PUT /api/admin/issue-triage/rubric": "issue.triage_rubric_saved",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
@@ -2579,6 +2581,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/issue-triage/history": "issue.triage_history_read",
     "GET /api/issues/assigned": "issue.responder_queue_read",
     "GET /api/issues/mine": "exempt:ui_support",
+    "GET /api/issues/shared": "issue.shared_read",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
@@ -3467,6 +3470,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_issue_triage_history": "issue.triage_history_read",
     "resolve_assigned_issue": "issue.resolved",
     "issue_reassign": "issue.reassigned",
+    "shared_issues_list": "issue.shared_read",
+    "issue_participant_add": "issue.participant_added",
+    "issue_participant_remove": "issue.participant_removed",
     # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the
     # underlying REST routes each tool self-calls (HTTP_POSTURE /
     # READ_POSTURE above, "-- app.api.artifacts / ... -- (spec 2026-09-15,

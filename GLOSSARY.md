@@ -1662,6 +1662,10 @@ _Avoid_: Transfer, forward, route (routing is what triage does)
 The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
 _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 
+**Participant**:
+A user of this instance who takes part in an issue report besides its reporter: they see it as the reporter does, reply on it and get its notifications, but do not resolve or reassign it.
+_Avoid_: Watcher, follower (a participant also replies), collaborator, CC, member (a member belongs to a group)
+
 **Triage Health**:
 The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.
 _Avoid_: Triage dashboard, triage stats

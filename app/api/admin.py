@@ -7785,6 +7785,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "support intake that takes relinks. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_participants": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_participants", False),
+            "hint": (
+                "The reporter, a responder or an admin adds other users to an issue report as participants: they "
+                "see it, reply on it and get its notifications, under Shared with me on My reports. At most 20 per "
+                "report. OFF by default. Takes effect on the next request."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),

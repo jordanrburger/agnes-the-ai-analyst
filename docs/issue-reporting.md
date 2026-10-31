@@ -847,6 +847,73 @@ the per-report history, so it is staff-only like them and never reaches the
 analyst tables. CLI: `agnes admin issue triage-history`; MCP:
 `admin_issue_triage_history`.
 
+## Participants: people besides the reporter
+
+Behind the `issue_participants` rollout switch (off by default). A
+**participant** is a user of this instance who takes part in a report besides
+its reporter. The reporter, a responder of the report or an admin adds one by
+email (`POST /api/issues/{id}/participants`, `agnes issue participants add`,
+MCP `issue_participant_add`, or the report's Participants section on `/me/issues`
+and the `/admin/issues` drawer); anyone else who can see the report gets
+`403 cannot_add_participants`. Only active users of this instance can be
+added (`404 participant_user_not_found`), never the reporter
+(`409 participant_is_reporter`), and on a report from a restricted page only
+someone who holds that page's access right (`409 participant_cannot_see`). A
+report takes at most 20 participants (`409 participants_full`). Adding someone
+already on the report answers `added: false`.
+
+**What a participant gets.** The report as the reporter sees it: its comments,
+the captured context (page, version, browser) and the screenshot, its files,
+and the same reply and status notifications the support tracker's pushes send
+the reporter, as kind `issue_participant` opening
+`/me/issues?scope=shared&report=<id>`, plus one when they are added. They reply
+on it as the reporter does: the same replies-closed rule applies, a reply is
+stored with `author_kind: participant`, and it may carry files. Their reports
+are listed under **Shared with me** on `/me/issues`
+(`GET /api/issues/shared`, `agnes issue shared`, MCP `shared_issues_list`).
+A participant does not resolve or reassign the report, and never gets its
+`triage` block or the participant history; those stay with responders and
+admins. While the switch is off a participant loses this access again;
+participants already added are kept and get it back when it is turned on.
+
+**The support tracker.** For a report the support tracker holds, a
+participant's reply goes to the ticket as `author_kind: "participant"` with
+their display name (their email when they have none), and reopens a resolved
+ticket as the reporter's does. Each add and removal made here is sent as
+`op: "participant"` (`action` `add` or `remove`, the person's email and
+display name, and on a remove the `external_participant_id` an earlier add
+answered), one person's changes in order and only once the report has a key,
+retried with backoff like the other operations (`issue_participant_sends`, the
+`support-sync` worker's participant phase). None is sent while a relink or a
+follow-up's rebind is unanswered. An answer `no_account` means the person is
+not on the ticket: it is recorded in the participant history as
+`not_on_ticket`. The tracker's own request participants arrive on each push
+as `participants` (the whole list): a listed person whose email is an active
+user of this instance becomes a participant (`source: support_tracker`, no
+send back), one the tracker dropped after listing them under that key is
+removed, and a listed email that is no user, or one past the limit of 20, is
+skipped and recorded once in the history as `skipped` (`not_a_user`,
+`limit`, or `no_access` for a report from a restricted page and a user without
+its right); the push answer names them in `skipped_participants`
+(`index`, `email`, `reason`). No user is ever created. While the switch is off
+the list is not applied and nobody is named back. A tracker comment
+whose author is a request participant arrives as `author_kind: "participant"`
+and shows as that person's comment.
+
+**Leaving and removing.** A participant leaves with
+`DELETE /api/issues/{id}/participants/me` (`agnes issue participants leave`);
+the reporter, a responder or an admin removes anyone with their user id or
+email (`agnes issue participants remove`, MCP `issue_participant_remove`). Every
+add, removal and leave is recorded in `issue_participant_events`, shown to the
+report's responders and admins as `participant_history` on
+`GET /api/issues/{id}` and as "Who was added and removed" in the Participants
+section.
+
+**Analyst tables.** With the switch on, `agnes_issues` and
+`agnes_issue_comments` also give a participant the rows of the reports they
+take part in, except reports from session analysis or a restricted page. The
+participant tables themselves are not exposed.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
@@ -855,7 +922,8 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_resolve`, and on the HTTP server `admin_issue_triage_health` and
 `admin_issue_triage_history` (listed only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
 `resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
-are on.
+are on; and `shared_issues_list`, `issue_participant_add` and
+`issue_participant_remove`, listed only while `issue_participants` is on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's
