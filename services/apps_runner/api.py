@@ -130,15 +130,6 @@ def _volume_owner(volume) -> str | None:
     return ((getattr(volume, "attrs", None) or {}).get("Labels") or {}).get(_APP_ID_LABEL)
 
 
-def _remove_container_if_present(client, name: str) -> None:
-    import docker.errors
-
-    try:
-        client.containers.get(name).remove(force=True)
-    except docker.errors.NotFound:
-        pass
-
-
 def _remove_cache_volume(client, slug: str) -> bool:
     import docker.errors
 
@@ -149,9 +140,20 @@ def _remove_cache_volume(client, slug: str) -> bool:
     return True
 
 
-def _ensure_cache_volume(client, spec: dict) -> None:
-    """Create the per-app cache volume if missing, and chown it to the
-    runtime image's non-root ``app`` user.
+def _reusable_cache_volume(client, spec: dict):
+    import docker.errors
+
+    try:
+        volume = client.volumes.get(spec["cache_volume"])
+    except docker.errors.NotFound:
+        return None, False
+    owner = (spec.get("labels") or {}).get(_APP_ID_LABEL)
+    return volume, owner is None or _volume_owner(volume) == owner
+
+
+def _create_cache_volume(client, spec: dict) -> None:
+    """Create the per-app cache volume and chown it to the runtime image's
+    non-root ``app`` user.
 
     A fresh Docker named volume is created empty and root-owned. Nothing is
     baked into the image at ``/home/app/.cache`` for Docker to inherit
@@ -162,29 +164,17 @@ def _ensure_cache_volume(client, spec: dict) -> None:
     container using the *same* allowlisted runtime image (no new image
     dependency, no change to the app container's own non-root ``user``).
     """
-    import docker.errors
-
     name = spec["cache_volume"]
     owner = (spec.get("labels") or {}).get(_APP_ID_LABEL)
-    try:
-        volume = client.volumes.get(name)
-    except docker.errors.NotFound:
-        volume = None
-    if volume is not None:
-        if owner is None or _volume_owner(volume) == owner:
-            return
-        _remove_container_if_present(client, spec["name"])
-        volume.remove(force=True)
-    with admission(client, "64m"):
-        client.volumes.create(name, labels={_APP_ID_LABEL: owner} if owner else None)
-        client.containers.run(
-            spec["image"],
-            entrypoint=["chown", "-R", _CACHE_VOLUME_OWNER, "/cache"],
-            user="0:0",
-            volumes={name: {"bind": "/cache", "mode": "rw"}},
-            remove=True,
-            **helper_memory_options("64m"),
-        )
+    client.volumes.create(name, labels={_APP_ID_LABEL: owner} if owner else None)
+    client.containers.run(
+        spec["image"],
+        entrypoint=["chown", "-R", _CACHE_VOLUME_OWNER, "/cache"],
+        user="0:0",
+        volumes={name: {"bind": "/cache", "mode": "rw"}},
+        remove=True,
+        **helper_memory_options("64m"),
+    )
 
 
 def _resolve_host_path(container_path: str) -> str:
@@ -338,10 +328,16 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
         attrs = getattr(existing_nets[0], "attrs", None) or {}
         if not attrs.get("Internal"):
             raise HTTPException(status_code=400, detail="network_not_internal")
-    _ensure_cache_volume(client, spec)
+    cache_volume, reusable = _reusable_cache_volume(client, spec)
+    if cache_volume is None:
+        with admission(client, "64m"):
+            _create_cache_volume(client, spec)
     with admission(client, spec["mem_limit"], replace_name=spec["name"]) as old:
         if old is not None:
             old.remove(force=True)
+        if cache_volume is not None and not reusable:
+            cache_volume.remove(force=True)
+            _create_cache_volume(client, spec)
         client.containers.run(
             spec["image"],
             name=spec["name"],

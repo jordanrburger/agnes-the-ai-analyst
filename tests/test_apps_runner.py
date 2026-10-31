@@ -1,3 +1,5 @@
+import contextlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -76,7 +78,7 @@ class FakeDocker:
         name = kw.get("name")
         if name is None:
             # Anonymous, synchronous fixup container (e.g. the cache-volume
-            # chown in `_ensure_cache_volume`) — nothing to track by name.
+            # chown in `_create_cache_volume`) — nothing to track by name.
             return None
         c = FakeContainer(name)
         self.by_name[name] = c
@@ -562,4 +564,28 @@ def test_stop_recreate_keeps_the_cache_volume(client):
     r = c.post("/apps/s/stop", headers=TOKEN, json={"mode": "recreate"})
 
     assert r.json() == {"status": "removed"}
+    assert fake.volumes.names == {"agnes-dataapp-cache-s"}
+
+
+def test_up_keeps_the_running_app_when_the_replacement_is_not_admitted(client, monkeypatch):
+    from fastapi import HTTPException
+
+    from services.apps_runner import api
+
+    c, fake, tmp = client
+    fake.volumes.labels["agnes-dataapp-cache-s"] = {}
+    running = FakeContainer("agnes-dataapp-s")
+    fake.by_name["agnes-dataapp-s"] = running
+
+    @contextlib.contextmanager
+    def refuse(*a, **kw):
+        raise HTTPException(status_code=503, detail="host_memory_capacity_exceeded")
+        yield
+
+    monkeypatch.setattr(api, "admission", refuse)
+
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    assert r.status_code == 503
+    assert not running.removed
     assert fake.volumes.names == {"agnes-dataapp-cache-s"}
