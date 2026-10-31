@@ -306,20 +306,39 @@ def test_a_passage_comment_accepts_text_a_script_renders(svc):
     assert exc.value.code == "anchor_not_found"
 
 
-def test_final_freezes_versions(svc):
+@pytest.mark.parametrize("redesign_enabled", [False, True])
+def test_final_version_editing_follows_rollout_without_changing_status(svc, monkeypatch, redesign_enabled):
+    from app import switches
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, **kwargs: redesign_enabled if name == "artifact_settings_redesign" else original(name, **kwargs),
+    )
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
-    with pytest.raises(ArtifactError) as exc:
-        svc.submit_version(
-            actor=U1,
-            artifact_id=pub["id"],
-            content={"html": "<p>b</p>"},
-            note=None,
-            base_version=1,
-            title=None,
-            design_system_ref=None,
-        )
-    assert exc.value.code == "finalized"
+    publish = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": {"html": "<p>b</p>"},
+        "note": None,
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+    }
+    if redesign_enabled:
+        svc.submit_version(**publish)
+        assert svc.repo.get(pub["id"])["head_version"] == 2
+        assert svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)["head_version"] == 1
+        assert svc.set_head(actor=U1, artifact_id=pub["id"], mode="latest")["head_version"] == 2
+        svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+        assert [row["number"] for row in svc.repo.list_versions(pub["id"], states=("live",))] == [2]
+    else:
+        with pytest.raises(ArtifactError) as exc:
+            svc.submit_version(**publish)
+        assert exc.value.code == "finalized"
+    assert svc.repo.get(pub["id"])["status"] == "final"
 
 
 def test_a_final_artifact_still_takes_comments_and_replies(svc):

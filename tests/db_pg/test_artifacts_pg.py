@@ -671,9 +671,12 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     finally:
         page_service.artifacts.limits["max_live_versions"] = maximum
     with repo.engine.connect() as conn:
-        assert conn.execute(
-            sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id"), {"id": parent["id"]}
-        ).scalar_one() == 0
+        assert (
+            conn.execute(
+                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id"), {"id": parent["id"]}
+            ).scalar_one()
+            == 0
+        )
     live = page_service.create(actor=actor, artifact_id=parent["id"], title="Published", markdown="Keep this")
 
     class InterruptedStore(FakeObjectStore):
@@ -720,14 +723,24 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     assert page_service.repo.get(parent["id"], pending["In flight"]) is not None
     assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=live["id"])["content"] == "Keep this"
     assert {row["object_key"] for row in repo.pending_blob_deletions()} == {
-        expired[0]["html_key"], expired[0]["source_key"]
+        expired[0]["html_key"],
+        expired[0]["source_key"],
     }
 
 
-def test_pages_have_independent_versions_and_preserve_live_objects(page_service, repo):
+@pytest.mark.parametrize("status", ["draft", "final"])
+def test_pages_have_independent_versions_and_preserve_live_objects(page_service, repo, monkeypatch, status):
+    from app import switches
     from src.artifacts.errors import BaseNotHead
 
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, **kwargs: True if name == "artifact_settings_redesign" else original(name, **kwargs),
+    )
     parent = _mk(repo)
+    repo.update_settings(parent["id"], status=status)
     actor = {"id": "u1"}
     first = page_service.create(actor=actor, artifact_id=parent["id"], title="Research", markdown="# Research\nFirst")
     second = page_service.create(actor=actor, artifact_id=parent["id"], title="Plan", markdown="# Plan\nSecond")
@@ -747,6 +760,7 @@ def test_pages_have_independent_versions_and_preserve_live_objects(page_service,
     )
     assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=second["id"])["version"] == 2
     assert repo.get(parent["id"])["head_version"] is None
+    assert repo.get(parent["id"])["status"] == status
     assert set(page_service.artifacts.store.objects) <= repo.all_referenced_keys()
 
 

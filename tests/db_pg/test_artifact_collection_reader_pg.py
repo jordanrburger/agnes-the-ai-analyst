@@ -54,8 +54,11 @@ def _change(svc, principal, state, members):
     )
 
 
-def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(collection):
+@pytest.mark.parametrize("status", ["draft", "final"])
+def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(collection, status):
     svc, principal = collection
+    with svc.repo.engine.begin() as conn:
+        conn.execute(sa.update(Artifact).where(Artifact.id == "collection").values(status=status))
     before = svc.curation(user=principal, artifact_id="collection")
     svc.put_member(user=principal, artifact_id="collection", member_artifact_id="visible")
     current = svc.curation(user=principal, artifact_id="collection")
@@ -75,6 +78,7 @@ def test_atomic_curation_rejects_stale_legacy_changes_and_preserves_noops(collec
     assert _change(svc, principal, changed, changed["members"])["revision"] == changed["revision"]
     svc.remove_member(user=principal, artifact_id="collection", member_artifact_id="visible")
     assert svc.curation(user=principal, artifact_id="collection")["revision"] == changed["revision"] + 1
+    assert svc.artifacts.get("collection")["status"] == status
 
 
 @pytest.mark.parametrize("unavailable", ["revoked", "trashed"])

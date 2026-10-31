@@ -539,6 +539,14 @@ invalid_level`). The server reconciles `artifact_grants` to exactly that
 end state, so removing a group also clears any Commenter/Editor role it
 held. The group picker offers the groups the caller may share into.
 
+### Focused settings and live lifecycle
+
+With `features.artifact_settings_redesign` enabled, the artifact menu opens a focused Settings panel for Lifecycle, For readers and Ask Agnes. Each form keeps its own explicit Save and closing or switching a dirty section requires discarding its pending edits. The current sharing summary and Share menu open the same sharing dialog directly. Its separate Save groups, Save people, Save link access and Save comment rules actions identify their scope; saving groups keeps the dialog open and never discards another section's draft. An empty group picker does not hide the independent sharing controls.
+
+Mark as final records that the current published version has completed a creation phase. It does not publish a working copy or change the audience. Final remains editable: new versions, Pages, version selection and collection curation keep their usual permission and concurrency checks without requiring reopening as Draft. Changes do not silently reset Final to Draft. Final is neither approval nor a snapshot of live data; publishing still follows the current-version policy. With the switch off, existing Final content protection remains in force.
+
+An owner webhook can explicitly subscribe to `final` while this feature is enabled. A committed Draft-to-Final transition queues an existing signed `artifact.changed` delivery with `kinds: ["final"]`, `status: "final"` and the `version_number` captured at that transition. Re-saving Final or publishing a later update does not repeat the phase-completion event. Existing `version` subscriptions can observe later updates. Defaults are unchanged, and ordinary reader watches do not subscribe to this event. Deliveries use the existing best-effort enqueue and retry pipeline; consumers must deduplicate by event identity and fetch the specified version rather than assume the head is unchanged. No Library or external catalog publisher is installed by enabling the feature.
+
 **Removing is always allowed; adding is limited.** A group the caller cannot
 share into — one an Admin or a previous owner added, that the owner is not a
 member of — is *foreign*. The owner may always take it away: its row on the

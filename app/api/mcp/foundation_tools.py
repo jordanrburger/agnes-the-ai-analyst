@@ -13338,7 +13338,7 @@ def register_foundation_tools(
     async def artifact_webhook_add(
         artifact_id: str,
         url: str,
-        events: list[Literal["read", "version", "comment", "expiry"]] | None = None,
+        events: list[Literal["read", "version", "comment", "expiry", "final"]] | None = None,
         header_name: str | None = None,
         header_value: str | None = None,
     ) -> dict:
@@ -13355,7 +13355,10 @@ def register_foundation_tools(
             events:         Which change kinds to subscribe to. Defaults to
                              ``read``, ``version``, ``comment`` (a comment of
                              either kind, or a change to one); ``expiry``
-                             (opt-in) adds the scheduled expiry reminder.
+                             (opt-in) adds the scheduled expiry reminder. ``final``
+                             (opt-in, when focused artifact settings are enabled)
+                             notifies a Draft-to-Final creation-phase completion
+                             and identifies the current published version.
             header_name, header_value: One request header (``Authorization`` or
                              ``X-<Name>``) the receiver needs, added to every
                              delivery and test send alongside the signature.

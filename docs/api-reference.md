@@ -5968,6 +5968,19 @@ after `agent_api.webhook_max_failures` (default 5, shared knob with agent
 webhooks) consecutive delivery failures; the owner's own `DELETE` is the
 only way to remove the row.
 
+With `features.artifact_settings_redesign` enabled, `final` is an additional
+opt-in owner-webhook event. Defaults stay unchanged. A committed explicit
+Draft-to-Final transition queues `kinds: ["final"]`, `status: "final"` and
+`version_number` identifying the current published version at the transition.
+Re-saving Final or publishing an update while already Final does not repeat
+the event. The feature leaves Final content editable; ordinary permissions,
+concurrency, version-author and data-review gates still apply. The existing
+signed delivery and retry pipeline is best effort: consumers deduplicate by
+`event_id` and fetch the specified version. Reader watches do not receive it.
+CLI: `agnes artifact webhook add <id> --url <receiver> --events final`;
+MCP: `artifact_webhook_add(events=["final"])`. This adds no automatic
+Library or external-catalog publication.
+
 ### `/api/admin/product-events` — Product events
 
 Every instance records what people and agents do (metadata only, never content) in its own `product_events` table and, once an admin turns reporting on, sends it in JSON batches to one HTTPS receiver. Postgres-only: on an instance still on the DuckDB app-state backend every route below answers the typed `501 requires_postgres_backend`. Admin routes (`app/api/admin_product_events.py`) are `require_admin`; the reporting route for the local MCP bridge is `app/api/me_product_events.py`. Reporting is the `product_events` switch plus the `product_events` section of `/admin/server-config`; the two credentials are the vault rows set below.

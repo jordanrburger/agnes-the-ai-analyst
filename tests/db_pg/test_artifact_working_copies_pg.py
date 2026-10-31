@@ -257,7 +257,16 @@ def test_a_pinned_head_seeds_from_the_newest_live_version_and_says_so(env):
     )
 
 
-def test_final_and_trashed_artifacts_keep_the_text_but_refuse_publishing(env):
+@pytest.mark.parametrize("redesign_enabled", [False, True])
+def test_final_editing_follows_rollout_and_trash_still_refuses_publishing(env, monkeypatch, redesign_enabled):
+    from app import switches
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: redesign_enabled if name == "artifact_settings_redesign" else original(name),
+    )
     c, owner = env["c"], env["owner"]
     pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
     wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
@@ -266,9 +275,17 @@ def test_final_and_trashed_artifacts_keep_the_text_but_refuse_publishing(env):
     saved = _save(env, wc, markdown="# Memo\n\nedit while final")
     assert saved.status_code == 200, saved.text
     wc = saved.json()
-    assert _publish(env, wc).json()["detail"]["error"] == "finalized"
+    published = _publish(env, wc)
     existing = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner)
-    assert existing.status_code == 409 and existing.json()["detail"]["error"] == "finalized"
+    if redesign_enabled:
+        assert published.status_code == 200, published.text
+        assert published.json()["head_version"] == 2
+        assert existing.status_code == 200, existing.text
+        wc = existing.json()
+        assert c.get(f"/api/artifacts/{pub['id']}", headers=owner).json()["status"] == "final"
+    else:
+        assert published.json()["detail"]["error"] == "finalized"
+        assert existing.status_code == 409 and existing.json()["detail"]["error"] == "finalized"
 
     assert c.patch(f"/api/artifacts/{pub['id']}", json={"status": "draft"}, headers=owner).status_code == 200
     assert c.delete(f"/api/artifacts/{pub['id']}", headers=owner).status_code == 204

@@ -202,12 +202,13 @@ class WorkingCopies:
 
     def _editable_artifact(self, user: Any, artifact_id: str) -> tuple[dict, str]:
         from app.artifacts.access import at_least, effective_level
+        from app.switches import switch_value
 
         artifact = self.artifact_repo.get(artifact_id)
         level = effective_level(user, artifact) if artifact else None
         if artifact is None or level is None:
             raise NotFound("no such artifact")
-        if artifact["status"] == "final":
+        if artifact["status"] == "final" and not switch_value("artifact_settings_redesign"):
             raise Finalized(
                 "this artifact is final: versions and content are frozen",
                 hint="reopen it as a draft to edit it",
@@ -630,4 +631,4 @@ def working_copies() -> WorkingCopies:
     return WorkingCopies(artifact_working_copies_repo(), service, artifacts_repo(), artifacts_config())
 
 
-__all__ = ["OMITTED", "page_title", "WorkingCopies", "mode_of", "publish_token", "switch_on", "working_copies"]
+__all__ = ["OMITTED", "WorkingCopies", "mode_of", "page_title", "publish_token", "switch_on", "working_copies"]

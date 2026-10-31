@@ -1065,6 +1065,7 @@ def llms_txt() -> Response:
     to know what it is holding. The machine-readable twin is ``/context``.
     """
     from app.instance_config import get_public_url
+    from app.switches import switch_value
 
     base = _host_origin()
     main = get_public_url().rstrip("/")
@@ -1169,8 +1170,8 @@ Before publishing a version (Editors): read /meta and /versions, send the
 `base_version` you worked from (a base that is no longer the latest version
 is refused with 409 base_not_head: re-read, re-apply, publish), always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
-what the artifacts list shows and searches), and stop if the artifact's
-status is "final" (its versions are frozen).
+what the artifacts list shows and searches).
+{"Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the Final status." if switch_value("artifact_settings_redesign") else 'Stop if the artifact status is "final" (its versions are frozen).'}
 """
     response = PlainTextResponse(body)
     apply_chrome_headers(response)

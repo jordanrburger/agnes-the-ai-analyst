@@ -157,10 +157,9 @@ READ_WINDOW_SECONDS = 900
 #: (``app.worker.kinds_artifact_expiry``) sends ``kinds:
 #: ["expiry.expiring"|"expiry.expired"]``; it never goes through
 #: :meth:`ArtifactsService.notify_changed`.
-WEBHOOK_EVENTS = ("read", "version", "comment", "expiry")
+WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final")
 
 #: What a webhook created without an explicit ``events`` list subscribes to:
-#: every kind EXCEPT ``expiry``, which is opt-in only (spec 2026-09-26 §1).
 #: The CLI (``agnes artifact webhook add``) and the MCP tool
 #: (``artifact_webhook_add``) default to the same list.
 DEFAULT_WEBHOOK_EVENTS = ("read", "version", "comment")
@@ -2048,9 +2047,18 @@ class ArtifactsService:
         for a signed-in person, only with ``include_identity`` on).
         """
         if "status" in patch or "expires_at" in patch or "expiry_reminder_days" in patch:
+            from app.switches import switch_value
+
             with self.repo.engine.begin() as conn:
                 current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
                 resulting_status = patch.get("status", current.get("status"))
+                became_final = (
+                    patch.get("status") == "final"
+                    and current.get("status") == "draft"
+                    and switch_value("artifact_settings_redesign")
+                )
+                if became_final and current.get("head_version") is None:
+                    raise InvalidState("Publish a version before marking this artifact Final")
                 if patch.get("expires_at") is not None and resulting_status != "final":
                     raise ArtifactError(
                         "expiry_requires_final",
@@ -2099,6 +2107,11 @@ class ArtifactsService:
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
+            if became_final:
+                try:
+                    self.notify_changed(artifact_id, "final", version_number=current.get("head_version"))
+                except Exception:
+                    log.exception("artifacts: could not enqueue final webhooks for artifact=%s", artifact_id)
             self._events_committed()
             if revision_bump:
                 _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
@@ -3320,8 +3333,15 @@ class ArtifactsService:
         header = auth_header_module.parse_request(auth_header) if auth_header is not None else None
         if events is None:
             events = list(DEFAULT_WEBHOOK_EVENTS)
-        if not events or not isinstance(events, list) or any(e not in WEBHOOK_EVENTS for e in events):
-            raise InvalidContent(f"events must be a non-empty subset of {', '.join(WEBHOOK_EVENTS)}")
+        from app.switches import switch_value
+
+        allowed_events = (
+            WEBHOOK_EVENTS
+            if switch_value("artifact_settings_redesign")
+            else tuple(event for event in WEBHOOK_EVENTS if event != "final")
+        )
+        if not events or not isinstance(events, list) or any(e not in allowed_events for e in events):
+            raise InvalidContent(f"events must be a non-empty subset of {', '.join(allowed_events)}")
         try:
             validate_and_resolve = self._webhook_url_validator()
             validate_and_resolve(url)
@@ -3485,7 +3505,9 @@ class ArtifactsService:
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 
-    def notify_changed(self, artifact_id: str, kind: str, *, comment_author: str | None = None) -> None:
+    def notify_changed(
+        self, artifact_id: str, kind: str, *, comment_author: str | None = None, version_number: int | None = None
+    ) -> None:
         """Fan out one ``artifact.changed`` notification to every active
         webhook subscribed to ``kind`` (spec §3).
 
@@ -3504,7 +3526,13 @@ class ArtifactsService:
         # reaches watchers.
         if kind not in WEBHOOK_EVENTS or kind == "expiry":
             return
-        self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
+        if kind == "final":
+            from app.switches import switch_value
+
+            if not switch_value("artifact_settings_redesign"):
+                return
+        else:
+            self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
         try:
             webhooks = [
                 w for w in self.webhooks.list(artifact_id) if w.get("active") and kind in (w.get("events") or [])
@@ -3529,6 +3557,8 @@ class ArtifactsService:
                 "ts": ts,
                 "event_id": prefixed("evt"),
             }
+            if kind == "final":
+                body.update(status="final", version_number=version_number)
             try:
                 jobs.enqueue("artifact-webhook-deliver", {"webhook_id": webhook["id"], "body": body})
             except Exception:
@@ -4169,7 +4199,9 @@ class ArtifactsService:
 
     @staticmethod
     def _refuse_if_finalized(artifact: dict) -> None:
-        if artifact["status"] == "final":
+        from app.switches import switch_value
+
+        if artifact["status"] == "final" and not switch_value("artifact_settings_redesign"):
             raise Finalized(
                 "this artifact is final: versions and content are frozen",
                 hint="set status back to draft to reopen it",

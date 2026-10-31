@@ -319,8 +319,9 @@ Some documents cannot be edited here without risking changes you did not make:
 documents with HTML written inside the text, footnotes, or special-character
 codes such as `&copy;`. {{ brand }} says so before you can change anything, and you
 can edit them with {{ brand }} instead. Diagrams (` ```mermaid `) and whole HTML blocks are
-shown as locked blocks and kept exactly as written. A **Final** artifact cannot
-be edited; reopen it as a draft first.
+shown as locked blocks and kept exactly as written. Where focused artifact
+settings are enabled, a **Final** artifact remains editable and updates retain
+its Final status. Otherwise, reopen it as Draft before editing.
 
 ## Let an agent edit content
 
@@ -662,10 +663,26 @@ version is published but the link still shows the pinned one, and moves the
 pin only if you ask. If a comment cannot be opened (for example, it was
 withdrawn meanwhile), the chat simply opens with its usual starter question.
 
-When the document is agreed, set its lifecycle to **Final**: readers see a
-Final badge and its content and versions are frozen; comments stay open
-unless you limit who can comment. **Draft** is for work
-in progress.
+When the content is ready for use, **Final** records that a creation phase is
+complete. **Draft** means work in progress; neither status controls who can
+read it. Sharing, comments and live-data permissions are separate.
+
+Where focused artifact settings are enabled, open **Settings** from the
+artifact menu to configure **Lifecycle**, **For readers** and **Ask {{ brand }}**.
+Each section has its own Save. Closing with unsaved changes asks whether to
+discard them. Hiding a reader-menu shortcut never removes its permissions.
+
+**Mark as final** applies to the current published version, not an unpublished
+working copy. It remains a living artifact: you can edit it, publish updates
+and organize its Pages or collection members without reopening it as Draft.
+The status stays Final unless you explicitly change it. Without this feature,
+the existing Final content protection remains in effect.
+
+Under **Webhooks**, **Marked as final** can notify a receiver when Draft first
+becomes Final. The notification names the version at that moment. Saving the
+same status again does not repeat it; choose **New version** too if the receiver
+should react to later updates. This is an integration hook, not automatic
+publication to the Library or an external catalog.
 
 ## Decisions
 
@@ -1409,7 +1426,8 @@ is kept, and you can still clear it.
   artifact, so bookmarks and shared links keep working.
 - **Say which version you mean.** When you ask for feedback, point people at
   the version number, and close the loop by marking comments addressed.
-- **Mark it Final** once agreed to freeze the content. To stop comments too,
+- **Mark it Final** when the current published version is ready for use. With
+  focused artifact settings enabled, later updates remain possible. To stop comments too,
   limit who can comment in the sharing settings.
 - **Prefer live data over pasted numbers** for anything people will check
   again next week, and say in the document when the data was refreshed.

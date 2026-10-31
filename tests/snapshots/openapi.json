@@ -15875,6 +15875,11 @@
             "description": "Editors only: the reminder agent's slug.",
             "title": "Remind Agent Ref"
           },
+          "settings_redesign_enabled": {
+            "default": false,
+            "title": "Settings Redesign Enabled",
+            "type": "boolean"
+          },
           "shared_groups": {
             "items": {
               "$ref": "#/components/schemas/ArtifactSharedGroup"

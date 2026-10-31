@@ -41,7 +41,7 @@ export function PeopleGrants({ client, artifactId, state, onDirtyChange }: Peopl
   const save = useMutation({
     mutationFn: () => client.setPeople(artifactId, peopleBody(people)),
     onSuccess: () => {
-      toast.success('Access saved')
+      toast.success('People access saved')
       setDirty(false)
       void queryClient.invalidateQueries({ queryKey: KEYS.share(artifactId) })
     },

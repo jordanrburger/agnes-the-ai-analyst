@@ -45,7 +45,7 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None) -> EditEn
         return None
     if not bool(switch_value("artifact_web_editor")):
         return None
-    if artifact.get("status") == "final":
+    if artifact.get("status") == "final" and not switch_value("artifact_settings_redesign"):
         return EditEntry(state="final")
     try:
         route, reason = working_copies().edit_route(human_id(user), artifact)

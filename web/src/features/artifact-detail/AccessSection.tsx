@@ -1,7 +1,7 @@
 import { Badge, Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Note } from '../../patterns'
+import { Note, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { ApiClient } from '../../api/client'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -20,6 +20,9 @@ export interface AccessSectionProps {
   publicLinks: boolean
   canShare: boolean
   canEditRules: boolean
+  showPeopleSummary?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 const membersText = (members: number | null | undefined) =>
@@ -35,15 +38,28 @@ export function AccessSection({
   publicLinks,
   canShare,
   canEditRules,
+  showPeopleSummary = false,
+  open: controlledOpen,
+  onOpenChange,
 }: AccessSectionProps) {
   const queryClient = useQueryClient()
-  const [open, setOpen] = useState(false)
+  const [localOpen, setLocalOpen] = useState(false)
+  const open = controlledOpen ?? localOpen
+  const setOpen = (next: boolean) => {
+    setLocalOpen(next)
+    onOpenChange?.(next)
+  }
   const [extraDirty, setExtraDirty] = useState(false)
   const reach = reachChoices(brand, true).find((c) => c.value === reachOf(artifact, publicLinks))
   const shareable = useQuery({
     queryKey: KEYS.shareGroups,
     queryFn: () => client.shareGroups(),
     enabled: canShare,
+  })
+  const people = useQuery({
+    queryKey: KEYS.share(artifact.id),
+    queryFn: () => client.shareState(artifact.id),
+    enabled: canShare && showPeopleSummary,
   })
   const foreign = (group: SharedGroup) =>
     canShare &&
@@ -53,7 +69,7 @@ export function AccessSection({
   const remove = useMutation({
     mutationFn: (groupId: string) => client.removeGroup(artifact.id, groupId),
     onSuccess: () => {
-      toast.success('Access saved')
+      toast.success('Group access saved')
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
   })
@@ -111,6 +127,38 @@ export function AccessSection({
           <strong>Editor</strong> — publishes new versions and changes settings.
         </p>
       </div>
+      {canShare && showPeopleSummary && (
+        <div className="tw:flex tw:flex-col tw:gap-1">
+          <p className="tw:m-0 tw:font-semibold">People with access</p>
+          {people.data ? (
+            people.data.users?.length ? (
+              <p className="tw:m-0">
+                {people.data.users.length === 1
+                  ? '1 person has direct access.'
+                  : `${people.data.users.length} people have direct access.`}
+              </p>
+            ) : (
+              <p className="tw:m-0 tw:text-muted-foreground">
+                Not shared with any person directly yet.
+              </p>
+            )
+          ) : people.isError ? (
+            <Note tone="danger" role="alert">
+              Could not load the people with access.{' '}
+              <Button variant="secondary" size="small" onClick={() => void people.refetch()}>
+                Try again
+              </Button>
+            </Note>
+          ) : (
+            <StateView state="loading" message="Loading people…" />
+          )}
+          <div>
+            <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
+              Manage people
+            </Button>
+          </div>
+        </div>
+      )}
       <div className="tw:flex tw:flex-col tw:gap-1">
         <p className="tw:m-0 tw:font-semibold">Who can open the link</p>
         <p className="tw:m-0">
@@ -136,7 +184,7 @@ export function AccessSection({
           </Button>
         </div>
       )}
-      {open && (
+      {canShare && open && (
         <ShareDialog
           api={api}
           request={{
@@ -151,7 +199,6 @@ export function AccessSection({
           }}
           onDeclinesSeen={() => undefined}
           onSaved={() => {
-            setOpen(false)
             void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
           }}
           extra={
