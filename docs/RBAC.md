@@ -460,6 +460,19 @@ The `path_template` argument is a Python format string resolved against the requ
 
 Admin short-circuits both helpers — admins never need explicit grants.
 
+### Admin routes and feature switches
+
+An admin route checks that the caller is an admin before it checks the
+route's feature switch. A non-admin gets `403` whether the feature is on or
+off, so an admin route never tells them which features are switched off; an
+admin gets the feature-off answer (`404 <feature>_disabled`, or
+`409 feature_disabled`). Put `Depends(require_admin)` first in the route's
+`dependencies`, or serve the admin routes of a feature from an admin router
+whose dependencies start with it; a router-level feature gate resolves before
+anything the route declares.
+`tests/test_route_auth_guard.py::test_admin_check_resolves_before_feature_gates_on_admin_routes`
+fails when anything other than authentication resolves before the admin check.
+
 ### Exists but not shared: what a refused caller learns
 
 A member who opens a table, data package, memory domain or data app that
