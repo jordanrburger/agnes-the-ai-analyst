@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from './quickFilter'
 import './patterns.css'
 import { Segmented } from './Segmented'
+import { StateView } from './StateView'
 
 export type RowValues = Readonly<Record<string, string>>
 
@@ -287,8 +288,8 @@ export function EditableRows<R>({
   const invalid = shown ? errorCount(shown) : 0
   return (
     <div className="editable-rows">
-      {search && (entries.length > QUICK_FILTER_THRESHOLD || search.value.trim()) && <SearchInput aria-label={`Find ${label.toLowerCase()}`} placeholder="Find a row" value={search.value} onValueChange={search.onChange} />}
-      {search && !entries.some(({ row, values }) => matchesAllTerms(search.searchText(row, values), search.value)) && <div className="editable-rows__empty">No rows match. Clear the search to see every row.</div>}
+      {search && (entries.length > QUICK_FILTER_THRESHOLD || search.value.trim()) && <SearchInput type="search" disableDebounce aria-label={`Find ${label.toLowerCase()}`} placeholder="Find a row" value={search.value} onValueChange={search.onChange} />}
+      {search && entries.length > 0 && !entries.some(({ row, values }) => matchesAllTerms(search.searchText(row, values), search.value)) && <StateView state="nothing_found" message="No rows match. Clear the search to see every row." action={<Button variant="secondary" onClick={() => search.onChange('')}>Clear search</Button>} />}
       {entries.length === 0 ? (
         <div className="editable-rows__empty">{empty}</div>
       ) : (

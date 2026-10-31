@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { EditableRows, type EditableColumn, type EditableRowsProps } from './EditableRows'
 
@@ -359,5 +360,34 @@ describe('EditableRows add, remove, select and toggle', () => {
         values: { name: 'contains', from: 'order', evidence: 'false' },
       },
     ])
+  })
+})
+
+
+describe('EditableRows filtered drafts', () => {
+  it('clears a search without losing hidden edits or bypassing whole-draft validation', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const rows = Array.from({ length: 8 }, (_, index) => ({ name: `record${index + 1}`, suggested: '' }))
+    function FilteredRows() {
+      const [search, setSearch] = useState('')
+      return <EditableRows label="Records" rows={rows} rowKey={(row) => row.name} rowLabel={(row) => row.name} columns={[{ id: 'text', header: 'Value', kind: 'text', validate: (value) => value.trim() ? undefined : 'Enter a value.' }]} initial={(row) => ({ text: row.name })} search={{ value: search, onChange: setSearch, searchText: (row) => row.name }} onSubmit={onSubmit} submitLabel="Save draft" />
+    }
+    render(<FilteredRows />)
+    const user = userEvent.setup()
+    await user.clear(screen.getByRole('textbox', { name: 'Value for record8' }))
+    await user.type(screen.getByRole('textbox', { name: 'Value for record1' }), '-edited')
+    const search = screen.getByRole('searchbox', { name: 'Find records' })
+    await user.type(search, 'missing')
+    expect(screen.queryByRole('textbox', { name: 'Value for record1' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(screen.getByRole('textbox', { name: 'Value for record1' })).toHaveValue('record1-edited')
+    await user.type(search, 'record1')
+    await user.click(screen.getByRole('button', { name: 'Save draft' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+    await user.clear(search)
+    await user.type(screen.getByRole('textbox', { name: 'Value for record8' }), 'retained')
+    await user.type(search, 'record1')
+    await user.click(screen.getByRole('button', { name: 'Save draft' }))
+    expect(onSubmit).toHaveBeenCalledWith(rows.map((row) => ({ row, values: { text: row.name === 'record1' ? 'record1-edited' : row.name === 'record8' ? 'retained' : row.name } })))
   })
 })
