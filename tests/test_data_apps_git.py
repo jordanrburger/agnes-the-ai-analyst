@@ -584,33 +584,28 @@ class TestDataAppsGitHttp:
     @pytest.mark.parametrize("kind", ["linked", "external", "draft"])
     def test_a_leftover_repository_is_not_served_for_a_row_agnes_does_not_host(self, data_apps_git_env, kind):
         from src.data_apps.git_repos import init_app_repo
-        from src.db import get_system_db
-        from src.repositories.data_apps import DataAppsRepository
+        from src.repositories import data_apps_repo
 
-        conn = get_system_db()
-        try:
-            apps = DataAppsRepository(conn)
-            if kind == "linked":
-                apps.create_linked(
-                    slug="leftover",
-                    name="Linked",
-                    external_url="https://apps.example.test/x",
-                    source_ref="kbc:conn:x",
-                    owner_user_id="owner1",
-                )
-            elif kind == "external":
-                apps.create(
-                    slug="leftover",
-                    name="External",
-                    owner_user_id="owner1",
-                    repo_mode="external",
-                    repo_url="https://code.example.test/x",
-                )
-            else:
-                parent_id = conn.execute("SELECT id FROM data_apps WHERE slug = 'sales'").fetchone()[0]
-                apps.create_draft(parent_app_id=parent_id, slug="leftover", branch="feature", owner_user_id="owner1")
-        finally:
-            conn.close()
+        apps = data_apps_repo()
+        if kind == "linked":
+            apps.create_linked(
+                slug="leftover",
+                name="Linked",
+                external_url="https://apps.example.test/x",
+                source_ref="kbc:conn:x",
+                owner_user_id="owner1",
+            )
+        elif kind == "external":
+            apps.create(
+                slug="leftover",
+                name="External",
+                owner_user_id="owner1",
+                repo_mode="external",
+                repo_url="https://code.example.test/x",
+            )
+        else:
+            parent = apps.get_by_slug("sales")
+            apps.create_draft(parent_app_id=parent["id"], slug="leftover", branch="feature", owner_user_id="owner1")
         init_app_repo("leftover")
         _seed_commit("leftover", data_apps_git_env["data_dir"], {"app.py": b"deleted app code"})
 
