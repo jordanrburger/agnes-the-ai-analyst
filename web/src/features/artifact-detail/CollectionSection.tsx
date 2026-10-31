@@ -89,7 +89,8 @@ export function CollectionSection({
               <TitleCell
                 href={
                   readerEnabled && row.url
-                    ? collectionReaderHref(row.url, readerUrl, parentShareId) ?? collectionManageHref(row.id, parentShareId)
+                    ? (collectionReaderHref(row.url, readerUrl, parentShareId) ??
+                      collectionManageHref(row.id, parentShareId))
                     : collectionManageHref(row.id, parentShareId)
                 }
                 title={row.title}

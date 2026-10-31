@@ -242,7 +242,10 @@ function CurationDraft({
             return member ? (
               <TitleCell
                 title={member.title}
-                href={collectionReaderHref(member.url, readerUrl, collectionShareId) ?? collectionManageHref(row.id, collectionShareId)}
+                href={
+                  collectionReaderHref(member.url, readerUrl, collectionShareId) ??
+                  collectionManageHref(row.id, collectionShareId)
+                }
               />
             ) : (
               'Unavailable artifact'
