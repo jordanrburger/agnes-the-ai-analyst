@@ -15,6 +15,7 @@ import { SplitView } from '../../patterns/SplitView'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { OVERVIEW_KEY, accessApi, type OverviewGroup } from './api'
+import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
 import { GrantPicker, GrantTable } from './GroupGrants'
 import { GroupList } from './GroupList'
@@ -27,6 +28,8 @@ import {
   isAdminGroup,
   isSuperAdminGroup,
   isSynced,
+  loses,
+  memberTotal,
   membersText,
   orderedGroups,
   originLabel,
@@ -40,8 +43,14 @@ export interface AccessByGroupProps {
   open: string | undefined
   term: string
   dialog: 'new' | 'edit' | 'grant' | undefined
+  buildApps: boolean
   onSearch: (
-    next: { open?: string; q?: string; dialog?: 'new' | 'edit' | 'grant' },
+    next: {
+      open?: string
+      q?: string
+      dialog?: 'new' | 'edit' | 'grant'
+      capability?: string
+    },
     push?: boolean,
   ) => void
 }
@@ -50,7 +59,15 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: AccessByGroupProps) {
+export function AccessByGroup({
+  api,
+  tabs,
+  open,
+  term,
+  dialog,
+  buildApps,
+  onSearch,
+}: AccessByGroupProps) {
   const client = useMemo(() => accessApi(api), [api])
   const queryClient = useQueryClient()
   const narrow = useNarrow(SPLIT_QUERY)
@@ -111,6 +128,16 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
         phone={narrow}
         pending={overview.isPending}
         failed={failed}
+        notice={
+          buildApps && overview.data && offersBuildApps(overview.data) ? (
+            <WhoBuildsApps
+              overview={overview.data}
+              client={client}
+              refresh={refresh}
+              onClose={() => onSearch({ capability: undefined })}
+            />
+          ) : undefined
+        }
       />
     </>
   )
@@ -205,6 +232,22 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
                     />
                   ),
                 },
+            ...(!group.is_everyone && offersBuildApps(overview.data)
+              ? [
+                  {
+                    id: 'build-apps',
+                    title: 'Apps',
+                    body: (
+                      <BuildAppsSwitch
+                        group={group}
+                        overview={overview.data}
+                        client={client}
+                        refresh={refresh}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             {
               id: 'access',
               title: 'Access',
@@ -272,7 +315,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
         <ConfirmAction
           open={deleting}
           title={`Delete “${groupName(selected)}”?`}
-          body={`${membersText(selected, accountTotal)} lose the ${grantCount(overview.data, selected)} ${grantCount(overview.data, selected) === 1 ? 'thing' : 'things'} granted through this group. Their accounts and anything granted to them by another group are untouched. This cannot be undone.`}
+          body={`${membersText(selected, accountTotal)} ${loses(memberTotal(selected, accountTotal))} the ${grantCount(overview.data, selected)} ${grantCount(overview.data, selected) === 1 ? 'thing' : 'things'} granted through this group. Their accounts and anything granted to them by another group are untouched. This cannot be undone.`}
           confirmLabel="Delete group"
           busyLabel="Deleting…"
           busy={busy}

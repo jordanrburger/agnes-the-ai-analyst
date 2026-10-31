@@ -633,6 +633,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "semantic_layer_tabs": _semantic_layer_redirect,
     "artifact_ask": _artifact_ask_redirect,
 }
+PERMANENT_REDIRECTS: Final = frozenset({"access_view"})
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
     "app": "spa_shell.html",
@@ -2220,7 +2221,8 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
         if route.redirect is not None:
             target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
             if target:
-                return RedirectResponse(target, status_code=302)
+                status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
+                return RedirectResponse(target, status_code=status)
         if route.guard in REQUEST_GUARDS:
             if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
                 return RedirectResponse("/")

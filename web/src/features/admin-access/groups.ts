@@ -167,7 +167,10 @@ export function pickerKinds(
   overview: AccessOverview,
   search: (type: string, term: string) => Promise<PickerItem[]>,
 ): PickerKind[] {
-  return overview.resources.map((resource) => {
+  const capabilitiesFirst = [...overview.resources].sort(
+    (a, b) => Number(b.family === 'capability') - Number(a.family === 'capability'),
+  )
+  return capabilitiesFirst.map((resource) => {
     const items: PickerItem[] = resource.blocks.flatMap((block) =>
       (Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []).map(
         (item) => ({
@@ -215,7 +218,15 @@ export function notRequirable(overview: AccessOverview): Set<string> {
   return out
 }
 
+export function memberTotal(group: OverviewGroup, accountTotal: number): number {
+  return group.is_everyone ? accountTotal : group.member_count
+}
+
 export function membersText(group: OverviewGroup, accountTotal: number): string {
-  const n = group.is_everyone ? accountTotal : group.member_count
+  const n = memberTotal(group, accountTotal)
   return `${n} ${n === 1 ? 'member' : 'members'}`
+}
+
+export function loses(n: number): string {
+  return n === 1 ? 'loses' : 'lose'
 }
