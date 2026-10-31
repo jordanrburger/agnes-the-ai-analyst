@@ -35,6 +35,7 @@ interface Archetype {
   away: { href: string; path: string }
   forbidden: Skippable
   unknownId: Skippable
+  idFrom?: string
   unknownPath: string
 }
 
@@ -66,6 +67,7 @@ const ARCHETYPES: Archetype[] = [
     away: { href: '/admin', path: '/admin' },
     forbidden: `/catalog/p/${PRIVATE_PACKAGE}`,
     unknownId: '/catalog/p/nav-smoke-missing',
+    idFrom: '/catalog/p/gates-detail-package',
     unknownPath: '/catalog/nav-smoke-missing',
   },
   {
@@ -257,7 +259,7 @@ for (const on of [true, false]) {
         test('404 for an unknown id', async ({ page }) => {
           const target = archetype.unknownId
           test.skip(typeof target !== 'string', skipReason(target))
-          await openPage(page, on ? landing(archetype) : '/home')
+          await openPage(page, (on && archetype.idFrom) || '/home')
           const title = await page.title()
           await clientNavigate(page, target as string)
           await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
