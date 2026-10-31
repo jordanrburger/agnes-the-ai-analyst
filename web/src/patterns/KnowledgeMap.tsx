@@ -733,6 +733,7 @@ function MapCanvas({
 
 function Legend({
   groups,
+  palette = groups,
   hidden,
   onToggle,
   onOnly,
@@ -740,6 +741,7 @@ function Legend({
   floating = false,
 }: {
   groups: readonly KnowledgeMapGroup[]
+  palette?: readonly KnowledgeMapGroup[]
   hidden: ReadonlySet<string>
   onToggle: (key: string) => void
   onOnly?: (key: string) => void
@@ -770,7 +772,7 @@ function Legend({
                   className="knowledge-map__dot"
                   style={
                     {
-                      '--knowledge-map-dot': knowledgeMapColor(groups, group.key, env.dark),
+                      '--knowledge-map-dot': knowledgeMapColor(palette, group.key, env.dark),
                     } as CSSProperties
                   }
                   aria-hidden="true"
@@ -830,7 +832,8 @@ export function KnowledgeMap({
   rings = false,
   legend: showLegend = false,
 }: KnowledgeMapProps) {
-  const legend = useHiddenGroups(groups)
+  const listed = useMemo(() => groups.filter((group) => group.count !== 0), [groups])
+  const legend = useHiddenGroups(listed)
   const canvas = (
     <MapCanvas
       label={label}
@@ -849,7 +852,8 @@ export function KnowledgeMap({
   )
   const key = (
     <Legend
-      groups={groups}
+      groups={listed}
+      palette={groups}
       hidden={legend.hidden}
       onToggle={legend.toggle}
       onOnly={legend.only}

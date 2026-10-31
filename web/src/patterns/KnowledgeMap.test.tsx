@@ -64,4 +64,13 @@ describe('KnowledgeMap bare', () => {
     const legend = screen.getByRole('list', { name: 'Show or hide a type on the map' })
     expect(within(legend).getByRole('button', { name: /22\s*Decisions/ })).toBeInTheDocument()
   })
+
+  it('leaves a type with no nodes out of the legend, so hiding types cannot empty the map', () => {
+    const groups = [GROUPS[0]!, { ...GROUPS[1]!, count: 0 }, GROUPS[2]!]
+    render(
+      <KnowledgeMap bare legend label="Knowledge map" nodes={NODES} links={[]} groups={groups} />,
+    )
+    const legend = screen.getByRole('list', { name: 'Show or hide a type on the map' })
+    expect(within(legend).queryByRole('button', { name: /Artifacts/ })).toBeNull()
+  })
 })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { knowledgeMapColor } from '../../patterns'
 import type { ContextGraph } from './api'
 import {
   hasConnections,
@@ -51,13 +52,11 @@ describe('artifact knowledge map', () => {
     ])
   })
 
-  it('keeps every type in place so a type keeps its colour when another type is empty', () => {
+  it('keeps a type in its colour when another type has no nodes', () => {
     const decisionsOnly = { ...graph, nodes: graph.nodes.filter((n) => n.id !== 'b') }
-    expect(mapView(decisionsOnly).groups.map((g) => g.key)).toEqual([
-      'center',
-      'artifact',
-      'decision',
-    ])
+    expect(knowledgeMapColor(mapView(decisionsOnly).groups, 'decision')).toBe(
+      knowledgeMapColor(mapView(graph).groups, 'decision'),
+    )
   })
 
   it('lays a map of more than ten nodes out in rings', () => {
