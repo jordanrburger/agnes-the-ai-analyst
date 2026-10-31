@@ -6,16 +6,6 @@ Why: every auth endpoint was unthrottled before this module — `grep -r
 and ``/auth/email/send-link`` open to SMTP/SendGrid email-bombing
 (attacker loops with random recipients and burns through quota).
 
-How: the per-route ``@limiter.limit("N/period")`` decorator rejects with
-429 once its limit is exceeded. The
-key is the client IP, derived via ``app.auth.client_ip.trusted_client_ip``
-— which trusts only the ``AGNES_TRUSTED_PROXY_HOPS`` (default 1) RIGHTMOST
-X-Forwarded-For hops, not the fully client-controllable leftmost hop
-(security audit F9). Keying on the leftmost hop let an attacker rotate a
-fresh bucket per request and defeat the throttle; do not revert to
-``xff.split(",")[0]``. The shipped Caddyfile also overwrites
-X-Forwarded-For with the real peer as defense in depth.
-
 Operator override: set ``AGNES_AUTH_RATELIMIT_ENABLED=0`` and restart
 the process (no image rebuild needed — flip the env in the compose
 ``.env`` / systemd unit and bounce the container). The value is read at
