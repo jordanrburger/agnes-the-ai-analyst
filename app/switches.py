@@ -3021,6 +3021,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_collection_reader",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-31",
+        config_keys=("features", "artifact_collection_reader"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Published Artifact Collection reader: authored or generated index homepages, cards or list layout, "
+            "flat member groups, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "Off preserves existing authored reading and stored content. Read on every request."
+        ),
+    ),
+    Switch(
         name="artifact_knowledge_spaces",
         purpose="rollout",
         issue=2982,

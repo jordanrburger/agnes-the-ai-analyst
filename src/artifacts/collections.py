@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy.engine import Connection
@@ -17,6 +18,30 @@ def require_enabled() -> None:
     ensure_artifacts_enabled()
     if not switch_value("artifact_knowledge_spaces"):
         raise ArtifactError("artifact_knowledge_spaces_disabled", 404, "artifact knowledge spaces are disabled")
+
+
+def reader_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_collection_reader"))
+
+
+def require_reader_enabled() -> None:
+    require_enabled()
+    if not reader_enabled():
+        raise ArtifactError("artifact_collection_reader_disabled", 404, "Artifact Collection reader is disabled")
+
+
+def incarnation(collection: dict) -> str:
+    return collection["created_at"].astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def curation_conflict() -> ArtifactError:
+    return ArtifactError(
+        "collection_curation_conflict", 409,
+        "The collection changed or cannot be completely curated with your current access",
+        hint="Re-read the collection and review access before applying changes.",
+    )
 
 
 class Collections:
@@ -41,7 +66,9 @@ class Collections:
             raise NotFound("no such Artifact Collection")
 
     @contextmanager
-    def _mutation(self, user: Any, artifact_id: str, member_id: str | None = None) -> Iterator[tuple[Connection, dict]]:
+    def _mutation(
+        self, user: Any, artifact_id: str, member_id: str | None = None, *, member_ids: list[str] | None = None,
+    ) -> Iterator[tuple[Connection, dict, Any]]:
         from app.artifacts.access import at_least, effective_level
         from app.auth.elevation import admin_reach
         from app.auth.session_principal import PRINCIPAL_TYPES
@@ -50,7 +77,7 @@ class Collections:
         with self.repo.engine.begin() as conn:
             artifacts = {
                 key: self.artifacts.get_in(conn, key, for_update=True)
-                for key in sorted({artifact_id, *([member_id] if member_id is not None else [])})
+                for key in sorted({artifact_id, *(member_ids or []), *([member_id] if member_id is not None else [])})
             }
             fresh = user if isinstance(user, PRINCIPAL_TYPES) else {**user, "is_admin": admin_reach(user, conn)}
             for key, artifact in artifacts.items():
@@ -59,19 +86,19 @@ class Collections:
                     raise NotFound("no such artifact")
                 if key == artifact_id and not at_least(level, "manage"):
                     raise InsufficientLevel("an Editor is required to change an Artifact Collection")
-            yield conn, artifacts[member_id] if member_id is not None else artifacts[artifact_id]
+            yield conn, artifacts[member_id] if member_id is not None else artifacts[artifact_id], fresh
 
     def enable(self, *, user: Any, artifact_id: str) -> dict:
         from app.artifacts.access import human_id
 
         self._require(user, artifact_id, editor=True)
-        with self._mutation(user, artifact_id) as (conn, _):
+        with self._mutation(user, artifact_id) as (conn, _, fresh):
             return self.repo.enable(artifact_id, human_id(user), conn=conn)
 
     def disable(self, *, user: Any, artifact_id: str) -> None:
         self._require(user, artifact_id, editor=True)
         try:
-            with self._mutation(user, artifact_id) as (conn, _):
+            with self._mutation(user, artifact_id) as (conn, _, fresh):
                 self.repo.disable(artifact_id, conn=conn)
         except CollectionNotEmpty as exc:
             raise InvalidState("remove the collection's members before disabling it") from exc
@@ -95,6 +122,14 @@ class Collections:
                     "position": row["position"],
                 }
             )
+        if reader_enabled():
+            from app.instance_config import artifacts_config
+            from src.artifacts.service import reader_urls_for
+
+            by_id = {row[id_key]: row for row in rows}
+            for item in visible:
+                item["group_label"] = by_id[item["id"]].get("group_label")
+                item["url"] = reader_urls_for(item, artifacts_config()).get("url")
         return visible, partial
 
     def list_members(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool]:
@@ -124,7 +159,7 @@ class Collections:
         if position is not None and (isinstance(position, bool) or not isinstance(position, int) or position < 0):
             raise InvalidContent("position must be a non-negative integer")
         try:
-            with self._mutation(user, artifact_id, member_artifact_id) as (conn, member):
+            with self._mutation(user, artifact_id, member_artifact_id) as (conn, member, fresh):
                 row = self.repo.put_member(
                     artifact_id, member_artifact_id, position=position, created_by=human_id(user), conn=conn
                 )
@@ -141,8 +176,98 @@ class Collections:
     def remove_member(self, *, user: Any, artifact_id: str, member_artifact_id: str) -> None:
         self._require(user, artifact_id, editor=True)
         self._require_collection(artifact_id)
-        with self._mutation(user, artifact_id) as (conn, _):
+        with self._mutation(user, artifact_id) as (conn, _, fresh):
             self.repo.remove_member(artifact_id, member_artifact_id, conn=conn)
+
+
+    def curation(self, *, user: Any, artifact_id: str) -> dict:
+        require_reader_enabled()
+        self._require(user, artifact_id)
+        with self.repo.engine.connect() as conn:
+            current = self.repo.get(artifact_id, conn=conn)
+            if current is None:
+                raise NotFound("no such Artifact Collection")
+            rows = self.repo.list_index_members(artifact_id, conn=conn)
+            if len(rows) > 1000:
+                raise curation_conflict()
+            visible, partial = self._visible(user, rows, "member_artifact_id")
+        labels = {row["member_artifact_id"]: row.get("group_label") for row in rows}
+        return {
+            "home_mode": current["home_mode"], "index_layout": current["index_layout"],
+            "revision": current["revision"], "incarnation": incarnation(current), "partial": partial,
+            "members": [{"id": row["id"], "group_label": labels[row["id"]]} for row in visible],
+        }
+
+    def curate(
+        self, *, user: Any, artifact_id: str, base_revision: int, base_incarnation: str, home_mode: str,
+        index_layout: str, members: list[dict],
+    ) -> dict:
+        from app.artifacts.access import effective_level, human_id
+
+        require_reader_enabled()
+        if home_mode not in {"authored", "index"} or index_layout not in {"cards", "list"}:
+            raise InvalidContent("Choose authored or index mode and cards or list layout")
+        if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
+            raise InvalidContent("base_revision must be a non-negative integer")
+        if len(members) > 1000:
+            raise InvalidContent("Curate at most 1000 members in one collection")
+        normalized = []
+        for row in members:
+            label = row.get("group_label")
+            if label is not None and (not isinstance(label, str) or len(label) > 200):
+                raise InvalidContent("Group labels must have at most 200 characters")
+            normalized.append({"id": row["id"], "group_label": label.strip() or None if label is not None else None})
+        ids = [row["id"] for row in normalized]
+        if len(ids) != len(set(ids)) or artifact_id in ids:
+            raise InvalidContent("Members must be unique artifacts other than the collection itself")
+        self._require(user, artifact_id, editor=True)
+        with self._mutation(user, artifact_id, member_ids=ids) as (conn, _, fresh):
+            current = self.repo.get(artifact_id, conn=conn, for_update=True)
+            if current is None:
+                raise NotFound("no such Artifact Collection")
+            if current["revision"] != base_revision or incarnation(current) != base_incarnation:
+                raise curation_conflict()
+            existing = self.repo.list_index_members(artifact_id, conn=conn)
+            if len(existing) > 1000:
+                raise curation_conflict()
+            for row in existing:
+                member = self.artifacts.get_in(conn, row["member_artifact_id"])
+                if member is None or member.get("status") == "trashed" or effective_level(fresh, member) is None:
+                    raise curation_conflict()
+            self.repo.replace_curation(
+                artifact_id, home_mode=home_mode, index_layout=index_layout,
+                members=normalized, created_by=human_id(user), conn=conn,
+            )
+        return self.curation(user=user, artifact_id=artifact_id)
+
+    def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0) -> dict:
+        from app.artifacts.access import effective_level
+        from app.instance_config import artifacts_config
+        from src.artifacts.collection_index import project_index
+        from src.artifacts.covers import cover_extension
+        from src.artifacts.service import reader_urls_for
+
+        require_reader_enabled()
+        artifact = self._require(user, artifact_id)
+        collection = self.repo.get(artifact_id)
+        if collection is None:
+            raise NotFound("no such Artifact Collection")
+        config = artifacts_config()
+
+        def resolve(member_id: str) -> dict | None:
+            member = self.artifacts.get(member_id)
+            if member is None or member.get("status") == "trashed" or effective_level(user, member) is None:
+                return None
+            version = self.artifacts.get_version(member_id, member.get("head_version")) if member.get("head_version") else None
+            if version is None or version.get("state") != "live":
+                return None
+            url = reader_urls_for(member, config).get("url")
+            return {**member, "summary": version.get("summary"), "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': version.get('cover_key')})}" if url else None}
+
+        return project_index(
+            collection, artifact, self.repo.list_index_members(artifact_id), resolve,
+            lambda member: reader_urls_for(member, config).get("url"), limit=limit, offset=offset,
+        )
 
 
 def service() -> Collections:

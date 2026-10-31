@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+from cli.lib.user_input import read_user_text
 
 import typer
 
@@ -90,3 +93,61 @@ def remove(artifact_id: str = _ARTIFACT, member_id: str = _MEMBER):
     response = api_delete(f"/api/artifacts/{artifact_id}/collection-members/{member_id}")
     _check(response, artifact_id)
     typer.echo("Artifact removed from collection.")
+
+
+@collection_app.command("curation")
+def curation(artifact_id: str = _ARTIFACT, as_json: bool = typer.Option(False, "--json")):
+    """Read collection settings and ordered members.
+
+    Server-only: returns revision and incarnation tokens for atomic curation.
+    """
+    response = api_get(f"/api/artifacts/{artifact_id}/collection-curation")
+    _check(response, artifact_id)
+    typer.echo(json.dumps({**response.json(), "source": "server"}, indent=2, default=str))
+
+
+@collection_app.command("curate")
+def curate(
+    artifact_id: str = _ARTIFACT,
+    file: Path = typer.Option(..., "--file", exists=True, dir_okay=False),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Apply a complete ordered collection curation atomically.
+
+    The JSON file supplies base_revision, base_incarnation, home_mode,
+    index_layout and members. Never send a replacement from a partial read.
+    At most 1000 members; conflict requires reading and applying changes again.
+    """
+    payload = json.loads(read_user_text(file))
+    response = api_put(f"/api/artifacts/{artifact_id}/collection-curation", json=payload)
+    _check(response, artifact_id)
+    typer.echo(json.dumps({**response.json(), "source": "server"}, indent=2, default=str))
+
+
+@collection_app.command("index")
+def index(
+    artifact_id: str = _ARTIFACT,
+    markdown: bool = typer.Option(False, "--markdown"),
+    limit: int = typer.Option(50, min=1, max=100),
+    offset: int = typer.Option(0, min=0, max=100000),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read the current collection index without changing authored history.
+
+    Server-only: independently filtered members, at most 100 per page and
+    1000 memberships per index. Use next_offset to continue.
+    """
+    from src.artifacts.agent_access import fence_untrusted
+
+    response = api_get(f"/api/artifacts/{artifact_id}/collection-index", params={
+        "representation": "markdown" if markdown else "json", "limit": limit, "offset": offset,
+    })
+    _check(response, artifact_id)
+    body = response.json()
+    if body.get("markdown") is not None:
+        body["markdown"] = fence_untrusted(body["markdown"])
+    if markdown and not as_json:
+        typer.echo(body["markdown"])
+        typer.echo("source: server")
+    else:
+        typer.echo(json.dumps({**body, "source": "server", "untrusted": True}, indent=2, default=str))

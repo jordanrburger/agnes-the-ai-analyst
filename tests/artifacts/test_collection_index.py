@@ -1,0 +1,26 @@
+import pytest
+
+from src.artifacts.collection_index import index_markdown, project_index
+from src.artifacts.errors import ArtifactError
+
+
+def test_index_filters_before_grouping_and_pages_the_same_markdown_members():
+    rows = [
+        {"member_artifact_id": "hidden", "group_label": "Private subject"},
+        {"member_artifact_id": "ungrouped", "group_label": None},
+        {"member_artifact_id": "one", "group_label": "Methods"},
+        {"member_artifact_id": "two", "group_label": "Results"},
+        {"member_artifact_id": "three", "group_label": "Methods"},
+    ]
+    visible = {key: {"id": key, "title": key, "summary": f"About {key}"} for key in ("one", "two", "three", "ungrouped")}
+    args = ({"home_mode": "index", "index_layout": "cards", "revision": 4}, {"id": "collection", "title": "Guide"}, rows, visible.get, lambda member: f"/p/{member['id']}")
+    first = project_index(*args, limit=2)
+    second = project_index(*args, limit=2, offset=first["next_offset"])
+    assert [(group["label"], [item["id"] for item in group["items"]]) for group in first["groups"]] == [("Methods", ["one", "three"])]
+    assert [(group["label"], [item["id"] for item in group["items"]]) for group in second["groups"]] == [("Results", ["two"]), (None, ["ungrouped"])]
+    assert first["partial"] and second["next_offset"] is None
+    markdown = index_markdown(first) + index_markdown(second)
+    assert "[three](</p/three>)" in markdown and "Private subject" not in markdown and "hidden" not in str(first)
+    with pytest.raises(ArtifactError) as refusal:
+        project_index(*args[:2], rows * 201, *args[3:])
+    assert (refusal.value.status, refusal.value.code) == (409, "collection_index_too_large")

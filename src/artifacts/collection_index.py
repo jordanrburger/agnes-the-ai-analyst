@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from src.artifacts.errors import ArtifactError, InvalidContent
+
+
+def project_index(
+    collection: dict,
+    artifact: dict,
+    memberships: list[dict],
+    resolve_member: Callable[[str], dict[str, Any] | None],
+    member_url: Callable[[dict], str | None],
+    *,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
+        raise InvalidContent("Use a limit between 1 and 100 and an offset between 0 and 100000")
+    if len(memberships) > 1000:
+        raise ArtifactError("collection_index_too_large", 409, "This collection exceeds the supported index size")
+    grouped: dict[str | None, list[dict]] = {}
+    partial = False
+    for row in memberships:
+        member = resolve_member(row["member_artifact_id"])
+        if member is None:
+            partial = True
+            continue
+        label = row.get("group_label") or None
+        grouped.setdefault(label, []).append(
+            {
+                "id": member["id"],
+                "title": str(member["title"])[:500],
+                "url": member_url(member),
+                "summary": str(member.get("summary") or "")[:2000] or None,
+                "cover_url": member.get("cover_url"),
+                "group_label": label,
+            }
+        )
+    ordered = [item for label, items in grouped.items() if label is not None for item in items]
+    ordered.extend(grouped.get(None, []))
+    page: dict[str | None, list[dict]] = {}
+    for item in ordered[offset : offset + limit]:
+        page.setdefault(item["group_label"], []).append(item)
+    return {
+        "artifact_id": artifact["id"],
+        "title": str(artifact["title"])[:500],
+        "home_mode": collection["home_mode"],
+        "index_layout": collection["index_layout"],
+        "revision": collection["revision"],
+        "groups": [{"label": label, "items": items} for label, items in page.items()],
+        "partial": partial,
+        "next_offset": offset + limit if len(ordered) > offset + limit else None,
+    }
+
+
+def _text(value: str) -> str:
+    text = " ".join(value.split())
+    for char in "\\`*_{}[]<>()!#|":
+        text = text.replace(char, "\\" + char)
+    return text
+
+
+def index_markdown(projection: dict) -> str:
+    parts = [f"# {_text(projection['title'])}", f"Collection index · curation revision {projection['revision']}"]
+    for group in projection["groups"]:
+        if group["label"] is not None:
+            parts.append(f"## {_text(group['label'])}")
+        else:
+            parts.append("## Other documents")
+        for item in group["items"]:
+            title = _text(item["title"])
+            url = item.get("url")
+            parts.append(f"- [{title}](<{url}>)" if url else f"- {title}")
+            if item.get("summary"):
+                parts.append(f"  {_text(item['summary'])}")
+    if projection["partial"]:
+        parts.append("Some connected artifacts are unavailable.")
+    if projection["next_offset"] is not None:
+        parts.append(f"Continue at offset {projection['next_offset']}.")
+    return "\n\n".join(parts) + "\n"

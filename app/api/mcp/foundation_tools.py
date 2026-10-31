@@ -1362,6 +1362,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_reads",
     "artifact_links",
     "artifact_knowledge",
+    "artifact_collection_curation",
+    "artifact_collection_curate",
+    "artifact_collection_index",
     "artifact_collection_set",
     "artifact_agent_content_grants",
     "artifact_agent_content_grant",
@@ -2080,6 +2083,10 @@ def feature_hidden_tool_names() -> frozenset[str]:
         knowledge_on = artifacts_on and artifact_knowledge_enabled()
     except Exception:  # noqa: BLE001
         knowledge_on = False
+    from src.artifacts.collections import reader_enabled as collection_reader_enabled
+
+    if not knowledge_on or not collection_reader_enabled():
+        hidden |= {"artifact_collection_curation", "artifact_collection_curate", "artifact_collection_index"}
     if not knowledge_on:
         hidden.add("artifact_knowledge")
         hidden |= {
@@ -12986,6 +12993,64 @@ def register_foundation_tools(
         return await _artifact_call(
             "delete", f"/api/artifacts/{_path_segment(artifact_id)}/agent-content-grants/{_path_segment(agent_id)}"
         )
+
+    def _collection_index_result(body: dict) -> dict:
+        from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+        result = {**body, "source": "server", "untrusted": True, "notice": UNTRUSTED_CONTENT_NOTICE}
+        if result.get("markdown") is not None:
+            result["markdown"] = fence_untrusted(result["markdown"])
+        return result
+
+    @tool(read_only=True, title="Read Artifact Collection Curation")
+    async def artifact_collection_curation(artifact_id: str) -> dict:
+        """Read collection settings and readable ordered members, with revision and incarnation tokens.
+
+        Server-only. partial prevents complete replacement without restoring
+        access. Requires the collection reader rollout. No membership grants access.
+        Mirrors GET /api/artifacts/{id}/collection-curation and agnes artifact collection curation.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return _collection_index_result(await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-curation"))
+
+    @tool(read_only=False, title="Curate Artifact Collection")
+    async def artifact_collection_curate(
+        artifact_id: str, base_revision: int, base_incarnation: str,
+        home_mode: str, index_layout: str, members: list[dict],
+    ) -> dict:
+        """Atomically curate a collection as an Editor using both tokens from the current curation read.
+
+        members is the complete ordered list of {id, group_label}; at most 1000.
+        home_mode is authored or index; index_layout is cards or list. Stale
+        tokens or unavailable existing members return a generic 409 conflict.
+        Re-read and reapply; never replace from a partial read. Grants are unchanged.
+        Mirrors PUT /api/artifacts/{id}/collection-curation and agnes artifact collection curate.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        resolved = [{**row, "id": await _artifact_id(row["id"])} for row in members]
+        body = await _artifact_call("put", f"/api/artifacts/{_path_segment(artifact_id)}/collection-curation", json={
+            "base_revision": base_revision, "base_incarnation": base_incarnation,
+            "home_mode": home_mode, "index_layout": index_layout, "members": resolved,
+        })
+        return _collection_index_result(body)
+
+    @tool(read_only=True, title="Read Effective Artifact Collection Index")
+    async def artifact_collection_index(
+        artifact_id: str, representation: str = "json", limit: int = 50, offset: int = 0,
+    ) -> dict:
+        """Read the current independently authorized index, separate from immutable authored versions/source.
+
+        Representation json or markdown. Limit 1-100, visible offset 0-100000;
+        next_offset continues. At most 1000 memberships are supported; larger
+        indexes return collection_index_too_large. Filtering precedes grouping;
+        no hidden identities, counts or positions are returned. Server-only.
+        Mirrors GET /api/artifacts/{id}/collection-index and agnes artifact collection index.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        body = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-index", params={
+            "representation": representation, "limit": limit, "offset": offset,
+        })
+        return _collection_index_result(body)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Collection")
     async def artifact_collection_set(artifact_id: str, enabled: bool = True) -> dict:

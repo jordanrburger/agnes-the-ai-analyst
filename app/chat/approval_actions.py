@@ -1512,6 +1512,27 @@ def _collection_set(ctx: _Ctx) -> None:
     ctx.note("The homepage keeps its content and sharing. Disabling requires an empty collection.")
 
 
+def _collection_curate(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("curate the Artifact Collection")
+    ctx.text(" ")
+    ctx.target()
+    ctx.fact("Home Page mode", _str(ctx.get("home_mode")))
+    ctx.fact("Index layout", _str(ctx.get("index_layout")))
+    ctx.fact("Base revision", _raw(ctx.get("base_revision")))
+    ctx.fact("Base incarnation", _str(ctx.get("base_incarnation")))
+    members = ctx.get("members")
+    if isinstance(members, list):
+        labels = [
+            f"{_other_artifact_label(ctx, row.get('id'))} ({row.get('group_label') or 'ungrouped'})"
+            for row in members[:20] if isinstance(row, dict)
+        ]
+        ctx.fact("Ordered members", "; ".join(labels) if labels else "Empty collection")
+        if len(members) > 20:
+            ctx.note("Only the first 20 submitted members are shown; inspect Technical details for the complete order.")
+    ctx.note("Replaces the complete order and groups atomically. Independent sharing and authored document history stay unchanged.")
+
+
 def _collection_member_add(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("add or reposition an artifact")
@@ -1561,6 +1582,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
+    "artifact_collection_curate": ("Curate an Artifact Collection", _collection_curate),
     "artifact_collection_set": ("Change Artifact Collection status", _collection_set),
     "artifact_collection_member_add": ("Add or reposition a collection member", _collection_member_add),
     "artifact_collection_member_remove": ("Remove a collection member", _collection_member_remove),

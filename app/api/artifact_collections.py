@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _require_knowledge_spaces, _translate
@@ -33,6 +33,8 @@ class CollectionItem(BaseModel):
     share_id: str | None = None
     status: str | None = None
     position: int | None = None
+    group_label: str | None = None
+    url: str | None = None
 
 
 class CollectionItems(BaseModel):
@@ -94,3 +96,86 @@ def list_artifact_collections(artifact_id: str, user: Any = Depends(_require_rea
     except ArtifactError as exc:
         raise _translate(exc) from exc
     return {"data": rows, "partial": partial}
+
+
+class CollectionCurationMember(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+    group_label: str | None = Field(default=None, max_length=200)
+
+
+class CollectionCurationInput(BaseModel):
+    base_revision: int = Field(ge=0)
+    base_incarnation: str = Field(min_length=1, max_length=50)
+    home_mode: Literal["authored", "index"]
+    index_layout: Literal["cards", "list"]
+    members: list[CollectionCurationMember] = Field(max_length=1000)
+
+
+class CollectionCuration(BaseModel):
+    home_mode: Literal["authored", "index"]
+    index_layout: Literal["cards", "list"]
+    revision: int
+    incarnation: str
+    members: list[CollectionCurationMember]
+    partial: bool
+
+
+class CollectionIndexItem(BaseModel):
+    id: str
+    title: str
+    url: str | None = None
+    summary: str | None = None
+    cover_url: str | None = None
+    group_label: str | None = None
+
+
+class CollectionIndexGroup(BaseModel):
+    label: str | None
+    items: list[CollectionIndexItem]
+
+
+class CollectionIndex(BaseModel):
+    artifact_id: str
+    title: str
+    home_mode: Literal["authored", "index"]
+    index_layout: Literal["cards", "list"]
+    revision: int
+    groups: list[CollectionIndexGroup]
+    partial: bool
+    next_offset: int | None
+    markdown: str | None = None
+
+
+@router.get("/{artifact_id}/collection-curation", response_model=CollectionCuration)
+def get_collection_curation(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
+    try:
+        return collections.service().curation(user=user[0], artifact_id=artifact_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.put("/{artifact_id}/collection-curation", response_model=CollectionCuration)
+def curate_collection(
+    artifact_id: str, body: CollectionCurationInput, user: Any = Depends(_require_manage),
+) -> dict:
+    try:
+        return collections.service().curate(user=user[0], artifact_id=artifact_id, **body.model_dump())
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/collection-index", response_model=CollectionIndex)
+def collection_index(
+    artifact_id: str, representation: Literal["json", "markdown"] = "json",
+    limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000),
+    user: Any = Depends(_require_read),
+) -> dict:
+    from src.artifacts.collection_index import index_markdown
+
+    try:
+        projection = collections.service().index(user=user[0], artifact_id=artifact_id, limit=limit, offset=offset)
+        if representation == "markdown":
+            projection["markdown"] = index_markdown(projection)
+        return projection
+    except ArtifactError as exc:
+        raise _translate(exc) from exc

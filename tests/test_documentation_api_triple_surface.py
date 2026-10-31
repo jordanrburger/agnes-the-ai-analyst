@@ -546,6 +546,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
+    "/api/artifacts/{artifact_id}/collection-curation": ("artifact collection curate", "artifact_collection_curate"),
+    "/api/artifacts/{artifact_id}/collection-index": ("artifact collection index", "artifact_collection_index"),
     "/api/artifacts/{artifact_id}/collection": ("artifact collection enable", "artifact_collection_set"),
     "/api/artifacts/{artifact_id}/agent-content-grants": (
         "artifact agent-access list",
