@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import reprlib
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -31,7 +30,6 @@ _TEARDOWN_KEY = pytest.StashKey[list[str]]()
 _KEPT_KEY = pytest.StashKey[list[str]]()
 _SEEDER_KEY = pytest.StashKey[Seeder]()
 ASSERT_OPERAND_MAX_CHARS = 240
-_OPERAND_REPR = reprlib.Repr(maxstring=ASSERT_OPERAND_MAX_CHARS, maxother=ASSERT_OPERAND_MAX_CHARS)
 
 
 class RemoteSeedTeardownWarning(UserWarning):
@@ -156,7 +154,10 @@ def _operand(value: object) -> str:
         return f"<{len(value)} bytes>"
     if isinstance(value, str) and _is_body(value):
         return f"<text of {len(value)} characters>"
-    return _OPERAND_REPR.repr(value)
+    shown = repr(value)
+    if len(shown) > ASSERT_OPERAND_MAX_CHARS:
+        return f"<{type(value).__name__} of {len(shown)} characters>"
+    return shown
 
 
 def pytest_assertrepr_compare(config: pytest.Config, op: str, left: object, right: object) -> list[str] | None:
