@@ -1,3 +1,52 @@
+diff --git a/dist/ZoomableSvg-BRPGgaWJ.js b/dist/ZoomableSvg-BRPGgaWJ.js
+index f6305ab7738abf69b2d4e17641771658f083c70c..039a9bdac23e8ff381759840e00fbc4f4264b0c2 100644
+--- a/dist/ZoomableSvg-BRPGgaWJ.js
++++ b/dist/ZoomableSvg-BRPGgaWJ.js
+@@ -81,17 +81,42 @@ const svgToPngBlob = async (svg, background) => {
+ 	});
+ };
+ // src/components/ZoomableSvg/ZoomableSvg.tsx
++const LOADS_ELSEWHERE = /url\s*\((?!\s*['"]?\s*#)|(?:^|[^a-z0-9_-])(?:-webkit-)?(?:image-set|image|cross-fade|src)\s*\(|@import|\\/i;
++const isOffOriginReference = (value) => {
++	try {
++		return new URL(value, window.location.href).origin !== window.location.origin;
++	} catch {
++		return true;
++	}
++};
++const dropOffOriginReferences = (html) => {
++	const template = document.createElement("template");
++	template.innerHTML = html;
++	for (const element of template.content.querySelectorAll("*")) {
++		if (element.localName === "style") {
++			if (LOADS_ELSEWHERE.test(element.textContent ?? "")) element.textContent = "";
++			continue;
++		}
++		for (const { name, value } of Array.from(element.attributes)) {
++			const lower = name.toLowerCase();
++			const reference = lower === "href" || lower === "xlink:href" || lower === "src";
++			if (reference && element.localName !== "a" && !value.trim().startsWith("#") && isOffOriginReference(value.trim())) element.removeAttribute(name);
++			else if (lower === "xml:base" || lower === "ping" || (!reference && LOADS_ELSEWHERE.test(value))) element.removeAttribute(name);
++		}
++	}
++	return template.innerHTML;
++};
+ const MIN_SCALE = .5;
+ const MAX_SCALE = 3;
+ const ZOOM_STEP = .1;
+ const ZoomableSvg = ({ html, copyText, className, allowForeignObject, allowUse, renderActions }) => {
+-	const safeHtml = useMemo(() => DOMPurify.sanitize(html, {
++	const safeHtml = useMemo(() => dropOffOriginReferences(DOMPurify.sanitize(html, {
+ 		USE_PROFILES: {
+ 			svg: true,
+ 			svgFilters: true
+ 		},
+ 		ADD_TAGS: [...allowForeignObject ? ["foreignObject"] : [], ...allowUse ? ["use"] : []]
+-	}), [
++	})), [
+ 		html,
+ 		allowForeignObject,
+ 		allowUse
 diff --git a/dist/charts.d.ts b/dist/charts.d.ts
 index a69bb5e8d5eb60209cac5f62f40b3d79800249d6..83fac29b09bbafd90c58e66e76775572d1ff5561 100644
 --- a/dist/charts.d.ts

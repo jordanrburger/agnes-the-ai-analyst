@@ -1,5 +1,5 @@
 import { Markdown as DesignMarkdown } from '@keboola/design'
-import { useMemo, type ComponentProps } from 'react'
+import { useMemo, type ComponentProps, type ReactElement } from 'react'
 import { visit, type MdNode } from './prose'
 
 type BlockProps = ComponentProps<typeof DesignMarkdown.Block>
@@ -11,7 +11,7 @@ export const LINKED_IMAGE = 'data-linked'
 
 const IMAGE_TYPES = new Set(['image', 'imageReference'])
 
-function markImagesInside(types: Set<string>) {
+function markImagesInside(types: Set<string>): () => (tree: MdNode) => void {
   return () => (tree: MdNode) => {
     visit(tree, (parent) => {
       if (!types.has(parent.type)) return
@@ -43,7 +43,7 @@ export function OffOriginImage({
   src: string
   alt?: string
   asText?: boolean
-}) {
+}): ReactElement {
   if (asText) return <>{alt || src}</>
   return (
     <a href={src} target="_blank" rel="noopener noreferrer">
@@ -52,14 +52,19 @@ export function OffOriginImage({
   )
 }
 
-export function sameOriginImageRenderer({ src, alt }: { src: string; alt: string }) {
+export function sameOriginImageRenderer({ src, alt }: { src: string; alt: string }): ReactElement {
   if (src !== '' && isOffOrigin(src)) return <OffOriginImage src={src} alt={alt} asText />
   return <img src={src} alt={alt} />
 }
 
 type ImageProps = ComponentProps<'img'> & { node?: unknown; [LINKED_IMAGE]?: string }
 
-function SameOriginImage({ node: _node, src, [LINKED_IMAGE]: linked, ...rest }: ImageProps) {
+function SameOriginImage({
+  node: _node,
+  src,
+  [LINKED_IMAGE]: linked,
+  ...rest
+}: ImageProps): ReactElement {
   if (typeof src === 'string' && src !== '' && isOffOrigin(src)) {
     return <OffOriginImage src={src} alt={rest.alt} asText={linked !== undefined} />
   }
@@ -72,11 +77,11 @@ function useSameOriginImages(components?: Components, remarkPlugins?: RemarkPlug
   return { components: guarded, remarkPlugins: plugins }
 }
 
-function MarkdownBlock({ components, remarkPlugins, ...rest }: BlockProps) {
+function MarkdownBlock({ components, remarkPlugins, ...rest }: BlockProps): ReactElement {
   return <DesignMarkdown.Block {...rest} {...useSameOriginImages(components, remarkPlugins)} />
 }
 
-export function Markdown({ components, remarkPlugins, ...rest }: MarkdownProps) {
+export function Markdown({ components, remarkPlugins, ...rest }: MarkdownProps): ReactElement {
   return <DesignMarkdown {...rest} {...useSameOriginImages(components, remarkPlugins)} />
 }
 

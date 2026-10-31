@@ -65,3 +65,16 @@ describe('AnswerMarkdown linked images', () => {
     expect(screen.getByRole('link', { name: 'preview' })).toHaveAttribute('href', '/documents/1')
   })
 })
+
+describe('AnswerMarkdown diagram images', () => {
+  it('drops an off-host image from a mermaid diagram and keeps the diagram', async () => {
+    const container = mount(
+      '```mermaid\nflowchart LR\n  A@{ img: "https://evil.example.com/px.png?leak=1", h: 80, w: 80 }\n  A --> B[Done]\n```',
+      false,
+    )
+    await waitFor(() => expect(container.querySelector('svg')).not.toBeNull(), { timeout: 10000 })
+    expect(container.innerHTML).not.toContain('evil.example.com')
+    expect(container.textContent).toContain('Done')
+    expect(container.querySelector('svg style')?.textContent).not.toBe('')
+  })
+})
