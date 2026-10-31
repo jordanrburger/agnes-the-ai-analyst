@@ -131,6 +131,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 
 15. **An unshare is instant from either side.** `scoutctl kb unshare` stops the share in Agnes first (§5.6), then writes the vault. A note made private on the laptop stops being shared at the next sync, and Scout offers to sync at once when the note was shared.
 
+16. **Links to unshared notes show their text, not their path.** The shared reader turns a link whose target the reader cannot see into its display text (or the target's basename), in reads, snippets and frontmatter, so no folder or file path of an unshared note reaches the reader.
+
 **Rulings this design keeps:**
 
 - Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **being an admin, a paused admin or a view-as session never admits anyone to another person's repository, shared or not.** Sharing names people; it never names a role. A named person who is also an admin reads as that person (ruling 9).
@@ -240,6 +242,8 @@ A file is visible to that reader only when **all** of these hold at read time:
 
 Anything else is invisible. A search returns no hit, a read answers `404`, and a list omits the file. A file that is not shared is never confirmed to exist.
 
+**Links to unshared notes** (ruling 16). Before a shared read or a search snippet is returned, the reader rewrites every `[[wikilink]]` and Markdown link whose target the same reader cannot see: `[[people/zdenek-srotyr|Zdeněk Šrotýř]]` becomes `Zdeněk Šrotýř`, and a link without display text becomes the bare basename of its target, without its folders. Links to notes the reader can see are kept. The rewrite uses `knowledge_repository_links` and the same visibility check, never the raw tree. Frontmatter is rewritten the same way, so `participants:` of a shared meeting note keeps names, not paths.
+
 **In a chat session**, the reader must be the session's starter and the session must be, or become, private to that starter, under the same conditions as the owner's own repository reads (Scout in Agnes §6, conditions 1–7, origins on `REPOSITORY_ORIGINS`). The first shared read claims the session private with reason `knowledge_repository_shared`. A refused read answers `403 session_not_private`. So shared notes never reach a team channel, a shared conversation, a Collaborative Session or another person's agent through the reader.
 
 **Delivery mark.** A session that read shared notes records the owners and paths it read (`chat_sessions.shared_reads`, jsonb). §6.4 uses it.
@@ -343,7 +347,7 @@ Through the Scout coordinator.
 These are the tests this work may add, under the named exceptions:
 
 - **Security property: an isolation sweep for shared reads.** It runs every shared surface (REST, CLI, MCP, and the answering run's tools) as each of: the owner, a person in scope, a person not in scope, a member of a shared group, a former member of it, an admin in scope (reads, as a person), an admin not in scope, a paused admin, view-as of a person in scope, an agent PAT, a Chat Channel principal, and a Collaborative Session seat. Only the person in scope, in their own private session or on their own credential, receives content. Everyone else receives no content, no paths and no counts.
-- **Security property:** a private note inside a shared folder is never returned; a local-only path is never indexed.
+- **Security property:** a private note inside a shared folder is never returned; a local-only path is never indexed; no path of an unshared note appears in a shared read, snippet or frontmatter.
 - **Non-obvious logic:** the Stage 2 conformance corpus, run by both classifiers.
 - **Security property:** an answer citing a path that was un-shared during the run is not sent alone.
 - **Security property:** a reader's memory note derived from a shared path is retired once the path is no longer shared with that reader.
