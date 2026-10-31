@@ -368,7 +368,7 @@
         {% set _on_notifications = _path == '/inbox' %}
         <a class="rail-i {% if _on_notifications %}on{% endif %}" href="{{ '/inbox?from=admin' if _admin_mode else '/inbox' }}" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
            aria-label="{{ _bell.label or 'Inbox' }}">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <svg class="lucide lucide-inbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
             <span class="rail-i-label">Inbox</span>
             {% if _bell.needs_you %}
             <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}{% if _bell.needs_you > 99 %} is-wide{% endif %}" data-rail-badge="notifications" aria-hidden="true" title="{{ _bell.needs_you }} {{ 'item needs' if _bell.needs_you == 1 else 'items need' }} you">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
