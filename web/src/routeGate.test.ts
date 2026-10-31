@@ -41,7 +41,7 @@ async function gate(bootstrap: Bootstrap, pathname: string, search = '') {
 }
 
 function answer(status: number, body: unknown = {}) {
-  const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }))
+  const fetch = vi.fn(async (_request: Request) => new Response(JSON.stringify(body), { status }))
   vi.stubGlobal('fetch', fetch)
   return fetch
 }
@@ -72,14 +72,31 @@ describe('clientGate', () => {
     expect(await gate(boot({ flags }), '/wallet')).toEqual({ state: 'forbidden' })
   })
 
-  it('refuses an admin route the user does not pass, before any detail GET', async () => {
-    const fetch = answer(200)
+  it('refuses an admin route the user does not pass, asking only why', async () => {
+    const error = {
+      code: 403,
+      title: 'You don’t have access to this',
+      explain: 'Paused.',
+      tone: 'locked',
+      reason: { kind: 'admin_elevation_paused' },
+      request_id: null,
+      debug: null,
+    }
+    const fetch = answer(200, { error })
     const routes = [
       { path: '/admin/users/{user_id}', spa: true, entity: 'user', requires: 'admin' },
     ]
     const flags = { ...boot().flags!, requires: { admin: false } }
-    expect(await gate(boot({ routes, flags }), '/admin/users/u1')).toEqual({ state: 'forbidden' })
-    expect(fetch).not.toHaveBeenCalled()
+    expect(await gate(boot({ routes, flags }), '/admin/users/u1', '?tab=a')).toEqual({
+      state: 'forbidden',
+      error,
+    })
+    const asked = new URL(fetch.mock.calls[0]![0].url)
+    expect([fetch.mock.calls.length, asked.pathname, asked.searchParams.get('path')]).toEqual([
+      1,
+      '/api/page-data/refusal',
+      '/admin/users/u1?tab=a',
+    ])
     const allowed = { ...flags, requires: { admin: true } }
     expect(await gate(boot({ routes, flags: allowed }), '/admin/users/u1')).toEqual(OPEN)
   })

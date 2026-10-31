@@ -101,7 +101,7 @@ const FeatureOffSchema = z.object({
   setting_href: z.string().nullable(),
 })
 
-const PageErrorSchema = z.object({
+export const PageErrorSchema = z.object({
   code: z.number(),
   title: z.string(),
   explain: z.string(),
@@ -230,6 +230,7 @@ export const BootstrapSchema = z.object({
   quiet_telemetry: z.boolean().optional(),
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
+  issue_triage: z.boolean().optional(),
   feature_off: FeatureOffSchema.optional(),
   error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),

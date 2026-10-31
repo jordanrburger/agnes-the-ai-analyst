@@ -63,11 +63,11 @@ export function issuesApi(api: ApiClient) {
           params: { query: { status, limit: 200 } },
         }),
       ).then(toPage),
-    resolveAssigned: (id: string, note: string): Promise<IssueMutationResult> =>
+    resolveAssigned: (id: string, note: string, version: number): Promise<IssueMutationResult> =>
       unwrap(
         api.POST('/api/issues/{issue_id}/resolve', {
           params: { path: { issue_id: id } },
-          body: { resolution_note: note === '' ? null : note },
+          body: { resolution_note: note === '' ? null : note, version },
         }),
       ) as Promise<IssueMutationResult>,
     reassign: (

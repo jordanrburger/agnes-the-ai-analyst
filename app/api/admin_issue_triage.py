@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,15 +8,23 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_admin
+from app.services.issue_responders import responder_ref
 from src.audit_helpers import log_safe
+from src.issue_responders import live_targets
 from src.issue_triage import (
+    MOVE_FAILED,
+    MOVE_TRIAGE,
+    MOVE_UNSURE,
+    Responder,
+    Rubric,
     RubricError,
     default_group_id,
+    resolve_responder,
     rubric_from_row,
     triage_on,
     validate_rubric,
 )
-from src.repositories import issue_triage_repo
+from src.repositories import issue_reports_repo, issue_triage_repo
 
 router = APIRouter(prefix="/api/admin/issue-triage", tags=["issue-triage"])
 
@@ -119,3 +127,135 @@ async def put_rubric(body: RubricBody, user: dict = Depends(require_admin)) -> R
         params={"responders": len(body.responders), "enabled": body.enabled},
     )
     return view
+
+
+HEALTH_WAITING_SHOWN = 50
+HEALTH_REPORTS_PER_RESPONDER = 10
+
+
+class TriageReportRef(BaseModel):
+    """One open report, oldest first."""
+
+    id: str
+    number: int
+    title: str
+    created_at: datetime
+    assigned_at: datetime | None = Field(
+        default=None, description="When the report got its current responder; null while it waits for triage."
+    )
+
+
+class TriageResponderLoad(BaseModel):
+    """The open reports one responder has."""
+
+    id: str
+    name: str
+    kind: str
+    open: int
+    oldest_created_at: datetime | None
+    reports: list[TriageReportRef] = Field(description=f"The {HEALTH_REPORTS_PER_RESPONDER} oldest.")
+
+
+class TriageRates(BaseModel):
+    """How triage decided over the window: picked a responder, was unsure, or failed."""
+
+    triaged: int
+    decided: int
+    unsure: int
+    failed: int
+    unsure_rate: float | None
+    failure_rate: float | None
+
+
+class TriageHealth(BaseModel):
+    """Who holds the open reports, how triage decided lately, and what still waits for it."""
+
+    enabled: bool
+    since: datetime = Field(description="Start of the window: 7 days back, or the rubric's last save if later.")
+    rates: TriageRates
+    waiting_count: int
+    waiting: list[TriageReportRef] = Field(description=f"The {HEALTH_WAITING_SHOWN} oldest reports waiting.")
+    responders: list[TriageResponderLoad]
+
+
+def _ref(row: dict[str, Any]) -> TriageReportRef:
+    return TriageReportRef(
+        id=row["id"],
+        number=row["number"],
+        title=row["title"],
+        created_at=row["created_at"],
+        assigned_at=row["set_at"] if row["state"] != "waiting" else None,
+    )
+
+
+def _rates(moves: dict[str, int]) -> TriageRates:
+    decided, unsure, failed = moves.get(MOVE_TRIAGE, 0), moves.get(MOVE_UNSURE, 0), moves.get(MOVE_FAILED, 0)
+    total = decided + unsure + failed
+    return TriageRates(
+        triaged=total,
+        decided=decided,
+        unsure=unsure,
+        failed=failed,
+        unsure_rate=unsure / total if total else None,
+        failure_rate=failed / total if total else None,
+    )
+
+
+def _loads(rubric: Rubric, rows: list[dict[str, Any]]) -> list[TriageResponderLoad]:
+    known: dict[str | None, Responder] = {}
+    held: dict[str, list[dict[str, Any]]] = {}
+    counts: dict[str, int] = {}
+    for row in rows:
+        rid = row["responder_id"]
+        if rid not in known:
+            known[rid] = resolve_responder(rubric, rid)
+            counts[known[rid].id] = counts.get(known[rid].id, 0) + int(row["responder_open"])
+        held.setdefault(known[rid].id, []).append(row)
+    out = []
+    for responder in live_targets(rubric):
+        mine = held.get(responder.id, [])
+        out.append(
+            TriageResponderLoad(
+                **responder_ref(responder),
+                open=counts.get(responder.id, 0),
+                oldest_created_at=mine[0]["created_at"] if mine else None,
+                reports=[_ref(r) for r in mine[:HEALTH_REPORTS_PER_RESPONDER]],
+            )
+        )
+    return out
+
+
+def _health(user: dict) -> TriageHealth:
+    from app.api.issues import _withheld_pages, _withheld_surface
+    from app.services.instance_doctor import TRIAGE_HEALTH_WINDOW_DAYS
+
+    triage = issue_triage_repo()
+    row = triage.get_rubric()
+    rubric = rubric_from_row(row)
+    since = datetime.now(UTC) - timedelta(days=TRIAGE_HEALTH_WINDOW_DAYS)
+    if row and row.get("updated_at") and row["updated_at"] > since:
+        since = row["updated_at"]
+    rows = issue_reports_repo().triage_load(
+        per_responder=HEALTH_REPORTS_PER_RESPONDER,
+        waiting=HEALTH_WAITING_SHOWN,
+        exclude_surface=_withheld_surface(user),
+        exclude_pages=_withheld_pages(user),
+    )
+    waiting = [r for r in rows if r["state"] == "waiting"]
+    return TriageHealth(
+        enabled=rubric.enabled,
+        since=since,
+        rates=_rates(triage.count_triage_moves(within_seconds=TRIAGE_HEALTH_WINDOW_DAYS * 86400)),
+        waiting_count=int(waiting[0]["responder_open"]) if waiting else 0,
+        waiting=[_ref(r) for r in waiting],
+        responders=_loads(rubric, [r for r in rows if r["state"] != "waiting"]),
+    )
+
+
+@router.get("/health", response_model=TriageHealth)
+async def get_health(user: dict = Depends(require_admin)) -> TriageHealth:
+    """Triage health: each responder's open reports and their age, how often triage was unsure or failed over the
+    last 7 days (or since the rubric was last saved), and the reports still waiting for triage. Reports from pages
+    the caller has no right to read are left out."""
+    _require_switch()
+    return await run_in_threadpool(_health, user)

@@ -260,6 +260,12 @@ def _telemetry_health_enabled() -> bool:
     return enabled()
 
 
+def _issue_triage_enabled() -> bool:
+    from src.issue_triage import triage_on
+
+    return triage_on()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -287,6 +293,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "agent_workflows": workflows_available,
     "telemetry_health": _telemetry_health_enabled,
+    "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -1977,6 +1984,8 @@ def build_bootstrap(
         bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
+    if _issue_triage_enabled():
+        bootstrap["issue_triage"] = True
     if request is not None and _framed(request):
         bootstrap["framed"] = True
     return bootstrap
@@ -2232,6 +2241,83 @@ def render_state_shell(
     return render_shell(request, user, route, SPA_ROUTES, off_page=off_page, error_page=error_page)
 
 
+def entity_refusal(
+    route: SpaRoute, path_params: Mapping[str, str], query: Mapping[str, str], user: dict[str, Any]
+) -> HTTPException | None:
+    params = _PARAM_RE.findall(route.path)
+    param = params[0] if params else None
+    splat = is_splat(route.path)
+    if route.entity is None or (param is None and not splat):
+        return None
+    value = path_params[param] if param is not None else ""
+    lookup = ENTITIES[route.entity]
+    if len(params) > 1 and lookup.exists_params is not None:
+        found = lookup.exists_params(path_params, user)
+    elif splat and lookup.splat_exists is not None:
+        found = lookup.splat_exists(value, path_params[_SPLAT_PARAM], user, query)
+    elif lookup.exists_for_query is not None:
+        found = lookup.exists_for_query(value, user, query)
+    else:
+        found = lookup.exists(value, user)
+    if not found:
+        return HTTPException(status_code=404, detail=lookup.not_found)
+    denied = lookup.denied(value, user) if lookup.denied is not None else None
+    return HTTPException(status_code=403, detail=denied) if denied is not None else None
+
+
+def _requires_refusal(route: SpaRoute, user: dict[str, Any]) -> HTTPException | None:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+
+    if not route.admin:
+        return None
+    try:
+        with contextmanager(_get_db)() as conn:
+            REQUIRES[route.requires](user, conn)
+    except HTTPException as exc:
+        return exc
+    return None
+
+
+def _matching_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
+    candidates = sorted((r for r in SPA_ROUTES if r.spa), key=lambda r: "{" in r.path or is_splat(r.path))
+    for route in candidates:
+        regex, _, convertors = compile_path(server_path(route.path))
+        match = regex.match(path)
+        if match:
+            return route, {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+    return None
+
+
+def _answered_before_refusal(route: SpaRoute, request: Request, user: dict[str, Any]) -> bool:
+    if route.session_only:
+        return True
+    if route.redirect is not None and REDIRECTS[route.redirect](request, user):
+        return True
+    if route.guard in REQUEST_GUARDS:
+        return not REQUEST_GUARDS[route.guard](request, user)
+    return route.guard is not None and not GUARDS[route.guard]()
+
+
+def path_refusal(request: Request, user: dict[str, Any]) -> HTTPException | None:
+    matched = _matching_route(request.url.path)
+    if matched is None:
+        return None
+    route, path_params = matched
+    refusal = _requires_refusal(route, user)
+    if refusal is not None:
+        return refusal
+    if _answered_before_refusal(route, request, user):
+        return None
+    if route.access and not ACCESS[route.access](user):
+        return HTTPException(status_code=403, detail="Access denied")
+    try:
+        return entity_refusal(route, path_params, request.query_params, user)
+    except HTTPException as exc:
+        return exc
+
+
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
         REQUIRES[route.requires]
@@ -2240,9 +2326,6 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
         if route.public or route.session_only
         else get_current_user
     )
-    params = _PARAM_RE.findall(route.path)
-    param = params[0] if params else None
-    splat = is_splat(route.path)
 
     async def handler(
         request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
@@ -2280,28 +2363,9 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
                 payload = off_payload(off, user, request.url.path)
                 return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
             raise HTTPException(status_code=403, detail="Access denied")
-        if param is not None or (splat and route.entity is not None):
-            # Looked up live, not captured at build time: a test monkeypatches
-            # ENTITIES after the router is already built, and a real entity's
-            # existence can only be answered per-request anyway.
-            value = request.path_params[param] if param is not None else ""
-            lookup = ENTITIES[route.entity]
-            if len(params) > 1 and lookup.exists_params is not None:
-                found = await run_in_threadpool(lookup.exists_params, request.path_params, user)
-            elif splat and lookup.splat_exists is not None:
-                found = await run_in_threadpool(
-                    lookup.splat_exists, value, request.path_params[_SPLAT_PARAM], user, request.query_params
-                )
-            elif lookup.exists_for_query is not None:
-                found = await run_in_threadpool(lookup.exists_for_query, value, user, request.query_params)
-            else:
-                found = await run_in_threadpool(lookup.exists, value, user)
-            if not found:
-                raise HTTPException(status_code=404, detail=lookup.not_found)
-            if lookup.denied is not None:
-                refusal = await run_in_threadpool(lookup.denied, value, user)
-                if refusal is not None:
-                    raise HTTPException(status_code=403, detail=refusal)
+        refusal = await run_in_threadpool(entity_refusal, route, request.path_params, request.query_params, user)
+        if refusal is not None:
+            raise refusal
         return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`

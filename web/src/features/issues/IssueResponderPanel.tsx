@@ -18,12 +18,31 @@ const MOVE_LABELS: Record<string, string> = {
   withdraw: 'Withdrawn from support to',
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  resolve: 'Resolved',
+  support_resolve: 'Resolved in the support tracker',
+  support_reopen: 'Reopened in the support tracker',
+  support_follow_up: 'Reopened on a follow-up support ticket',
+}
+
+type Move = Triage['moves'][number]
+
+function moveText(m: Move): string {
+  const status = STATUS_LABELS[m.move]
+  const what = status ?? (MOVE_LABELS[m.move] ?? m.move + ' to') + ' ' + m.to_name
+  const from = !status && m.from_name ? ' from ' + m.from_name : ''
+  const by = m.actor
+    ? ' by ' + m.actor + (m.actor_source === 'support_tracker' ? ' in the support tracker' : '')
+    : ''
+  return what + from + by
+}
+
 export interface IssueResponderPanelProps {
   detail: IssueDetail
   triage: Triage
   onReassign: (to: string, reason: string, version: number) => void
   reassigning: boolean
-  onResolve: (note: string) => void
+  onResolve: (note: string, version: number) => void
   resolving: boolean
 }
 
@@ -85,13 +104,22 @@ function History({ triage }: { triage: Triage }) {
       {triage.moves.map((m, i) => (
         <li key={i} className="tw:text-sm">
           <Timestamp value={m.created_at} />
-          {' · ' + (MOVE_LABELS[m.move] ?? m.move + ' to') + ' ' + m.to_name}
-          {m.from_name ? ' from ' + m.from_name : ''}
-          {m.actor ? ' by ' + m.actor : ''}
+          {' · ' + moveText(m)}
           {m.reason ? <span className="tw:block tw:text-muted-foreground">{m.reason}</span> : null}
         </li>
       ))}
     </ol>
+  )
+}
+
+export function ResponderHistory({ triage }: { triage: Triage }) {
+  return (
+    <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
+      <h3 className="tw:text-sm tw:font-semibold">
+        {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
+      </h3>
+      <History triage={triage} />
+    </section>
   )
 }
 
@@ -121,7 +149,7 @@ export function IssueResponderPanel({
       </section>
       <ResolveBox
         detail={detail}
-        onResolve={onResolve}
+        onResolve={(note) => onResolve(note, triage.version)}
         resolving={resolving}
         trackedNotice={false}
       />

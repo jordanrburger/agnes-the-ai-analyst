@@ -463,6 +463,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
     "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
+    "/api/admin/issue-triage/health": ("admin issue triage-health", "admin_issue_triage_health"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -2547,6 +2548,7 @@ _EXEMPT: dict[str, str] = {
     "/api/page-data/chat": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/personal-agent": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/home": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/refusal": "the refusal page client navigation draws, the same one a document load renders (D52) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
     "/api/me/home/pins": "caller's own Home layout (pinned tiles) - a web-only arrangement of the Home page, not data an agent reads or changes",
     "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",

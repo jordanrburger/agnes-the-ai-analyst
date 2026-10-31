@@ -423,6 +423,32 @@ def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytes
     assert r.status_code == 200
 
 
+def test_refusal_answers_only_what_a_document_load_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.requests import Request
+
+    monkeypatch.setitem(
+        ENTITIES,
+        "shy_thing",
+        EntityLookup(lambda _id, _user: True, "thing_not_found", denied=lambda _id, _user: "not_shared:thing:secret"),
+    )
+    monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
+    monkeypatch.setattr(
+        spa,
+        "SPA_ROUTES",
+        [
+            SpaRoute(path="/things/{thing_id}", spa=True, admin=False, entity="shy_thing"),
+            SpaRoute(path="/off/{thing_id}", spa=True, admin=False, entity="shy_thing", guard="always_off"),
+        ],
+    )
+
+    def at(path: str) -> Request:
+        return Request({"type": "http", "method": "GET", "path": path, "query_string": b"", "headers": []})
+
+    refusal = spa.path_refusal(at("/things/t1"), PLAIN_USER)
+    assert refusal is not None and (refusal.status_code, refusal.detail) == (403, "not_shared:thing:secret")
+    assert spa.path_refusal(at("/off/t1"), PLAIN_USER) is None
+
+
 def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.api import mcp_passthrough
 

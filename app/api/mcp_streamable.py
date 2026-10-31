@@ -55,7 +55,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
-from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
     alias_public_base_url,
@@ -269,7 +269,7 @@ def _caller_in_artifact_chat() -> bool:
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
-    return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=["read"])
+    return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=list(MCP_OAUTH_DEFAULT_SCOPES))
 
 
 def _oauth_revocation_options() -> RevocationOptions:

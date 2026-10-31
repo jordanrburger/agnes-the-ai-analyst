@@ -4956,6 +4956,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
 - /api/admin/issue-triage/rubric
+- /api/admin/issue-triage/health
 
 A single gesture on every surface (web rail, `agnes issue …`, MCP) that files
 a report with page/session/version context attached automatically, keeps the
@@ -5177,11 +5178,24 @@ has no active members. Both answer `404` while the `issue_triage` switch is
 off. CLI: `agnes admin issue rubric show|set`. No MCP tool: the rubric decides
 which reports leave the instance. See `docs/issue-reporting.md` (Triage).
 
+`GET /api/admin/issue-triage/health` (admin) answers `{enabled, since, rates:
+{triaged, decided, unsure, failed, unsure_rate, failure_rate}, waiting:
+waiting_count, waiting: [{id, number, title, created_at, assigned_at}],
+responders: [{id, name, kind, open, oldest_created_at, reports}]}`: the open
+reports each live responder of the rubric holds (count, oldest filing, the ten
+oldest), the reports waiting for triage (count, and the 50 oldest), and how
+triage decided since `since` (7 days back, or the rubric's last save if later;
+rates are null with nothing triaged). Reports from a restricted page the
+caller has no right to read are left out. `404` while the
+`issue_triage` switch is off. Audited `issue.triage_health_read`. CLI `agnes
+admin issue triage-health`; MCP `admin_issue_triage_health`.
+
 `GET /api/issues/assigned` (a member of a responder group) lists the reports
 assigned to the caller's responder groups, as `/api/issues/mine` does the
 caller's own; `403 not_a_responder` for anyone in none. `POST
 /api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
-rules, and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
+rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
+`version`), and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
 responder with `{to, reason, version}`, answering `{number, version,
 responder}` or `409 changed_meanwhile` for a stale `version`. A responder of
 the report, and an admin, also gets its staff-only `triage` block on `GET
@@ -9044,6 +9058,7 @@ from audit as UI support.
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
 `GET /api/page-data/home` — `{artifacts, agents}`: which Home blocks have a feature behind them.
+`GET /api/page-data/refusal?path=` — `{error}`: the error page a document load of `path` (with its query) would render for the caller — the explained 403 (not shared, view-as, admin mode paused, the data-package bridge) — or `null` when it would not refuse. Client navigation draws it in place of the page.
 
 REST + web UI only: these describe how one page is drawn, so there is no CLI or MCP surface.
 
@@ -9053,6 +9068,7 @@ REST + web UI only: these describe how one page is drawn, so there is no CLI or 
 - /api/page-data/chat
 - /api/page-data/personal-agent
 - /api/page-data/home
+- /api/page-data/refusal
 
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 

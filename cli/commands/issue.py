@@ -329,11 +329,12 @@ def list_assigned(
 @issue_app.command("resolve")
 def resolve_assigned(
     issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    version: int = typer.Option(..., "--version", help="The report's triage version, from: agnes issue show --json"),
     note: str | None = typer.Option(None, "--note", help="What was done about it, shown to the reporter"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Resolve an issue report assigned to a responder group you are in."""
-    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/resolve", json={"resolution_note": note})
+    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/resolve", json={"resolution_note": note, "version": version})
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()

@@ -30,6 +30,11 @@ MOVE_FAILED = "triage_failed"
 MOVE_DECLINE = "decline"
 REASON_NO_DECLINE_REASON = "no reason given"
 MOVE_REASSIGN = "reassign"
+MOVE_RESOLVE = "resolve"
+MOVE_SUPPORT_RESOLVE = "support_resolve"
+MOVE_SUPPORT_REOPEN = "support_reopen"
+MOVE_SUPPORT_FOLLOW_UP = "support_follow_up"
+SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOPEN, MOVE_SUPPORT_FOLLOW_UP})
 
 REFUSED_NOT_TRIAGED = "not_triaged"
 REFUSED_CHANGED = "changed_meanwhile"

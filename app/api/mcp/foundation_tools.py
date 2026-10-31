@@ -154,8 +154,8 @@ def _taxonomy_findings_aggregate(listing: dict) -> dict:
     return {
         "counts": listing.get("counts") or {},
         "available": bool((listing.get("availability") or {}).get("available")),
-        "open": [{k: f.get(k) for k in _TAXONOMY_FINDING_FIELDS} for f in rows],
-        "truncated": len(rows) >= _TAXONOMY_FINDINGS_LIMIT,
+        "open": [{k: f.get(k) for k in _TAXONOMY_FINDING_FIELDS} for f in rows[:_TAXONOMY_FINDINGS_LIMIT]],
+        "truncated": len(rows) > _TAXONOMY_FINDINGS_LIMIT,
     }
 
 
@@ -1151,6 +1151,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "assigned_issues_list",
     "resolve_assigned_issue",
     "issue_reassign",
+    "admin_issue_triage_health",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -2165,6 +2166,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         health_on = False
     if not health_on:
         hidden.add("admin_telemetry_health")
+    try:
+        from src.issue_triage import triage_on
+
+        issue_triage_on = triage_on()
+    except Exception:  # noqa: BLE001
+        issue_triage_on = False
+    if not issue_triage_on:
+        hidden.add("admin_issue_triage_health")
     try:
         from src.issue_responders import active_rubric
 
@@ -6669,7 +6678,7 @@ def register_foundation_tools(
                 _raise_for_status_with_detail(e)
                 result["events"] = [_taxonomy_event_aggregate(ev) for ev in e.json().get("events", [])]
             if findings:
-                finding_params: dict = {"status": ["open", "acted"], "limit": _TAXONOMY_FINDINGS_LIMIT}
+                finding_params: dict = {"status": ["open", "acted"], "limit": _TAXONOMY_FINDINGS_LIMIT + 1}
                 if node_id:
                     finding_params["node_id"] = node_id
                 elif level in ("topic", "category"):
@@ -8400,6 +8409,22 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True, title="Read Issue Triage Health")
+    async def admin_issue_triage_health() -> dict:
+        """Issue triage health (admin only): each responder's open reports and the oldest one's age, how often triage was unsure or failed over the last 7 days (or since the rubric was last saved), and the reports still waiting for triage.
+
+        Mirrors ``GET /api/admin/issue-triage/health`` and ``agnes admin issue triage-health``.
+        Hidden while the ``issue_triage`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/issue-triage/health",
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def assigned_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
         """List the issue reports assigned to a responder group the caller is in.
@@ -8423,21 +8448,24 @@ def register_foundation_tools(
             return ensure_output_size(r.json(), "assigned_issues_list", hint="lower `limit` or filter by status")
 
     @tool(read_only=False)
-    async def resolve_assigned_issue(issue_id: str, resolution_note: str | None = None) -> dict:
+    async def resolve_assigned_issue(issue_id: str, version: int, resolution_note: str | None = None) -> dict:
         """Resolve an issue report assigned to a responder group the caller is in.
 
         Args:
             issue_id: The issue id, or its number.
+            version: The report's ``triage.version`` from ``get_issue``.
             resolution_note: What was done about it, shown to the reporter.
 
         Mirrors ``POST /api/issues/{issue_id}/resolve`` and ``agnes issue resolve``,
         with the admin resolve's refusals (``409 already_resolved``,
         ``409 externally_managed``). Do not retry either one.
+        ``409 changed_meanwhile`` means the report moved since it was read:
+        read it again and decide again rather than retrying with the new version.
         """
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/issues/{_issue_ref(issue_id)}/resolve",
-                json={"resolution_note": resolution_note},
+                json={"resolution_note": resolution_note, "version": version},
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )

@@ -165,6 +165,10 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
+  While the `issue_triage` switch is on, its menu opens **Issue triage**:
+  each responder's open reports and how long the oldest has waited, the
+  reports waiting for triage, and how often triage was unsure or failed
+  over the last 7 days.
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag

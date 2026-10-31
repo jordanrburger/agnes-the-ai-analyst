@@ -1399,6 +1399,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/page-data/chat": "exempt:ui_support",
     "GET /api/page-data/personal-agent": "exempt:ui_support",
     "GET /api/page-data/home": "exempt:ui_support",
+    "GET /api/page-data/refusal": "exempt:ui_support",
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
     # -- app.api.activity --
@@ -2386,6 +2387,7 @@ READ_POSTURE: dict[str, str] = {
     # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
     # above, which carry their own posture.
     "GET /admin/issues": "exempt:ui_support",
+    "GET /admin/issues/triage": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/apps": "exempt:ui_support",
@@ -2572,6 +2574,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "GET /api/admin/issues": "issue.queue_read",
     "GET /api/admin/issue-triage/rubric": "exempt:ui_support",
+    "GET /api/admin/issue-triage/health": "issue.triage_health_read",
     "GET /api/issues/assigned": "issue.responder_queue_read",
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
@@ -3456,6 +3459,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
     "assigned_issues_list": "issue.responder_queue_read",
+    "admin_issue_triage_health": "issue.triage_health_read",
     "resolve_assigned_issue": "issue.resolved",
     "issue_reassign": "issue.reassigned",
     # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the

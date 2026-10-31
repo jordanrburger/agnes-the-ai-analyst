@@ -22,7 +22,13 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.issue_responders import ResponderScope
-from src.issue_triage import Decline
+from src.issue_triage import (
+    MOVE_RESOLVE,
+    MOVE_SUPPORT_FOLLOW_UP,
+    MOVE_SUPPORT_REOPEN,
+    MOVE_SUPPORT_RESOLVE,
+    Decline,
+)
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
@@ -32,6 +38,7 @@ from src.models.issue_reports import (
 from src.repositories.issue_triage_pg import (
     NOT_HELD_FROM_TRACKER_SQL,
     record_decline,
+    record_status_move,
     responder_scope_sql,
     tracker_triage,
     write_initial_triage,
@@ -106,6 +113,10 @@ def takes_replies(*, closed: bool, external_key: str | None, follow_up: bool) ->
 
 
 class IssueRepliesClosed(Exception):
+    pass
+
+
+class IssueChangedMeanwhile(Exception):
     pass
 
 
@@ -333,6 +344,41 @@ class IssueReportsPgRepository:
     ) -> int:
         where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
         return self._count(where, params, status)
+
+    def triage_load(
+        self,
+        *,
+        per_responder: int,
+        waiting: int,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface(
+            *_with_status("TRUE", {"per": per_responder, "waiting": waiting}, ISSUE_STATUS_ACTIVE),
+            exclude_surface,
+            exclude_pages,
+        )
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT * FROM (
+                              SELECT r.id, r.number, r.title, r.created_at, t.state, t.responder_id, t.set_at,
+                                     count(*) OVER (PARTITION BY t.responder_id) AS responder_open,
+                                     row_number() OVER (PARTITION BY t.responder_id ORDER BY r.created_at, r.id)
+                                       AS responder_rank
+                                FROM issue_triage t JOIN issue_reports r ON r.id = t.issue_id
+                               WHERE {where}
+                            ) ranked
+                            WHERE responder_rank <= CASE WHEN responder_id IS NULL THEN :waiting ELSE :per END
+                            ORDER BY created_at, id"""
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
 
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
         return self._count("r.created_by = :uid", {"uid": user_id}, status)
@@ -650,7 +696,15 @@ class IssueReportsPgRepository:
             )
         return dict(row)
 
-    def resolve(self, issue_id: str, *, resolved_by: str, resolution_note: str | None) -> dict[str, Any] | None:
+    def resolve(
+        self,
+        issue_id: str,
+        *,
+        resolved_by: str,
+        resolution_note: str | None,
+        actor_id: str | None = None,
+        triage_version: int | None = None,
+    ) -> dict[str, Any] | None:
         """Close one report. Exactly one concurrent caller wins.
 
         The guarded ``UPDATE`` is the whole decision — deliberately NOT a
@@ -704,6 +758,8 @@ class IssueReportsPgRepository:
                 if row["external_key"]:
                     raise IssueExternallyManaged(row["external_key"])
                 raise IssueAlreadyResolved(issue_id)
+            if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
+                raise IssueChangedMeanwhile(issue_id)
         return self.get(issue_id)
 
     def apply_external_change(
@@ -889,6 +945,12 @@ class IssueReportsPgRepository:
                     "declined": False,
                 }
             outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
+            if applied and decline is None and prior and (prior["status"] == "resolved") != (status == "resolved"):
+                record_status_move(
+                    conn,
+                    issue_id,
+                    move=MOVE_SUPPORT_RESOLVE if status == "resolved" else MOVE_SUPPORT_REOPEN,
+                )
             if applied and decline is not None and released_key is not None:
                 self._detach(conn, issue_id, history_key=released_key)
                 record_decline(conn, issue_id, released_key, decline, from_responder_id=from_responder_id)
@@ -2389,13 +2451,15 @@ class IssueReportsPgRepository:
             ).rowcount
             if not moved:
                 return False
-            conn.execute(
+            reopened = conn.execute(
                 sa.text(
                     "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
                     "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
                 ),
                 params,
-            )
+            ).rowcount
+            if reopened:
+                record_status_move(conn, issue_id, move=MOVE_SUPPORT_FOLLOW_UP, reason=f"follow-up ticket {to_key}")
             conn.execute(
                 sa.text(
                     "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
