@@ -273,6 +273,28 @@ history keeps the most recent deployments of each app (50 by default; an admin
 can change it) and goes away when the app is deleted. It is available when your
 {{ brand }} runs on the Postgres backend.
 
+## The deploy check
+
+Before a deploy goes live, {{ brand }} scans the app's code for a few common
+mistakes that expose more than the app means to. It is a quick pattern match
+over the files, a second look for a person rather than a security guarantee.
+By default a finding is only a warning and the deploy goes ahead; an admin can
+make findings block the deploy, or turn the check off. The findings show in
+the deployment's **Details** and in the output of `agnes app deploy`.
+
+| Finding | What it flags |
+|---|---|
+| `DA001` (JavaScript), `DA002` (Python) | A static-file server whose root is the whole project instead of a named subfolder, so it would serve your source and configuration files. |
+| `DA003` | An nginx `root` or `alias` that serves `/`, `/app` or a bare top-level folder, or `autoindex on`. |
+| `DA004` | The app's whole environment written into a response. |
+| `DA005` | One of the credentials {{ brand }} gives the app (`AGNES_TOKEN`, `AGNES_VIEWER_SECRET` or the `X-Agnes-Viewer-Token` header) echoed back in a response. |
+| `DA006` | Debug mode or raw error details left on, which would show stack traces to viewers (informational). |
+
+To fix a finding, serve static files from a dedicated folder such as
+`public/`, return only the values a page needs, and turn debug mode off. An
+app hosted outside {{ brand }} cannot be scanned, because its code never
+reaches {{ brand }}.
+
 ## Settings, secrets and environment variables
 
 An app's owner (or an admin) can change how a hosted app runs after it was
