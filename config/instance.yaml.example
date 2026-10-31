@@ -1125,7 +1125,7 @@ ai:
 #
 #   # --- Skill linter configuration (optional) ---
 #   # Controls thresholds for the skill-linter advisory system.
-#   # See docs/skill-guidelines.md for the rule catalogue.
+#   # See app/user_docs/skill-guidelines.md (/documentation/skill-guidelines) for the rule catalogue.
 #
 #   # SL002: Maximum body character length before bloat warning. Default 8000.
 #   lint_max_body_chars: 8000

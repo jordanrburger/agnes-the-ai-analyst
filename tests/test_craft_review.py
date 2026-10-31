@@ -107,7 +107,7 @@ class TestCraftReviewFindings:
         assert len(findings) == 2
         assert all(f["rule_id"] == "SL010" for f in findings)
         assert all(f["severity"] == "warn" for f in findings)
-        assert all(f["doc_url"] == "/docs/skill-guidelines#sl010" for f in findings)
+        assert all(f["doc_url"] == "/documentation/skill-guidelines#sl010-craft-review" for f in findings)
 
         trigger = next(
             f for f in findings if "trigger_rewrite" in f.get("evidence", {}) or "trigger" in f["message"].lower()
