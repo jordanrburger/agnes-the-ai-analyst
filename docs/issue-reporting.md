@@ -677,7 +677,8 @@ Available on both the HTTP foundation server and the stdio server the
 sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
 `issue_resolve`. On the HTTP server only, for responders: `assigned_issues_list`,
-`resolve_assigned_issue`, `issue_reassign`.
+`resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
+are on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

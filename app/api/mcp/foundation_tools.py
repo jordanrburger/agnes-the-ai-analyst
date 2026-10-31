@@ -1799,7 +1799,13 @@ WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
-    n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+    n
+    for n in FOUNDATION_TOOL_NAMES
+    if n.startswith(("artifact_", "design_system_", "content_system_", "admin_artifacts_"))
+)
+
+RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
+    {"assigned_issues_list", "resolve_assigned_issue", "issue_reassign"}
 )
 
 PERSONAL_ARTIFACT_AGENT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -2113,6 +2119,30 @@ def feature_hidden_tool_names() -> frozenset[str]:
         health_on = False
     if not health_on:
         hidden.add("admin_telemetry_health")
+    try:
+        from src.issue_responders import active_rubric
+
+        responder_queues_on = active_rubric() is not None
+    except Exception:  # noqa: BLE001
+        responder_queues_on = False
+    if not responder_queues_on:
+        hidden |= RESPONDER_QUEUE_TOOL_NAMES
+    try:
+        from app.api.admin_session_taxonomy_health import hierarchy_enabled
+
+        taxonomy_on = hierarchy_enabled()
+    except Exception:  # noqa: BLE001
+        taxonomy_on = False
+    if not taxonomy_on:
+        hidden.add("admin_session_taxonomy")
+    try:
+        from src.data_apps import query_cost
+
+        query_cost_on = query_cost.enabled()
+    except Exception:  # noqa: BLE001
+        query_cost_on = False
+    if not query_cost_on:
+        hidden.add("data_app_query_cost")
     return frozenset(hidden)
 
 
