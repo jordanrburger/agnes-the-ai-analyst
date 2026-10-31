@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.api.issues import IssueResponderMoveView
+from app.api.issues import IssueResponderMoveView, withheld_filters
 from app.auth.access import require_admin
 from app.services.issue_responders import history_moves, responder_name, responder_ref
 from src.audit_helpers import log_safe
@@ -230,7 +231,6 @@ def _loads(rubric: Rubric, rows: list[dict[str, Any]]) -> list[TriageResponderLo
 
 
 def _health(user: dict) -> TriageHealth:
-    from app.api.issues import _withheld_pages, _withheld_surface
     from app.services.instance_doctor import TRIAGE_HEALTH_WINDOW_DAYS
 
     triage = issue_triage_repo()
@@ -242,8 +242,7 @@ def _health(user: dict) -> TriageHealth:
     rows = issue_reports_repo().triage_load(
         per_responder=HEALTH_REPORTS_PER_RESPONDER,
         waiting=HEALTH_WAITING_SHOWN,
-        exclude_surface=_withheld_surface(user),
-        exclude_pages=_withheld_pages(user),
+        **withheld_filters(user),
     )
     waiting = [r for r in rows if r["state"] == "waiting"]
     return TriageHealth(
@@ -268,6 +267,7 @@ async def get_health(user: dict = Depends(require_admin)) -> TriageHealth:
 HISTORY_DAYS = 30
 HISTORY_PAGE = 100
 HISTORY_MAX_PAGE = 500
+SUMMARY_COUNTS = ("received", "passed_on", "declined", "withdrawn", "resolved")
 
 
 class ResponderHistoryMove(IssueResponderMoveView):
@@ -325,11 +325,7 @@ def _summary(rubric: Rubric, rows: list[dict[str, Any]]) -> list[ResponderHistor
                 id=rid,
                 name=responder_name(rubric, rid),
                 kind=known[rid].kind if rid in known else row.get("kind"),
-                received=int(row.get("received") or 0),
-                passed_on=int(row.get("passed_on") or 0),
-                declined=int(row.get("declined") or 0),
-                withdrawn=int(row.get("withdrawn") or 0),
-                resolved=int(row.get("resolved") or 0),
+                **{count: row.get(count, 0) for count in SUMMARY_COUNTS},
             )
         )
     return out
@@ -341,16 +337,14 @@ def _history(
     since: datetime,
     until: datetime,
     responder: str | None,
-    moves: list[str],
+    moves: Sequence[str],
     search: str | None,
     limit: int,
     cursor: str | None,
 ) -> ResponderHistory:
-    from app.api.issues import _withheld_pages, _withheld_surface
-
     rubric = load_rubric()
     reports = issue_reports_repo()
-    hidden = {"exclude_surface": _withheld_surface(user), "exclude_pages": _withheld_pages(user)}
+    hidden = withheld_filters(user)
     try:
         rows, total = reports.responder_history(
             since=since,
@@ -410,8 +404,8 @@ async def get_history(
             user,
             since=start,
             until=end,
-            responder=responder or None,
-            moves=list(move),
+            responder=responder,
+            moves=move,
             search=q,
             limit=limit,
             cursor=cursor,

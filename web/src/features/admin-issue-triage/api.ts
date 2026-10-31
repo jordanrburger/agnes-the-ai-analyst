@@ -9,9 +9,9 @@ export type ResponderHistory = components['schemas']['ResponderHistory']
 export type ResponderHistoryMove = components['schemas']['ResponderHistoryMove']
 export type ResponderHistorySummary = components['schemas']['ResponderHistorySummary']
 
-export const HISTORY_PAGE = 100
+const HISTORY_PAGE = 100
 
-type HistoryQuery = NonNullable<
+type HistoryParams = NonNullable<
   operations['get_history_api_admin_issue_triage_history_get']['parameters']['query']
 >
 
@@ -19,7 +19,7 @@ export interface HistoryFilters {
   since: string
   until: string
   responder?: string
-  move: NonNullable<HistoryQuery['move']>
+  move: NonNullable<HistoryParams['move']>
   q?: string
 }
 
@@ -30,15 +30,7 @@ export function issueTriageApi(api: ApiClient) {
       unwrap(
         api.GET('/api/admin/issue-triage/history', {
           params: {
-            query: {
-              since: filters.since,
-              until: filters.until,
-              responder: filters.responder,
-              move: filters.move,
-              q: filters.q,
-              limit: HISTORY_PAGE,
-              cursor: cursor ?? undefined,
-            },
+            query: { ...filters, limit: HISTORY_PAGE, cursor: cursor ?? undefined },
           },
         }),
       ),

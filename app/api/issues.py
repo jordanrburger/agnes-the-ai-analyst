@@ -694,6 +694,10 @@ def _withheld_pages(user: Any) -> str | None:
     return restricted_page_sql(missing, "r.page_url") if missing else None
 
 
+def withheld_filters(user: Any) -> dict[str, str | None]:
+    return {"exclude_surface": _withheld_surface(user), "exclude_pages": _withheld_pages(user)}
+
+
 def _is_withheld(row: dict, user: Any) -> bool:
     right = issue_right(row)
     if right is None:
@@ -1870,10 +1874,10 @@ async def list_assigned_issues(
     from app.web.route_helpers import support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
-    withheld, pages = _withheld_surface(user), _withheld_pages(user)
+    hidden = withheld_filters(user)
     envelope = _envelope(
-        repo.list_for_responders(scope, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages),
-        repo.count_for_responders(scope, status=st, exclude_surface=withheld, exclude_pages=pages),
+        repo.list_for_responders(scope, status=st, limit=lim, **hidden),
+        repo.count_for_responders(scope, status=st, **hidden),
         lim,
     )
     return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": True}
@@ -2003,11 +2007,10 @@ async def list_issue_queue(
     from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
-    withheld = _withheld_surface(_admin)
-    pages = _withheld_pages(_admin)
+    hidden = withheld_filters(_admin)
     envelope = _envelope(
-        repo.list_all(status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages),
-        repo.count_all(status=st, exclude_surface=withheld, exclude_pages=pages),
+        repo.list_all(status=st, limit=lim, **hidden),
+        repo.count_all(status=st, **hidden),
         lim,
     )
     return {

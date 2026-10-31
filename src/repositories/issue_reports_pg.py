@@ -53,6 +53,7 @@ from src.repositories.issue_triage_pg import (
 logger = logging.getLogger(__name__)
 
 HISTORY_SEARCH_TERMS = 8
+_HISTORY_FROM = "FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id"
 
 
 class UnknownHistoryCursor(LookupError):
@@ -430,36 +431,33 @@ class IssueReportsPgRepository:
         for i, term in enumerate((search or "").split()[:HISTORY_SEARCH_TERMS]):
             escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params[f"term{i}"] = f"%{escaped}%"
-            number = term.removeprefix("#")
-            if number.isascii() and number.isdigit() and len(number) <= 9:
+            number = _NUMBER_RE.match(term)
+            if number:
                 where += f" AND (r.title ILIKE :term{i} ESCAPE '\\' OR r.number = :number{i})"
-                params[f"number{i}"] = int(number)
+                params[f"number{i}"] = int(number.group(1))
             else:
                 where += f" AND r.title ILIKE :term{i} ESCAPE '\\'"
-        source = f"FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id WHERE {where}"
-        page = source
-        if cursor:
-            page += " AND (m.created_at, m.id) < (SELECT created_at, id FROM issue_responder_moves WHERE id = :cursor)"
         with self._engine.connect() as conn:
-            if (
-                cursor
-                and conn.execute(
-                    sa.text("SELECT 1 FROM issue_responder_moves WHERE id = :cursor"), {"cursor": cursor}
-                ).first()
-                is None
-            ):
-                raise UnknownHistoryCursor(cursor)
+            if cursor:
+                at = conn.execute(
+                    sa.text("SELECT created_at FROM issue_responder_moves WHERE id = :cursor"), {"cursor": cursor}
+                ).scalar()
+                if at is None:
+                    raise UnknownHistoryCursor(cursor)
+                where += " AND (m.created_at, m.id) < (:cursor_at, :cursor)"
+                params |= {"cursor_at": at, "cursor": cursor}
+            source = f"{_HISTORY_FROM} WHERE {where}"
             rows = (
                 conn.execute(
                     sa.text(
                         f"""SELECT m.id, m.issue_id, r.number, r.title, m.move, m.from_responder_id,
                                    m.to_responder_id, m.to_responder_kind, m.confidence, m.reason, m.actor_id,
                                    m.actor_name, m.created_at
-                              {page}
+                              {source}
                              ORDER BY m.created_at DESC, m.id DESC
                              LIMIT :limit"""
                     ),
-                    {**params, "cursor": cursor, "limit": limit},
+                    {**params, "limit": limit},
                 )
                 .mappings()
                 .all()
@@ -476,30 +474,26 @@ class IssueReportsPgRepository:
         exclude_pages: str | None = None,
     ) -> list[dict[str, Any]]:
         where, params = self._history_where(since, until, exclude_surface, exclude_pages)
-        source = f"FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id WHERE {where}"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         f"""SELECT x.responder_id, max(x.kind) AS kind,
-                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'to' AND x.move = ANY(:received))
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND m.move = ANY(:received))
                                      AS received,
-                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'from' AND x.move = ANY(:passed))
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = ANY(:passed))
                                      AS passed_on,
-                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'from' AND x.move = :decline)
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :decline)
                                      AS declined,
-                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'from' AND x.move = :withdraw)
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :withdraw)
                                      AS withdrawn,
-                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'to' AND x.move = ANY(:resolved))
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND m.move = ANY(:resolved))
                                      AS resolved
-                              FROM (
-                                SELECT m.issue_id, m.move, m.to_responder_id AS responder_id,
-                                       m.to_responder_kind AS kind, 'to' AS side
-                                  {source}
-                                UNION ALL
-                                SELECT m.issue_id, m.move, m.from_responder_id, NULL, 'from'
-                                  {source} AND m.from_responder_id IS NOT NULL
-                              ) x
+                              {_HISTORY_FROM}
+                             CROSS JOIN LATERAL (
+                               VALUES (m.to_responder_id, m.to_responder_kind, 'to'), (m.from_responder_id, NULL, 'from')
+                             ) x(responder_id, kind, side)
+                             WHERE x.responder_id IS NOT NULL AND {where}
                              GROUP BY x.responder_id"""
                     ),
                     {

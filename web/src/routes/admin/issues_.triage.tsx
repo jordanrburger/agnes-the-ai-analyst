@@ -6,24 +6,16 @@ import {
   type TriageHealth,
 } from '../../features/admin-issue-triage/api'
 import {
-  historyFilters,
   historySections,
   moveKinds,
+  historyFilters,
   type HistorySearch,
-  type MoveKind,
 } from '../../features/admin-issue-triage/history'
 import { triageSections } from '../../features/admin-issue-triage/sections'
-import { DetailPage, Note, StateView } from '../../patterns'
-
-const DAY = /^\d{4}-\d{2}-\d{2}$/
+import { DetailPage, Note, StateView, parseDay } from '../../patterns'
 
 function day(raw: unknown): string | undefined {
-  return typeof raw === 'string' && DAY.test(raw) ? raw : undefined
-}
-
-function moves(raw: unknown): MoveKind[] | undefined {
-  const list = moveKinds(Array.isArray(raw) ? raw : [raw])
-  return list.length > 0 ? list : undefined
+  return typeof raw === 'string' && parseDay(raw) ? raw : undefined
 }
 
 export const Route = createFileRoute('/admin/issues_/triage')({
@@ -34,7 +26,7 @@ export const Route = createFileRoute('/admin/issues_/triage')({
       typeof raw.responder === 'number' || (typeof raw.responder === 'string' && raw.responder)
         ? String(raw.responder)
         : undefined,
-    move: moves(raw.move),
+    move: moveKinds(raw.move),
     q: typeof raw.q === 'string' && raw.q ? raw.q : undefined,
   }),
   component: AdminIssueTriageRoute,
@@ -83,6 +75,7 @@ function AdminIssueTriageRoute() {
         ...historySections({
           query: history,
           search,
+          filters,
           setSearch: (patch) =>
             navigate({
               replace: 'q' in patch,

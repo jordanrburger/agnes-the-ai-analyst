@@ -2,14 +2,13 @@ import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query
 import {
   AppLink,
   DateRangeFilter,
+  DebouncedSearchInput,
   FacetChips,
   FacetFilter,
   IndexBody,
-  ListSearch,
   LoadMore,
   StateView,
   Timestamp,
-  TitleCell,
   dayAfter,
   lastDays,
   parseDay,
@@ -27,16 +26,19 @@ import type {
   ResponderHistoryMove,
   ResponderHistorySummary,
 } from './api'
+import { reportCell, responderName } from './sections'
 
-export const HISTORY_DAYS = 30
+const HISTORY_DAYS = 30
 
 export type MoveKind = HistoryFilters['move'][number]
 
-export function moveKinds(values: readonly unknown[]): MoveKind[] {
-  return MOVE_KINDS.filter((kind) => values.includes(kind))
+export function moveKinds(raw: unknown): MoveKind[] | undefined {
+  const values: unknown[] = Array.isArray(raw) ? raw : [raw]
+  const kinds = MOVE_KINDS.filter((kind) => values.includes(kind))
+  return kinds.length > 0 ? kinds : undefined
 }
 
-export const MOVE_KINDS: readonly MoveKind[] = [
+const MOVE_KINDS: readonly MoveKind[] = [
   'triage',
   'triage_unsure',
   'triage_failed',
@@ -65,15 +67,13 @@ export interface HistorySearch {
   q?: string
 }
 
-export type HistoryQuery = UseInfiniteQueryResult<InfiniteData<ResponderHistory>>
-
-const reportHref = (id: string) => `/admin/issues?report=${encodeURIComponent(id)}`
+type HistoryResult = UseInfiniteQueryResult<InfiniteData<ResponderHistory>>
 
 function startOf(day: string): string {
   return (parseDay(day) ?? new Date()).toISOString()
 }
 
-export function historyPeriod(search: HistorySearch): DateRangeValue {
+function historyPeriod(search: HistorySearch): DateRangeValue {
   if (search.since && search.until) return { since: search.since, until: search.until }
   return lastDays(HISTORY_DAYS)
 }
@@ -91,10 +91,6 @@ export function historyFilters(search: HistorySearch): HistoryFilters {
 
 function count(n: number): string {
   return n === 0 ? '—' : String(n)
-}
-
-function responderName(row: { name: string; kind?: string | null }): string {
-  return row.kind === 'support_tracker' ? `${row.name} (support tracker)` : row.name
 }
 
 function summaryColumns(hrefFor: HistoryHref): Column<ResponderHistorySummary>[] {
@@ -121,9 +117,7 @@ const MOVE_COLUMNS: Column<ResponderHistoryMove>[] = [
   {
     id: 'report',
     header: 'Report',
-    cell: (row) => (
-      <TitleCell href={reportHref(row.report_id)} title={`#${row.number} ${row.title}`} />
-    ),
+    cell: (row) => reportCell(row.report_id, row.number, row.title),
   },
   { id: 'move', header: 'What happened', cell: (row) => moveText(row) },
   { id: 'reason', header: 'Reason', cell: (row) => row.reason ?? '—', compact: 'hide' },
@@ -163,12 +157,10 @@ function MovesToolbar({
   responders,
   search,
   setSearch,
-  total,
 }: {
   responders: ResponderHistorySummary[]
   search: HistorySearch
   setSearch: SetSearch
-  total: number
 }) {
   const menu = useFacetMenu()
   const facets = facetsFor(responders)
@@ -179,16 +171,15 @@ function MovesToolbar({
   const onChange = (next: FacetSelection) =>
     setSearch({
       responder: next.responder?.[0],
-      move: next.move?.length ? moveKinds(next.move) : undefined,
+      move: moveKinds(next.move),
     })
   return (
     <>
-      <ListSearch
-        count={total}
-        noun={MOVES}
-        value={search.q ?? ''}
-        onChange={(q) => setSearch({ q: q || undefined })}
+      <DebouncedSearchInput
+        q={search.q}
+        label="Search moves"
         placeholder="Search report titles or #number"
+        onCommit={(q) => setSearch({ q: q || undefined })}
       />
       <FacetFilter<never>
         label="Filter moves"
@@ -203,7 +194,7 @@ function MovesToolbar({
   )
 }
 
-function MovesTable({ query, filtered }: { query: HistoryQuery; filtered: boolean }) {
+function MovesTable({ query, filtered }: { query: HistoryResult; filtered: boolean }) {
   const pages = query.isPlaceholderData ? [] : (query.data?.pages ?? [])
   const rows = pages.flatMap((page) => page.moves)
   const state =
@@ -246,17 +237,24 @@ function MovesTable({ query, filtered }: { query: HistoryQuery; filtered: boolea
   )
 }
 
+function samePeriod(page: ResponderHistory, filters: HistoryFilters): boolean {
+  return (
+    Date.parse(page.since) === Date.parse(filters.since) &&
+    Date.parse(page.until) === Date.parse(filters.until)
+  )
+}
+
 function SummaryTable({
   query,
-  since,
+  filters,
   hrefFor,
 }: {
-  query: HistoryQuery
-  since: string
+  query: HistoryResult
+  filters: HistoryFilters
   hrefFor: HistoryHref
 }) {
   const first = query.data?.pages[0]
-  const stale = first !== undefined && Date.parse(first.since) !== Date.parse(since)
+  const stale = first !== undefined && !samePeriod(first, filters)
   if (!first || stale) {
     return query.isError ? (
       <StateView state="failed" message="Failed to load responder history." />
@@ -276,9 +274,10 @@ function SummaryTable({
   )
 }
 
-export interface HistoryContext {
-  query: HistoryQuery
+interface HistoryContext {
+  query: HistoryResult
   search: HistorySearch
+  filters: HistoryFilters
   setSearch: SetSearch
   hrefFor: HistoryHref
 }
@@ -286,12 +285,12 @@ export interface HistoryContext {
 export function historySections({
   query,
   search,
+  filters,
   setSearch,
   hrefFor,
 }: HistoryContext): DetailSection[] {
-  const first = query.isPlaceholderData ? undefined : query.data?.pages[0]
-  const shown = query.data?.pages[0]
-  const responders = shown?.responders ?? []
+  const page = query.data?.pages[0]
+  const total = page?.total ?? 0
   const filtered = isFiltered(search)
   return [
     {
@@ -307,22 +306,18 @@ export function historySections({
           }}
         />
       ),
-      body: <SummaryTable query={query} since={historyFilters(search).since} hrefFor={hrefFor} />,
+      body: <SummaryTable query={query} filters={filters} hrefFor={hrefFor} />,
     },
     {
       id: 'moves',
       title: 'Moves',
-      meta: first
-        ? `${first.total ?? 0} ${first.total === 1 ? MOVES.one : MOVES.other} ${filtered ? 'match' : 'in the period'}, newest first.`
-        : undefined,
+      meta:
+        page && !query.isPlaceholderData
+          ? `${total} ${total === 1 ? MOVES.one : MOVES.other} ${filtered ? 'match' : 'in the period'}, newest first.`
+          : undefined,
       actions:
-        filtered || (shown?.total ?? 0) > 0 ? (
-          <MovesToolbar
-            responders={responders}
-            search={search}
-            setSearch={setSearch}
-            total={shown?.total ?? 0}
-          />
+        filtered || total > 0 ? (
+          <MovesToolbar responders={page?.responders ?? []} search={search} setSearch={setSearch} />
         ) : undefined,
       body: <MovesTable query={query} filtered={filtered} />,
       footer: (
