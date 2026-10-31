@@ -1,6 +1,6 @@
 # Shared Areas: sharing parts of a Personal Knowledge Repository with named colleagues
 
-30 Oct 2026 · Jordan Burger · Status: draft for review, not built.
+30 Oct 2026 · Jordan Burger · Status: reviewed with Jordan on 31 Oct (rulings 4–19), settled; not built.
 
 **Part 1 is for people** (five minutes): what a person can share, who sees what, and what they cannot take back. **Part 2 is for coding agents**: rulings, what exists, the design for each piece, and a build order of slices with "done when".
 
@@ -137,6 +137,8 @@ Three milestones, each useful on its own (Jordan, 31 Oct):
 
 18. **Three milestones; Step 0 and S1a start first, together.** Milestone 1 (Max reads: Step 0, S1a, A8a, S2a), milestone 2 (the owner's controls: A8b, S1b), milestone 3 (asking: #5753, A9, S2b). Until milestone 2, a laptop unshare takes effect at the next sync.
 
+19. **The name is Shared Area**, a folder or a single note. The `agnes-domain-language` check still runs in A8a.
+
 **Rulings this design keeps:**
 
 - Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **being an admin, a paused admin or a view-as session never admits anyone to another person's repository, shared or not.** Sharing names people; it never names a role. A named person who is also an admin reads as that person (ruling 9).
@@ -151,7 +153,7 @@ Added to `GLOSSARY.md` in the **Personal Knowledge** area, in slice A8a:
 
 | Term | Meaning |
 |---|---|
-| **Shared Area** | A folder of a Personal Knowledge Repository that its owner shared with named people, read-only, through their own agents. |
+| **Shared Area** | A folder, or a single note, of a Personal Knowledge Repository that its owner shared with named people or groups, read-only, through their own agents. |
 | **Shared With Me** | The notes of other people's repositories that are shared with the caller. |
 | **Share Read** | One read of a shared note by a person or agent other than its owner, recorded for the owner. |
 
@@ -400,9 +402,7 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 
 ## 11. Open questions
 
-Answered on 31 Oct and moved to §0: the instance, and whether both readers run Scout (ruling 17).
-
-1. **Name in Agnes.** "Shared Area" is proposed; the `agnes-domain-language` check runs in A8a.
+None. Answered on 31 Oct and moved to §0: the instance, and whether both readers run Scout (ruling 17); the name (ruling 19).
 
 ## 12. Not in scope
 
