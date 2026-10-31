@@ -21286,6 +21286,11 @@
             "title": "Artifact Reach",
             "type": "boolean"
           },
+          "chat_channels": {
+            "default": false,
+            "title": "Chat Channels",
+            "type": "boolean"
+          },
           "inbound_triggers": {
             "anyOf": [
               {

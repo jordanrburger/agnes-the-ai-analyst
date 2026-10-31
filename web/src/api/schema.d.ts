@@ -42099,6 +42099,11 @@ export interface components {
             agent_panel: boolean;
             /** Artifact Reach */
             artifact_reach: boolean;
+            /**
+             * Chat Channels
+             * @default false
+             */
+            chat_channels: boolean;
             /** Inbound Triggers */
             inbound_triggers?: boolean | null;
             /** Instruction History */
