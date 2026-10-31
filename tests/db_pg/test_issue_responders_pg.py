@@ -443,7 +443,7 @@ def test_admins_see_open_reports_per_responder_and_how_triage_decided(env):
     health = _get(env, path, env["admin_token"])
     assert health.status_code == 200, health.text
     body = health.json()
-    assert [r["id"] for r in body["waiting"]] == [waiting["id"]]
+    assert (body["waiting_count"], [r["id"] for r in body["waiting"]]) == (1, [waiting["id"]])
     loads = {r["id"]: r for r in body["responders"]}
     assert set(loads) == {"default", "data", "support"}
     assert (loads["data"]["open"], [r["id"] for r in loads["data"]["reports"]]) == (1, [assigned["id"]])

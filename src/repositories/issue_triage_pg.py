@@ -93,7 +93,7 @@ def record_status_move(
         {"id": issue_id},
     ).first()
     if row is None:
-        return True
+        return version is None
     if version is not None and row[2] != version:
         return False
     if row[0] is not None:

@@ -304,6 +304,9 @@ def _percent(rate: float | None) -> str:
 def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
     """Show open reports per team, triage rates, and reports awaiting triage."""
     resp = api_get("/api/admin/issue-triage/health")
+    if resp.status_code == 404:
+        typer.echo("Issue triage is off on this instance: turn on the issue_triage switch.", err=True)
+        raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -316,14 +319,11 @@ def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw J
         f"Triaged {rates['triaged']}: unsure {rates['unsure']} ({_percent(rates['unsure_rate'])}), "
         f"failed {rates['failed']} ({_percent(rates['failure_rate'])})"
     )
-    waiting = body["waiting"]
-    typer.echo(f"Waiting for triage: {len(waiting)}")
-    for r in waiting:
+    typer.echo(f"Waiting for triage: {body['waiting_count']}")
+    for r in body["waiting"]:
         typer.echo(f"  #{r['number']:<6} {r['created_at']}  {r['title']}")
     for responder in body["responders"]:
         oldest = responder.get("oldest_created_at") or "-"
         typer.echo(f"{responder['name']}: {responder['open']} open, oldest filed {oldest}")
         for r in responder["reports"]:
             typer.echo(f"  #{r['number']:<6} {r['created_at']}  {r['title']}")
-    if body.get("truncated"):
-        typer.echo("Only the oldest 1000 open reports are counted.")

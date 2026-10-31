@@ -5180,13 +5180,13 @@ which reports leave the instance. See `docs/issue-reporting.md` (Triage).
 
 `GET /api/admin/issue-triage/health` (admin) answers `{enabled, since, rates:
 {triaged, decided, unsure, failed, unsure_rate, failure_rate}, waiting:
-[{id, number, title, created_at, assigned_at}], responders: [{id, name, kind,
-open, oldest_created_at, reports}], truncated}`: the open reports each live
-responder of the rubric holds (count, oldest filing, the ten oldest), the
-reports waiting for triage, and how triage decided since `since` (7 days back,
-or the rubric's last save if later; rates are null with nothing triaged).
-Reports from a restricted page the caller has no right to read are left out;
-only the oldest 1000 open reports are counted (`truncated`). `404` while the
+waiting_count, waiting: [{id, number, title, created_at, assigned_at}],
+responders: [{id, name, kind, open, oldest_created_at, reports}]}`: the open
+reports each live responder of the rubric holds (count, oldest filing, the ten
+oldest), the reports waiting for triage (count, and the 50 oldest), and how
+triage decided since `since` (7 days back, or the rubric's last save if later;
+rates are null with nothing triaged). Reports from a restricted page the
+caller has no right to read are left out. `404` while the
 `issue_triage` switch is off. Audited `issue.triage_health_read`. CLI `agnes
 admin issue triage-health`; MCP `admin_issue_triage_health`.
 

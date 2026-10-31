@@ -339,19 +339,26 @@ class IssueReportsPgRepository:
         where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
         return self._count(where, params, status)
 
-    def list_open_triaged(
-        self, *, limit: int, exclude_surface: str | None = None, exclude_pages: str | None = None
+    def triage_load(
+        self, *, per_responder: int, exclude_surface: str | None = None, exclude_pages: str | None = None
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface("r.status <> 'resolved'", {"limit": limit}, exclude_surface, exclude_pages)
+        where, params = _without_surface(
+            "r.status <> 'resolved'", {"per": per_responder}, exclude_surface, exclude_pages
+        )
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"""SELECT r.id, r.number, r.title, r.created_at, t.state, t.responder_id, t.set_at
-                              FROM issue_triage t JOIN issue_reports r ON r.id = t.issue_id
-                             WHERE {where}
-                             ORDER BY r.created_at, r.id
-                             LIMIT :limit"""
+                        f"""SELECT * FROM (
+                              SELECT r.id, r.number, r.title, r.created_at, t.state, t.responder_id, t.set_at,
+                                     count(*) OVER (PARTITION BY t.responder_id) AS responder_open,
+                                     row_number() OVER (PARTITION BY t.responder_id ORDER BY r.created_at, r.id)
+                                       AS responder_rank
+                                FROM issue_triage t JOIN issue_reports r ON r.id = t.issue_id
+                               WHERE {where}
+                            ) ranked
+                            WHERE responder_rank <= :per
+                            ORDER BY created_at, id"""
                     ),
                     params,
                 )

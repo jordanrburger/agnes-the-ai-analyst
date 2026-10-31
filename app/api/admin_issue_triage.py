@@ -128,7 +128,7 @@ async def put_rubric(body: RubricBody, user: dict = Depends(require_admin)) -> R
     return view
 
 
-HEALTH_OPEN_LIMIT = 1000
+HEALTH_WAITING_SHOWN = 50
 HEALTH_REPORTS_PER_RESPONDER = 10
 
 
@@ -172,9 +172,9 @@ class TriageHealth(BaseModel):
     enabled: bool
     since: datetime = Field(description="Start of the window: 7 days back, or the rubric's last save if later.")
     rates: TriageRates
-    waiting: list[TriageReportRef]
+    waiting_count: int
+    waiting: list[TriageReportRef] = Field(description=f"The {HEALTH_WAITING_SHOWN} oldest reports waiting.")
     responders: list[TriageResponderLoad]
-    truncated: bool = Field(description=f"More than {HEALTH_OPEN_LIMIT} open reports; only the oldest are counted.")
 
 
 def _ref(row: dict[str, Any]) -> TriageReportRef:
@@ -203,11 +203,17 @@ def _rates(moves: dict[str, int]) -> TriageRates:
 def _loads(rubric: Rubric, rows: list[dict[str, Any]]) -> list[TriageResponderLoad]:
     known: dict[str | None, Responder] = {}
     held: dict[str, list[dict[str, Any]]] = {}
+    counts: dict[str, int] = {}
+    counted: set[str | None] = set()
     for row in rows:
         rid = row["responder_id"]
         if rid not in known:
             known[rid] = resolve_responder(rubric, rid)
-        held.setdefault(known[rid].id, []).append(row)
+        target = known[rid].id
+        held.setdefault(target, []).append(row)
+        if rid not in counted:
+            counted.add(rid)
+            counts[target] = counts.get(target, 0) + int(row["responder_open"])
     out = []
     for responder in live_targets(rubric):
         mine = held.get(responder.id, [])
@@ -216,7 +222,7 @@ def _loads(rubric: Rubric, rows: list[dict[str, Any]]) -> list[TriageResponderLo
                 id=responder.id,
                 name=responder.name,
                 kind=responder.kind,
-                open=len(mine),
+                open=counts.get(responder.id, 0),
                 oldest_created_at=mine[0]["created_at"] if mine else None,
                 reports=[_ref(r) for r in mine[:HEALTH_REPORTS_PER_RESPONDER]],
             )
@@ -234,18 +240,19 @@ def _health(user: dict) -> TriageHealth:
     since = datetime.now(UTC) - timedelta(seconds=window)
     if row and row.get("updated_at") and row["updated_at"] > since:
         since = row["updated_at"]
-    rows = issue_reports_repo().list_open_triaged(
-        limit=HEALTH_OPEN_LIMIT + 1, exclude_surface=_withheld_surface(user), exclude_pages=_withheld_pages(user)
+    rows = issue_reports_repo().triage_load(
+        per_responder=HEALTH_WAITING_SHOWN,
+        exclude_surface=_withheld_surface(user),
+        exclude_pages=_withheld_pages(user),
     )
-    truncated = len(rows) > HEALTH_OPEN_LIMIT
-    rows = rows[:HEALTH_OPEN_LIMIT]
+    waiting = [r for r in rows if r["state"] == "waiting"]
     return TriageHealth(
         enabled=rubric.enabled,
         since=since,
         rates=_rates(issue_triage_repo().count_triage_moves(within_seconds=window)),
-        waiting=[_ref(r) for r in rows if r["state"] == "waiting"],
+        waiting_count=int(waiting[0]["responder_open"]) if waiting else 0,
+        waiting=[_ref(r) for r in waiting],
         responders=_loads(rubric, [r for r in rows if r["state"] != "waiting"]),
-        truncated=truncated,
     )
 
 

@@ -1,5 +1,9 @@
 {
   "list-quick-filter": {
+    "features/admin-issue-triage/sections.tsx": {
+      "kind": "bounded",
+      "reason": "A health snapshot: the responder table holds one row per rubric responder, and the waiting list shows only the 50 oldest reports, each a link into the Issue reports page, which has its own search."
+    },
     "features/improvement/HelpingSections.tsx": {
       "kind": "bounded",
       "reason": "Is it helping holds the one row of impact facts; the themes, categories and topics table in the same file has its own search."

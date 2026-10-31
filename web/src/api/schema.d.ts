@@ -71993,12 +71993,12 @@ export interface components {
              */
             since: string;
             /**
-             * Truncated
-             * @description More than 1000 open reports; only the oldest are counted.
+             * Waiting
+             * @description The 50 oldest reports waiting.
              */
-            truncated: boolean;
-            /** Waiting */
             waiting: components["schemas"]["TriageReportRef"][];
+            /** Waiting Count */
+            waiting_count: number;
         };
         /**
          * TriageRates

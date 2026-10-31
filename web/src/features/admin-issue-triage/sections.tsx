@@ -22,7 +22,7 @@ function tiles(health: TriageHealth): KpiTile[] {
   return [
     {
       label: 'Waiting for triage',
-      value: String(health.waiting.length),
+      value: String(health.waiting_count),
       footnote: 'reports with no responder yet',
     },
     {
@@ -96,14 +96,18 @@ export function triageSections(health: TriageHealth): DetailSection[] {
       body: <KpiTiles label="Triage in the window" tiles={tiles(health)} columns={4} />,
       footer: (
         <>
-          Also: <code>agnes admin issue triage-health</code>. The instance doctor warns when more
-          than half of at least 10 reports were unsure or failed.
+          Also: <code>agnes admin issue triage-health</code>. The instance doctor warns when triage
+          keeps being unsure or failing.
         </>
       ),
     },
     {
       id: 'waiting',
       title: 'Waiting for triage',
+      meta:
+        health.waiting_count > health.waiting.length
+          ? `The oldest ${health.waiting.length} of ${health.waiting_count}.`
+          : undefined,
       body: (
         <IndexBody<TriageReportRef>
           columns={WAITING_COLUMNS}
@@ -118,7 +122,6 @@ export function triageSections(health: TriageHealth): DetailSection[] {
     {
       id: 'responders',
       title: 'Open reports by responder',
-      meta: health.truncated ? 'Only the oldest 1,000 open reports are counted.' : undefined,
       body: (
         <IndexBody<TriageResponderLoad>
           columns={RESPONDER_COLUMNS}

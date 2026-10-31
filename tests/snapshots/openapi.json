@@ -107985,26 +107985,26 @@
             "title": "Since",
             "type": "string"
           },
-          "truncated": {
-            "description": "More than 1000 open reports; only the oldest are counted.",
-            "title": "Truncated",
-            "type": "boolean"
-          },
           "waiting": {
+            "description": "The 50 oldest reports waiting.",
             "items": {
               "$ref": "#/components/schemas/TriageReportRef"
             },
             "title": "Waiting",
             "type": "array"
+          },
+          "waiting_count": {
+            "title": "Waiting Count",
+            "type": "integer"
           }
         },
         "required": [
           "enabled",
           "since",
           "rates",
+          "waiting_count",
           "waiting",
-          "responders",
-          "truncated"
+          "responders"
         ],
         "title": "TriageHealth",
         "type": "object"
