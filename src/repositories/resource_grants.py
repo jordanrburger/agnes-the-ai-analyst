@@ -443,6 +443,9 @@ class ResourceGrantsRepository:
         ).fetchone()
         return res is not None
 
+    def missing_resource_ids(self, resource_type: str, resource_ids: List[str]) -> set[str]:
+        return set()
+
     def delete_by_resource(
         self,
         resource_type: str,
