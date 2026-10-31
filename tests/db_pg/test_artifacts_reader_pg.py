@@ -16,6 +16,7 @@ test that says so.
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import urlencode
 
 import pytest
 import sqlalchemy as sa
@@ -125,6 +126,138 @@ def published(pg_engine_at_head, config, monkeypatch):
 def client(shared_app, published, tmp_path, monkeypatch) -> TestClient:
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     return TestClient(shared_app, base_url=BASE_URL)
+
+
+@pytest.fixture
+def reader_collection(published, pg_engine_at_head, monkeypatch):
+    from app import switches
+    from src.repositories.artifact_collections_pg import ArtifactCollectionsPgRepository
+
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: True if name in {"artifact_knowledge_spaces", "artifact_collection_reader"} else real_switch(name),
+    )
+    repo = ArtifactCollectionsPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_collections_repo", lambda: repo)
+    parent = published["service"].create(
+        actor={"id": OWNER},
+        title="Collection with independent authority",
+        content={"markdown": "# Overview"},
+        visibility="public",
+        instance_audience="shared",
+        comments_open=False,
+        reader_menu=False,
+        password=None,
+        design_system_ref=None,
+    )
+    repo.enable(parent["id"], OWNER)
+    repo.put_member(parent["id"], published["artifact"]["id"], position=0, created_by=OWNER)
+    published["repo"].update_settings(published["artifact"]["id"], reader_menu=False)
+    return parent, repo
+
+
+def test_collection_return_rechecks_direct_membership_without_changing_document_bytes(
+    client, published, reader_collection, monkeypatch
+):
+    from bs4 import BeautifulSoup
+
+    parent, memberships = reader_collection
+    member = published["artifact"]
+    for suffix in ("", "/v/1"):
+        response = client.get(f"/p/{member['share_id']}{suffix}", params={"collection": parent["share_id"]})
+        assert response.status_code == 200
+        page = BeautifulSoup(response.text, "html.parser")
+        back = page.select_one('nav[aria-label="Collection"] a')
+        assert back is not None and back["href"] == f"/p/{parent['share_id']}"
+        assert back.get_text() == "Back to Collection with independent authority"
+        assert client.get(back["href"]).status_code == 200
+        assert response.headers["content-security-policy"].startswith("sandbox allow-scripts")
+    raw = client.get(f"/p/{member['share_id']}/v/1?raw=1&collection={parent['share_id']}")
+    assert raw.content == b"".join(published["service"].read_html(member["id"], 1))
+    assert parent["title"] not in client.get(f"/p/{member['share_id']}").text
+    memberships.remove_member(parent["id"], member["id"])
+    standalone = client.get(f"/p/{member['share_id']}", params={"collection": parent["share_id"]})
+    assert standalone.status_code == 200
+    assert parent["title"] not in standalone.text
+    memberships.put_member(parent["id"], member["id"], position=0, created_by=OWNER)
+    from app import switches
+
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "artifact_collection_reader" else real_switch(name)
+    )
+    disabled = client.get(f"/p/{member['share_id']}", params={"collection": parent["share_id"]})
+    assert disabled.status_code == 200
+    assert parent["title"] not in disabled.text
+
+
+def test_optional_collection_never_challenges_or_grants_member_authority(client, published, reader_collection):
+    from src.artifacts.secrets import hash_secret
+
+    parent, _ = reader_collection
+    member = published["artifact"]
+    path = f"/p/{member['share_id']}?collection={parent['share_id']}"
+    for query in (
+        "collection=https%3A%2F%2Funtrusted.invalid",
+        "collection=" + "x" * 129,
+        f"collection={parent['share_id']}&collection={parent['share_id']}",
+    ):
+        invalid = client.get(f"/p/{member['share_id']}?{query}")
+        assert invalid.status_code == 200
+        assert parent["title"] not in invalid.text
+    published["repo"].update_settings(parent["id"], password_hash=hash_secret("parent-secret"), password_epoch=1)
+    locked_parent = client.get(path)
+    assert locked_parent.status_code == 200
+    assert parent["title"] not in locked_parent.text
+    published["repo"].update_settings(parent["id"], password_hash=None, visibility="instance")
+    denied_parent = client.get(path)
+    assert denied_parent.status_code == 200
+    assert parent["title"] not in denied_parent.text
+    published["repo"].update_settings(parent["id"], visibility="public")
+    published["repo"].update_settings(member["id"], visibility="instance")
+    denied_member = client.get(path, headers={"Accept": "application/json"})
+    assert denied_member.status_code == 401
+    assert denied_member.json()["error"] == "authentication_required"
+
+
+def test_password_retry_preserves_only_safe_member_version_context(client, published, reader_collection):
+    from bs4 import BeautifulSoup
+
+    from src.artifacts.secrets import hash_secret
+
+    parent, _ = reader_collection
+    member = published["artifact"]
+    published["repo"].update_settings(member["id"], password_hash=hash_secret("member-secret"), password_epoch=1)
+    destination = f"/p/{member['share_id']}/v/1?collection={parent['share_id']}&view=reading"
+    headers = {"Accept": "text/html", "Origin": BASE_URL}
+    gate = client.get(destination, headers=headers)
+    assert gate.status_code == 401
+    action = BeautifulSoup(gate.text, "html.parser").find("form")["action"]
+    wrong = client.post(
+        action,
+        data={"password": "wrong", "csrf_token": client.cookies["__Host-pub_csrf"]},
+        headers=headers,
+    )
+    assert wrong.status_code == 401
+    retry_action = BeautifulSoup(wrong.text, "html.parser").find("form")["action"]
+    assert retry_action == action
+    unlocked = client.post(
+        retry_action,
+        data={"password": "member-secret", "csrf_token": client.cookies["__Host-pub_csrf"]},
+        headers=headers,
+        follow_redirects=False,
+    )
+    assert unlocked.status_code == 303 and unlocked.headers["location"] == destination
+    assert client.get(destination).status_code == 200
+    unsafe = client.post(
+        f"/p/{member['share_id']}/unlock?" + urlencode({"next": "https://untrusted.invalid/"}),
+        data={"password": "member-secret", "csrf_token": client.cookies["__Host-pub_csrf"]},
+        headers=headers,
+        follow_redirects=False,
+    )
+    assert unsafe.status_code == 303 and unsafe.headers["location"] == f"/p/{member['share_id']}"
 
 
 def test_head_document_streams_with_the_menu_appended(client, published):

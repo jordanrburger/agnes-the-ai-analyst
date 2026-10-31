@@ -757,6 +757,21 @@ site is not affected.</p>
     )
 
 
+def collection_reader_script_tag(share_id: str, *, parent: dict[str, str] | None, authored_home: bool) -> str:
+    attrs = f' data-share="{html.escape(share_id, quote=True)}"'
+    if authored_home:
+        attrs += ' data-authored-home="1"'
+    back = ""
+    if parent is not None:
+        href = "/p/" + quote(parent["share_id"], safe="")
+        back = (
+            '<nav class="pubcollection-return" aria-label="Collection">'
+            f'<a href="{html.escape(href, quote=True)}">'
+            f'Back to {html.escape(parent["title"])}</a></nav>'
+        )
+    return back + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
+
+
 def reader_menu_script_tag(
     share_id: str,
     *,
@@ -1053,7 +1068,7 @@ def live_data_script_tag(
 
 
 def unlock_page(
-    share_id: str, error: str | None, *, csrf_token: str, base_url: str = "", instructions: str = ""
+    share_id: str, error: str | None, *, csrf_token: str, base_url: str = "", instructions: str = "", next_path: str = ""
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 
@@ -1061,7 +1076,10 @@ def unlock_page(
     ``base_url`` it carries the same hidden :func:`agent_note` as the
     artifact page — including the header the password goes in.
     """
-    safe_id = html.escape(share_id, quote=True)
+    action = f"/p/{share_id}/unlock"
+    if next_path:
+        action += "?" + urlencode({"next": next_path})
+    safe_action = html.escape(action, quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
     note = agent_note(base_url, share_id) if base_url else ""
     return _page(
@@ -1072,7 +1090,7 @@ def unlock_page(
 <div class="card">
 <h1>Password required</h1>
 <p>This artifact is protected. Enter its password to continue.</p>
-<form method="post" action="/p/{safe_id}/unlock">
+<form method="post" action="{safe_action}">
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
 <label for="password">Password</label>
 <input type="password" id="password" name="password"

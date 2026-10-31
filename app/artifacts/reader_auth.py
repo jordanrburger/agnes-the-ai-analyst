@@ -887,7 +887,7 @@ def charge_password_attempt(request: Request, artifact_id: str) -> None:
         )
 
 
-def _password_satisfied(request: Request, artifact: dict) -> bool:
+def _password_satisfied(request: Request, artifact: dict, *, allow_header: bool = True) -> bool:
     """Whether this request carries valid proof of the password."""
     from src.artifacts.secrets import verify_secret
 
@@ -895,7 +895,7 @@ def _password_satisfied(request: Request, artifact: dict) -> bool:
     cookie = request.cookies.get(cookie_name(request, unlock_cookie_name(artifact["share_id"])))
     if cookie and read_unlock_cookie(cookie, artifact["share_id"], epoch):
         return True
-    supplied = request.headers.get(PASSWORD_HEADER) or ""
+    supplied = (request.headers.get(PASSWORD_HEADER) or "") if allow_header else ""
     if not supplied:
         return False
     charge_password_attempt(request, str(artifact["id"]))
@@ -911,7 +911,9 @@ def _handoff_location(share_id: str, nonce: str) -> str:
     return f"{base}/artifacts/handoff?share={quote(share_id, safe='')}&n={nonce_hash(nonce)}"
 
 
-def resolve_reader_context(request: Request, share_id: str, *, need: str = "read") -> ReaderContext:
+def resolve_reader_context(
+    request: Request, share_id: str, *, need: str = "read", allow_password_header: bool = True
+) -> ReaderContext:
     """The caller's standing on one artifact, or a challenge/404.
 
     ``need="meta"`` waives the password gate (metadata is readable while
@@ -964,7 +966,9 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     # Password gate. Editors (manage-and-above) bypass it (spec §8.3).
     unlocked = True
     if password_active(artifact) and need != "meta":
-        if at_least(credentials.level, "manage") or _password_satisfied(request, artifact):
+        if at_least(credentials.level, "manage") or _password_satisfied(
+            request, artifact, allow_header=allow_password_header
+        ):
             unlocked = True
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
@@ -978,6 +982,38 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         binding=credentials.binding,
         user=credentials.user,
     )
+
+
+def collection_reader_enabled() -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_collection_reader"))
+    except KeyError:
+        return False
+
+
+def resolve_collection_context(request: Request, member: ReaderContext) -> dict[str, str] | None:
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifact_collections_repo
+
+    if not collection_reader_enabled():
+        return None
+    values = request.query_params.getlist("collection")
+    if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", values[0]):
+        return None
+    if values[0] == str(member.artifact["share_id"]):
+        return None
+    try:
+        parent = resolve_reader_context(request, values[0], allow_password_header=False)
+    except (ReaderChallenge, ArtifactError):
+        return None
+    if parent.artifact.get("head_version") is None:
+        return None
+    repo = artifact_collections_repo()
+    if repo.get(parent.artifact_id) is None or not repo.has_member(parent.artifact_id, member.artifact_id):
+        return None
+    return {"share_id": str(parent.artifact["share_id"]), "title": str(parent.artifact.get("title") or "Collection")}
 
 
 # ---------------------------------------------------------------------------

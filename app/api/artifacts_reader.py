@@ -85,6 +85,7 @@ from app.artifacts.reader_auth import (
     PasswordChallenge,
     ReaderChallenge,
     ReaderContext,
+    collection_reader_enabled,
     cookie_name,
     csrf_ok,
     data_token_ttl,
@@ -92,6 +93,7 @@ from app.artifacts.reader_auth import (
     mint_csrf,
     mint_data_token,
     renew_data_token,
+    resolve_collection_context,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
@@ -145,6 +147,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "anime.umd.min.js": ("vendor/anime.umd.min.js", "application/javascript; charset=utf-8"),
     "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
+    "collection-reader.js": ("artifacts/collection-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
@@ -560,6 +563,13 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
         apply_chrome_headers(response)
         return response
     token = mint_csrf(request)
+    next_path = ""
+    if collection_reader_enabled():
+        path = request.scope.get("agnes_artifacts_original_path", request.url.path)
+        candidate = request.query_params.get("next") if path.endswith("/unlock") else path
+        if candidate == path and request.url.query:
+            candidate += "?" + request.url.query
+        next_path = safe_return_path(candidate, challenge.share_id) or ""
     response = HTMLResponse(
         pages.unlock_page(
             challenge.share_id,
@@ -567,6 +577,7 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
             csrf_token=token,
             base_url=_host_origin(),
             instructions=_instructions(challenge.share_id, "password"),
+            next_path=next_path,
         ),
         status_code=401,
     )
@@ -2213,6 +2224,7 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     parts = [
         part
         for part in (
+            _collection_tail(ctx, request, head=head),
             _menu_tail(ctx, request, number),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
@@ -2221,6 +2233,23 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
         if part
     ]
     return b"".join(parts) if parts else None
+
+
+def _collection_tail(ctx: ReaderContext, request: Request, *, head: bool) -> bytes | None:
+    from src.repositories import artifact_collections_repo
+
+    if not collection_reader_enabled():
+        return None
+    parent = resolve_collection_context(request, ctx)
+    home = artifact_collections_repo().get(ctx.artifact_id) if head else None
+    if parent is None and home is None:
+        return None
+    tag = pages.collection_reader_script_tag(
+        str(ctx.artifact["share_id"]),
+        parent=parent,
+        authored_home=home is not None and home.get("home_mode", "authored") == "authored",
+    )
+    return ("\n" + tag).encode("utf-8")
 
 
 def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
@@ -3774,7 +3803,13 @@ def open_action(request: Request, action_id: str, ctx: ReaderContext = _READ) ->
 
 
 @router.post("/p/{share_id}/unlock", dependencies=[Depends(_require_host_scope)])
-def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token: str = Form("")) -> Response:
+def unlock(
+    request: Request,
+    share_id: str,
+    password: str = Form(""),
+    csrf_token: str = Form(""),
+    next_path: str = Query("", alias="next"),
+) -> Response:
     """Exchange the password for a ``pub_unlock_<share_id>`` cookie (spec §8.3).
 
     Three defences stack here, because this is the one route that lets an
@@ -3817,11 +3852,13 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
 
     charge_password_attempt(request, str(artifact["id"]))
 
+    destination = (safe_return_path(next_path, share_id) if collection_reader_enabled() else None) or f"/p/{share_id}"
+
     if not password_active(artifact):
         # Not locked at all (no password, or one left inert on an
         # instance artifact): nothing to unlock, and saying so is not a leak —
         # /meta already reports `protected`.
-        response = RedirectResponse(f"/p/{share_id}", status_code=303)
+        response = RedirectResponse(destination, status_code=303)
         apply_chrome_headers(response)
         return response
 
@@ -3834,7 +3871,7 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
         raise PasswordChallenge(share_id=share_id, error="That password was not accepted.")
 
     epoch = int(artifact.get("password_epoch") or 0)
-    response = RedirectResponse(f"/p/{share_id}", status_code=303)
+    response = RedirectResponse(destination, status_code=303)
     # Path=/ (a __Host- cookie may carry no other path); the name is per share,
     # so several unlocked artifacts still coexist.
     set_reader_cookie(
