@@ -116,7 +116,7 @@
           else if (_loadsFrom(el, name) && _isOffOrigin(value.trim())) el.removeAttribute(attr.name);
         } else if ((name === "poster" || name === "background") && _isOffOrigin(value.trim())) {
           el.removeAttribute(attr.name);
-        } else if (name === "srcset" || name === "ping") {
+        } else if (name === "srcset" || name === "ping" || name === "xml:base") {
           el.removeAttribute(attr.name);
         } else if (name === "style" && (/url\s*\(|expression|javascript:|\\/i.test(value) || _CSS_LOADING_FN_RE.test(value))) {
           el.removeAttribute(attr.name);
