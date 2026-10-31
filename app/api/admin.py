@@ -7994,6 +7994,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_collection_reader": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_collection_reader", False),
+            "hint": (
+                "Publish Artifact Collection homepages with grouped cards or lists, contextual navigation "
+                "and independently authorized Markdown indexes. Requires artifact_knowledge_spaces. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_knowledge_spaces": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_knowledge_spaces", False),
