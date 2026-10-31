@@ -757,19 +757,117 @@ site is not affected.</p>
     )
 
 
-def collection_reader_script_tag(share_id: str, *, parent: dict[str, str] | None, authored_home: bool) -> str:
+def collection_reader_script_tag(
+    share_id: str, *, parent: dict[str, str] | None, authored_home: bool, index_home: bool = False
+) -> str:
     attrs = f' data-share="{html.escape(share_id, quote=True)}"'
     if authored_home:
         attrs += ' data-authored-home="1"'
+    if index_home:
+        attrs += ' data-index-home="1"'
     back = ""
     if parent is not None:
         href = "/p/" + quote(parent["share_id"], safe="")
+        query = {name: parent[name] for name in ("offset", "limit") if name in parent}
+        if "position" in parent:
+            query["collection_position"] = parent["position"]
+        if query:
+            href += "?" + urlencode(query)
         back = (
             '<nav class="pubcollection-return" aria-label="Collection">'
             f'<a href="{html.escape(href, quote=True)}">'
             f'Back to {html.escape(parent["title"])}</a></nav>'
         )
     return back + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
+
+
+def collection_index_page(
+    projection: dict,
+    *,
+    share_id: str,
+    previous: str | None,
+    following: str | None,
+    markdown_url: str,
+    parent: dict[str, str] | None,
+) -> str:
+    escape = html.escape
+    groups = []
+    count = 0
+    for group in projection["groups"]:
+        items = []
+        for item in group["items"]:
+            count += 1
+            cover = (
+                f'<img src="{escape(item["cover_url"], quote=True)}" alt="" loading="lazy" width="1200" height="630">'
+                if item.get("cover_url") and projection["index_layout"] == "cards"
+                else ""
+            )
+            summary = f'<p>{escape(item["summary"])}</p>' if item.get("summary") else ""
+            items.append(
+                '<li data-index-item>'
+                f'<a href="{escape(item["url"], quote=True)}">{cover}'
+                f'<div><h3>{escape(item["title"])}</h3>{summary}</div></a></li>'
+            )
+        heading = escape(str(group["label"] or "Other documents"))
+        groups.append(f'<section data-index-group><h2>{heading}</h2><ul>{"".join(items)}</ul></section>')
+    filters = (
+        '<div class="pubindex-filter"><label for="pubindex-query">Filter this page</label>'
+        '<input id="pubindex-query" type="search" autocomplete="off" aria-controls="pubindex-documents">'
+        '<button type="button" data-index-clear>Clear filter</button></div>'
+        if count > 6
+        else ""
+    )
+    empty = (
+        '<p>No documents are available on this page. Ask the collection owner about access or use the previous page.</p>'
+        if count == 0
+        else ""
+    )
+    partial = '<p>Some connected artifacts are unavailable.</p>' if projection["partial"] else ""
+    pagination = []
+    if previous:
+        pagination.append(f'<a rel="prev" href="{escape(previous, quote=True)}">Previous documents</a>')
+    if following:
+        pagination.append(f'<a rel="next" href="{escape(following, quote=True)}">Next documents</a>')
+    navigation = f'<nav class="pubindex-pagination" aria-label="Index pages">{"".join(pagination)}</nav>'
+    body = (
+        '<main class="pubindex">'
+        f'<header><h1>{escape(projection["title"])}</h1>'
+        f'<p>Collection index · curation revision {int(projection["revision"])}</p>'
+        '<p>This overview shows current connected documents. Document versions retain the authored homepage.</p>'
+        f'<a href="{escape(markdown_url, quote=True)}">Read this index as Markdown</a></header>'
+        f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
+        f'{"".join(groups)}{empty}</div>'
+        '<p data-index-empty role="status" hidden>No documents match. Clear the filter to see this page.</p>'
+        f'{partial}{navigation}</main>'
+        + collection_reader_script_tag(share_id, parent=parent, authored_home=False, index_home=True)
+        + '<script src="/_static/collection-index.js"></script>'
+    )
+    css = """
+.pubindex { padding-bottom: 8rem; }
+.pubindex header { margin-bottom: 2rem; }
+.pubindex h1, .pubindex h2, .pubindex h3 { overflow-wrap: anywhere; }
+.pubindex section { margin-block: 2rem; }
+.pubindex ul { list-style: none; padding: 0; margin: 0; }
+.pubindex li { min-width: 0; }
+.pubindex li a { display: block; height: 100%; color: var(--ink); text-decoration: none; }
+.pubindex li a:hover h3 { text-decoration: underline; }
+.pubindex li h3 { margin: 0; }
+.pubindex li p { font-size: .9rem; margin-bottom: 0; overflow-wrap: anywhere; }
+.pubindex-cards ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.25rem; }
+.pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.pubindex-cards li a > div { padding: 1rem; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-list li { border-bottom: 1px solid var(--line); }
+.pubindex-list li a { padding-block: 1rem; }
+.pubindex-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.pubindex-filter label { width: 100%; }
+.pubindex-filter input { min-width: 0; flex: 1; padding: .6rem; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.pubindex-filter button { padding: .6rem; font: inherit; color: var(--accent-ink); background: transparent; border: 1px solid var(--line); border-radius: var(--radius); }
+.pubindex-pagination { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; margin-top: 2rem; }
+.pubindex [hidden] { display: none; }
+"""
+    head = f'<link rel="alternate" type="text/markdown" href="{escape(markdown_url, quote=True)}">'
+    return _page(projection["title"], css, body, head_prefix=head)
 
 
 def reader_menu_script_tag(

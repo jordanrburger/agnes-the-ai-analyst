@@ -148,6 +148,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
     "collection-reader.js": ("artifacts/collection-reader.js", "application/javascript; charset=utf-8"),
+    "collection-index.js": ("artifacts/collection-index.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
@@ -887,7 +888,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     from app.artifacts.access import role_name
 
     pub = ctx.artifact
-    return {
+    payload: dict[str, Any] = {
         "share_id": pub["share_id"],
         "title": pub["title"],
         "status": pub["status"],
@@ -908,6 +909,20 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,
     }
+    if collection_reader_enabled():
+        from src.repositories import artifact_collections_repo
+
+        collection = artifact_collections_repo().get(ctx.artifact_id)
+        if collection is not None:
+            payload["collection"] = {
+                "home_mode": collection["home_mode"],
+                "index_layout": collection["index_layout"],
+                "revision": collection["revision"],
+                "effective_markdown_url": (
+                    f"/p/{pub['share_id']}?representation=markdown" if collection["home_mode"] == "index" else None
+                ),
+            }
+    return payload
 
 
 def _version_time(value: object) -> str:
@@ -2270,6 +2285,9 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     pub = ctx.artifact
     if pub.get("head_version") is None:
         raise NotFound("this artifact has no live version")
+    index = _collection_index_response(request, ctx)
+    if index is not None:
+        return index
     stream = _open_document(ctx, pub["head_version"], source="page")
     _follow_on_open(ctx, request)
     return _document_response(
@@ -2278,6 +2296,76 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         tail=_tail(ctx, request, pub["head_version"], head=True),
         head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
     )
+
+
+def _collection_index_response(request: Request, ctx: ReaderContext) -> Response | None:
+    if not collection_reader_enabled():
+        return None
+    from app.artifacts.collection_reader import index_url, project_reader_index
+    from src.artifacts.collection_index import index_markdown
+    from src.artifacts.errors import InvalidContent
+    from src.repositories import artifact_collections_repo
+
+    collection = artifact_collections_repo().get(ctx.artifact_id)
+    representations = request.query_params.getlist("representation")
+    representation = representations[0] if representations else "html"
+    if len(representations) > 1 or representation not in {"html", "markdown"}:
+        raise InvalidContent("Use representation html or markdown")
+    if collection is None or collection["home_mode"] != "index":
+        if representations:
+            raise NotFound("this artifact has no effective collection index")
+        return None
+    _require_version_visibility(ctx, int(ctx.artifact["head_version"]))
+    values = {}
+    for name, default in (("limit", "50"), ("offset", "0")):
+        supplied = request.query_params.getlist(name)
+        value = supplied[0] if supplied else default
+        if len(supplied) > 1 or not re.fullmatch(r"[0-9]{1,6}", value):
+            raise InvalidContent("Use a bounded numeric limit and offset")
+        values[name] = int(value)
+    projection = project_reader_index(request, ctx, collection, limit=values["limit"], offset=values["offset"])
+    parent = resolve_collection_context(request, ctx)
+
+    def url(offset: int, mode: str = representation) -> str:
+        return index_url(
+            str(ctx.artifact["share_id"]),
+            limit=values["limit"],
+            offset=offset,
+            representation=mode,
+            parent=parent,
+        )
+
+    previous = url(max(0, values["offset"] - values["limit"])) if values["offset"] else None
+    following = url(projection["next_offset"]) if projection["next_offset"] is not None else None
+    markdown_url = url(values["offset"], "markdown")
+    if representation == "markdown":
+        body = index_markdown(projection)
+        if previous:
+            body += f"\n[Previous documents](<{previous}>)\n"
+        if following:
+            body += f"\n[Next documents](<{following}>)\n"
+        response: Response = PlainTextResponse(body, media_type="text/markdown; charset=utf-8")
+    else:
+        response = HTMLResponse(
+            pages.collection_index_page(
+                projection,
+                share_id=str(ctx.artifact["share_id"]),
+                previous=previous,
+                following=following,
+                markdown_url=markdown_url,
+                parent=parent,
+            )
+        )
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = (
+        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
+        "frame-src 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+    )
+    response.headers["cache-control"] = "private, no-store"
+    response.headers["link"] = f'<{markdown_url}>; rel="alternate"; type="text/markdown"'
+    _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
+    _follow_on_open(ctx, request)
+    return response
 
 
 @router.get("/p/{share_id}/cover.{ext}", dependencies=[Depends(_require_host_scope)])

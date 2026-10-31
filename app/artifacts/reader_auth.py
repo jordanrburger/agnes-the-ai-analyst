@@ -995,7 +995,7 @@ def collection_reader_enabled() -> bool:
 
 def resolve_collection_context(request: Request, member: ReaderContext) -> dict[str, str] | None:
     from src.artifacts.errors import ArtifactError
-    from src.repositories import artifact_collections_repo
+    from src.repositories import artifact_collections_repo, artifacts_repo
 
     if not collection_reader_enabled():
         return None
@@ -1010,10 +1010,22 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict[
         return None
     if parent.artifact.get("head_version") is None:
         return None
+    version = artifacts_repo().get_version(parent.artifact_id, int(parent.artifact["head_version"]))
+    if version is None or version.get("state") != "live":
+        return None
     repo = artifact_collections_repo()
     if repo.get(parent.artifact_id) is None or not repo.has_member(parent.artifact_id, member.artifact_id):
         return None
-    return {"share_id": str(parent.artifact["share_id"]), "title": str(parent.artifact.get("title") or "Collection")}
+    result = {"share_id": str(parent.artifact["share_id"]), "title": str(parent.artifact.get("title") or "Collection")}
+    positions = request.query_params.getlist("collection_position")
+    if len(positions) == 1 and re.fullmatch(r"[0-9]{1,8}", positions[0]) and int(positions[0]) <= 10000000:
+        result["position"] = str(int(positions[0]))
+    for name, maximum in (("offset", 100000), ("limit", 100)):
+        values = request.query_params.getlist("collection_" + name)
+        minimum = 1 if name == "limit" else 0
+        if len(values) == 1 and re.fullmatch(r"[0-9]{1,6}", values[0]) and minimum <= int(values[0]) <= maximum:
+            result[name] = str(int(values[0]))
+    return result
 
 
 # ---------------------------------------------------------------------------
