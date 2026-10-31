@@ -101,7 +101,7 @@ const FeatureOffSchema = z.object({
   setting_href: z.string().nullable(),
 })
 
-const PageErrorSchema = z.object({
+export const PageErrorSchema = z.object({
   code: z.number(),
   title: z.string(),
   explain: z.string(),

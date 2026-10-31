@@ -4061,6 +4061,20 @@
         "title": "AdminDisableResponse",
         "type": "object"
       },
+      "AdminElevationPausedReason": {
+        "properties": {
+          "kind": {
+            "const": "admin_elevation_paused",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "AdminElevationPausedReason",
+        "type": "object"
+      },
       "AdminGroupReport": {
         "properties": {
           "error_code": {
@@ -21010,6 +21024,30 @@
           "notes"
         ],
         "title": "BpmnReportOut",
+        "type": "object"
+      },
+      "BridgeReason": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "kind": {
+            "const": "bridge",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "href",
+          "name"
+        ],
+        "title": "BridgeReason",
         "type": "object"
       },
       "BriefBullet": {
@@ -44440,6 +44478,117 @@
           "groups"
         ],
         "title": "EntraTestResult",
+        "type": "object"
+      },
+      "ErrorDebug": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "traceback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traceback"
+          }
+        },
+        "required": [
+          "path",
+          "message",
+          "traceback"
+        ],
+        "title": "ErrorDebug",
+        "type": "object"
+      },
+      "ErrorPage": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "integer"
+          },
+          "debug": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDebug"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "explain": {
+            "title": "Explain",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotSharedReason"
+              },
+              {
+                "$ref": "#/components/schemas/BridgeReason"
+              },
+              {
+                "$ref": "#/components/schemas/ViewAsSelfReason"
+              },
+              {
+                "$ref": "#/components/schemas/ViewAsReason"
+              },
+              {
+                "$ref": "#/components/schemas/AdminElevationPausedReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "enum": [
+              "gone",
+              "locked",
+              "broken",
+              "wait"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "explain",
+          "tone",
+          "reason",
+          "request_id",
+          "debug"
+        ],
+        "title": "ErrorPage",
         "type": "object"
       },
       "EventWebhookOut": {
@@ -71101,6 +71250,30 @@
         "title": "NodeImpactOut",
         "type": "object"
       },
+      "NotSharedReason": {
+        "properties": {
+          "kind": {
+            "const": "not_shared",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "object_kind": {
+            "title": "Object Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "object_kind",
+          "name"
+        ],
+        "title": "NotSharedReason",
+        "type": "object"
+      },
       "NoteCreateRequest": {
         "properties": {
           "client": {
@@ -82048,6 +82221,25 @@
           "applied"
         ],
         "title": "RefreshGroupsResponse",
+        "type": "object"
+      },
+      "RefusalPageData": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "RefusalPageData",
         "type": "object"
       },
       "RegisterRequest": {
@@ -112287,6 +112479,39 @@
           "base_version"
         ],
         "title": "VersionSubmit",
+        "type": "object"
+      },
+      "ViewAsReason": {
+        "properties": {
+          "kind": {
+            "const": "view_as",
+            "title": "Kind",
+            "type": "string"
+          },
+          "target_email": {
+            "title": "Target Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target_email"
+        ],
+        "title": "ViewAsReason",
+        "type": "object"
+      },
+      "ViewAsSelfReason": {
+        "properties": {
+          "kind": {
+            "const": "view_as_self",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ViewAsSelfReason",
         "type": "object"
       },
       "ViewAsStartRequest": {
@@ -197792,6 +198017,74 @@
           }
         },
         "summary": "Personal Agent Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/refusal": {
+      "get": {
+        "description": "The error page a document load of `path` would render for the caller, or `null` when it would not refuse.",
+        "operationId": "refusal_page_data_api_page_data_refusal_get",
+        "parameters": [
+          {
+            "description": "The page path, with its query string",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "The page path, with its query string",
+              "maxLength": 2048,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refusal Page Data",
         "tags": [
           "page-data"
         ]

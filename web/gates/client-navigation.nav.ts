@@ -246,14 +246,11 @@ for (const on of [true, false]) {
           await expect(visible(page, archetype.shows)).toBeVisible()
         })
 
-        test('403 shows the refusal state', async ({ page }) => {
+        test('403 shows the refusal a document load shows', async ({ page }) => {
           const target = archetype.forbidden
           test.skip(typeof target !== 'string', skipReason(target))
           await viewAs(page, member)
-          await openPage(page, '/home')
-          await clientNavigate(page, target as string)
-          await expect(page.getByRole('heading', { name: REFUSED }).first()).toBeVisible()
-          expect(await sameDocument(page), 'the refusal reloaded the document').toBe(on)
+          await expectServedRefusal(page, target as string, on)
         })
 
         test('404 for an unknown id', async ({ page }) => {
@@ -273,7 +270,38 @@ for (const on of [true, false]) {
         })
       })
     }
+
+    test.describe('explained refusal', () => {
+      test('the data-package bridge from an admin URL', async ({ page }) => {
+        const { id } = await ensurePackage(page)
+        await viewAs(page, member)
+        await expectServedRefusal(page, `/admin/data-packages/${id}`, on)
+        await expect(
+          statePage(page).getByRole('link', { name: /Open Gates detail package/ }),
+        ).toBeVisible()
+      })
+
+      test('admin mode paused', async ({ page }) => {
+        await openPage(page, '/home')
+        const paused = await page.request.post('/api/me/elevation', { data: { paused: true } })
+        expect(paused.ok(), `pause admin mode: ${paused.status()}`).toBe(true)
+        await expectServedRefusal(page, '/admin/users', on)
+        await expect(statePage(page)).toContainText('You paused admin mode')
+      })
+    })
   })
+}
+
+const statePage = (page: Page) => page.locator('#agnes-spa .state-page').first()
+
+async function expectServedRefusal(page: Page, target: string, on: boolean): Promise<void> {
+  await page.goto(target)
+  await expect(page.getByRole('heading', { name: REFUSED }).first()).toBeVisible()
+  const served = (await statePage(page).textContent()) ?? ''
+  await openPage(page, '/home')
+  await clientNavigate(page, target)
+  await expect(statePage(page)).toHaveText(served)
+  expect(await sameDocument(page), 'the refusal reloaded the document').toBe(on)
 }
 
 function pathOf(target: string): RegExp {
