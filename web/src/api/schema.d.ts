@@ -20761,6 +20761,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Shared Issues
+         * @description The reports the caller takes part in as a participant, newest activity first.
+         *
+         *     Someone else filed them and added the caller, or a responder or an admin did. Needs participants on
+         *     (`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.
+         */
+        get: operations["list_shared_issues_api_issues_shared_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}": {
         parameters: {
             query?: never;
@@ -20770,7 +20793,7 @@ export interface paths {
         };
         /**
          * Get Issue
-         * @description One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, or any as admin.
+         * @description One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, one the caller takes part in, or any as admin.
          *
          *     Each upload carries ``deletable``: whether THIS caller may delete it
          *     (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
@@ -20834,12 +20857,11 @@ export interface paths {
         put?: never;
         /**
          * Add Comment
-         * @description Add a public comment — the reporter follows up, or an admin replies.
+         * @description Add a public comment — the reporter or a participant follows up, or an admin or responder replies.
          *
-         *     Both reach the support tracker. ``author_kind`` is derived here and never
-         *     taken from the caller: ``reporter`` when the author filed the report,
-         *     ``admin`` otherwise. The third kind, ``support``, is written only by the
-         *     inbound push and is never one of these.
+         *     ``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the
+         *     report, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part
+         *     in it. All three reach the support tracker; ``support`` is written only by the inbound push.
          *
          *     ``409 replies_closed`` once the support tracker has closed the report:
          *     neither the reporter nor an admin can reply on it any more.
@@ -20905,6 +20927,59 @@ export interface paths {
          */
         post: operations["post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/participants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Participant
+         * @description Add a user of this instance to a report as a participant.
+         *
+         *     The reporter, a responder of the report or an admin may add one; anyone else who can see the report gets
+         *     `403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and
+         *     screenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.
+         *     `404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the
+         *     reporter; `409 participant_cannot_see` when the report needs an access right the user lacks;
+         *     `409 participants_full` past 20 participants. Adding someone already on the report answers
+         *     `added: false`. Needs participants on (`404 not_found` otherwise).
+         */
+        post: operations["add_participant_api_issues__issue_id__participants_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/participants/{participant}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Participant
+         * @description Take a participant off a report: their user id or email.
+         *
+         *     A participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can
+         *     remove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person
+         *     does not take part in the report. Every add and removal stays in the history responders and admins see. Needs
+         *     participants on (`404 not_found` otherwise).
+         */
+        delete: operations["remove_participant_api_issues__issue_id__participants__participant__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -54072,6 +54147,9 @@ export interface components {
         /**
          * IssueDetail
          * @description One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
+         *
+         *     ``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for
+         *     the report's responders and admins.
          */
         IssueDetail: {
             /** Body */
@@ -54135,6 +54213,9 @@ export interface components {
             number: number;
             /** Page Url */
             page_url?: string | null;
+            /** Participant History */
+            participant_history?: components["schemas"]["IssueParticipantEventView"][] | null;
+            participants?: components["schemas"]["IssueParticipantsView"] | null;
             /** Removed Attachment Ids */
             removed_attachment_ids?: string[] | null;
             /**
@@ -54185,6 +54266,111 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** IssueParticipantAdd */
+        IssueParticipantAdd: {
+            /**
+             * Email
+             * @description The email of a user of this instance.
+             */
+            email: string;
+        };
+        /** IssueParticipantAdded */
+        IssueParticipantAdded: {
+            /**
+             * Added
+             * @description False when the user already took part in the report.
+             */
+            added: boolean;
+            participant: components["schemas"]["IssueParticipantView"];
+        };
+        /** IssueParticipantEventView */
+        IssueParticipantEventView: {
+            /** Actor Email */
+            actor_email?: string | null;
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Actor Name */
+            actor_name?: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Email */
+            email?: string | null;
+            /**
+             * Event
+             * @description `added`, `removed` (by someone else), `left` (the participant themselves), `skipped` (support listed someone this report did not take) or `not_on_ticket` (support has no account for them).
+             */
+            event: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Reason
+             * @description Why a `skipped` person was not added: `not_a_user`, `limit` or `no_access`.
+             */
+            reason?: string | null;
+            /**
+             * Source
+             * @default agnes
+             */
+            source: string;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** IssueParticipantView */
+        IssueParticipantView: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By */
+            added_by?: string | null;
+            /** Added By Email */
+            added_by_email?: string | null;
+            /** Added By Name */
+            added_by_name?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Source
+             * @description `agnes`, or `support_tracker` for someone support added.
+             * @default agnes
+             */
+            source: string;
+            /** User Id */
+            user_id: string;
+            /**
+             * You
+             * @default false
+             */
+            you: boolean;
+        };
+        /**
+         * IssueParticipantsView
+         * @description Who takes part in the report besides the reporter, and what the caller may change.
+         *
+         *     ``can_invite`` and ``can_remove`` hold for the reporter, a responder of the report and an admin;
+         *     ``you`` marks the caller's own row, which they can always leave.
+         */
+        IssueParticipantsView: {
+            /** Can Invite */
+            can_invite: boolean;
+            /** Can Remove */
+            can_remove: boolean;
+            /** Max */
+            max: number;
+            /** People */
+            people: components["schemas"]["IssueParticipantView"][];
+        };
         /**
          * IssueQueueEnvelope
          * @description ``_envelope``'s shape, shared by the admin queue and a caller's own
@@ -54205,6 +54391,8 @@ export interface components {
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             /** Responder Queue */
             responder_queue?: boolean | null;
+            /** Shared With Me */
+            shared_with_me?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         /**
@@ -119234,6 +119422,54 @@ export interface operations {
             };
         };
     };
+    list_shared_issues_api_issues_shared_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_issue_api_issues__issue_id__get: {
         parameters: {
             query?: never;
@@ -119405,6 +119641,103 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_participant_api_issues__issue_id__participants_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueParticipantAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueParticipantAdded"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_participant_api_issues__issue_id__participants__participant__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+                participant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

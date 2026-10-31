@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -22,6 +22,16 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.issue_participants import (
+    EVENT_ADDED,
+    EVENT_LEFT,
+    EVENT_NOT_ON_TICKET,
+    EVENT_REMOVED,
+    EVENT_SKIPPED,
+    MAX_PARTICIPANTS,
+    may_see,
+    participants_on,
+)
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
     MOVE_DECLINE,
@@ -207,6 +217,16 @@ def _with_status(where: str, params: dict[str, Any], status: str | None) -> tupl
     return f"{where} AND r.status = :status", {**params, "status": status}
 
 
+class IssueParticipantsFull(Exception):
+    def __init__(self, cap: int):
+        super().__init__(cap)
+        self.cap = cap
+
+
+class IssueParticipantIsReporter(Exception):
+    pass
+
+
 def _without_surface(
     where: str, params: dict[str, Any], surface: str | None, pages: str | None = None
 ) -> tuple[str, dict[str, Any]]:
@@ -215,6 +235,9 @@ def _without_surface(
     if surface is None:
         return where, params
     return f"{where} AND r.source_surface <> :excluded_surface", {**params, "excluded_surface": surface}
+
+
+_SHARED_WITH = "r.id IN (SELECT p.issue_id FROM issue_participants p WHERE p.user_id = :uid)"
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -530,6 +553,431 @@ class IssueReportsPgRepository:
 
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
         return self._count("r.created_by = :uid", {"uid": user_id}, status)
+
+    def list_shared_with(
+        self,
+        user_id: str,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        return self._list(where, params, status=status, limit=limit)
+
+    def count_shared_with(
+        self,
+        user_id: str,
+        *,
+        status: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> int:
+        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        return self._count(where, params, status)
+
+    def add_participant(self, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
+        with self._engine.begin() as conn:
+            owner = conn.execute(
+                sa.text("SELECT created_by FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).scalar()
+            if owner is None:
+                raise KeyError(issue_id)
+            if owner == user_id:
+                raise IssueParticipantIsReporter(issue_id)
+            listed = conn.execute(
+                sa.text("SELECT user_id FROM issue_participants WHERE issue_id = :id"), {"id": issue_id}
+            ).scalars()
+            present = set(listed)
+            if user_id in present:
+                return False
+            if len(present) >= cap:
+                raise IssueParticipantsFull(cap)
+            conn.execute(
+                sa.text(
+                    "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at) "
+                    "VALUES (:id, :uid, :by, current_timestamp)"
+                ),
+                {"id": issue_id, "uid": user_id, "by": added_by},
+            )
+            self._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, actor_id=added_by)
+            self._queue_participant_send(conn, issue_id, user_id, "add")
+        return True
+
+    def remove_participant(self, issue_id: str, user_id: str, *, actor_id: str) -> bool:
+        with self._engine.begin() as conn:
+            key = conn.execute(
+                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).scalar()
+            gone = (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM issue_participants WHERE issue_id = :id AND user_id = :uid "
+                        "RETURNING external_participant_id"
+                    ),
+                    {"id": issue_id, "uid": user_id},
+                )
+                .mappings()
+                .first()
+            )
+            if gone is None:
+                return False
+            event = EVENT_LEFT if actor_id == user_id else EVENT_REMOVED
+            self._participant_event(conn, issue_id, event, user_id=user_id, actor_id=actor_id)
+            if key is None:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                        "AND answered_at IS NULL AND error IS NULL"
+                    ),
+                    {"id": issue_id, "uid": user_id},
+                )
+            if key is not None or gone["external_participant_id"] or self._reached_ticket(conn, issue_id, user_id):
+                self._queue_participant_send(
+                    conn, issue_id, user_id, "remove", external_participant_id=gone["external_participant_id"]
+                )
+        return True
+
+    @staticmethod
+    def _reached_ticket(conn: Any, issue_id: str, user_id: str) -> bool:
+        last = (
+            conn.execute(
+                sa.text(
+                    "SELECT action, outcome FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                    "AND answered_at IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"id": issue_id, "uid": user_id},
+            )
+            .mappings()
+            .first()
+        )
+        return last is not None and last["action"] == "add" and last["outcome"] == "added"
+
+    @staticmethod
+    def _queue_participant_send(
+        conn: Any, issue_id: str, user_id: str, action: str, *, external_participant_id: str | None = None
+    ) -> None:
+        conn.execute(
+            sa.text(
+                """INSERT INTO issue_participant_sends
+                          (id, issue_id, user_id, action, email, display_name, external_participant_id,
+                           created_at, next_attempt_at)
+                   SELECT :sid, :id, u.id, :action, u.email, u.name, :ext, clock_timestamp(), current_timestamp
+                     FROM users u WHERE u.id = :uid AND u.email IS NOT NULL"""
+            ),
+            {
+                "sid": f"ips_{uuid4().hex[:16]}",
+                "id": issue_id,
+                "uid": user_id,
+                "action": action,
+                "ext": external_participant_id,
+            },
+        )
+
+    @staticmethod
+    def _participant_event(
+        conn: Any,
+        issue_id: str,
+        event: str,
+        *,
+        user_id: str | None = None,
+        actor_id: str | None = None,
+        email: str | None = None,
+        source: str = "agnes",
+        reason: str | None = None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_participant_events "
+                "(id, issue_id, event, user_id, email, actor_id, source, reason, at) "
+                "VALUES (:eid, :id, :event, :uid, :email, :actor, :source, :reason, clock_timestamp())"
+            ),
+            {
+                "eid": f"ipe_{uuid4().hex[:16]}",
+                "id": issue_id,
+                "event": event,
+                "uid": user_id,
+                "email": email,
+                "actor": actor_id,
+                "source": source,
+                "reason": reason,
+            },
+        )
+
+    def list_pending_participant_sends(self, *, limit: int = 20, issue_id: str | None = None) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT * FROM (
+                              SELECT s.*, r.external_key, r.source_surface, r.page_url,
+                                     ROW_NUMBER() OVER (
+                                         PARTITION BY s.issue_id, s.user_id ORDER BY s.created_at, s.id
+                                     ) AS rn
+                                FROM issue_participant_sends s
+                                JOIN issue_reports r ON r.id = s.issue_id
+                               WHERE s.answered_at IS NULL AND s.error IS NULL
+                                 AND (CAST(:issue AS text) IS NULL OR s.issue_id = CAST(:issue AS text))
+                                 AND r.external_key IS NOT NULL
+                                 AND r.external_error IS NULL
+                                 AND {KEY_NOT_RELEASED_SQL}
+                                 AND NOT EXISTS (SELECT 1 FROM issue_relinks l
+                                                  WHERE l.issue_id = r.id AND l.answered_at IS NULL)
+                                 AND NOT (r.external_replies_closed AND EXISTS (
+                                     SELECT 1 FROM issue_comments c
+                                      WHERE c.issue_id = r.id AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
+                                        AND c.external_comment_id IS NULL AND c.external_error IS NULL))
+                            ) q
+                            WHERE rn = 1 AND next_attempt_at <= current_timestamp
+                            ORDER BY created_at, id
+                            LIMIT :limit"""
+                    ),
+                    {"issue": issue_id, "limit": max(1, min(int(limit), 200))},
+                )
+                .mappings()
+                .all()
+            )
+        return [{k: v for k, v in dict(r).items() if k != "rn"} for r in rows]
+
+    def record_participant_send_answer(
+        self, send_id: str, *, outcome: str, external_participant_id: str | None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            send = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_participant_sends SET answered_at = current_timestamp, outcome = :outcome "
+                        "WHERE id = :id AND answered_at IS NULL RETURNING issue_id, user_id, action, email"
+                    ),
+                    {"id": send_id, "outcome": outcome},
+                )
+                .mappings()
+                .first()
+            )
+            if send is None:
+                return False
+            if send["action"] == "add" and outcome == "added" and external_participant_id:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_participants SET external_participant_id = :ext "
+                        "WHERE issue_id = :id AND user_id = :uid"
+                    ),
+                    {"ext": external_participant_id, "id": send["issue_id"], "uid": send["user_id"]},
+                )
+            if outcome == "no_account":
+                self._participant_event(
+                    conn,
+                    send["issue_id"],
+                    EVENT_NOT_ON_TICKET,
+                    user_id=send["user_id"],
+                    email=send["email"],
+                    source="support_tracker",
+                    reason=outcome,
+                )
+        return True
+
+    def record_failed_participant_send(self, send_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """UPDATE issue_participant_sends
+                              SET attempts = attempts + 1,
+                                  next_attempt_at = current_timestamp + make_interval(
+                                      secs => LEAST(:max_seconds, :base_seconds * (2 ^ LEAST(attempts, 12))))
+                            WHERE id = :id
+                        RETURNING attempts"""
+                    ),
+                    {"id": send_id, "base_seconds": max(1, int(base_seconds)), "max_seconds": max(1, int(max_seconds))},
+                ).scalar()
+                or 0
+            )
+
+    def mark_participant_send_error(self, send_id: str, *, error: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_participant_sends SET error = :error WHERE id = :id AND answered_at IS NULL"),
+                {"id": send_id, "error": error[:1000]},
+            )
+
+    def tracker_participants_not_users(self, participants: Sequence[Mapping[str, Any]]) -> list[str]:
+        emails = sorted({str(p["email"]).lower() for p in participants if p.get("email")})
+        if not emails:
+            return []
+        with self._engine.connect() as conn:
+            users = set(
+                conn.execute(
+                    sa.text("SELECT lower(email) FROM users WHERE lower(email) = ANY(:emails) AND active"),
+                    {"emails": emails},
+                ).scalars()
+            )
+        return [e for e in emails if e not in users]
+
+    def _apply_tracker_participants(
+        self, conn: Any, issue_id: str, key: str, participants: Sequence[Mapping[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        report = (
+            conn.execute(
+                sa.text("SELECT created_by, source_surface, page_url FROM issue_reports WHERE id = :id"),
+                {"id": issue_id},
+            )
+            .mappings()
+            .one()
+        )
+        owner = report["created_by"]
+        held = [
+            dict(r)
+            for r in conn.execute(
+                sa.text(
+                    "SELECT p.user_id, p.external_participant_id, p.tracker_key, lower(u.email) AS email "
+                    "FROM issue_participants p LEFT JOIN users u ON u.id = p.user_id WHERE p.issue_id = :id"
+                ),
+                {"id": issue_id},
+            ).mappings()
+        ]
+        by_ext = {p["external_participant_id"]: p for p in held if p["external_participant_id"]}
+        by_email = {p["email"]: p for p in held if p["email"]}
+        count = len(held)
+        seen: set[str] = set()
+        skipped: list[dict[str, Any]] = []
+        added: list[str] = []
+        for item in participants:
+            ext = item.get("id")
+            email = str(item["email"]).lower() if item.get("email") else None
+            match = by_ext.get(ext)
+            if match is not None and email and match["email"] and match["email"] != email:
+                match = None
+            match = match or (by_email.get(email) if email else None)
+            if match is not None:
+                seen.add(match["user_id"])
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_participants SET tracker_key = :key, "
+                        "external_participant_id = COALESCE(external_participant_id, :ext) "
+                        "WHERE issue_id = :id AND user_id = :uid"
+                    ),
+                    {"key": key, "ext": ext, "id": issue_id, "uid": match["user_id"]},
+                )
+                continue
+            if email is None:
+                continue
+            user_id = conn.execute(
+                sa.text(
+                    "SELECT id FROM users WHERE lower(email) = :email AND active "
+                    "ORDER BY created_at NULLS LAST, id LIMIT 1"
+                ),
+                {"email": email},
+            ).scalar()
+            if user_id is not None and (user_id == owner or self._removal_pending(conn, issue_id, user_id)):
+                continue
+            reason = (
+                "not_a_user"
+                if user_id is None
+                else "no_access"
+                if not may_see(report, user_id)
+                else "limit"
+                if count >= MAX_PARTICIPANTS
+                else None
+            )
+            if reason is not None:
+                skipped.append({"email": item["email"], "reason": reason})
+                self._skipped_once(conn, issue_id, email, reason)
+                continue
+            conn.execute(
+                sa.text(
+                    "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at, source, "
+                    "external_participant_id, tracker_key) "
+                    "VALUES (:id, :uid, NULL, current_timestamp, 'support_tracker', :ext, :key)"
+                ),
+                {"id": issue_id, "uid": user_id, "ext": ext, "key": key},
+            )
+            self._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, source="support_tracker")
+            added.append(user_id)
+            seen.add(user_id)
+            by_email[email] = {"user_id": user_id, "email": email}
+            count += 1
+        for gone in (p for p in held if p["tracker_key"] == key and p["user_id"] not in seen):
+            conn.execute(
+                sa.text("DELETE FROM issue_participants WHERE issue_id = :id AND user_id = :uid"),
+                {"id": issue_id, "uid": gone["user_id"]},
+            )
+            self._participant_event(conn, issue_id, EVENT_REMOVED, user_id=gone["user_id"], source="support_tracker")
+        return skipped, added
+
+    @staticmethod
+    def _removal_pending(conn: Any, issue_id: str, user_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                    "AND action = 'remove' AND answered_at IS NULL AND error IS NULL"
+                ),
+                {"id": issue_id, "uid": user_id},
+            ).first()
+            is not None
+        )
+
+    def _skipped_once(self, conn: Any, issue_id: str, email: str, reason: str) -> None:
+        known = conn.execute(
+            sa.text(
+                "SELECT 1 FROM issue_participant_events WHERE issue_id = :id AND event = :event "
+                "AND lower(email) = :email AND reason = :reason"
+            ),
+            {"id": issue_id, "event": EVENT_SKIPPED, "email": email, "reason": reason},
+        ).first()
+        if known is None:
+            self._participant_event(conn, issue_id, EVENT_SKIPPED, email=email, source="support_tracker", reason=reason)
+
+    def is_participant(self, issue_id: str, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM issue_participants WHERE issue_id = :id AND user_id = :uid"),
+                    {"id": issue_id, "uid": user_id},
+                ).first()
+                is not None
+            )
+
+    def list_participants(self, issue_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT p.user_id, u.email, u.name, COALESCE(u.active, FALSE) AS active, p.source,
+                                  p.added_by, a.name AS added_by_name, a.email AS added_by_email, p.added_at
+                             FROM issue_participants p
+                             LEFT JOIN users u ON u.id = p.user_id
+                             LEFT JOIN users a ON a.id = p.added_by
+                            WHERE p.issue_id = :id
+                            ORDER BY p.added_at, p.user_id"""
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def participant_history(self, issue_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT e.event, e.user_id, COALESCE(u.email, e.email) AS email, u.name, e.actor_id,
+                                  a.name AS actor_name, a.email AS actor_email, e.source, e.reason, e.at
+                             FROM issue_participant_events e
+                             LEFT JOIN users u ON u.id = e.user_id
+                             LEFT JOIN users a ON a.id = e.actor_id
+                            WHERE e.issue_id = :id
+                            ORDER BY e.at, e.id"""
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
 
     def count_all(
         self, *, status: str | None = None, exclude_surface: str | None = None, exclude_pages: str | None = None
@@ -938,8 +1386,12 @@ class IssueReportsPgRepository:
         removed_attachments: Sequence[str] = (),
         external_replies_closed: bool = False,
         decline: Decline | None = None,
+        participants: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
+
+        ``participants`` is the ticket's whole list of request participants, applied only with the snapshot;
+        the answer's ``skipped_participants`` names the listed people this report did not take.
 
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
@@ -1113,6 +1565,10 @@ class IssueReportsPgRepository:
                     "current": current,
                     "declined": False,
                 }
+                if participants is not None and released_key is not None and participants_on():
+                    outcome["skipped_participants"], outcome["participants_added"] = self._apply_tracker_participants(
+                        conn, issue_id, str(released_key), participants
+                    )
             outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
             if applied and decline is None and prior and (prior["status"] == "resolved") != (status == "resolved"):
                 record_status_move(
@@ -1824,6 +2280,33 @@ class IssueReportsPgRepository:
     #: read and write of the request, not the whole of it, so a large file on
     #: a slow link can take far longer than one timeout; the same margin as
     #: the delivery lease, which is only ever waited out after a crash.
+    _PARTICIPANT_LEASE_SECONDS = 120
+
+    @contextmanager
+    def claim_participant_send(self, send_id: str) -> Iterator[bool]:
+        with self._row_lease(
+            "issue_participant_sends", "claimed_until", send_id, self._PARTICIPANT_LEASE_SECONDS
+        ) as won:
+            yield won
+
+    def participant_send_due(self, send_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        """SELECT 1 FROM issue_participant_sends s
+                            WHERE s.id = :id AND s.answered_at IS NULL AND s.error IS NULL
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM issue_participant_sends o
+                                   WHERE o.issue_id = s.issue_id AND o.user_id = s.user_id
+                                     AND o.answered_at IS NULL AND o.error IS NULL
+                                     AND (o.created_at, o.id) < (s.created_at, s.id))"""
+                    ),
+                    {"id": send_id},
+                ).first()
+                is not None
+            )
+
     _UPLOAD_LEASE_SECONDS = 600
 
     @contextmanager

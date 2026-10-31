@@ -345,6 +345,21 @@ then reassigning it to the support tracker sends it to support again, support
 reopens its ticket or opens a new one, and the report follows it. You get an
 item in your [Inbox](/inbox) when a report is assigned to your team.
 
+If your admin has turned on people on reports, you can bring colleagues into a
+report: open it, and under **Participants** add someone who uses {{ brand }} by
+their email (up to 20 per report). The reporter, the team that answers the
+report and admins can add people. Someone you add sees the report as you do,
+with its comments, the page it came from and its screenshot, can reply on it,
+and gets the same notifications you get when support replies or changes it.
+Their reports are on the **Shared with me** tab of My reports. They don't see
+who the report was passed between, and they can't resolve or reassign it.
+Anyone on a report can leave it, and the reporter, the team and admins can
+remove someone. When a support team has the report, the people you add are
+added to its ticket too and their replies go there under their own name;
+someone the support team adds on their side joins the report here when they
+use {{ brand }}. From the command line: `agnes issue shared` and
+`agnes issue participants add <report> <email>`.
+
 In a chat, you can also ask {{ brand }} to report the problem for you. A
 screenshot or file you added to that conversation, or a chart it made there,
 can go with the report or a comment on it: say which one.

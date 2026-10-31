@@ -58,6 +58,7 @@ interface CommentFacet {
 
 const COMMENT_FACETS = new Map<string, CommentFacet>([
   ['reporter', { label: 'Reporter', align: 'tw:self-start', style: COMMENT }],
+  ['participant', { label: 'Participant', align: 'tw:self-start', style: COMMENT }],
   ['admin', { label: 'Admin', align: 'tw:self-end', style: COMMENT }],
   ['support', { label: 'Support', align: 'tw:self-end', style: COMMENT_SUPPORT }],
 ])
@@ -355,6 +356,7 @@ export interface IssueDetailSheetBodyProps {
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
+  participantsPanel?: ReactNode
   onReportNew?: () => void
 }
 
@@ -365,6 +367,7 @@ export function IssueDetailSheetBody({
   composer,
   viewer = 'reporter',
   adminPanel,
+  participantsPanel,
   onReportNew,
 }: IssueDetailSheetBodyProps) {
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
@@ -443,6 +446,8 @@ export function IssueDetailSheetBody({
         )}
 
         {adminPanel}
+
+        {participantsPanel}
 
         <section className="tw:flex tw:flex-col tw:gap-3">
           <h3 className="tw:text-sm tw:font-semibold">

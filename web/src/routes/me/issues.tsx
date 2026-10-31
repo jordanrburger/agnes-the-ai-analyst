@@ -18,6 +18,7 @@ import {
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
 import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
+import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 
 declare global {
@@ -30,6 +31,17 @@ const SUBJECT = 'Everything you’ve reported through “Report a problem”, an
 
 const ASSIGNED_SUBJECT =
   'Reports assigned to a team you are in. Reply, resolve, or pass one to another team.'
+
+const SHARED_SUBJECT =
+  'Reports someone else filed and added you to. Read them and reply as they can.'
+
+type Scope = 'mine' | 'assigned' | 'shared'
+
+const SUBJECTS: Record<Scope, string> = {
+  mine: SUBJECT,
+  assigned: ASSIGNED_SUBJECT,
+  shared: SHARED_SUBJECT,
+}
 
 const STATUS_FACET: ExclusiveFacet = {
   key: 'status',
@@ -46,17 +58,17 @@ const QUERY_BASE = ['my-issues'] as const
 
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
-type MyIssuesSearch = { report?: string; scope?: 'assigned' }
+type MyIssuesSearch = { report?: string; scope?: 'assigned' | 'shared' }
 
 function validateSearch(raw: Record<string, unknown>): MyIssuesSearch {
   return {
     ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
-    ...(raw.scope === 'assigned' ? { scope: 'assigned' as const } : {}),
+    ...(raw.scope === 'assigned' || raw.scope === 'shared' ? { scope: raw.scope } : {}),
   }
 }
 
-function scopeHref(scope: 'mine' | 'assigned'): string {
-  return scope === 'assigned' ? '/me/issues?scope=assigned' : '/me/issues'
+function scopeHref(scope: Scope): string {
+  return scope === 'mine' ? '/me/issues' : '/me/issues?scope=' + scope
 }
 
 export const Route = createFileRoute('/me/issues')({
@@ -86,14 +98,17 @@ function MyIssuesRoute() {
     refetchInterval: LIST_REFRESH_MS,
   })
   const responderQueue = mine.data?.responderQueue === true
-  const onAssigned = scope === 'assigned'
-  const assigned = useQuery({
-    queryKey: [...QUERY_BASE, 'assigned', status],
-    queryFn: () => client.assigned(status),
-    enabled: onAssigned,
+  const sharedWithMe = mine.data?.sharedWithMe === true
+  const current: Scope = scope ?? 'mine'
+  const onAssigned = current === 'assigned'
+  const onShared = current === 'shared'
+  const scoped = useQuery({
+    queryKey: [...QUERY_BASE, current, status],
+    queryFn: () => (onAssigned ? client.assigned(status) : client.shared(status)),
+    enabled: current !== 'mine',
     refetchInterval: LIST_REFRESH_MS,
   })
-  const issues = onAssigned ? assigned : mine
+  const issues = current === 'mine' ? mine : scoped
 
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: QUERY_BASE }),
@@ -144,6 +159,10 @@ function MyIssuesRoute() {
     },
   })
 
+  const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
+    openReport(null),
+  )
+
   const composer = useCommentComposer({
     issueId: openId,
     postComment: client.comment,
@@ -166,19 +185,24 @@ function MyIssuesRoute() {
       header={{
         eyebrow: 'Account',
         title: 'My reports',
-        subtitle: onAssigned ? ASSIGNED_SUBJECT : SUBJECT,
+        subtitle: SUBJECTS[current],
       }}
       views={
-        responderQueue || onAssigned ? (
+        responderQueue || sharedWithMe || current !== 'mine' ? (
           <ViewTabs
             views={[
               { id: 'mine', label: 'My reports', href: scopeHref('mine') },
-              { id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') },
+              ...(responderQueue || onAssigned
+                ? [{ id: 'assigned', label: 'Assigned to my teams', href: scopeHref('assigned') }]
+                : []),
+              ...(sharedWithMe || onShared
+                ? [{ id: 'shared', label: 'Shared with me', href: scopeHref('shared') }]
+                : []),
             ]}
-            activeId={onAssigned ? 'assigned' : 'mine'}
+            activeId={current}
             onSelect={(id) =>
               void navigate({
-                search: id === 'assigned' ? { scope: 'assigned' } : {},
+                search: id === 'assigned' || id === 'shared' ? { scope: id } : {},
                 replace: true,
                 resetScroll: false,
               })
@@ -202,7 +226,7 @@ function MyIssuesRoute() {
       }}
       body={{
         columns: issueColumns(showCategory, {
-          basePath: scopeHref(onAssigned ? 'assigned' : 'mine'),
+          basePath: scopeHref(current),
           viewer: onAssigned ? 'admin' : 'reporter',
           onOpen: (r) => openReport(r.id),
         }),
@@ -215,6 +239,11 @@ function MyIssuesRoute() {
             <p>
               Nothing is assigned to your teams. A report shows up here when triage or a teammate
               assigns it to a team you are in, and you get an item in your Inbox when it does.
+            </p>
+          ) : onShared ? (
+            <p>
+              Nobody has added you to a report yet. When someone does, it shows up here and you get
+              its updates in your Inbox.
             </p>
           ) : (
             <>
@@ -241,6 +270,7 @@ function MyIssuesRoute() {
           error={detail.isError ? detail.error.message : null}
           composer={composer}
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
+          participantsPanel={participantsPanel}
           adminPanel={
             detail.data?.triage ? (
               <IssueResponderPanel

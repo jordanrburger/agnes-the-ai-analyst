@@ -404,6 +404,33 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_participants",
+        purpose="rollout",
+        issue=6164,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_participants"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Participants on issue reports: the reporter, a responder of the report or an admin adds a user of "
+            "this instance to a report (at most 20). A participant sees the report as the reporter does, with "
+            "its comments, page and screenshot, replies on it, gets the reporter's reply and status "
+            "notifications, finds it under Shared with me on My reports, and reads it in the analyst tables "
+            "agnes_issues and agnes_issue_comments. A participant can leave; the reporter, responders and "
+            "admins can remove one. Adds and removals are shown to responders and admins only. For a report the "
+            "support tracker holds, participants are added to and removed from the ticket (op participant) and "
+            "their replies go there; the ticket's request participants who use this instance join the report. "
+            "Needs a support intake that takes participants: turn it on only once it does. Off: only the "
+            "reporter, the report's responders and admins see a report, as before; participants already added "
+            "are kept and get their access back when it is on again; adds and removals already queued for the "
+            "support tracker are still sent. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,

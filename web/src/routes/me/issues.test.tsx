@@ -1345,3 +1345,68 @@ describe('Assigned to my teams', () => {
     await toastShown('Sent #42 to support again.')
   })
 })
+
+describe('Shared with me', () => {
+  const PEOPLE = {
+    max: 20,
+    can_invite: true,
+    can_remove: true,
+    people: [
+      {
+        user_id: 'u2',
+        email: 'bob@example.com',
+        name: 'Bob',
+        active: true,
+        added_by: 'u1',
+        added_by_name: 'Ada',
+        added_at: '2026-09-20T10:00:00Z',
+        you: false,
+      },
+    ],
+  }
+
+  it('lists the reports someone added you to under their own tab', async () => {
+    mount(
+      {
+        'GET /api/issues/mine': () => json({ data: [], count: 0, shared_with_me: true }),
+        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1, shared_with_me: true }),
+      },
+      PILOT + '?scope=shared',
+    )
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByRole('link', { name: 'Shared with me' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/issues/shared')).toBe(true)
+  })
+
+  it('adds someone by email and removes them after a confirmation', async () => {
+    let added: unknown = null
+    let removed = ''
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, participants: PEOPLE }),
+        'GET /api/artifacts/people': () => json({ data: [] }),
+        'POST /api/issues/i1/participants': async (req) => {
+          added = await req.json()
+          return json({ added: true, participant: PEOPLE.people[0] })
+        },
+        'DELETE /api/issues/i1/participants/u2': (req) => {
+          removed = new URL(req.url).pathname
+          return new Response(null, { status: 204 })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    await userEvent.type(
+      await screen.findByRole('combobox', { name: 'Add a participant' }),
+      'carol@example.com',
+    )
+    await userEvent.click(await screen.findByRole('option', { name: 'Add carol@example.com' }))
+    await waitFor(() => expect(added).toEqual({ email: 'carol@example.com' }))
+    await toastShown('Added carol@example.com to #42.')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await screen.findByText('Remove Bob?')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(removed).toBe('/api/issues/i1/participants/u2'))
+  })
+})

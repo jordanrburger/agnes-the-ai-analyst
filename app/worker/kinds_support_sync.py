@@ -52,6 +52,7 @@ _WITHDRAW_SHARE = 0.15
 _RELINK_BATCH = 20
 _RELINK_SHARE = 0.1
 _COMMENT_BATCH = 100
+_PARTICIPANT_BATCH = 20
 
 #: The most of one tick's comment window a SINGLE issue may occupy. Groups are
 #: ordered by their oldest pending comment, so a thread whose oldest comment
@@ -147,6 +148,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         "reports_sent": 0,
         "uploads_sent": 0,
         "comments_sent": 0,
+        "participants_sent": 0,
         "attachments_fetched": 0,
         "deadline_reached": False,
     }
@@ -251,6 +253,11 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
                 # report to file. Either way nothing later on this thread can
                 # go ahead of it, so skip the rest of this issue's window.
                 stalled.add(issue_id)
+
+    if time.monotonic() < overall_deadline:
+        from app.services.support_sender import send_pending_participants
+
+        summary["participants_sent"] = send_pending_participants(limit=_PARTICIPANT_BATCH, deadline=overall_deadline)
 
     # Attachments last, and only with time left. They are the one phase
     # nobody is blocked on: the comment that named the file is already in the

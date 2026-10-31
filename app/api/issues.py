@@ -59,6 +59,7 @@ from app.services.issue_file_links import (
 )
 from app.utils import get_data_dir
 from src import url_safety
+from src.issue_participants import MAX_PARTICIPANTS, may_see, participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -418,8 +419,54 @@ class IssueComment(BaseModel):
     pending_attachments: list[IssueAttachmentRef] = []
 
 
+class IssueParticipantView(BaseModel):
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+    active: bool = True
+    added_by: str | None = None
+    added_by_name: str | None = None
+    added_by_email: str | None = None
+    added_at: datetime
+    source: str = Field(default="agnes", description="`agnes`, or `support_tracker` for someone support added.")
+    you: bool = False
+
+
+class IssueParticipantsView(BaseModel):
+    """Who takes part in the report besides the reporter, and what the caller may change.
+
+    ``can_invite`` and ``can_remove`` hold for the reporter, a responder of the report and an admin;
+    ``you`` marks the caller's own row, which they can always leave."""
+
+    people: list[IssueParticipantView]
+    max: int
+    can_invite: bool
+    can_remove: bool
+
+
+class IssueParticipantEventView(BaseModel):
+    event: str = Field(
+        description="`added`, `removed` (by someone else), `left` (the participant themselves), `skipped` (support "
+        "listed someone this report did not take) or `not_on_ticket` (support has no account for them)."
+    )
+    user_id: str | None = None
+    email: str | None = None
+    name: str | None = None
+    actor_id: str | None = None
+    actor_name: str | None = None
+    actor_email: str | None = None
+    source: str = "agnes"
+    reason: str | None = Field(
+        default=None, description="Why a `skipped` person was not added: `not_a_user`, `limit` or `no_access`."
+    )
+    at: datetime
+
+
 class IssueDetail(IssueQueueRow):
-    """One report and its comment thread, as ``GET /api/issues/{id}`` returns it."""
+    """One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
+
+    ``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for
+    the report's responders and admins."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -427,6 +474,17 @@ class IssueDetail(IssueQueueRow):
     max_upload_bytes: int
     replies_open: bool = True
     triage: IssueTriageView | None = None
+    participants: IssueParticipantsView | None = None
+    participant_history: list[IssueParticipantEventView] | None = None
+
+
+class IssueParticipantAdd(BaseModel):
+    email: str = Field(min_length=3, max_length=320, description="The email of a user of this instance.")
+
+
+class IssueParticipantAdded(BaseModel):
+    added: bool = Field(description="False when the user already took part in the report.")
+    participant: IssueParticipantView
 
 
 class IssueQueueTruncated(BaseModel):
@@ -453,6 +511,7 @@ class IssueQueueEnvelope(BaseModel):
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
+    shared_with_me: bool | None = None
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -721,13 +780,21 @@ def _not_found(issue_ref: str) -> HTTPException:
     return _err(404, "issue_not_found", f"No issue {issue_ref!r} you can see.", hint="List yours: agnes issue list")
 
 
+def _participates(repo: Any, row: dict, user_id: str) -> bool:
+    return participants_on() and bool(repo.is_participant(row["id"], user_id))
+
+
+def _staffs(row: dict, user: Any) -> bool:
+    return _is_admin(user) or _responds_to(row, user)
+
+
 def _owned_or_admin(repo: Any, issue_ref: str, user: Any) -> dict:
     """404 (not 403) for someone else's issue: ids must not be probeable."""
     reporter_id, _ = _reporter(user)
     row = repo.get(issue_ref)
     if (
         row is None
-        or (row["created_by"] != reporter_id and not _is_admin(user) and not _responds_to(row, user))
+        or (row["created_by"] != reporter_id and not _staffs(row, user) and not _participates(repo, row, reporter_id))
         or _is_withheld(row, user)
     ):
         raise _not_found(issue_ref)
@@ -1848,7 +1915,43 @@ async def list_my_issues(
     envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
     rubric = active_rubric()
     queue = rubric is not None and scope_for(user, rubric) is not None
-    return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": queue}
+    return {
+        **envelope,
+        "categorizes": support_tracker_categorizes(),
+        "responder_queue": queue,
+        "shared_with_me": participants_on(),
+    }
+
+
+def _participants_off() -> HTTPException:
+    return _err(404, "not_found", "Participants on issue reports are off on this instance.")
+
+
+@router.get("/api/issues/shared", response_model=IssueQueueEnvelope)
+def list_shared_issues(
+    status: str | None = None,
+    limit: int = 50,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """The reports the caller takes part in as a participant, newest activity first.
+
+    Someone else filed them and added the caller, or a responder or an admin did. Needs participants on
+    (`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.
+    """
+    if not participants_on():
+        raise _participants_off()
+    from app.web.route_helpers import support_tracker_categorizes
+
+    st, lim = _status_or_400(status), _clamp(limit)
+    reporter_id, _ = _reporter(user)
+    withheld, pages = _withheld_surface(user), _withheld_pages(user)
+    envelope = _envelope(
+        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages),
+        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages),
+        lim,
+    )
+    return {**envelope, "categorizes": support_tracker_categorizes(), "shared_with_me": True}
 
 
 @router.get("/api/issues/assigned", response_model=IssueQueueEnvelope)
@@ -1889,7 +1992,7 @@ async def get_issue(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, or any as admin.
+    """One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, one the caller takes part in, or any as admin.
 
     Each upload carries ``deletable``: whether THIS caller may delete it
     (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
@@ -1906,14 +2009,157 @@ async def get_issue(
             upload["deletable"] = own and not upload["sent"]
     from app.services.issue_responders import staff_view
 
-    triage = staff_view(row, user, is_admin=_is_admin(user))
+    admin = _is_admin(user)
+    triage = staff_view(row, user, is_admin=admin)
+    participants, history = _participants_view(repo, row, user, staff=admin or triage is not None)
     return {
         **row,
         "comments": comments,
         "max_upload_bytes": _upload_cap(),
         "replies_open": _replies_open(row),
         "triage": triage,
+        "participants": participants,
+        "participant_history": history,
     }
+
+
+def _manages_participants(row: dict, user: Any) -> bool:
+    return row["created_by"] == _reporter(user)[0] or _staffs(row, user)
+
+
+def _participants_view(repo: Any, row: dict, user: Any, *, staff: bool) -> tuple[dict | None, list[dict] | None]:
+    if not participants_on():
+        return None, None
+    caller = _reporter(user)[0]
+    manages = staff or row["created_by"] == caller
+    people = [{**p, "you": p["user_id"] == caller} for p in repo.list_participants(row["id"])]
+    view = {"people": people, "max": MAX_PARTICIPANTS, "can_invite": manages, "can_remove": manages}
+    return view, repo.participant_history(row["id"]) if staff else None
+
+
+@router.post("/api/issues/{issue_id}/participants", response_model=IssueParticipantAdded)
+def add_participant(
+    issue_id: str,
+    body: IssueParticipantAdd,
+    background: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Add a user of this instance to a report as a participant.
+
+    The reporter, a responder of the report or an admin may add one; anyone else who can see the report gets
+    `403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and
+    screenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.
+    `404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the
+    reporter; `409 participant_cannot_see` when the report needs an access right the user lacks;
+    `409 participants_full` past 20 participants. Adding someone already on the report answers
+    `added: false`. Needs participants on (`404 not_found` otherwise).
+    """
+    if not participants_on():
+        raise _participants_off()
+    row = _owned_or_admin(repo, issue_id, user)
+    if not _manages_participants(row, user):
+        raise _err(
+            403,
+            "cannot_add_participants",
+            "Only the reporter, the report's responders and admins add people to a report.",
+        )
+    from src.repositories import users_repo
+
+    email = body.email.strip()
+    invitee = users_repo().get_by_email_ci(email)
+    if invitee is None or invitee.get("active") is False:
+        raise _err(
+            404,
+            "participant_user_not_found",
+            f"No user with the email {email!r} on this instance.",
+            hint="Only people who use this instance can take part in a report.",
+        )
+    if not may_see(row, invitee["id"]):
+        raise _err(
+            409,
+            "participant_cannot_see",
+            f"{email} cannot see report #{row['number']}: it needs an access right they do not hold.",
+        )
+    from src.repositories.issue_reports_pg import IssueParticipantIsReporter, IssueParticipantsFull
+
+    actor_id = _reporter(user)[0]
+    try:
+        added = repo.add_participant(row["id"], invitee["id"], added_by=actor_id, cap=MAX_PARTICIPANTS)
+    except IssueParticipantIsReporter:
+        raise _err(409, "participant_is_reporter", f"{email} filed report #{row['number']}.") from None
+    except IssueParticipantsFull as full:
+        raise _err(
+            409,
+            "participants_full",
+            f"Report #{row['number']} already has {full.cap} participants, the most it takes.",
+            hint="Remove someone first: agnes issue participants remove <report> <email>",
+        ) from None
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=actor_id,
+        action="issue.participant_added",
+        resource=row["id"],
+        params={"participant_id": invitee["id"], "added": added},
+    )
+    if added:
+        from app.services.issue_reply_notify import notify_participant_added
+        from app.services.support_sender import send_pending_participants
+
+        background.add_task(notify_participant_added, row, invitee["id"])
+        background.add_task(send_pending_participants, issue_id=row["id"])
+    person = next((p for p in repo.list_participants(row["id"]) if p["user_id"] == invitee["id"]), None)
+    if person is None:
+        raise _err(409, "participant_changed", f"{email} left report #{row['number']} as they were added.")
+    return {"added": added, "participant": {**person, "you": person["user_id"] == actor_id}}
+
+
+@router.delete("/api/issues/{issue_id}/participants/{participant}", status_code=204)
+def remove_participant(
+    issue_id: str,
+    participant: str,
+    background: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Take a participant off a report: their user id or email.
+
+    A participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can
+    remove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person
+    does not take part in the report. Every add and removal stays in the history responders and admins see. Needs
+    participants on (`404 not_found` otherwise).
+    """
+    if not participants_on():
+        raise _participants_off()
+    row = _owned_or_admin(repo, issue_id, user)
+    caller = _reporter(user)[0]
+    target = caller if participant == "me" else participant
+    if "@" in target:
+        from src.repositories import users_repo
+
+        found = users_repo().get_by_email_ci(target)
+        target = found["id"] if found else target
+    if target != caller and not _manages_participants(row, user):
+        raise _err(
+            403,
+            "cannot_remove_participants",
+            "Only the reporter, the report's responders and admins remove someone else from a report.",
+            hint="You can leave it yourself: agnes issue participants leave <report>",
+        )
+    if not repo.remove_participant(row["id"], target, actor_id=caller):
+        raise _err(404, "participant_not_found", f"{participant!r} does not take part in report #{row['number']}.")
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=caller,
+        action="issue.participant_removed",
+        resource=row["id"],
+        params={"participant_id": target, "left": target == caller},
+    )
+    from app.services.support_sender import send_pending_participants
+
+    background.add_task(send_pending_participants, issue_id=row["id"])
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)
@@ -1925,12 +2171,11 @@ async def add_comment(
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """Add a public comment — the reporter follows up, or an admin replies.
+    """Add a public comment — the reporter or a participant follows up, or an admin or responder replies.
 
-    Both reach the support tracker. ``author_kind`` is derived here and never
-    taken from the caller: ``reporter`` when the author filed the report,
-    ``admin`` otherwise. The third kind, ``support``, is written only by the
-    inbound push and is never one of these.
+    ``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the
+    report, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part
+    in it. All three reach the support tracker; ``support`` is written only by the inbound push.
 
     ``409 replies_closed`` once the support tracker has closed the report:
     neither the reporter nor an admin can reply on it any more.
@@ -1948,7 +2193,7 @@ async def add_comment(
         raise _too_many_uploads()
     attachment = await _chat_attachment(request, user, body.attachment_file) if body.attachment_file else None
     author_id, author_email = _reporter(user)
-    kind = "reporter" if row["created_by"] == author_id else "admin"
+    kind = "reporter" if row["created_by"] == author_id else "admin" if _staffs(row, user) else "participant"
     comment = _add_comment(
         repo,
         row["id"],

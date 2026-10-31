@@ -25,6 +25,7 @@ import {
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
+import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
@@ -110,6 +111,10 @@ function AdminIssuesRoute() {
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: QUERY_BASE }),
     [queryClient],
+  )
+
+  const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
+    openReport(null),
   )
 
   const resolve = useMutation({
@@ -204,6 +209,7 @@ function AdminIssuesRoute() {
           error={detail.isError ? detail.error.message : null}
           composer={composer}
           viewer="admin"
+          participantsPanel={participantsPanel}
           adminPanel={
             detail.data ? (
               <>

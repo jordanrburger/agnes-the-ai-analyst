@@ -1151,6 +1151,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "assigned_issues_list",
     "resolve_assigned_issue",
     "issue_reassign",
+    "shared_issues_list",
+    "issue_participant_add",
+    "issue_participant_remove",
     "admin_issue_triage_health",
     "admin_issue_triage_history",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
@@ -1841,6 +1844,10 @@ RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
     {"assigned_issues_list", "resolve_assigned_issue", "issue_reassign"}
 )
 
+PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
+    {"shared_issues_list", "issue_participant_add", "issue_participant_remove"}
+)
+
 PERSONAL_ARTIFACT_AGENT_TOOL_NAMES: frozenset[str] = frozenset(
     {n for n in FOUNDATION_TOOL_NAMES if n.startswith("personal_agent_")}
     | {"artifact_follow_list", "artifact_follow_add", "artifact_follow_remove", "artifact_events"}
@@ -2191,6 +2198,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         responder_queues_on = False
     if not responder_queues_on:
         hidden |= RESPONDER_QUEUE_TOOL_NAMES
+    try:
+        from src.issue_participants import participants_on
+
+        participants_switch_on = participants_on()
+    except Exception:  # noqa: BLE001
+        participants_switch_on = False
+    if not participants_switch_on:
+        hidden |= PARTICIPANT_TOOL_NAMES
     try:
         from app.api.admin_session_taxonomy_health import hierarchy_enabled
 
@@ -8560,6 +8575,73 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def shared_issues_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 50) -> dict:
+        """List the issue reports the caller takes part in as a participant (someone else filed them).
+
+        Args:
+            status: active (not resolved) | open | awaiting_customer | resolved | all.
+            limit: Max rows to return.
+
+        Mirrors ``GET /api/issues/shared`` and ``agnes issue shared``. Read one with ``get_issue`` and reply
+        with ``issue_comment``, as the reporter does. Needs participants on (``404 not_found`` otherwise).
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/issues/shared",
+                params={"status": status, "limit": limit},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return ensure_output_size(r.json(), "shared_issues_list", hint="lower `limit` or filter by status")
+
+    @tool(read_only=False)
+    async def issue_participant_add(issue_id: str, email: str) -> dict:
+        """Add a user of this instance to an issue report as a participant.
+
+        Args:
+            issue_id: The issue id, or its number.
+            email: The email of the person to add.
+
+        Mirrors ``POST /api/issues/{issue_id}/participants`` and ``agnes issue participants add``. The
+        reporter, a responder of the report or an admin may add one (``403 cannot_add_participants``
+        otherwise). The participant sees the report as the reporter does, replies on it and gets its
+        notifications. ``404 participant_user_not_found``: nobody with that email uses this instance; do
+        not guess another address, ask. ``409 participants_full``: 20 already, remove one first.
+        ``added: false`` means they already took part.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/participants",
+                json={"email": email},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_participant_remove(issue_id: str, participant: str = "me") -> dict:
+        """Take a participant off an issue report, or leave one yourself.
+
+        Args:
+            issue_id: The issue id, or its number.
+            participant: The participant's email or user id; ``me`` (the default) leaves the report.
+
+        Mirrors ``DELETE /api/issues/{issue_id}/participants/{participant}`` and ``agnes issue participants
+        remove`` / ``leave``. Removing someone else needs the reporter, a responder of the report or an admin
+        (``403 cannot_remove_participants``). After leaving, the report is no longer readable.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/participants/{_path_segment(participant)}",
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"removed": participant}
 
     @tool(read_only=True)
     async def admin_knowledge_digests_list() -> dict:

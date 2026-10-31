@@ -360,6 +360,29 @@ def test_someone_who_does_not_respond_to_a_report_cannot_resolve_or_reassign_it(
     assert _version(env, row["id"], env["member"]) == version
 
 
+def test_a_responder_brings_in_a_participant_who_reads_and_replies_but_does_not_work_the_report(env):
+    env["flags"]["issue_participants"] = True
+    row = _triaged(env)
+    path = f"/api/issues/{row['id']}"
+    version = _version(env, row["id"], env["member"])
+
+    added = env["client"].post(f"{path}/participants", json={"email": "coord@test.com"}, headers=auth(env["member"]))
+    assert added.status_code == 200, added.text
+    seen = _get(env, path, env["coordinator"]).json()
+    assert seen["triage"] is None and seen["participant_history"] is None
+    reply = env["client"].post(f"{path}/comments", json={"body": "seen it too"}, headers=auth(env["coordinator"]))
+    assert reply.json()["author_kind"] == "participant"
+    resolve = env["client"].post(f"{path}/resolve", json={"version": version}, headers=auth(env["coordinator"]))
+    assert resolve.json()["detail"]["error"] == "issue_not_found"
+    moved = _reassign(env, row["id"], env["coordinator"], to="default", reason="mine now", version=version)
+    assert moved.json()["detail"]["error"] == "issue_not_found"
+
+    history = _get(env, path, env["member"]).json()["participant_history"]
+    assert [(h["event"], h["actor_id"]) for h in history] == [("added", "member1")]
+    assert env["client"].delete(f"{path}/participants/coord1", headers=auth(env["member"])).status_code == 204
+    assert _get(env, path, env["coordinator"]).status_code == 404
+
+
 def test_a_decline_bumps_the_version_and_its_report_does_not_go_back_to_the_tracker(env):
     from src.db_pg import get_engine
     from src.issue_triage import Decline, default_responder, load_rubric
