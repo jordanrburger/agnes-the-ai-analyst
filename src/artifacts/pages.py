@@ -61,7 +61,9 @@ class ArtifactPagesService:
         }
 
     def list(self, *, actor: Any, artifact_id: str, include_trashed: bool = False) -> builtins.list[dict]:
-        parent = self._parent(actor, artifact_id, write=include_trashed)
+        parent = self._parent(actor, artifact_id)
+        if include_trashed:
+            self._require_edit(actor, parent)
         return [self._home(parent), *self.repo.list(artifact_id, include_trashed=include_trashed)]
 
     def get(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
