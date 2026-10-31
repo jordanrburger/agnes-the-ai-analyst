@@ -65,11 +65,13 @@ from src.issue_triage import (
     REFUSED_CHANGED,
     REFUSED_DECLINED,
     REFUSED_NOT_TRIAGED,
+    REFUSED_RELINK_PENDING,
     REFUSED_RESOLVED,
     REFUSED_RESTRICTED,
     REFUSED_SAME,
     REFUSED_TRACKER_UNAVAILABLE,
     REFUSED_WITHDRAW,
+    REFUSED_WITHDRAW_PENDING,
     REFUSED_WITHDRAWN,
 )
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
@@ -260,6 +262,11 @@ class IssueReassignResult(BaseModel):
     withdrawn_key: str | None = Field(
         default=None, description="The support tracker key this move withdrew the report from, when it did."
     )
+    relinked_key: str | None = Field(
+        default=None,
+        description="The released support tracker key this move sent the report back from, when it did: support "
+        "reopens that ticket or opens a follow-up, and the report is linked to the key it answers.",
+    )
 
 
 class IssueResponderMoveView(BaseModel):
@@ -293,6 +300,19 @@ class IssueWithdrawalView(BaseModel):
     answered_at: datetime | None = None
 
 
+class IssueRelinkView(BaseModel):
+    """The report's last send back to the support tracker: `sending` until the tracker answers, then `answered` with
+    the key it linked (`answered_key`, the same ticket reopened or a follow-up), or `refused` with the tracker's
+    `error`."""
+
+    from_key: str
+    state: str
+    answered_key: str | None = None
+    error: str | None = None
+    relinked_at: datetime
+    answered_at: datetime | None = None
+
+
 class IssueTriageView(BaseModel):
     """Who has the report and how it got there. Only the report's responders and admins get it."""
 
@@ -306,6 +326,12 @@ class IssueTriageView(BaseModel):
         description="Reassigning it now to a group or the coordinators withdraws it from the support tracker.",
     )
     withdrawal: IssueWithdrawalView | None = None
+    relinks: bool = Field(
+        default=False,
+        description="Reassigning it now to the support tracker sends it to support again: support reopens its ticket, or "
+        "opens a new one.",
+    )
+    relink: IssueRelinkView | None = None
 
 
 class IssueQueueRow(BaseModel):
@@ -2115,6 +2141,9 @@ _TRACKER_REFUSALS: dict[str, str] = {
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
         "was filed before the cutover."
     ),
+    REFUSED_WITHDRAW_PENDING: (
+        "#{n} is still being withdrawn from support. Send it back once support has answered the withdrawal."
+    ),
 }
 
 _REASSIGN_REFUSALS: dict[str, tuple[str, str | None]] = {
@@ -2131,6 +2160,11 @@ _REASSIGN_REFUSALS: dict[str, tuple[str, str | None]] = {
     ),
     REFUSED_WITHDRAWN: (_TRACKER_REFUSALS[REFUSED_WITHDRAWN], None),
     REFUSED_DECLINED: (_TRACKER_REFUSALS[REFUSED_DECLINED], None),
+    REFUSED_WITHDRAW_PENDING: (_TRACKER_REFUSALS[REFUSED_WITHDRAW_PENDING], None),
+    REFUSED_RELINK_PENDING: (
+        "#{n} is being sent to support again. Reassign it once support has answered.",
+        None,
+    ),
 }
 
 
@@ -2150,10 +2184,16 @@ async def reassign_issue(
     the support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released
     here at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,
     and the report's link is cleared when it answers. With withdraw off, such a move answers
-    `409 withdraw_not_available`. Other refusals: `400 missing_reason`, `400 unknown_responder`,
+    `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker
+    is a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report
+    again (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;
+    `relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and
+    a report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other
+    refusals: `400 missing_reason`, `400 unknown_responder`,
     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
-    `409 declined_by_support` (support declined it), `409 withdrawn_from_support` (it was withdrawn from support),
+    `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
+    both with relink off,
     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
     """
     from src.issue_triage import ReassignRefused
@@ -2175,10 +2215,10 @@ async def reassign_issue(
         refusal = tracker_refusal(row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
-    from src.issue_triage import withdraw_on
+    from src.issue_triage import relink_on, withdraw_on
 
     try:
-        version, withdrawn_key = await run_in_threadpool(
+        moved = await run_in_threadpool(
             lambda: issue_triage_repo().reassign(
                 row["id"],
                 responder=target,
@@ -2186,6 +2226,7 @@ async def reassign_issue(
                 actor_id=user["id"],
                 version=body.version,
                 allow_withdraw=withdraw_on(),
+                allow_relink=relink_on(),
             )
         )
     except ReassignRefused as refused:
@@ -2201,26 +2242,32 @@ async def reassign_issue(
         params={
             "to": target.id,
             "to_kind": target.kind,
-            "version": version,
-            **({"withdrawn_key": withdrawn_key} if withdrawn_key else {}),
+            "version": moved.version,
+            **({"withdrawn_key": moved.withdrawn_key} if moved.withdrawn_key else {}),
+            **({"relinked_key": moved.relinked_key} if moved.relinked_key else {}),
         },
     )
     from app.services.issue_responders import announce_assignment, responder_ref
 
-    await run_in_threadpool(announce_assignment, row, target, version)
-    if target.kind == "support_tracker":
+    await run_in_threadpool(announce_assignment, row, target, moved.version)
+    if moved.relinked_key:
+        from app.services.support_sender import deliver_relink
+
+        background.add_task(deliver_relink, row["id"])
+    elif target.kind == "support_tracker":
         from app.services.support_sender import deliver_report
 
         background.add_task(deliver_report, row["id"])
-    if withdrawn_key:
+    if moved.withdrawn_key:
         from app.services.support_sender import deliver_withdraw
 
         background.add_task(deliver_withdraw, row["id"])
     return {
         "number": row["number"],
-        "version": version,
+        "version": moved.version,
         "responder": responder_ref(target),
-        "withdrawn_key": withdrawn_key,
+        "withdrawn_key": moved.withdrawn_key,
+        "relinked_key": moved.relinked_key,
     }
 
 

@@ -8490,6 +8490,12 @@ def register_foundation_tools(
         withdraws it: support's ticket is closed as withdrawn and nothing more
         is sent to it (``triage.withdraws`` says so before you move it).
         ``409 withdraw_not_available``: withdraw is off on this instance.
+        Moving a report support declined, or one withdrawn, to the support
+        tracker sends it to support again (``triage.relinks`` says so before
+        you move it, ``relinked_key`` names the released key): support reopens
+        its ticket or opens a new one. ``409 withdraw_pending``: wait for the
+        withdraw's answer first; ``409 relink_pending``: the report is being
+        sent to support again and cannot move until support answers.
         """
         async with _self_call_client() as c:
             r = await c.post(

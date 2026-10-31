@@ -355,7 +355,8 @@ def reassign(
     """Move an issue report to another responder, with a reason.
 
     Moving a report the support tracker holds to a group or the coordinators withdraws it from support: the
-    ticket is closed as withdrawn and nothing more is sent to it.
+    ticket is closed as withdrawn and nothing more is sent to it. Moving a report support declined, or one
+    withdrawn, back to the support tracker sends it there again: support reopens its ticket, or opens a new one.
     """
     resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/reassign", json={"to": to, "reason": reason, "version": version})
     if resp.status_code != 200:
@@ -367,3 +368,5 @@ def reassign(
     typer.echo(f"Moved #{body['number']} to {body['responder']['name']}")
     if body.get("withdrawn_key"):
         typer.echo(f"Withdrawn from support: {body['withdrawn_key']} is closed as withdrawn")
+    if body.get("relinked_key"):
+        typer.echo(f"Sent to support again: support reopens {body['relinked_key']}, or opens a new ticket")

@@ -1284,4 +1284,64 @@ describe('Assigned to my teams', () => {
     await waitFor(() => expect(posted).toEqual({ to: 'default', reason: 'ours', version: 3 }))
     await toastShown('Moved #42 to Coordinators.')
   })
+
+  it('sends a released report back to the support tracker and shows it waiting', async () => {
+    let posted: unknown = null
+    const support = TRIAGE.reassign_to[1]
+    let detail: Record<string, unknown> = {
+      ...DETAIL,
+      triage: { ...TRIAGE, reassign_to: [support], relinks: true, relink: null },
+    }
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json(detail),
+        'POST /api/issues/i1/reassign': async (req) => {
+          posted = await req.json()
+          detail = {
+            ...detail,
+            triage: {
+              ...TRIAGE,
+              version: 4,
+              responder: support,
+              reassign_to: [],
+              relinks: false,
+              moves: [
+                ...TRIAGE.moves,
+                {
+                  move: 'relink',
+                  from_name: 'Data team',
+                  to_name: 'Support',
+                  to_kind: 'support_tracker',
+                  confidence: null,
+                  reason: 'misrouted',
+                  actor: 'coord@test.com',
+                  actor_source: 'agnes',
+                  from_support: false,
+                  created_at: '2026-09-21T10:00:00Z',
+                },
+              ],
+              relink: {
+                from_key: 'TRACK-1',
+                state: 'sending',
+                answered_key: null,
+                error: null,
+                relinked_at: '2026-09-21T10:00:00Z',
+                answered_at: null,
+              },
+            },
+          }
+          return json({ number: 42, version: 4, responder: support, relinked_key: 'TRACK-1' })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(await within(panel).findByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Support' }))
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'misrouted')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
+    await waitFor(() => expect(posted).toEqual({ to: 'support', reason: 'misrouted', version: 3 }))
+    await toastShown('Sent #42 to support again.')
+  })
 })
