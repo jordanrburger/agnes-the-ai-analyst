@@ -611,7 +611,7 @@ def post_withdraw(pending: dict[str, Any]) -> tuple[SendResult, str | None]:
     outcome = _delivered_id(answer, "outcome", op="withdraw", ref=pending["issue_id"]).external_id
     if not outcome:
         return SendResult(), None
-    issue_key = str(answer.get("issue_key") or "").strip() or key
+    issue_key = str(answer.get("issue_key") or "").strip()[:_WITHDRAW_BY_MAX_CHARS] or key
     return SendResult(external_id=issue_key), outcome[:_WITHDRAW_OUTCOME_MAX_CHARS]
 
 

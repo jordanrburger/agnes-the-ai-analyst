@@ -669,8 +669,10 @@ tracker created; the sender logs that ticket as one to check.
 **Withdraw.** Behind the `issue_withdraw` rollout switch (on top of the two
 above). Reassigning a report that the support tracker holds on a ticket to a
 group or the coordinators withdraws it from support. The coordinators respond
-to such reports while the switch is on: they see them under Assigned to my
-teams and can reply to and withdraw them (admins always could). In the
+to such reports while the switch is on, as to their own: they see them under
+Assigned to my teams, read them as an admin does (thread, files, context),
+reply to them (a reply is sent to support's ticket, author kind `admin`, as an
+admin's is) and withdraw them; admins always could. In the
 reassign transaction, with the same version check, the report gets a
 `withdraw` move with the reason and actor, and the ticket's key a row in
 `issue_released_keys` with cause `withdraw`. From that moment:
@@ -684,7 +686,8 @@ reassign transaction, with the same version check, the report gets a
   after the withdraw was recorded never lands (and a decline already recorded
   makes the withdraw refuse, as the decline bumped the version and cleared
   the link); once the link is cleared, a push naming any other key is ignored
-  the same way, so the report is not linked again until a relink;
+  the same way, so the report is not linked again until a relink (a declined
+  report keeps today's rule: only its declined key is ignored);
 - the report's responder can resolve it here, even while the link waits for
   the tracker's answer;
 - the outbound sender sends the support intake `op: "withdraw"` with the
@@ -716,7 +719,8 @@ that key is released too. A report withdrawn from support cannot be
 reassigned back to the support tracker (`409 withdrawn_from_support`) until
 relink exists. The reporter sees none of this: the report stays open, its
 tracker key is gone from the page once the link is cleared, and the reason
-lives only in the responder history. A reply sent in the moment the withdraw
+lives in the responder history here and, on the support side, only in an
+internal note on the ticket (the support intake never posts it publicly). A reply sent in the moment the withdraw
 commits may still reach the ticket, where the intake refuses it for good once
 the ticket is withdrawn.
 

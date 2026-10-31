@@ -821,8 +821,9 @@ class IssueReportsPgRepository:
                     sa.text(
                         "SELECT r.external_key, r.status, r.external_replies_closed, r.resolved_by, "
                         "EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id "
-                        "AND (r.external_key IS NULL "
-                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key))) AS released "
+                        "AND (COALESCE(CAST(:key AS text), r.external_key) IS NULL "
+                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key) "
+                        "OR (r.external_key IS NULL AND k.cause = 'withdraw'))) AS released "
                         "FROM issue_reports r WHERE r.id = :id FOR UPDATE"
                     ),
                     {"id": issue_id, "key": external_key},

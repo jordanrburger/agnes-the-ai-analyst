@@ -154,7 +154,7 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     withdraw_deadline = started + budget * _WITHDRAW_SHARE
     for pending in issue_triage_repo().list_pending_withdrawals(limit=_WITHDRAW_BATCH):
         if time.monotonic() >= withdraw_deadline:
-            summary["deadline_reached"] = True
+            summary["withdrawals_deferred"] = True
             break
         if deliver_withdraw(str(pending["issue_id"]), pending):
             summary["withdrawals_answered"] += 1

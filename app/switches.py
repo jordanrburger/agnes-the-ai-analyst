@@ -371,8 +371,9 @@ SWITCHES: tuple[Switch, ...] = (
             "the support tracker holds on a ticket to a group or the coordinators releases the ticket's key at "
             "once (nothing more is sent to it, and its later changes apply nothing), tells the support intake to "
             "close the ticket as withdrawn (op withdraw, retried until it answers), and clears the report's link "
-            "on the answer. The coordinators also see the reports the support tracker holds under Assigned to my "
-            "teams. Needs a support intake that answers op withdraw. Off: such a move is refused with "
+            "on the answer. The coordinators also respond to the reports the support tracker holds: they see "
+            "them under Assigned to my teams, read and reply to them as an admin does, and can withdraw them. "
+            "Needs a support intake that answers op withdraw. Off: such a move is refused with "
             "withdraw_not_available, as before. A withdraw already recorded is still sent and held. Live, read "
             "on every call."
         ),

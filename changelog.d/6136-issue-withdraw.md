@@ -5,5 +5,5 @@
   records a `withdraw` move and releases the ticket's key at once, so no reply or file is sent to that ticket and its
   later changes apply nothing; the outbound sender then tells the tracker to close the ticket as withdrawn, retried
   until it answers, and the report's link is cleared on the answer. The responder panel explains the move, shows the
-  withdraw's state and outcome, and the coordinators see the tracker's reports under Assigned to my teams. Off:
-  `409 withdraw_not_available`, as before. See `docs/issue-reporting.md` (#6136).
+  withdraw's state and outcome, and the coordinators see, read and reply to the tracker's reports under Assigned to
+  my teams. Off: `409 withdraw_not_available`, as before. See `docs/issue-reporting.md` (#6136).
