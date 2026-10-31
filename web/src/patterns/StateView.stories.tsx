@@ -124,7 +124,7 @@ export const PageNotFoundAsWholePage: Story = {
     state: 'not_found',
     size: 'page',
     titleAs: 'h1',
-    title: 'Page not found',
-    message: 'It may have been moved or deleted, or the link is wrong.',
+    title: 'This page doesn’t exist',
+    message: 'The link may be old, or whatever it pointed to was renamed or deleted.',
   },
 }

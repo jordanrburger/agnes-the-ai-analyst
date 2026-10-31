@@ -1647,7 +1647,7 @@ The responder that takes every issue report nobody else does: when triage is uns
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:
-A support tracker key an issue report has let go of, when support declined the report. The report keeps the key in its history, goes to the default responder, and ignores every later push for that key; it is not filed with support again while the key stays released.
+A support tracker key an issue report has let go of, when support declined the report or a coordinator withdrew it. The report keeps the key in its history, ignores every later push for that key and sends nothing more to it; it is not filed with support again while the key stays released. A decline sends the report to the default responder; a withdraw, to the responder the coordinator picked.
 _Avoid_: Unlinked key (an unlink lets the next push link it again), closed ticket
 
 **Responder Queue**:
@@ -1665,3 +1665,7 @@ _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 **Triage Health**:
 The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.
 _Avoid_: Triage dashboard, triage stats
+
+**Withdraw**:
+A reassign that takes an issue report back from the support tracker, to a group or the coordinators, by a coordinator or an admin. The report's ticket key is released at once, support is told to close the ticket as withdrawn, and the report's link to the ticket is cleared when support answers. The first of a decline and a withdraw that the instance records wins; the other changes nothing.
+_Avoid_: Recall, pull back, unlink (an unlink is an admin's repair of a wrong link and tells support nothing)

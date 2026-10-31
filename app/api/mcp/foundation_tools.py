@@ -8493,7 +8493,10 @@ def register_foundation_tools(
         Mirrors ``POST /api/issues/{issue_id}/reassign`` and ``agnes issue reassign``.
         ``409 changed_meanwhile`` means the report changed since it was read:
         read it again and decide again rather than retrying with the new version.
-        ``409 withdraw_not_available``: it is linked to a support tracker ticket.
+        Moving a report the support tracker holds to a group or ``default``
+        withdraws it: support's ticket is closed as withdrawn and nothing more
+        is sent to it (``triage.withdraws`` says so before you move it).
+        ``409 withdraw_not_available``: withdraw is off on this instance.
         """
         async with _self_call_client() as c:
             r = await c.post(

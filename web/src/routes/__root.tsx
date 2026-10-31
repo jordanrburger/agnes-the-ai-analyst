@@ -5,9 +5,9 @@ import { RailPortal } from '../chrome/RailPortal'
 import { ShellLayout } from '../chrome/ShellLayout'
 import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FORBIDDEN } from '../features/error-page/forbidden'
+import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
-import { StateView } from '../patterns/StateView'
-import type { Bootstrap } from '../bootstrap'
+import type { Bootstrap, PageError } from '../bootstrap'
 import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
 import {
@@ -81,7 +81,7 @@ function ServerGate() {
 function GatedPage() {
   const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
-  if (bootstrap.error && pathname === bootstrap.route) return <ErrorPage error={bootstrap.error} />
+  if (bootstrap.error && pathname === bootstrap.route) return <ErrorState error={bootstrap.error} />
   const off = bootstrap.feature_off
   const offHere = off && matchesTemplate(bootstrap.route, pathname)
   if (!offHere && !servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
@@ -117,7 +117,7 @@ function GateState({ gate }: { gate: Gate }) {
       />
     )
   if (gate.state === 'not_found') return <PageNotFound />
-  if (gate.state === 'forbidden') return <ErrorPage error={gate.error ?? FORBIDDEN} />
+  if (gate.state === 'forbidden') return <ErrorState error={gate.error ?? FORBIDDEN} />
   return <Outlet />
 }
 
@@ -168,13 +168,19 @@ function LegacyHandoff() {
 }
 
 function PageNotFound() {
-  return (
-    <StateView
-      state="not_found"
-      size="page"
-      titleAs="h1"
-      title="Page not found"
-      message="It may have been moved or deleted, or the link is wrong."
-    />
-  )
+  return <ErrorState error={NOT_FOUND} />
+}
+
+function ErrorState({ error }: { error: PageError }) {
+  const { bootstrap } = Route.useRouteContext()
+  const instance = bootstrap.instance.name
+  useEffect(() => {
+    const before = document.title
+    const title = `Error ${error.code} — ${instance}`
+    document.title = title
+    return () => {
+      if (document.title === title) document.title = before
+    }
+  }, [error.code, instance])
+  return <ErrorPage error={error} />
 }

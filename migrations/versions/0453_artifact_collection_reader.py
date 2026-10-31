@@ -1,8 +1,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0452_artifact_collection_reader"
-down_revision = "0451_standing_capture_telemetry"
+revision = "0453_artifact_collection_reader"
+down_revision = "0452_issue_withdraw_sends"
 branch_labels = None
 depends_on = None
 

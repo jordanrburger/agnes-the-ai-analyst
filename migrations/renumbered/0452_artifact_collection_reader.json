@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0452_issue_withdraw_sends"
+  ],
+  "stamp": "0453_artifact_collection_reader"
+}

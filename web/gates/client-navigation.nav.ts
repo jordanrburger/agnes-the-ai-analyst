@@ -16,7 +16,8 @@ const PRIVATE_PACKAGE = 'nav-smoke-private'
 const MEMBER = 'nav-smoke-member@example.com'
 const DEV_USER = 'dev@localhost'
 const REFUSED = /don’t have access|Not shared with you/
-const NOT_FOUND = /Page not found|This page doesn’t exist/
+const NOT_FOUND = /^This page doesn’t exist$/
+const NOT_FOUND_TITLE = /^Error 404 — /
 
 const OFF_401 =
   'With the switch off every section crossing is a document load the server authenticates, and the gate server (LOCAL_DEV_MODE) signs every request in; the server redirect is covered by tests/test_spa_shell.py.'
@@ -34,6 +35,7 @@ interface Archetype {
   away: { href: string; path: string }
   forbidden: Skippable
   unknownId: Skippable
+  idFrom?: string
   unknownPath: string
 }
 
@@ -65,6 +67,7 @@ const ARCHETYPES: Archetype[] = [
     away: { href: '/admin', path: '/admin' },
     forbidden: `/catalog/p/${PRIVATE_PACKAGE}`,
     unknownId: '/catalog/p/nav-smoke-missing',
+    idFrom: '/catalog/p/gates-detail-package',
     unknownPath: '/catalog/nav-smoke-missing',
   },
   {
@@ -256,10 +259,14 @@ for (const on of [true, false]) {
         test('404 for an unknown id', async ({ page }) => {
           const target = archetype.unknownId
           test.skip(typeof target !== 'string', skipReason(target))
-          await openPage(page, '/home')
+          await openPage(page, (on && archetype.idFrom) || '/home')
+          const title = await page.title()
           await clientNavigate(page, target as string)
           await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
+          await expect(page).toHaveTitle(NOT_FOUND_TITLE)
           expect(await sameDocument(page), 'the not-found state reloaded the document').toBe(on)
+          await page.goBack()
+          await expect(page).toHaveTitle(title)
         })
 
         test('404 for an unknown path', async ({ page }) => {
@@ -267,6 +274,7 @@ for (const on of [true, false]) {
           await clientNavigate(page, archetype.unknownPath)
           await expect(page).toHaveURL(pathOf(archetype.unknownPath))
           await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
+          await expect(page).toHaveTitle(NOT_FOUND_TITLE)
         })
       })
     }
@@ -298,9 +306,11 @@ async function expectServedRefusal(page: Page, target: string, on: boolean): Pro
   await page.goto(target)
   await expect(page.getByRole('heading', { name: REFUSED }).first()).toBeVisible()
   const served = (await statePage(page).textContent()) ?? ''
+  const servedTitle = await page.title()
   await openPage(page, '/home')
   await clientNavigate(page, target)
   await expect(statePage(page)).toHaveText(served)
+  await expect(page).toHaveTitle(servedTitle)
   expect(await sameDocument(page), 'the refusal reloaded the document').toBe(on)
 }
 

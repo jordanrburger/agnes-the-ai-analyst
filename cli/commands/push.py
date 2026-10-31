@@ -67,10 +67,11 @@ from cli.config import get_server_url, get_token, get_workspace_root
 from cli.error_render import render_error
 from cli.lib import upload_plan
 from cli.lib.audit_spool import commit_drain, drain_spool
+from cli.lib.client_session import is_session_id
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
 from cli.lib.memory_manifest import manifest_for_session
-from cli.lib.private_list import read_all_private
+from cli.lib.private_list import add_private, fold_into_user_list
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.removal_outcome import FAILED, TIMEOUT, UNSUPPORTED, Outcome, unsupported
 from cli.lib.session_retract import (
@@ -193,14 +194,29 @@ def _upload_one(
     except Exception as exc:
         return False, {"file": transcript.name, "error": str(exc)}
     if resp.status_code == 200:
-        return True, {"file": transcript.name, "compacted": compacted}
+        return True, {"file": transcript.name, "compacted": compacted, "private": _private_answer(resp)}
     return False, {"file": transcript.name, "status": resp.status_code, "compacted": compacted}
+
+
+def _private_answer(resp) -> str | None:
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or body.get("skipped") != "private":
+        return None
+    session_id = body.get("session_id")
+    return session_id if isinstance(session_id, str) and is_session_id(session_id) else ""
 
 
 def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
     from cli.lib.telemetry_private import pending_private
 
-    copies = [(sid, key) for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+    copies = [
+        (sid, key)
+        for sid in sorted(upload_plan.private_session_ids(workspace))
+        for key in pending_keys_for(workspace, sid)
+    ]
     return copies, pending_private(workspace)
 
 
@@ -476,6 +492,7 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
+        fold_into_user_list(workspace)
         sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 
         results: dict = {
@@ -498,11 +515,15 @@ def push(
         # re-logging every push would grow the audit trail unboundedly. The
         # per-run counter still reflects all private sessions skipped this run.
         already_skipped = read_private_skipped_sessions(workspace)
-        for sid, p in sessions.private_hits:
+
+        def record_private_skip(sid: str, p: Path) -> None:
             results["private_skipped"] += 1
             if sid not in already_skipped:
                 mark_private_skipped(workspace, sid, p, now)
                 already_skipped.add(sid)
+
+        for sid, p in sessions.private_hits:
+            record_private_skip(sid, p)
 
         _retract_private_hits(workspace, results)
 
@@ -514,6 +535,12 @@ def push(
         for sid, p, size in sessions.to_upload:
             manifest = manifest_for_session(workspace, p) if sid == p.stem else None
             ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
+            if ok and info.get("private") is not None:
+                private_id = sessions.private_ids[sid]
+                for marked in (private_id, info["private"]):
+                    add_private(workspace, marked)
+                record_private_skip(private_id, p)
+                continue
             if ok:
                 results["sessions"] += 1
                 if info.get("compacted"):

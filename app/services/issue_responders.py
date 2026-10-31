@@ -15,12 +15,14 @@ from src.issue_triage import (
     REFUSED_DECLINED,
     REFUSED_RESTRICTED,
     REFUSED_TRACKER_UNAVAILABLE,
+    REFUSED_WITHDRAWN,
     SUPPORT_MOVES,
     Responder,
     Rubric,
     load_rubric,
     resolve_responder,
     triage_on,
+    withdraw_on,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
@@ -52,8 +54,9 @@ def tracker_refusal(row: Mapping[str, Any]) -> str | None:
         return REFUSED_RESTRICTED
     from src.repositories import issue_triage_repo
 
-    if issue_triage_repo().has_released(str(row["id"])):
-        return REFUSED_DECLINED
+    cause = issue_triage_repo().released_cause(str(row["id"]))
+    if cause is not None:
+        return REFUSED_WITHDRAWN if cause == "withdraw" else REFUSED_DECLINED
     cutover = support_config.cutover_at()
     if not support_config.outbound_can_reach_tracker() or cutover is None or row["created_at"] < cutover:
         return REFUSED_TRACKER_UNAVAILABLE
@@ -63,6 +66,25 @@ def tracker_refusal(row: Mapping[str, Any]) -> str | None:
 def reassign_choices(rubric: Rubric, row: Mapping[str, Any], current_id: str | None) -> list[Responder]:
     tracker_ok = tracker_refusal(row) is None
     return [r for r in live_targets(rubric) if r.id != current_id and (r.kind != "support_tracker" or tracker_ok)]
+
+
+def _withdrawal_view(withdrawal: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if withdrawal is None:
+        return None
+    if withdrawal.get("withdraw_answered_at") is not None:
+        state = "answered"
+    elif withdrawal.get("withdraw_error"):
+        state = "refused"
+    else:
+        state = "sending"
+    return {
+        "key": withdrawal["external_key"],
+        "state": state,
+        "outcome": withdrawal.get("withdraw_outcome"),
+        "error": withdrawal.get("withdraw_error"),
+        "released_at": withdrawal["released_at"],
+        "answered_at": withdrawal.get("withdraw_answered_at"),
+    }
 
 
 def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
@@ -142,6 +164,13 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     moves = repo.list_moves(str(row["id"]))
     actors = _emails({str(m["actor_id"]) for m in moves if m.get("actor_id")})
     responder = resolve_responder(rubric, triage["responder_id"]) if triage.get("responder_id") else None
+    withdrawal = repo.withdrawal(str(row["id"]))
+    withdraws = (
+        bool(row.get("external_key"))
+        and triage.get("responder_kind") == "support_tracker"
+        and withdrawal is None
+        and withdraw_on()
+    )
     return {
         "state": triage["state"],
         "version": int(triage["version"]),
@@ -161,6 +190,8 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
             for m in moves
         ],
         "reassign_to": [responder_ref(r) for r in reassign_choices(rubric, row, triage.get("responder_id"))],
+        "withdraws": withdraws,
+        "withdrawal": _withdrawal_view(withdrawal),
     }
 
 

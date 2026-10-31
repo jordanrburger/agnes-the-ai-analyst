@@ -334,7 +334,12 @@ another team with a short reason. Only your team and admins see who had a
 report, why it moved, and who resolved or reopened it; the reporter does
 not. A report someone else changed while you had it open asks you to reload
 it before you reassign or resolve it. A report already sent to a
-support team cannot be moved here: ask support to send it back. You get an
+support team cannot be moved here: ask support to send it back. If your admin
+has turned on withdrawing reports from support, the coordinators also see and
+can reply to the reports support has, and can take one back by reassigning it
+to a team: support's ticket is closed as withdrawn, nothing more is sent to it, and the
+report shows whether support had already declined or resolved it. A report
+taken back from support is not sent to support again. You get an
 item in your [Inbox](/inbox) when a report is assigned to your team.
 
 In a chat, you can also ask {{ brand }} to report the problem for you. A

@@ -13,6 +13,7 @@ from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
+WITHDRAW_SWITCH = "issue_withdraw"
 RESPONDER_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 MAX_RESPONDERS = 50
 MAX_NAME_CHARS = 120
@@ -35,6 +36,8 @@ MOVE_SUPPORT_RESOLVE = "support_resolve"
 MOVE_SUPPORT_REOPEN = "support_reopen"
 MOVE_SUPPORT_FOLLOW_UP = "support_follow_up"
 SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOPEN, MOVE_SUPPORT_FOLLOW_UP})
+MOVE_WITHDRAW = "withdraw"
+WITHDRAW_SEND_GRACE_SECONDS = 120
 
 REFUSED_NOT_TRIAGED = "not_triaged"
 REFUSED_CHANGED = "changed_meanwhile"
@@ -44,6 +47,7 @@ REFUSED_WITHDRAW = "withdraw_not_available"
 REFUSED_RESTRICTED = "restricted_report"
 REFUSED_TRACKER_UNAVAILABLE = "tracker_unavailable"
 REFUSED_DECLINED = "declined_by_support"
+REFUSED_WITHDRAWN = "withdrawn_from_support"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
@@ -130,6 +134,12 @@ def triage_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def withdraw_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(WITHDRAW_SWITCH))
 
 
 def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
@@ -287,7 +297,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
-    if repo.has_released(str(row["id"])):
+    if repo.released_cause(str(row["id"])) is not None:
         return True
     triage = repo.get(str(row["id"]))
     if triage is not None:
@@ -296,6 +306,16 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         return False
     repo.ensure_waiting(str(row["id"]))
     return True
+
+
+def key_released(issue_id: str, key: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        repo = issue_triage_repo()
+    except RequiresPostgresBackend:
+        return False
+    return repo.key_released(issue_id, key)
 
 
 def decline_responder() -> Responder | None:
