@@ -192,6 +192,25 @@ def test_participant_changes_and_replies_reach_the_ticket_once_it_exists(wired):
     assert repo().list_pending_participant_sends() == []
 
 
+def test_a_removal_while_the_ticket_is_released_waits_for_the_relink(wired):
+    import sqlalchemy as sa
+
+    from app.services.support_sender import send_pending_participants
+    from src.db_pg import get_engine
+
+    rid = file_report(wired["client"], wired["analyst_token"])["id"]
+    _push(wired, rid, "2026-10-31T09:00:00Z")
+    assert _invite(wired, rid, wired["analyst_token"], "colleague@test.com").status_code == 200
+    assert send_pending_participants() == 0 and len(wired["sent"]) == 1
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_key = NULL WHERE id = :id"), {"id": rid})
+    assert _remove(wired, rid, wired["analyst_token"], "colleague1").status_code == 204
+    assert len(wired["sent"]) == 1
+    _push(wired, rid, "2026-10-31T10:00:00Z")
+    assert send_pending_participants() == 1
+    assert [p["action"] for p in wired["sent"] if p["op"] == "participant"] == ["add", "remove"]
+
+
 def test_the_tickets_participants_join_and_leave_and_strangers_are_named_back(wired):
     report = file_report(wired["client"], wired["analyst_token"])
     rid = report["id"]

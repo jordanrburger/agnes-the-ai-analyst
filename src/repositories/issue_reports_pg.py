@@ -633,11 +633,24 @@ class IssueReportsPgRepository:
                     ),
                     {"id": issue_id, "uid": user_id},
                 )
-            else:
+            if key is not None or gone["external_participant_id"] or self._reached_ticket(conn, issue_id, user_id):
                 self._queue_participant_send(
                     conn, issue_id, user_id, "remove", external_participant_id=gone["external_participant_id"]
                 )
         return True
+
+    @staticmethod
+    def _reached_ticket(conn: Any, issue_id: str, user_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM issue_participant_sends WHERE issue_id = :id AND user_id = :uid "
+                    "AND action = 'add' AND answered_at IS NOT NULL"
+                ),
+                {"id": issue_id, "uid": user_id},
+            ).first()
+            is not None
+        )
 
     @staticmethod
     def _queue_participant_send(

@@ -885,7 +885,9 @@ display name, and on a remove the `external_participant_id` an earlier add
 answered), one person's changes in order and only once the report has a key,
 retried with backoff like the other operations (`issue_participant_sends`, the
 `support-sync` worker's participant phase). None is sent while a relink or a
-follow-up's rebind is unanswered. An answer `no_account` means the person is
+follow-up's rebind is unanswered, and a change made while the report has no key
+(support declined it, or it was withdrawn) waits for the key a relink answers.
+An add and a remove of someone who never reached the ticket cancel out locally. An answer `no_account` means the person is
 not on the ticket: it is recorded in the participant history as
 `not_on_ticket`. The tracker's own request participants arrive on each push
 as `participants` (the whole list): a listed person whose email is an active
