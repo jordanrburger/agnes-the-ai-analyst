@@ -240,6 +240,7 @@ def test_a_session_marked_under_one_workspace_is_not_uploaded_from_another(tmp_p
         legacy.write("sid-old-root\n")
     (other / ".claude" / "agnes-sessions-private.txt").write_text("sid-old-other\n", encoding="utf-8")
     _stub_config(monkeypatch, root)
+    monkeypatch.setattr("cli.config.get_workspace_root", lambda: str(root))
     calls = _record_uploads(monkeypatch)
     target = {"workspace": other}
     monkeypatch.setattr("cli.lib.workspace_resolve.workspace_containing", lambda _dir: target["workspace"])
@@ -249,7 +250,10 @@ def test_a_session_marked_under_one_workspace_is_not_uploaded_from_another(tmp_p
     target["workspace"] = pushed
     names = ["sid-marked", "sid-old-root", "sid-old-other", "sid-public"]
     _stub_sessions(monkeypatch, [_make_jsonl(pushed, f"{name}.jsonl") for name in names])
+    plan = json.loads(runner.invoke(push_app, ["--dry-run", "--json", "--workspace", str(pushed)]).output)
     result = runner.invoke(push_app, ["--json", "--workspace", str(pushed)])
+
+    assert plan["would_upload"]["sessions"] == [str(pushed / "sid-public.jsonl")]
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["private_skipped"] == 3

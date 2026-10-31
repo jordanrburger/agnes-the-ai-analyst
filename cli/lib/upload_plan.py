@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cli.lib.content_export import read_policy
-from cli.lib.private_list import read_all_private
+from cli.lib.private_list import read_all_private, read_workspace_private
 from cli.lib.session_paths import has_conversation, list_session_files
 from cli.lib.upload_log import read_failed_sessions, read_uploaded
 from src.clients import CLAUDE_CODE
@@ -73,6 +73,13 @@ def other_client_candidates(
     return found, skips
 
 
+def _default_workspace_private() -> set[str]:
+    from cli.config import get_workspace_root
+
+    root = get_workspace_root()
+    return read_workspace_private(Path(root)) if root else set()
+
+
 def plan_sessions(workspace: Path, clients: list[str], transcript: Path | None = None) -> SessionPlan:
     candidates: list[tuple[str, str, Path]] = []
     if CLAUDE in clients:
@@ -86,7 +93,7 @@ def plan_sessions(workspace: Path, clients: list[str], transcript: Path | None =
     other, client_skips = other_client_candidates(workspace, clients, transcript)
     candidates.extend(other)
     uploaded = read_uploaded(workspace)
-    private_ids = read_all_private(workspace)
+    private_ids = read_all_private(workspace) | _default_workspace_private()
     failed_ids = read_failed_sessions(workspace)
 
     plan = SessionPlan(client_skips=client_skips)

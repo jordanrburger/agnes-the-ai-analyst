@@ -24,10 +24,8 @@ Concurrency: a single-instance lock (``cli/lib/push_lock.py``) means only one
 push runs when several SessionEnd hooks fire at once; the rest exit silently.
 
 Private filter: a session whose id is on the ``/agnes-private`` list
-(``cli/lib/private_list.py``: the workspace's list plus the user-wide one) is
-never uploaded; the skip is audit-logged to
-``agnes-sessions-private-skipped.txt``. A session the server answers is private
-(``skipped: "private"``) is recorded on the list and counted the same way.
+(``cli/lib/private_list.py``) is never uploaded; the skip is audit-logged to
+``agnes-sessions-private-skipped.txt``.
 
 Token redaction (#753): before either a session transcript or
 CLAUDE.local.md leaves the client, JWT-shaped substrings (the Agnes PAT
@@ -491,9 +489,6 @@ def push(
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
         fold_into_user_list(workspace)
-        configured_root = get_workspace_root()
-        if configured_root:
-            fold_into_user_list(Path(configured_root))
         sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 
         results: dict = {

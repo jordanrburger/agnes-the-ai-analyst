@@ -36,7 +36,6 @@ logger = logging.getLogger(__name__)
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 _MEMORY_MANIFEST_MAX_CHARS = 262_144
-_SESSION_ID_PEEK_LINES = 50
 _BOOKKEEPING_TYPES = frozenset(
     {
         "agent-name",
@@ -70,7 +69,7 @@ def _holds_no_conversation(path: Path) -> bool:
 
 def _peek_session_id(path: Path) -> str | None:
     with path.open(encoding="utf-8", errors="replace") as lines:
-        for _, line in zip(range(_SESSION_ID_PEEK_LINES), lines):
+        for line in lines:
             if '"sessionId"' not in line and '"session_meta"' not in line:
                 continue
             try:

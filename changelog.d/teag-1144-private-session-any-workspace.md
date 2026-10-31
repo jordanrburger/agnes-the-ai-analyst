@@ -5,8 +5,8 @@
   after the default workspace changed, uploaded the session again and the
   server stored it until the next `mark-private` removed it. The mark is now
   also kept in a user-wide list (`~/.config/agnes/agnes-sessions-private.txt`)
-  that every push reads, and push copies into it the marks an older CLI left
-  in the workspace it pushes and in the default workspace.
+  that every push reads; push copies into it the marks an older CLI left in
+  the workspace it pushes, and also honours those in the default workspace.
   On Postgres app-state the server also refuses to store or process an upload
   of a session its uploader marked private, from any client version, once the
   mark has reached it; push retries a mark that did not reach it from every

@@ -47,7 +47,12 @@ def mark_private(
 
     workspace_root = get_workspace_root()
     workspace = Path(workspace_root) if workspace_root else resolve_data_workspace()
-    newly_added = add_private(workspace, session_id)
+    try:
+        newly_added = add_private(workspace, session_id)
+    except OSError as exc:
+        typer.echo(f"Error: could not record session {session_id} as private on this computer ({exc}).", err=True)
+        _hide_telemetry(None, session_id)
+        raise typer.Exit(1) from exc
     if workspace is None:
         typer.echo(
             f"Session {session_id} marked as private. No Agnes workspace is set up here; "
