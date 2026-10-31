@@ -114,6 +114,9 @@ def _require_corporate_memory(_user: dict = Depends(get_current_user)) -> None:
 
 
 router = APIRouter(prefix="/api/memory", tags=["memory"], dependencies=[Depends(_require_corporate_memory)])
+admin_router = APIRouter(
+    prefix="/api/memory", tags=["memory"], dependencies=[Depends(require_admin), Depends(_require_corporate_memory)]
+)
 
 ProposalStatusFilter = Literal[
     "open", "drafted", "evaluating", "unverified", "verified", "rejected", "applied", "merged"
@@ -2234,7 +2237,7 @@ def request_memory_proposal_evaluation(
     return MemoryEvaluationQueuedOut(proposal_id=proposal_id, status="drafted")
 
 
-@router.post("/proposals/{proposal_id}/retargeting", response_model=MemoryProposalOut, status_code=201)
+@admin_router.post("/proposals/{proposal_id}/retargeting", response_model=MemoryProposalOut, status_code=201)
 @refreshes_admin_queue
 def retarget_memory_proposal(
     proposal_id: str,
@@ -2265,7 +2268,7 @@ def retarget_memory_proposal(
     return _proposal(created, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(created))
 
 
-@router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
+@admin_router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
 @refreshes_admin_queue
 def promote_source_gap(
     proposal_id: str,

@@ -2680,7 +2680,7 @@ class FactsPruneExcludedResult(BaseModel):
 
 @router.post(
     "/connections/{connection_id}/facts/prune-excluded",
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled)],
     response_model=FactsPruneExcludedResult,
     response_model_exclude_none=True,
 )

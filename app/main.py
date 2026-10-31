@@ -698,6 +698,7 @@ from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
+from app.api.agent_schedules import admin_router as agent_schedules_admin_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tasks import router as agent_tasks_router
@@ -748,8 +749,10 @@ from app.api.bq_metadata_refresh import router as bq_metadata_refresh_router
 from app.api.broker import router as broker_router
 from app.api.cache_warmup import router as cache_warmup_router
 from app.api.catalog import router as catalog_router
+from app.api.certification_requests import admin_router as certification_requests_admin_router
 from app.api.certification_requests import router as certification_requests_router
 from app.api.cant_answer import router as cant_answer_router
+from app.api.certified_queries import admin_router as certified_queries_admin_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
@@ -799,6 +802,8 @@ from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.documentation import router as documentation_router
 from app.api.entity_builder import router as entity_builder_router
 from app.api.glossary import router as glossary_router
+from app.api.graph import admin_router as graph_admin_router
+from app.api.graph import legacy_admin_router as graph_legacy_admin_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
@@ -850,9 +855,11 @@ from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_received import router as memory_received_router
+from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
 from app.api.metadata import router as metadata_router
+from app.api.metric_approvals import admin_router as metric_approvals_admin_router
 from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metrics import router as metrics_router
 from app.api.my_stack import router as my_stack_router
@@ -3783,6 +3790,7 @@ def create_app() -> FastAPI:
     app.include_router(company_decisions_router)
     app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
+    app.include_router(memory_review_admin_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
@@ -3806,9 +3814,12 @@ def create_app() -> FastAPI:
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
     app.include_router(certified_queries_router)
+    app.include_router(certified_queries_admin_router)
     app.include_router(certification_requests_router)
+    app.include_router(certification_requests_admin_router)
     app.include_router(cant_answer_router)
     app.include_router(metric_approvals_router)
+    app.include_router(metric_approvals_admin_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
     app.include_router(setup_advanced_router)
@@ -3856,6 +3867,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_schedules_admin_router)
     app.include_router(agent_schedule_proposals_router)
     app.include_router(agent_tool_approvals_router)
     app.include_router(agent_triggers_router)
@@ -3932,7 +3944,9 @@ def create_app() -> FastAPI:
     app.include_router(mcp_builder_router)
     app.include_router(semantic_model_builder_router)
     app.include_router(graph_router)
+    app.include_router(graph_admin_router)
     app.include_router(graph_legacy_router)  # retired /api/facts/* — one release
+    app.include_router(graph_legacy_admin_router)
     app.include_router(ontology_router)
     app.include_router(sharing_router)
     app.include_router(share_requests_admin_router)

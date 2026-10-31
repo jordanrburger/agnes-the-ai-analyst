@@ -469,7 +469,9 @@ def delete_bundle_version(
 # an operator surface wears here, cf. `app/api/artifacts_admin.py`), not
 # under the catalogue's own `/api/design-systems`.
 admin_router = APIRouter(
-    prefix="/api/admin/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+    prefix="/api/admin/design-systems",
+    tags=["design-systems"],
+    dependencies=[Depends(require_admin), Depends(require_artifacts_enabled)],
 )
 
 

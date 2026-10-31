@@ -29,6 +29,9 @@ from src.semantic.execution_category import CategorizedHTTPException, execution_
 from src.semantic.certified_query import CertifiedQueryError
 
 router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
+admin_router = APIRouter(
+    tags=["certified-queries"], dependencies=[Depends(require_admin), Depends(require_metric_governance)]
+)
 
 EXECUTION_TIMEOUT_S = 60
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -730,7 +733,9 @@ def revoke_certification(
     return _detail(query, user, reach)
 
 
-@router.post("/api/admin/certified-queries/{query_id}/check", response_model=CertifiedQueryCheckQueued, status_code=202)
+@admin_router.post(
+    "/api/admin/certified-queries/{query_id}/check", response_model=CertifiedQueryCheckQueued, status_code=202
+)
 def request_certified_query_check(
     query_id: str,
     user: dict = Depends(_pg_ready_admin),
@@ -751,7 +756,7 @@ def request_certified_query_check(
     return {"status": "queued", "certification_id": cert["id"], "job_id": job.get("id")}
 
 
-@router.put("/api/admin/certified-query-owners/{query_id}", response_model=CertifiedQuerySummary)
+@admin_router.put("/api/admin/certified-query-owners/{query_id}", response_model=CertifiedQuerySummary)
 def assign_certified_query_owner(
     query_id: str,
     body: CertifiedQueryOwnerBody,
@@ -780,7 +785,7 @@ def assign_certified_query_owner(
     return _summary(row, cert, _emails([row], {row["id"]: cert} if cert else {}), user)
 
 
-@router.delete("/api/admin/certified-query-owners/{query_id}", status_code=204)
+@admin_router.delete("/api/admin/certified-query-owners/{query_id}", status_code=204)
 def remove_certified_query_owner(
     query_id: str,
     user: dict = Depends(_pg_ready_admin),
