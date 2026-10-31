@@ -80,11 +80,11 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 
 ## Order of work
 
-0. Turn the repository on for Jordan, Max and Michal on internal Agnes. Link and sync Jordan's vault. Connect Max's and Michal's Scouts to Agnes.
-1. Scout: share an area, list shares, un-share.
-2. Agnes: shared notes become readable by the people they are shared with.
-3. Agnes: Jordan's Scout answers questions from what is shared with the asker.
-4. Scout: Max's and Michal's Scouts use both.
+Three milestones, each useful on its own (Jordan, 31 Oct):
+
+1. **Max reads Jordan's shared notes.** Turn the repository on for Jordan, Max and Michal on internal Agnes, link and sync Jordan's vault, and connect Max's and Michal's Scouts (Step 0). Scout learns to share an area. Agnes makes shared notes readable by the people they are shared with, and their Scouts use them. Step 0 and the Scout marking start together.
+2. **Jordan's controls.** The list of shares and the read log in Agnes, and an instant "stop sharing" from the web or the laptop.
+3. **Max asks Jordan's Scout.** Once agent-to-agent questions are merged.
 
 ---
 
@@ -135,6 +135,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 
 17. **Step 0 on internal Agnes; the first sync leaves `personal/` on the laptop.** Internal Agnes is the instance, and Max and Michal are on it. Both run Scout, so S2 serves both. For the pilot, `knowledge-base/personal/**` is a Local-Only Path, a narrowing of D6 that Jordan can lift later.
 
+18. **Three milestones; Step 0 and S1a start first, together.** Milestone 1 (Max reads: Step 0, S1a, A8a, S2a), milestone 2 (the owner's controls: A8b, S1b), milestone 3 (asking: #5753, A9, S2b). Until milestone 2, a laptop unshare takes effect at the next sync.
+
 **Rulings this design keeps:**
 
 - Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **being an admin, a paused admin or a view-as session never admits anyone to another person's repository, shared or not.** Sharing names people; it never names a role. A named person who is also an admin reads as that person (ruling 9).
@@ -145,7 +147,7 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 
 ## 1. Terms
 
-Added to `GLOSSARY.md` in the **Personal Knowledge** area, in slice A8:
+Added to `GLOSSARY.md` in the **Personal Knowledge** area, in slice A8a:
 
 | Term | Meaning |
 |---|---|
@@ -180,7 +182,7 @@ No code. Operator and owner steps, in order:
 
 Each of these is a separate OK from Jordan. Step 2 pushes his real vault, without `personal/`, to the instance's disk. Whoever operates the internal Agnes server, its database and its backups can read what is pushed, and backups may keep it for their retention period after an erase (Scout in Agnes, Part 1 → *What stays private*).
 
-## 4. Scout: marking (slice S1, Scout repository)
+## 4. Scout: marking (slices S1a and S1b, Scout repository)
 
 Stage 2 of #486, narrowed to named people. It ships through the Scout coordinator.
 
@@ -221,14 +223,14 @@ federation_defaults:
 - A staged change that makes a shared note private warns that it stays shared until the next sync, and offers to sync now (ruling 15).
 - The conformance corpus (`plugin/engine/tests/fixtures/contract/privacy-corpus.json`) gains Stage 2 cases: default, ceiling cap, private override, local-only override, disabled switch, unresolvable principal, a `people` ceiling dropping `org` and `group:`, and a source note of another kind under the `sources/**` glob staying `none`.
 
-## 5. Agnes: reading what is shared with you (slice A8)
+## 5. Agnes: reading what is shared with you (slices A8a and A8b)
 
 ### 5.1 Effective scope in the index
 
 - `privacy.py` implements the Stage 2 precedence from §4, reading the policy from the indexed commit. It never encodes folder rules of its own.
 - The indexer stores the effective `federation_scope`, the declared one, `ceiling` and `federation_source` per file. Label diffs between commits already drive re-labelling; a narrowed scope is a label change.
 - The indexer runs the extended conformance corpus (test exception: non-obvious logic).
-- **Organisation review moves to the effective scope.** Since #5849, suggesting a repository-derived memory note for organisation review needs the page's `federation_scope_declared` to be `org` right now (`live_shared` in `src/corporate_memory/scope_moves.py`). That reads the frontmatter only, so it ignores folder ceilings. A8 switches it to the effective `federation_scope == org`, so a ceiling of `none` (people notes, meeting transcripts) also blocks organisation review.
+- **Organisation review moves to the effective scope.** Since #5849, suggesting a repository-derived memory note for organisation review needs the page's `federation_scope_declared` to be `org` right now (`live_shared` in `src/corporate_memory/scope_moves.py`). That reads the frontmatter only, so it ignores folder ceilings. A8a switches it to the effective `federation_scope == org`, so a ceiling of `none` (people notes, meeting transcripts) also blocks organisation review.
 
 ### 5.2 The reader
 
@@ -335,7 +337,7 @@ Shared content may only reach people who are already in its scope.
 
 Every exchange answered from shared content appears in the owner's `share-reads` view, with the asker, the question, the cited paths, and whether it was sent alone or by the owner.
 
-## 7. Scout: the reader's Scout (slice S2, Scout repository)
+## 7. Scout: the reader's Scout (slices S2a and S2b, Scout repository)
 
 Through the Scout coordinator.
 
@@ -357,15 +359,32 @@ These are the tests this work may add, under the named exceptions:
 
 ## 9. Build order
 
+Three milestones, each useful on its own (ruling 18). Step 0 and S1a start at once.
+
+**Milestone 1: Max reads Jordan's shared notes.**
+
 | # | Repo | Slice | Needs | Done when |
 |---|---|---|---|---|
-| 0 | — | **Step 0** (§3): switch on internal Agnes, group, Jordan links and syncs, Max and Michal connect their Scouts | Jordan's OK for each step | `agnes --profile internal knowledge-repo status` shows Jordan's repository and its last push; Max's Scout lists Agnes tools |
-| S1 | Scout | **Marking** (§4): Stage 2 keys, effective scope, `kb share|unshare|shares`, lint, corpus; pull on `pending_server_commits` and the narrower-wins conflict rule (§5.6); `kb unshare` calling `shares/stop` once A8 has it | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused |
-| A8 | Agnes | **Shared reads** (§5): effective scope in the indexer, `RepositoryReader.shared`, shared-with-me and owner surfaces over REST, CLI and MCP, the owner's web section, audit, switch, glossary, user docs page, C4 | S1 merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note and is marked private; a member of a group on the share reads it and a former member does not; Michal, an admin, a paused admin and view-as get nothing; Jordan's `share-reads` shows Max's read; after `unshare` and a sync, Max's next read answers `404`; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
-| A9 | Agnes | **Answers from shared areas** (§6): the shared reader in `agent_exchange` sessions, the restricted pass and the full pass, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance | #5753 merged, A8 | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar waits for Jordan. A question whose only answer is in an unshared note, or in Jordan's calendar while his Sharing Rules do not accept Max, is declined without a brief to Jordan. Jordan's `share-reads` shows the exchange |
-| S2 | Scout | **Reader's Scout** (§7): allowlist, owner-only routing of shared content, citing rule and provenance lint, the ask step | A8 (reads), A9 (asks) | Max's laptop briefing cites one of Jordan's shared notes; Max's Scout asks Jordan's Scout and files the answer with its citations |
+| 0 | — | **Step 0** (§3): switch on internal Agnes, group, Jordan links (with `personal/` local-only) and syncs, Max and Michal connect their Scouts | Jordan's OK for each step | `agnes --profile internal knowledge-repo status` shows Jordan's repository and its last push; `personal/` is absent from it; Max's Scout lists Agnes tools |
+| S1a | Scout | **Marking** (§4): Stage 2 keys, effective scope, ceiling levels with `people` and `kinds`, `person:` and `group:` principals, `kb share|unshare|shares`, shared-file lint, corpus | — | `scoutctl kb share knowledge-base/projects/agnes --with <Max>` shows the notes it would share and the copy warning; `kb shares` lists them; a private note under that folder is listed as excluded; a share above the ceiling is refused; a meeting note shares with a person and refuses `org`; an email under `sources/` refuses any share |
+| A8a | Agnes | **Shared reads** (§5.1, §5.2, §5.3 reader side, §5.4, §5.5): effective scope in the indexer, `RepositoryReader.shared` with group checks, link rewrite, the three shared-with-me tools over REST, CLI and MCP, read and search-hit audit, switch, glossary, user docs page, C4 | S1a merged (corpus), Step 0 | Max's own conversation finds Jordan's shared note, is marked private, and shows *shared with you and Michal Hruška*; a link to a people note reads as a name; a member of a shared group reads it and a former member does not; an admin who is not named, a paused admin and view-as get nothing; after `unshare` and a sync, Max's next read answers `404` |
+| S2a | Scout | **Reader's Scout, reading** (§7): allowlist for the shared-with-me tools, owner-only routing of shared content, citing rule and provenance lint | A8a | Max's laptop briefing cites one of Jordan's shared notes; `check-outbound` refuses it on a Slack channel |
 
-S1 and Step 0 can start at once. A8 waits for both. A9 waits for #5753 and A8. Agnes migrations go through the brain coordinator's queue.
+**Milestone 2: the owner's controls.**
+
+| # | Repo | Slice | Needs | Done when |
+|---|---|---|---|---|
+| A8b | Agnes | **Owner side** (§5.3 owner side, §5.6): `my_shares`, `share-reads`, `shares/stop` with the stops table and write-back job, the owner's web section | A8a | Jordan's `share-reads` shows Max's read and a search hit; after `shares stop` on the web, Michal's next read answers `404` before any sync, and the write-back commit reaches the laptop |
+| S1b | Scout | **Unshare and sync** (§4, §5.6): `kb unshare` calls `shares/stop`, pull on `pending_server_commits`, the narrower-wins conflict rule, `--with-sources`, the private-flip prompt | A8b | `kb unshare` stops Max's reads at once; `--with-sources` offers the meetings that `projects/agnes` links to |
+
+**Milestone 3: Max asks Jordan's Scout.**
+
+| # | Repo | Slice | Needs | Done when |
+|---|---|---|---|---|
+| A9 | Agnes | **Answers from shared areas** (§6): consent by sharing, the restricted pass and the full pass, the shared reader in `agent_exchange` sessions, cited paths, answer-time recheck, `shared_only` mode, the flow rule, memory provenance and retirement | #5753 merged, A8a | Max asks Jordan's Scout a question answered by a shared note: the answer is sent alone and cites the note. A question that also needs Jordan's calendar is declined while his Sharing Rules do not accept Max, and waits for Jordan when they do. Jordan's `share-reads` shows the exchange |
+| S2b | Scout | **Reader's Scout, asking** (§7): the ask step | A9 | Max's Scout asks Jordan's Scout and files the answer with its citations |
+
+Agnes migrations go through the brain coordinator's queue.
 
 ## 10. Calls made in this design
 
@@ -383,7 +402,7 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 
 Answered on 31 Oct and moved to §0: the instance, and whether both readers run Scout (ruling 17).
 
-1. **Name in Agnes.** "Shared Area" is proposed; the `agnes-domain-language` check runs in A8.
+1. **Name in Agnes.** "Shared Area" is proposed; the `agnes-domain-language` check runs in A8a.
 
 ## 12. Not in scope
 
