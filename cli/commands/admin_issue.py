@@ -300,6 +300,10 @@ def _percent(rate: float | None) -> str:
     return "n/a" if rate is None else f"{rate:.0%}"
 
 
+def _report_line(r: dict) -> str:
+    return f"  #{r['number']:<6} {r['created_at']}  {r['title']}"
+
+
 @admin_issue_app.command("triage-health")
 def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
     """Show open reports per team, triage rates, and reports awaiting triage."""
@@ -321,9 +325,9 @@ def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw J
     )
     typer.echo(f"Waiting for triage: {body['waiting_count']}")
     for r in body["waiting"]:
-        typer.echo(f"  #{r['number']:<6} {r['created_at']}  {r['title']}")
+        typer.echo(_report_line(r))
     for responder in body["responders"]:
         oldest = responder.get("oldest_created_at") or "-"
         typer.echo(f"{responder['name']}: {responder['open']} open, oldest filed {oldest}")
         for r in responder["reports"]:
-            typer.echo(f"  #{r['number']:<6} {r['created_at']}  {r['title']}")
+            typer.echo(_report_line(r))

@@ -13,8 +13,8 @@ import type { TriageHealth, TriageReportRef, TriageResponderLoad } from './api'
 
 const reportHref = (id: string) => `/admin/issues?report=${encodeURIComponent(id)}`
 
-function rate(value: number | null | undefined): string {
-  return value === null || value === undefined ? '—' : `${Math.round(value * 100)} %`
+function percent(value: number | null | undefined): string {
+  return value === null || value === undefined ? '—' : `${Math.round(value * 100)}%`
 }
 
 function tiles(health: TriageHealth): KpiTile[] {
@@ -27,12 +27,12 @@ function tiles(health: TriageHealth): KpiTile[] {
     },
     {
       label: 'Unsure',
-      value: rate(rates.unsure_rate),
+      value: percent(rates.unsure_rate),
       footnote: `${rates.unsure} of ${rates.triaged} triaged, sent to the coordinators`,
     },
     {
       label: 'Failed',
-      value: rate(rates.failure_rate),
+      value: percent(rates.failure_rate),
       footnote: `${rates.failed} of ${rates.triaged} triaged, sent to the coordinators`,
     },
     {
@@ -127,7 +127,7 @@ export function triageSections(health: TriageHealth): DetailSection[] {
           columns={RESPONDER_COLUMNS}
           rows={health.responders}
           rowKey={(row) => row.id}
-          state="ready"
+          state={health.responders.length > 0 ? 'ready' : 'empty'}
           tableClassName="ds-table"
           messages={{ loading: 'Loading…', empty: 'The rubric names no responder.' }}
         />

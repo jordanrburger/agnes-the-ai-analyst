@@ -340,10 +340,17 @@ class IssueReportsPgRepository:
         return self._count(where, params, status)
 
     def triage_load(
-        self, *, per_responder: int, exclude_surface: str | None = None, exclude_pages: str | None = None
+        self,
+        *,
+        per_responder: int,
+        waiting: int,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
     ) -> list[dict[str, Any]]:
         where, params = _without_surface(
-            "r.status <> 'resolved'", {"per": per_responder}, exclude_surface, exclude_pages
+            *_with_status("TRUE", {"per": per_responder, "waiting": waiting}, ISSUE_STATUS_ACTIVE),
+            exclude_surface,
+            exclude_pages,
         )
         with self._engine.connect() as conn:
             rows = (
@@ -357,7 +364,7 @@ class IssueReportsPgRepository:
                                 FROM issue_triage t JOIN issue_reports r ON r.id = t.issue_id
                                WHERE {where}
                             ) ranked
-                            WHERE responder_rank <= :per
+                            WHERE responder_rank <= CASE WHEN responder_id IS NULL THEN :waiting ELSE :per END
                             ORDER BY created_at, id"""
                     ),
                     params,
@@ -937,7 +944,6 @@ class IssueReportsPgRepository:
                     conn,
                     issue_id,
                     move=MOVE_SUPPORT_RESOLVE if status == "resolved" else MOVE_SUPPORT_REOPEN,
-                    actor_id=None,
                 )
             if applied and decline is not None and released_key is not None:
                 self._detach(conn, issue_id, history_key=released_key)

@@ -2076,7 +2076,7 @@ async def resolve_assigned_issue(
     if seen is not None and seen["version"] != body.version:
         raise _changed_meanwhile(row)
     version = body.version if seen is not None else None
-    return await run_in_threadpool(lambda: _resolve_report(repo, row, user, body, version=version))
+    return await run_in_threadpool(_resolve_report, repo, row, user, body, version=version)
 
 
 _TRACKER_REFUSALS: dict[str, str] = {

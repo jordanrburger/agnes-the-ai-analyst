@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_admin
+from app.services.issue_responders import responder_ref
 from src.audit_helpers import log_safe
 from src.issue_responders import live_targets
 from src.issue_triage import (
@@ -204,24 +205,18 @@ def _loads(rubric: Rubric, rows: list[dict[str, Any]]) -> list[TriageResponderLo
     known: dict[str | None, Responder] = {}
     held: dict[str, list[dict[str, Any]]] = {}
     counts: dict[str, int] = {}
-    counted: set[str | None] = set()
     for row in rows:
         rid = row["responder_id"]
         if rid not in known:
             known[rid] = resolve_responder(rubric, rid)
-        target = known[rid].id
-        held.setdefault(target, []).append(row)
-        if rid not in counted:
-            counted.add(rid)
-            counts[target] = counts.get(target, 0) + int(row["responder_open"])
+            counts[known[rid].id] = counts.get(known[rid].id, 0) + int(row["responder_open"])
+        held.setdefault(known[rid].id, []).append(row)
     out = []
     for responder in live_targets(rubric):
         mine = held.get(responder.id, [])
         out.append(
             TriageResponderLoad(
-                id=responder.id,
-                name=responder.name,
-                kind=responder.kind,
+                **responder_ref(responder),
                 open=counts.get(responder.id, 0),
                 oldest_created_at=mine[0]["created_at"] if mine else None,
                 reports=[_ref(r) for r in mine[:HEALTH_REPORTS_PER_RESPONDER]],
@@ -234,14 +229,15 @@ def _health(user: dict) -> TriageHealth:
     from app.api.issues import _withheld_pages, _withheld_surface
     from app.services.instance_doctor import TRIAGE_HEALTH_WINDOW_DAYS
 
-    row = issue_triage_repo().get_rubric()
+    triage = issue_triage_repo()
+    row = triage.get_rubric()
     rubric = rubric_from_row(row)
-    window = TRIAGE_HEALTH_WINDOW_DAYS * 86400
-    since = datetime.now(UTC) - timedelta(seconds=window)
+    since = datetime.now(UTC) - timedelta(days=TRIAGE_HEALTH_WINDOW_DAYS)
     if row and row.get("updated_at") and row["updated_at"] > since:
         since = row["updated_at"]
     rows = issue_reports_repo().triage_load(
-        per_responder=HEALTH_WAITING_SHOWN,
+        per_responder=HEALTH_REPORTS_PER_RESPONDER,
+        waiting=HEALTH_WAITING_SHOWN,
         exclude_surface=_withheld_surface(user),
         exclude_pages=_withheld_pages(user),
     )
@@ -249,7 +245,7 @@ def _health(user: dict) -> TriageHealth:
     return TriageHealth(
         enabled=rubric.enabled,
         since=since,
-        rates=_rates(issue_triage_repo().count_triage_moves(within_seconds=window)),
+        rates=_rates(triage.count_triage_moves(within_seconds=TRIAGE_HEALTH_WINDOW_DAYS * 86400)),
         waiting_count=int(waiting[0]["responder_open"]) if waiting else 0,
         waiting=[_ref(r) for r in waiting],
         responders=_loads(rubric, [r for r in rows if r["state"] != "waiting"]),
