@@ -1657,3 +1657,11 @@ _Avoid_: Team inbox, assigned list, my queue
 **Reassign**:
 Moving an issue report from its responder to another one of the rubric, with a reason, by a person who answers for it or an admin. Recorded in the report's responder history, which only its responders and admins see.
 _Avoid_: Transfer, forward, route (routing is what triage does)
+
+**Responder History**:
+The ordered record of an issue report's responders: each triage, reassign and decline, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it.
+_Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
+
+**Triage Health**:
+The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.
+_Avoid_: Triage dashboard, triage stats

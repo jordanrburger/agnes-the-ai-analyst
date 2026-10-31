@@ -3652,6 +3652,13 @@ class TestIssueReportsSmoke:
         again = s["client"].post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_admin_headers(s))
         assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
 
+    def test_admin_issue_triage_health(self, seeded_app_both):
+        s = seeded_app_both
+        path = "/api/admin/issue-triage/health"
+        assert s["client"].get(path, headers=_analyst_headers(s)).status_code == 403
+        off = s["client"].get(path, headers=_admin_headers(s))
+        assert (off.status_code, off.json()["detail"]["error"]) == (404, "issue_triage_disabled")
+
     def test_admin_unlink_external(self, seeded_app_both):
         """The recovery route, on both backends.
 

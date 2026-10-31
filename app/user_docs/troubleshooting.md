@@ -331,8 +331,9 @@ some reports to your team instead of a support team. Then My reports has a
 second tab, **Assigned to my teams**, listing the reports your team has. Open
 one to reply to the person who reported it, resolve it, or reassign it to
 another team with a short reason. Only your team and admins see who had a
-report and why it moved; the reporter does not. A report someone else changed
-while you had it open asks you to reload it first. A report already sent to a
+report, why it moved, and who resolved or reopened it; the reporter does
+not. A report someone else changed while you had it open asks you to reload
+it before you reassign or resolve it. A report already sent to a
 support team cannot be moved here: ask support to send it back. You get an
 item in your [Inbox](/inbox) when a report is assigned to your team.
 

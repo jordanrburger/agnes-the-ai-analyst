@@ -494,7 +494,7 @@ def test_without_triage_a_decline_resolves_the_report_as_today(env, off):
     assert _push(env, change)["applied"] == 1
     report = repo().get(row["id"])
     assert (report["status"], report["external_key"]) == ("resolved", "SUP-1")
-    assert [m["move"] for m in _moves(row["id"])] == ["triage"]
+    assert [m["move"] for m in _moves(row["id"])] == ["triage", "support_resolve"]
 
 
 def test_a_decline_of_a_report_filed_before_the_rubric_gives_it_a_responder(env):

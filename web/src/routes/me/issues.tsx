@@ -113,12 +113,16 @@ function MyIssuesRoute() {
   })
 
   const resolve = useMutation({
-    mutationFn: (note: string) => client.resolveAssigned(openId!, note),
+    mutationFn: ({ note, version }: { note: string; version: number }) =>
+      client.resolveAssigned(openId!, note, version),
     onSuccess: (done) => {
       toast('Resolved #' + (done.number ?? '') + '.', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => {
+      toast(e.message, 'error')
+      return refresh()
+    },
   })
 
   const reassign = useMutation({
@@ -239,7 +243,7 @@ function MyIssuesRoute() {
                 triage={detail.data.triage}
                 onReassign={(to, reason, version) => reassign.mutate({ to, reason, version })}
                 reassigning={reassign.isPending}
-                onResolve={(note) => resolve.mutate(note)}
+                onResolve={(note, version) => resolve.mutate({ note, version })}
                 resolving={resolve.isPending}
               />
             ) : null

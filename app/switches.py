@@ -321,7 +321,9 @@ SWITCHES: tuple[Switch, ...] = (
             "A report the instance withholds from outside services goes straight to the coordinators. "
             "A report sent to the support tracker names the responder triage first picked and, when a person "
             "reassigned it there, who and when. "
-            "Reports filed before the rubric was switched on are sent as before. Off: a new report is sent "
+            "Reports filed before the rubric was switched on are sent as before. Admins see each "
+            "responder's open reports, the reports waiting for triage and how often triage was unsure or "
+            "failed on /admin/issues/triage. Off: a new report is sent "
             "to the support tracker as before, a report already assigned keeps its responder, and the rubric "
             "routes answer 404. Live, read on every call."
         ),
@@ -345,7 +347,9 @@ SWITCHES: tuple[Switch, ...] = (
             "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
             "reassign names another responder and a reason, is refused when the report changed since it was "
             "read, and sends a report reassigned to the support tracker there; moving a report the support "
-            "tracker already holds is refused. The responder history is shown to responders and admins only. "
+            "tracker already holds is refused. A resolve is refused the same way when the report changed since "
+            "it was read. The responder history, with each resolve and reopen and the name of whoever declined "
+            "a report in the support tracker, is shown to responders and admins only. "
             "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
             "Live, read on every call."
         ),

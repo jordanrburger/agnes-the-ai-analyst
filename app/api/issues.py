@@ -220,6 +220,10 @@ class IssueResolve(BaseModel):
     resolution_note: str | None = Field(default=None, max_length=4000)
 
 
+class IssueAssignedResolve(IssueResolve):
+    version: int = Field(description="The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.")
+
+
 class IssueUnlinkExternal(BaseModel):
     """Why this report is being released from its external tracker.
 
@@ -262,6 +266,13 @@ class IssueResponderMoveView(BaseModel):
     confidence: float | None = None
     reason: str | None = None
     actor: str | None = None
+    actor_source: Literal["agnes", "support_tracker"] | None = Field(
+        default=None,
+        description="Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+    )
+    from_support: bool = Field(
+        default=False, description="The move came from the support tracker: a decline, or its resolve or reopen."
+    )
     created_at: datetime
 
 
@@ -1978,13 +1989,24 @@ async def resolve_issue(
     return _resolve_report(repo, row, admin, body)
 
 
-def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve) -> dict:
-    from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueExternallyManaged
+def _changed_meanwhile(row: dict) -> HTTPException:
+    message, hint = _REASSIGN_REFUSALS[REFUSED_CHANGED]
+    return _err(409, REFUSED_CHANGED, message.format(n=row["number"]), hint=hint)
+
+
+def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve, *, version: int | None = None) -> dict:
+    from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueChangedMeanwhile, IssueExternallyManaged
 
     try:
         done = repo.resolve(
-            row["id"], resolved_by=actor.get("email") or actor.get("id"), resolution_note=_clean(body.resolution_note)
+            row["id"],
+            resolved_by=actor.get("email") or actor.get("id"),
+            resolution_note=_clean(body.resolution_note),
+            actor_id=actor.get("id"),
+            triage_version=version,
         )
+    except IssueChangedMeanwhile as changed:
+        raise _changed_meanwhile(row) from changed
     except IssueExternallyManaged as owned:
         # A report mirrored to a configured external tracker is that
         # tracker's to close. Resolving it here would produce a state nothing
@@ -2038,18 +2060,23 @@ def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve) -> di
 @refreshes_admin_queue
 async def resolve_assigned_issue(
     issue_id: str,
-    body: IssueResolve,
+    body: IssueAssignedResolve,
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
     """Close a report assigned to a responder group the caller is in, or any report as admin.
 
     The admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support
-    tracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a
-    report the caller does not respond to.
+    tracker holds, `409 already_resolved`). `version` is the `triage.version` the caller read: a report reassigned,
+    declined or triaged since then answers `409 changed_meanwhile`, so a former responder cannot resolve a report that
+    moved away from them. Needs responder queues on (`404 not_found`); `404 issue_not_found` for a report the caller
+    does not respond to.
     """
-    row, _ = await run_in_threadpool(_staffed, repo, issue_id, user)
-    return await run_in_threadpool(_resolve_report, repo, row, user, body)
+    row, seen = await run_in_threadpool(_staffed, repo, issue_id, user)
+    if seen is not None and seen["version"] != body.version:
+        raise _changed_meanwhile(row)
+    version = body.version if seen is not None else None
+    return await run_in_threadpool(_resolve_report, repo, row, user, body, version=version)
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
@@ -2103,8 +2130,7 @@ async def reassign_issue(
 
     row, seen = await run_in_threadpool(_staffed, repo, issue_id, user)
     if seen is not None and seen["version"] != body.version:
-        message, hint = _REASSIGN_REFUSALS[REFUSED_CHANGED]
-        raise _err(409, REFUSED_CHANGED, message.format(n=row["number"]), hint=hint)
+        raise _changed_meanwhile(row)
     reason = _clean(body.reason)
     if not reason:
         raise _err(400, "missing_reason", "reason is required: it is what the responder history records")

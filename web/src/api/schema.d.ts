@@ -3546,6 +3546,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issue-triage/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Health
+         * @description Triage health: each responder's open reports and their age, how often triage was unsure or failed over the
+         *     last 7 days (or since the rubric was last saved), and the reports still waiting for triage. Reports from pages
+         *     the caller has no right to read are left out.
+         */
+        get: operations["get_health_api_admin_issue_triage_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issue-triage/rubric": {
         parameters: {
             query?: never;
@@ -20871,8 +20893,10 @@ export interface paths {
          * @description Close a report assigned to a responder group the caller is in, or any report as admin.
          *
          *     The admin Resolve with the responder grant: the same refusals (`409 externally_managed` for a report the support
-         *     tracker holds, `409 already_resolved`). Needs responder queues on (`404 not_found`); `404 issue_not_found` for a
-         *     report the caller does not respond to.
+         *     tracker holds, `409 already_resolved`). `version` is the `triage.version` the caller read: a report reassigned,
+         *     declined or triaged since then answers `409 changed_meanwhile`, so a former responder cannot resolve a report that
+         *     moved away from them. Needs responder queues on (`404 not_found`); `404 issue_not_found` for a report the caller
+         *     does not respond to.
          */
         post: operations["resolve_assigned_issue_api_issues__issue_id__resolve_post"];
         delete?: never;
@@ -53683,6 +53707,16 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** IssueAssignedResolve */
+        IssueAssignedResolve: {
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /**
+             * Version
+             * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
+             */
+            version: number;
+        };
         /** IssueAttachmentRef */
         IssueAttachmentRef: {
             /** Filename */
@@ -54080,6 +54114,11 @@ export interface components {
         IssueResponderMoveView: {
             /** Actor */
             actor?: string | null;
+            /**
+             * Actor Source
+             * @description Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).
+             */
+            actor_source?: ("agnes" | "support_tracker") | null;
             /** Confidence */
             confidence?: number | null;
             /**
@@ -54089,6 +54128,12 @@ export interface components {
             created_at: string;
             /** From Name */
             from_name?: string | null;
+            /**
+             * From Support
+             * @description The move came from the support tracker: a decline, or its resolve or reopen.
+             * @default false
+             */
+            from_support: boolean;
             /** Move */
             move: string;
             /** Reason */
@@ -72015,6 +72060,91 @@ export interface components {
             /** Slug */
             slug: string;
         };
+        /**
+         * TriageHealth
+         * @description Who holds the open reports, how triage decided lately, and what still waits for it.
+         */
+        TriageHealth: {
+            /** Enabled */
+            enabled: boolean;
+            rates: components["schemas"]["TriageRates"];
+            /** Responders */
+            responders: components["schemas"]["TriageResponderLoad"][];
+            /**
+             * Since
+             * Format: date-time
+             * @description Start of the window: 7 days back, or the rubric's last save if later.
+             */
+            since: string;
+            /**
+             * Waiting
+             * @description The 50 oldest reports waiting.
+             */
+            waiting: components["schemas"]["TriageReportRef"][];
+            /** Waiting Count */
+            waiting_count: number;
+        };
+        /**
+         * TriageRates
+         * @description How triage decided over the window: picked a responder, was unsure, or failed.
+         */
+        TriageRates: {
+            /** Decided */
+            decided: number;
+            /** Failed */
+            failed: number;
+            /** Failure Rate */
+            failure_rate: number | null;
+            /** Triaged */
+            triaged: number;
+            /** Unsure */
+            unsure: number;
+            /** Unsure Rate */
+            unsure_rate: number | null;
+        };
+        /**
+         * TriageReportRef
+         * @description One open report, oldest first.
+         */
+        TriageReportRef: {
+            /**
+             * Assigned At
+             * @description When the report got its current responder; null while it waits for triage.
+             */
+            assigned_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Number */
+            number: number;
+            /** Title */
+            title: string;
+        };
+        /**
+         * TriageResponderLoad
+         * @description The open reports one responder has.
+         */
+        TriageResponderLoad: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Oldest Created At */
+            oldest_created_at: string | null;
+            /** Open */
+            open: number;
+            /**
+             * Reports
+             * @description The 10 oldest.
+             */
+            reports: components["schemas"]["TriageReportRef"][];
+        };
         /** TriggerDeliveryListResponse */
         TriggerDeliveryListResponse: {
             /** Data */
@@ -83181,6 +83311,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_health_api_admin_issue_triage_health_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageHealth"];
                 };
             };
             /** @description Not authenticated */
@@ -118678,7 +118853,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IssueResolve"];
+                "application/json": components["schemas"]["IssueAssignedResolve"];
             };
         };
         responses: {

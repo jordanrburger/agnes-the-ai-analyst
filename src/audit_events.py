@@ -3394,6 +3394,9 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.responder_queue_read": AuditEvent(
         "issue.responder_queue_read", "read", "A responder read the issue reports assigned to their groups"
     ),
+    "issue.triage_health_read": AuditEvent(
+        "issue.triage_health_read", "read", "An admin read issue triage health: open reports per responder and rates"
+    ),
     "issue.file_link_download": AuditEvent(
         "issue.file_link_download",
         "read",
