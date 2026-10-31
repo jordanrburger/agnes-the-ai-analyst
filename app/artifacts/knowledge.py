@@ -283,8 +283,8 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         reader_context = {
             "home_mode": projection["home_mode"], "index_layout": projection["index_layout"],
             "revision": projection["revision"], "next_offset": projection["next_offset"],
-            "index_mcp": f"artifact_collection_index(artifact_id={json.dumps(aid)}, representation=\"markdown\", offset={projection['next_offset'] or 0})",
-            "index_cli": f"agnes artifact collection index {aid} --markdown --offset {projection['next_offset'] or 0}",
+            "index_mcp": f"artifact_collection_index(artifact_id={json.dumps(aid)}, representation=\"markdown\", offset=0)",
+            "index_cli": f"agnes artifact collection index {aid} --markdown --offset 0",
         }
     return {
         "pages": page_items,
@@ -351,6 +351,8 @@ def build(
 
     page_items = (space or {}).get("pages", [])
     collection = (space or {}).get("collection", {"is_collection": False, "partial": False, "members": []})
+    if collection.get("index_mcp"):
+        calls["collection"] = (collection["index_mcp"], collection["index_cli"])
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
         "artifact": artifact_block,
