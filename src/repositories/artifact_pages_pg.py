@@ -16,7 +16,7 @@ class ArtifactPagesPgRepository:
         with self.engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_pages WHERE artifact_id = :id AND (:trash OR trashed_at IS NULL) ORDER BY position, created_at, id"
+                    "SELECT * FROM artifact_pages WHERE artifact_id = :id AND head_version IS NOT NULL AND (:trash OR trashed_at IS NULL) ORDER BY position, created_at, id"
                 ),
                 {"id": artifact_id, "trash": include_trashed},
             ).mappings()
@@ -41,18 +41,22 @@ class ArtifactPagesPgRepository:
         )
         return dict(row) if row else None
 
-    def create(self, artifact_id: str, title: str) -> dict[str, Any]:
-        with self.engine.begin() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:id, :artifact, :title) RETURNING *"
-                    ),
-                    {"id": "ap_" + uuid4().hex, "artifact": artifact_id, "title": title},
-                )
-                .mappings()
-                .one()
+    def create(
+        self, artifact_id: str, title: str, *, page_id: str | None = None, conn: Connection | None = None
+    ) -> dict[str, Any]:
+        if conn is None:
+            with self.engine.begin() as opened:
+                return self.create(artifact_id, title, page_id=page_id, conn=opened)
+        row = (
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:id, :artifact, :title) RETURNING *"
+                ),
+                {"id": page_id or "ap_" + uuid4().hex, "artifact": artifact_id, "title": title},
             )
+            .mappings()
+            .one()
+        )
         return dict(row)
 
     def versions(self, page_id: str) -> builtins.list[dict[str, Any]]:
@@ -102,7 +106,7 @@ class ArtifactPagesPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "UPDATE artifact_pages SET trashed_at = CASE WHEN :trashed THEN now() ELSE NULL END, updated_at = now() WHERE artifact_id = :artifact AND id = :id RETURNING *"
+                    "UPDATE artifact_pages SET trashed_at = CASE WHEN :trashed THEN now() ELSE NULL END, updated_at = now() WHERE artifact_id = :artifact AND id = :id AND head_version IS NOT NULL RETURNING *"
                 ),
                 {"id": page_id, "artifact": artifact_id, "trashed": trashed},
             )

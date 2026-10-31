@@ -464,6 +464,53 @@ def test_usage_reports_per_owner_and_instance_totals(repo):
     assert usage["instance"] == {"artifacts": 2, "versions": 2, "bytes": 210}
 
 
+def test_usage_includes_live_page_versions_without_multiplying_homepage_totals(repo):
+    mine = _mk(repo, owner_user_id="u1")
+    theirs = _mk(repo, owner_user_id="u2")
+    _reserve(repo, mine["id"], state="live")
+    _reserve(repo, mine["id"], state="live")
+    _reserve(repo, theirs["id"], state="live")
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:id, :artifact_id, :title)"),
+            [
+                {"id": "usage-mine-a", "artifact_id": mine["id"], "title": "Research"},
+                {"id": "usage-mine-b", "artifact_id": mine["id"], "title": "Plan"},
+                {"id": "usage-theirs", "artifact_id": theirs["id"], "title": "Notes"},
+            ],
+        )
+        conn.execute(sa.text("UPDATE artifact_pages SET trashed_at = now() WHERE id = 'usage-mine-b'"))
+        for page, number, state, html_bytes, source_bytes in (
+            ("usage-mine-a", 1, "live", 100, 5),
+            ("usage-mine-a", 2, "live", 200, 7),
+            ("usage-mine-a", 3, "reserved", 900, 99),
+            ("usage-mine-b", 1, "live", 300, 9),
+            ("usage-theirs", 1, "live", 400, 11),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_page_versions "
+                    "(page_id, number, state, title, html_key, source_key, html_bytes, source_bytes) "
+                    "VALUES (:page, :number, :state, 'Page', :html_key, :source_key, :html_bytes, :source_bytes)"
+                ),
+                {
+                    "page": page,
+                    "number": number,
+                    "state": state,
+                    "html_key": f"{page}/v{number}/index.html",
+                    "source_key": f"{page}/v{number}/source.md",
+                    "html_bytes": html_bytes,
+                    "source_bytes": source_bytes,
+                },
+            )
+    usage = repo.usage()
+    assert usage["owners"] == [
+        {"owner_user_id": "u1", "artifacts": 1, "versions": 5, "bytes": 641},
+        {"owner_user_id": "u2", "artifacts": 1, "versions": 2, "bytes": 421},
+    ]
+    assert usage["instance"] == {"artifacts": 2, "versions": 7, "bytes": 1062}
+
+
 # -- wave 2: live-data settings, share generation, version queries --------
 
 
@@ -608,6 +655,73 @@ def page_service(repo, monkeypatch):
         repo=repo, comments_repo=None, store=FakeObjectStore(), limits=artifacts_limits(), config={}
     )
     return ArtifactPagesService(service, pages)
+
+
+def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
+    from src.artifacts.errors import NotFound, RetentionFull
+    from tests.artifacts.fakes import FakeObjectStore
+
+    parent = _mk(repo)
+    actor = {"id": "u1"}
+    maximum = page_service.artifacts.limits["max_live_versions"]
+    page_service.artifacts.limits["max_live_versions"] = 0
+    try:
+        with pytest.raises(RetentionFull):
+            page_service.create(actor=actor, artifact_id=parent["id"], title="Rejected", markdown="No reservation")
+    finally:
+        page_service.artifacts.limits["max_live_versions"] = maximum
+    with repo.engine.connect() as conn:
+        assert conn.execute(
+            sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id"), {"id": parent["id"]}
+        ).scalar_one() == 0
+    live = page_service.create(actor=actor, artifact_id=parent["id"], title="Published", markdown="Keep this")
+
+    class InterruptedStore(FakeObjectStore):
+        def put_bytes(self, key, data, md5):
+            super().put_bytes(key, data, md5)
+            raise SystemExit("Worker interrupted during the first upload")
+
+    store = InterruptedStore()
+    store.objects.update(page_service.artifacts.store.objects)
+    page_service.artifacts.store = store
+    for title in ("Abandoned", "In flight"):
+        with pytest.raises(SystemExit):
+            page_service.create(actor=actor, artifact_id=parent["id"], title=title, markdown=title)
+    with repo.engine.connect() as conn:
+        pending = dict(
+            conn.execute(
+                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND head_version IS NULL"),
+                {"id": parent["id"]},
+            ).all()
+        )
+    assert [p["id"] for p in page_service.list(actor=actor, artifact_id=parent["id"])] == ["home", live["id"]]
+    for page_id in pending.values():
+        with pytest.raises(NotFound):
+            page_service.read(actor=actor, artifact_id=parent["id"], page_id=page_id)
+    legacy = page_service.repo.create(parent["id"], "Before reservation")
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_pages SET created_at = now() - interval '2 hours' WHERE artifact_id = :id"),
+            {"id": parent["id"]},
+        )
+        conn.execute(
+            sa.text("UPDATE artifact_page_versions SET reserved_at = now() - interval '2 hours' WHERE page_id = :id"),
+            {"id": pending["Abandoned"]},
+        )
+    cutoff = datetime.now(UTC) - timedelta(hours=1)
+    with repo.engine.begin() as publishing:
+        page_service.repo.get(parent["id"], legacy["id"], conn=publishing, lock=True)
+        expired = repo.claim_expired_reserved(cutoff)
+        assert [row["page_id"] for row in expired] == [pending["Abandoned"]]
+        assert page_service.repo.get(parent["id"], legacy["id"]) is not None
+    assert repo.claim_expired_reserved(cutoff) == []
+    assert page_service.repo.get(parent["id"], legacy["id"]) is None
+    assert page_service.repo.get(parent["id"], pending["Abandoned"]) is None
+    assert page_service.repo.get(parent["id"], pending["In flight"]) is not None
+    assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=live["id"])["content"] == "Keep this"
+    assert {row["object_key"] for row in repo.pending_blob_deletions()} == {
+        expired[0]["html_key"], expired[0]["source_key"]
+    }
 
 
 def test_pages_have_independent_versions_and_preserve_live_objects(page_service, repo):

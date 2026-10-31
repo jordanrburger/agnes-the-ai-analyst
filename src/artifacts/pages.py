@@ -3,6 +3,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 from typing import Any
+from uuid import uuid4
 
 import sqlalchemy as sa
 
@@ -71,7 +72,7 @@ class ArtifactPagesService:
         if page_id == "home":
             return self._home(parent)
         page = self.repo.get(artifact_id, page_id)
-        if page is None or page["trashed_at"] is not None:
+        if page is None or page["trashed_at"] is not None or page["head_version"] is None:
             raise NotFound("Page not found")
         return page
 
@@ -139,16 +140,27 @@ class ArtifactPagesService:
         self._parent(actor, artifact_id, write=True)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
-        self.artifacts._build({"markdown": markdown}, title)
-        page = self.repo.create(artifact_id, title)
+        built = self.artifacts.validate_version_input(
+            title=title, note=None, summary=None, keywords=None, content={"markdown": markdown}
+        )["built"]
+        page_id = "ap_" + uuid4().hex
         try:
-            self.publish(
-                actor=actor, artifact_id=artifact_id, page_id=page["id"], markdown=markdown, base_version=0, title=title
+            self.artifacts._write_version(
+                artifact_id=artifact_id,
+                actor=actor,
+                built=built,
+                note=None,
+                base_version=0,
+                design_system_ref=None,
+                state="live",
+                require_head=True,
+                page_id=page_id,
+                create_page=True,
             )
         except Exception:
-            self.repo.delete_empty(artifact_id, page["id"])
+            self.repo.delete_empty(artifact_id, page_id)
             raise
-        return self.get(actor=actor, artifact_id=artifact_id, page_id=page["id"])
+        return self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
 
     def publish(
         self,
@@ -225,6 +237,7 @@ class ArtifactPagesService:
         note: str | None,
         base_version: int | None,
         publish_token: str | None,
+        create_page: bool = False,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -238,6 +251,8 @@ class ArtifactPagesService:
                 raise NotFound("Artifact not found")
             self._require_edit(actor, parent)
             self.artifacts._refuse_if_finalized(parent)
+            if create_page:
+                self.repo.create(artifact_id, document.title, page_id=page_id, conn=conn)
             page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
             if page is None or page["trashed_at"] is not None:
                 raise NotFound("Page not found")

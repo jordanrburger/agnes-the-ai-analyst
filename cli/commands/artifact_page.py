@@ -7,6 +7,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post
 from cli.commands.artifact_collection import _ARTIFACT, _check
+from cli.lib.user_input import read_user_text
 
 page_app = typer.Typer(help="Read and publish Markdown pages within an artifact.", no_args_is_help=True)
 
@@ -94,7 +95,7 @@ def create(
 ):
     """Create a Markdown subpage using its parent artifact's permissions."""
     _output(
-        api_post(f"/api/artifacts/{artifact_id}/pages", json={"title": title, "markdown": markdown.read_text()}),
+        api_post(f"/api/artifacts/{artifact_id}/pages", json={"title": title, "markdown": read_user_text(markdown)}),
         artifact_id,
         as_json,
     )
@@ -114,7 +115,7 @@ def update(
     _output(
         api_post(
             f"/api/artifacts/{artifact_id}/pages/{page_id}/versions",
-            json={"markdown": markdown.read_text(), "base_version": base_version, "title": title, "note": note},
+            json={"markdown": read_user_text(markdown), "base_version": base_version, "title": title, "note": note},
         ),
         artifact_id,
         as_json,

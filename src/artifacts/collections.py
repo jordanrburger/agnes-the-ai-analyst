@@ -42,8 +42,8 @@ class Collections:
 
     @contextmanager
     def _mutation(self, user: Any, artifact_id: str, member_id: str | None = None) -> Iterator[tuple[Connection, dict]]:
-        from app.artifacts.access import at_least, effective_level, human_id
-        from app.auth.access import is_user_admin
+        from app.artifacts.access import at_least, effective_level
+        from app.auth.elevation import admin_reach
         from app.auth.session_principal import PRINCIPAL_TYPES
 
         require_enabled()
@@ -52,7 +52,7 @@ class Collections:
                 key: self.artifacts.get_in(conn, key, for_update=True)
                 for key in sorted({artifact_id, *([member_id] if member_id is not None else [])})
             }
-            fresh = user if isinstance(user, PRINCIPAL_TYPES) else {**user, "is_admin": is_user_admin(human_id(user))}
+            fresh = user if isinstance(user, PRINCIPAL_TYPES) else {**user, "is_admin": admin_reach(user, conn)}
             for key, artifact in artifacts.items():
                 level = effective_level(fresh, artifact) if artifact is not None else None
                 if artifact is None or artifact.get("status") == "trashed" or level is None:

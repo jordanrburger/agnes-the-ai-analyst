@@ -649,10 +649,13 @@ def test_slack_bound_agent_refuses_an_unlinked_mentioner(slack_bound_agent_env):
 def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
     e2e_env, artifact_pg_engine, shared_app, monkeypatch
 ):
+    import hashlib
+    from pathlib import Path
+
     import sqlalchemy as sa
 
     import src.db_pg
-    from src.repositories import agents_repo, chat_session_repo, ticket_repo, users_repo
+    from src.repositories import agents_repo, chat_session_repo, design_systems_repo, ticket_repo, users_repo
     from tests.artifacts.fakes import FakeObjectStore
 
     monkeypatch.setenv("AGNES_DB_URL", artifact_pg_engine.url.render_as_string(hide_password=False))
@@ -690,6 +693,22 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
     session = chat_session_repo().create_session(user_email=owner_email, surface=Surface.API, agent_id=agent_id)
     ticket = ticket_repo().mint(session.id, "main", ttl_seconds=300)
     owner_headers = _auth(create_access_token(owner_id, owner_email))
+    monkeypatch.setattr("src.artifacts.service.ArtifactsService._web_editor_on", staticmethod(lambda: True))
+    designs = design_systems_repo()
+    design = designs.create(slug="content-grant-design", name="Content grant design", description=None, owner_user_id=owner_id)
+    bundle_path = Path(__file__).resolve().parents[1] / "docs/examples/design-systems/exec-report.json"
+    bundle = json.dumps(json.loads(bundle_path.read_text())["bundle"]).encode()
+    for version in (1, 2):
+        key = f"design-systems/{design['id']}/v{version}/bundle.json"
+        store.put_bytes(key, bundle, hashlib.md5(bundle).hexdigest())
+        with designs.engine.begin() as conn:
+            number = designs.allocate_version_number(conn, design["id"])
+            designs.add_version(
+                conn, design["id"], number, bundle_key=key,
+                bundle_sha256=hashlib.sha256(bundle).hexdigest(), bundle_bytes=len(bundle), author_user_id=owner_id,
+            )
+    design_ref = f"{design['id']}@1"
+    design_header = f"---\nagnes:\n  design_system: {design_ref}\n---\n"
 
     async def run():
         transport = httpx.ASGITransport(app=shared_app)
@@ -697,7 +716,7 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
             created = await client.post(
                 "/api/artifacts",
                 headers=owner_headers,
-                json={"title": "Shared notes", "markdown": "# Home\nOriginal"},
+                json={"title": "Shared notes", "markdown": design_header + "# Home\nOriginal"},
             )
             assert created.status_code == 201, created.text
             artifact_id = created.json()["id"]
@@ -717,13 +736,28 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
             )
             assert published.status_code == 201, published.text
             home = await _broker_call(
-                client, ticket, "POST", f"{path}/versions", {"markdown": "# Home\nAgent revision", "base_version": 1}
+                client, ticket, "POST", f"{path}/versions",
+                {"markdown": design_header + "# Home\nAgent revision", "base_version": 1}
             )
             assert home.status_code == 201, home.text
+            assert home.json()["design_system_ref"] == design_ref
+            for header_value in ("null", f"{design['id']}@2"):
+                for target in (f"{path}/versions", f"{path}/pages/home/versions"):
+                    refusal = await _broker_call(
+                        client, ticket, "POST", target,
+                        {"markdown": f"---\nagnes:\n  design_system: {header_value}\n---\n# Bypass", "base_version": 2},
+                    )
+                    assert refusal.status_code == 403, refusal.text
+            versions = await client.get(f"{path}/versions", headers=owner_headers)
+            assert versions.status_code == 200, versions.text
+            assert len(versions.json()["data"]) == 2
             for method, denied_path, body in (
                 ("PATCH", path, {"title": "Unauthorized rename"}),
                 ("PUT", grant_path, None),
                 ("POST", f"{path}/versions", {"markdown": "Altered", "base_version": 2, "actions": []}),
+                ("POST", f"{path}/versions", {"markdown": "Altered", "base_version": 2, "content_system": None}),
+                ("POST", f"{path}/versions", {"markdown": "Altered", "base_version": 2, "writing_style": None}),
+                ("POST", f"{path}/versions", {"markdown": "Old base", "base_version": 1, "require_head": False}),
             ):
                 refusal = await _broker_call(client, ticket, method, denied_path, body)
                 assert refusal.status_code == 403, refusal.text
@@ -749,5 +783,11 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
                 assert refusal.status_code == 403, refusal.text
             unchanged = await client.get(f"{page_path}/content", headers=owner_headers)
             assert unchanged.json()["content"] == "Revised research"
+            owner_clear = await client.post(
+                f"{path}/versions", headers=owner_headers,
+                json={"markdown": "---\nagnes:\n  design_system: null\n---\n# Owner cleared", "base_version": 2},
+            )
+            assert owner_clear.status_code == 201, owner_clear.text
+            assert owner_clear.json().get("design_system_ref") is None
 
     asyncio.run(run())

@@ -1866,6 +1866,26 @@ class ArtifactsPgRepository:
             for row in rows:
                 keys = [row.get("html_key"), row.get("source_key"), row.get("queries_key")]
                 self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
+        with self._engine.begin() as conn:
+            pending_pages = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM artifact_pages WHERE head_version IS NULL AND created_at < :cutoff "
+                        "FOR UPDATE SKIP LOCKED"
+                    ),
+                    {"cutoff": older_than},
+                )
+                .scalars()
+                .all()
+            )
+            for page_id in pending_pages:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_pages WHERE id = :page AND head_version IS NULL "
+                        "AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
+                    ),
+                    {"page": page_id},
+                )
         return sorted(rows, key=lambda r: r["reserved_at"])
 
     def prune_stale_snapshots(self) -> int:
@@ -1948,12 +1968,20 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         """
+                        WITH stored_versions AS (
+                            SELECT artifact_id, html_bytes, source_bytes FROM artifact_versions
+                            UNION ALL
+                            SELECT p.artifact_id, v.html_bytes, v.source_bytes
+                              FROM artifact_pages p
+                              JOIN artifact_page_versions v ON v.page_id = p.id
+                             WHERE v.state = 'live'
+                        )
                         SELECT p.owner_user_id,
                                COUNT(DISTINCT p.id) AS artifacts,
-                               COUNT(v.number) AS versions,
+                               COUNT(v.artifact_id) AS versions,
                                COALESCE(SUM(v.html_bytes + v.source_bytes), 0) AS bytes
                           FROM artifacts p
-                          LEFT JOIN artifact_versions v ON v.artifact_id = p.id
+                          LEFT JOIN stored_versions v ON v.artifact_id = p.id
                          GROUP BY p.owner_user_id
                          ORDER BY p.owner_user_id
                         """
@@ -1961,19 +1989,6 @@ class ArtifactsPgRepository:
                 )
                 .mappings()
                 .all()
-            )
-            totals = (
-                conn.execute(
-                    sa.text(
-                        """
-                        SELECT (SELECT COUNT(*) FROM artifacts) AS artifacts,
-                               (SELECT COUNT(*) FROM artifact_versions) AS versions,
-                               (SELECT COALESCE(SUM(html_bytes + source_bytes), 0) FROM artifact_versions) AS bytes
-                        """
-                    )
-                )
-                .mappings()
-                .one()
             )
         return {
             "owners": [
@@ -1986,9 +2001,9 @@ class ArtifactsPgRepository:
                 for o in owners
             ],
             "instance": {
-                "artifacts": int(totals["artifacts"]),
-                "versions": int(totals["versions"]),
-                "bytes": int(totals["bytes"]),
+                "artifacts": sum(int(owner["artifacts"]) for owner in owners),
+                "versions": sum(int(owner["versions"]) for owner in owners),
+                "bytes": sum(int(owner["bytes"]) for owner in owners),
             },
         }
 

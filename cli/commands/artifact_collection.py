@@ -63,7 +63,7 @@ def _list(path: str, artifact_id: str, as_json: bool) -> None:
     _check(response, artifact_id)
     body = response.json()
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
         return
     typer.echo("[scope] server", err=True)
     for row in body["data"]:

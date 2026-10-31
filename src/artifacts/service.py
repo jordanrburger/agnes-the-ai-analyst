@@ -865,6 +865,7 @@ class ArtifactsService:
         snapshot_cover: covers.NormalizedCover | None = None,
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         page_id: str | None = None,
+        create_page: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -897,6 +898,7 @@ class ArtifactsService:
                 note=note,
                 base_version=base_version,
                 publish_token=publish_token,
+                create_page=create_page,
             )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
@@ -1492,19 +1494,27 @@ class ArtifactsService:
         from src.artifacts.content_access import ArtifactContentAccess
 
         ArtifactContentAccess(self).require_edit(actor, artifact)
+        base = self._check_base_version(artifact_id, base_version)
+        content_grant_only = False
         try:
             self._reauthorize(actor, artifact, "manage")
         except (InsufficientLevel, NotFound):
+            content_grant_only = True
+            header_change = self._merge_design_header(content, change, self._design_repo(content, change))
+            header_ref = header_change.value if header_change.kind == "replace" else None
+            changes_design = header_change.kind != "omitted" and header_ref != base.get("design_system_ref")
             if (
                 queries is not None
                 or actions is not None
                 or title is not None
                 or change.kind != "omitted"
+                or changes_design
+                or not require_head
                 or RefChange.of(content_system_ref).kind != "omitted"
                 or RefChange.of(writing_style_ref).kind != "omitted"
             ):
                 raise InsufficientLevel(
-                    "Agent content grants permit document edits; changing queries, actions, title or system references requires Editor access"
+                    "Agent content grants permit current-version document edits; changing queries, actions, title, system references or overriding the current version requires Editor access"
                 ) from None
             original_version_txn = in_version_txn
 
@@ -1519,7 +1529,6 @@ class ArtifactsService:
                     original_version_txn(conn, published_id, number)
 
             in_version_txn = recheck_content_grant
-        base = self._check_base_version(artifact_id, base_version)
         checked = self.validate_version_input(
             title=title,
             note=note,
@@ -1543,6 +1552,8 @@ class ArtifactsService:
         design_ref, design_state = self.resolve_design_system_ref(
             effective, base, self._design_systems_for(effective, base)
         )
+        if content_grant_only and design_ref != base.get("design_system_ref"):
+            raise InsufficientLevel("Changing the design system requires Editor access")
         content_system = self.resolve_content_system_ref(
             RefChange.of(content_system_ref), base, self.content_system_viewer(actor)
         )
