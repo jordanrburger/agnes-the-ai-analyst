@@ -57,7 +57,7 @@ Max's Scout asks; Jordan's Scout answers. What happens next depends on what the 
 Jordan can always see:
 
 - what he shares, and with whom;
-- who read which shared note, and when;
+- who was shown which shared note, and when: opened in full, or as a snippet in a search result. Not what they searched for (Jordan, 31 Oct);
 - every question asked of his Scout, and its answer.
 
 Un-sharing takes effect on the next read. A note that turns private stops being shared at the next sync.
@@ -112,6 +112,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 9. **A named person reads as a person, whatever their role.** The admin role grants nothing. A person the owner named, or a member of a named group, who is also an admin or a paused admin reads the share exactly as any named person does: through `RepositoryReader.shared`, on their own credential or in their own Private Session. An admin who is not named gets nothing, and view-as gets nothing, even view-as of a named person.
 
 10. **Shared notes are read only where the reader is alone, and Scout treats them as the reader's private notes.** In Agnes: the reader's own Private Sessions, or their own credential outside chat. On the reader's laptop, Scout routes content from a shared note only to the reader's owner-only surfaces (#486 §4.2), as it does for their own private notes (§7). Joint conversations of several people on a share are not in this design.
+
+11. **The read log shows every note shown, never the reader's query.** A search records the paths whose snippets it returned, as a full read records its path. The owner never sees the reader's search text.
 
 **Rulings this design keeps:**
 
@@ -249,7 +251,7 @@ The owner's view is also a section of the owner's repository page in the web app
 
 ### 5.4 Audit and revocation
 
-- Every shared search and read writes `knowledge_repository.shared_searched` or `knowledge_repository.shared_read` (owner, reader, path or query hash, surface, session, and the principal that admitted the reader). A read admitted through a group the reader joined after the share's commit is flagged `joined_after_share` in the owner's view. It is cataloged in `src/audit_events.py` and declared in `src/audit_posture.py`. The owner's `share-reads` view reads these rows; it shows paths, never the reader's query text.
+- Every shared search and read writes `knowledge_repository.shared_searched` or `knowledge_repository.shared_read` (owner, reader, surface, session, and the principal that admitted the reader). A read records its path; a search records the query hash and the paths of every hit it returned (ruling 11). A read admitted through a group the reader joined after the share's commit is flagged `joined_after_share` in the owner's view. It is cataloged in `src/audit_events.py` and declared in `src/audit_posture.py`. The owner's `share-reads` view reads these rows; it shows each path as *read* or *shown in search*, never the reader's query text.
 - **Revocation** is the read-time check itself: the label comes from the latest indexed commit and the principal resolves on every call. An `unshare` takes effect once the next sync is indexed. A deactivated reader account admits nobody at once.
 - No shared content is cached outside the index. There is nothing else to drop.
 
@@ -347,7 +349,7 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 4. ~~**No owner screen to change shares.**~~ Replaced by ruling 5: Agnes may stop a share, and writes it back to the vault; widening stays in the vault.
 5. **Sharing implies consent to questions about the shared area.** It does not open the owner's agent to other questions.
 6. **`shared_only` is a new exchange mode,** the default only between an owner and a person they share with.
-7. **Read audit shows paths, not queries.** The owner sees which notes were read, not what the reader searched for. The reader's searches are the reader's own.
+7. **Read audit shows paths, not queries** (now ruling 11, search hits included). The owner sees which notes were shown, not what the reader searched for. The reader's searches are the reader's own.
 
 ## 11. Open questions
 
