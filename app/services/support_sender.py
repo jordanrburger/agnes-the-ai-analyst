@@ -59,6 +59,7 @@ from typing import Any, BinaryIO
 import httpx
 
 from app import support_config
+from app.services.issue_responders import TRIAGE_CONTEXT_KEYS, triage_context
 from src.issue_privacy import withheld_from_sinks
 from src.issue_triage import held_from_tracker
 from src.models.issue_reports import (
@@ -445,9 +446,10 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
 
 def post_file(row: dict[str, Any]) -> SendResult:
     """File one report on the tracker. Returns its key on success."""
-    context = dict(row.get("context_json") or {})
+    context = {k: v for k, v in (row.get("context_json") or {}).items() if k not in TRIAGE_CONTEXT_KEYS}
     if row.get("page_url"):
         context["page_url"] = row["page_url"]
+    context.update(triage_context(row))
     payload: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "op": "file",

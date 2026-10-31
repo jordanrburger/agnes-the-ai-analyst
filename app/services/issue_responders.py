@@ -2,21 +2,31 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from src.issue_responders import active_rubric, live_targets, responds_to
 from src.issue_triage import (
+    MOVE_FAILED,
+    MOVE_REASSIGN,
+    MOVE_TRIAGE,
+    MOVE_UNSURE,
     REFUSED_DECLINED,
     REFUSED_RESTRICTED,
     REFUSED_TRACKER_UNAVAILABLE,
     Responder,
     Rubric,
     default_responder,
+    load_rubric,
     resolve_responder,
+    triage_on,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
 logger = logging.getLogger(__name__)
+
+TRIAGE_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED)
+TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "reported_at")
 
 KIND = "issue_responder"
 TARGET_TYPE = "issue_report"
@@ -61,6 +71,44 @@ def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
         return default_responder(rubric).name
     named = rubric.responder(responder_id)
     return named.name if named else responder_id
+
+
+def _utc(value: datetime) -> str:
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
+def _person_name(user_id: str) -> str | None:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    user = users_repo().get_by_id(user_id)
+    name = str((user or {}).get("name") or "").strip()
+    return name if is_person(user) and name and "@" not in name else None
+
+
+def triage_context(row: Mapping[str, Any]) -> dict[str, str]:
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        moves = issue_triage_repo().list_moves(str(row["id"]))
+    except RequiresPostgresBackend:
+        return {}
+    if not moves or not triage_on():
+        return {}
+    rubric = load_rubric()
+    out: dict[str, str] = {}
+    first = next((m for m in moves if m["move"] in TRIAGE_MOVES), None)
+    picked = _name_of(rubric, first["to_responder_id"]) if first else None
+    if picked:
+        out["triage_responder"] = picked
+    last = moves[-1]
+    if last["move"] == MOVE_REASSIGN and last["to_responder_kind"] == "support_tracker" and last.get("actor_id"):
+        by = _person_name(str(last["actor_id"]))
+        if by:
+            out["passed_on_by"] = by
+            out["passed_on_at"] = _utc(last["created_at"])
+            out["reported_at"] = _utc(row["created_at"])
+    return out
 
 
 def _emails(user_ids: set[str]) -> dict[str, str]:
