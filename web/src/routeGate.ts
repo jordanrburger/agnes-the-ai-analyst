@@ -351,13 +351,13 @@ export function clientRedirect(
 export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: string): Gate {
   const flags = bootstrap.flags
   if (!flags) return OPEN
+  if (entry.requires && flags.requires?.[entry.requires] === false) return { state: 'forbidden' }
   if (entry.guard && flags.guards[entry.guard] === false) {
     const off = offFor(bootstrap, entry.guard, pathname)
     if (off) return { state: 'off', off }
     if (flags.not_found.includes(entry.guard)) return { state: 'not_found' }
     return { state: 'leave', href: '/' }
   }
-  if (entry.requires && flags.requires?.[entry.requires] === false) return { state: 'forbidden' }
   if (entry.access && flags.access[entry.access] === false) {
     const off = WALLET_ACCESS.has(entry.access) ? offFor(bootstrap, 'wallet', pathname) : undefined
     return off ? { state: 'off', off } : { state: 'forbidden' }
