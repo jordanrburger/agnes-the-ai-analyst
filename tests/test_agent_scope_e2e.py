@@ -41,6 +41,12 @@ import pytest
 from app.auth.jwt import create_access_token
 from app.chat.types import Surface
 from src.db import get_system_db
+from tests.db_pg import conftest as artifact_pg_fixtures
+
+_pg_engine_session = artifact_pg_fixtures._pg_engine_session
+_pg_url = artifact_pg_fixtures._pg_url
+pg_backend = artifact_pg_fixtures.pg_backend
+artifact_pg_engine = artifact_pg_fixtures.pg_engine_at_head
 
 
 def _auth(token: str) -> dict:
@@ -638,3 +644,110 @@ def test_slack_bound_agent_refuses_an_unlinked_mentioner(slack_bound_agent_env):
     event = {"channel": "C_BOUND", "ts": "200.1", "user": "U_NOBODY", "text": "<@U_BOT> hi"}
     asyncio.run(ev._handle_mention(app, event))
     assert app.state.chat_manager.sessions == []
+
+
+def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
+    e2e_env, artifact_pg_engine, shared_app, monkeypatch
+):
+    import sqlalchemy as sa
+
+    import src.db_pg
+    from src.repositories import agents_repo, chat_session_repo, ticket_repo, users_repo
+    from tests.artifacts.fakes import FakeObjectStore
+
+    monkeypatch.setenv("AGNES_DB_URL", artifact_pg_engine.url.render_as_string(hide_password=False))
+    monkeypatch.setattr(src.db_pg, "get_engine", lambda: artifact_pg_engine)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
+    monkeypatch.setattr("src.agent_scope_intersection._artifact_reach_enabled", lambda: True)
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    with artifact_pg_engine.begin() as conn:
+        for name in ("Admin", "Everyone"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO user_groups (id, name, is_system, created_by) "
+                    "VALUES (:id, :name, TRUE, 'system:seed') ON CONFLICT (name) DO NOTHING"
+                ),
+                {"id": str(uuid.uuid4()), "name": name},
+            )
+    owner_id = str(uuid.uuid4())
+    owner_email = f"artifact-owner-{owner_id}@test.com"
+    users_repo().create(id=owner_id, email=owner_email, name="Artifact owner")
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id=owner_id,
+        name="Artifact writer",
+        slug=f"artifact-writer-{agent_id}",
+        tables_mode="selected",
+        plugins_mode="selected",
+        connections_mode="selected",
+        memory_mode="selected",
+    )
+    session = chat_session_repo().create_session(user_email=owner_email, surface=Surface.API, agent_id=agent_id)
+    ticket = ticket_repo().mint(session.id, "main", ttl_seconds=300)
+    owner_headers = _auth(create_access_token(owner_id, owner_email))
+
+    async def run():
+        transport = httpx.ASGITransport(app=shared_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            created = await client.post(
+                "/api/artifacts",
+                headers=owner_headers,
+                json={"title": "Shared notes", "markdown": "# Home\nOriginal"},
+            )
+            assert created.status_code == 201, created.text
+            artifact_id = created.json()["id"]
+            path = f"/api/artifacts/{artifact_id}"
+            grant_path = f"{path}/agent-content-grants/{agent_id}"
+            page_body = {"title": "Research", "markdown": "Agent research"}
+            denied = await _broker_call(client, ticket, "POST", f"{path}/pages", page_body)
+            assert denied.status_code == 403, denied.text
+            grant = await client.put(grant_path, headers=owner_headers)
+            assert grant.status_code == 204, grant.text
+            page = await _broker_call(client, ticket, "POST", f"{path}/pages", page_body)
+            assert page.status_code == 201, page.text
+            page_id = page.json()["id"]
+            page_path = f"{path}/pages/{page_id}"
+            published = await _broker_call(
+                client, ticket, "POST", f"{page_path}/versions", {"markdown": "Revised research", "base_version": 1}
+            )
+            assert published.status_code == 201, published.text
+            home = await _broker_call(
+                client, ticket, "POST", f"{path}/versions", {"markdown": "# Home\nAgent revision", "base_version": 1}
+            )
+            assert home.status_code == 201, home.text
+            for method, denied_path, body in (
+                ("PATCH", path, {"title": "Unauthorized rename"}),
+                ("PUT", grant_path, None),
+                ("POST", f"{path}/versions", {"markdown": "Altered", "base_version": 2, "actions": []}),
+            ):
+                refusal = await _broker_call(client, ticket, method, denied_path, body)
+                assert refusal.status_code == 403, refusal.text
+            readback = await client.get(f"{page_path}/content", headers=owner_headers)
+            assert readback.status_code == 200, readback.text
+            assert readback.json()["content"] == "Revised research"
+            home_readback = await client.get(f"{path}/content", headers=owner_headers)
+            assert home_readback.status_code == 200, home_readback.text
+            assert "Agent revision" in home_readback.json()["content"]
+            history = await client.get(f"{page_path}/versions", headers=owner_headers)
+            assert history.status_code == 200, history.text
+            assert len(history.json()["data"]) == 2
+            assert all(row["author_agent_id"] == agent_id for row in history.json()["data"])
+            assert all(row["author_user_id"] == owner_id for row in history.json()["data"])
+            assert home.json()["author_agent_id"] == agent_id
+            assert home.json()["author_user_id"] == owner_id
+            revoked = await client.delete(grant_path, headers=owner_headers)
+            assert revoked.status_code == 204, revoked.text
+            for target in (f"{page_path}/versions", f"{path}/versions"):
+                refusal = await _broker_call(
+                    client, ticket, "POST", target, {"markdown": "After revoke", "base_version": 2}
+                )
+                assert refusal.status_code == 403, refusal.text
+            unchanged = await client.get(f"{page_path}/content", headers=owner_headers)
+            assert unchanged.json()["content"] == "Revised research"
+
+    asyncio.run(run())
