@@ -43,7 +43,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import (
@@ -85,13 +85,17 @@ from app.artifacts.reader_auth import (
     PasswordChallenge,
     ReaderChallenge,
     ReaderContext,
+    collection_reader_enabled,
     cookie_name,
     csrf_ok,
     data_token_ttl,
+    decode_return_cookie,
     delete_reader_cookie,
+    encode_return_cookie,
     mint_csrf,
     mint_data_token,
     renew_data_token,
+    resolve_collection_context,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
@@ -145,6 +149,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "anime.umd.min.js": ("vendor/anime.umd.min.js", "application/javascript; charset=utf-8"),
     "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
+    "collection-reader.js": ("artifacts/collection-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
@@ -518,14 +523,13 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
     if path.startswith(INTERNAL_PREFIX + "/"):
         path = path[len(INTERNAL_PREFIX) :]
     target = path + (f"?{request.url.query}" if request.url.query else "")
-    if safe_return_path(target, challenge.share_id):
+    encoded = encode_return_cookie(target, challenge.share_id)
+    if encoded is not None:
         set_reader_cookie(
             response,
             request,
             HANDOFF_RETURN_COOKIE,
-            # Percent-encoded so the value is a plain cookie token, never a
-            # quoted string (`?`, `=`, `/` are not cookie-safe).
-            quote(target, safe=""),
+            encoded,
             max_age=HANDOFF_NONCE_TTL_SECONDS,
             httponly=True,
             samesite="lax",
@@ -560,6 +564,17 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
         apply_chrome_headers(response)
         return response
     token = mint_csrf(request)
+    next_path = ""
+    if collection_reader_enabled():
+        path = request.scope.get("agnes_artifacts_original_path", request.url.path)
+        candidate = (
+            getattr(request.state, "artifact_unlock_next", None) or request.query_params.get("next")
+            if path.endswith("/unlock")
+            else path
+        )
+        if candidate == path and request.url.query:
+            candidate += "?" + request.url.query
+        next_path = safe_return_path(candidate, challenge.share_id) or ""
     response = HTMLResponse(
         pages.unlock_page(
             challenge.share_id,
@@ -567,6 +582,7 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
             csrf_token=token,
             base_url=_host_origin(),
             instructions=_instructions(challenge.share_id, "password"),
+            next_path=next_path,
         ),
         status_code=401,
     )
@@ -876,7 +892,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     from app.artifacts.access import role_name
 
     pub = ctx.artifact
-    return {
+    payload: dict[str, Any] = {
         "share_id": pub["share_id"],
         "title": pub["title"],
         "status": pub["status"],
@@ -897,6 +913,20 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,
     }
+    if collection_reader_enabled():
+        from src.repositories import artifact_collections_repo
+
+        collection = artifact_collections_repo().get(ctx.artifact_id)
+        if collection is not None:
+            payload["collection"] = {
+                "home_mode": collection["home_mode"],
+                "index_layout": collection["index_layout"],
+                "revision": collection["revision"],
+                "effective_markdown_url": (
+                    f"/p/{pub['share_id']}?representation=markdown" if collection["home_mode"] == "index" else None
+                ),
+            }
+    return payload
 
 
 def _version_time(value: object) -> str:
@@ -1620,10 +1650,8 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     # Back to the page the reader opened, when it is still inside THIS
     # artifact (the cookie is host-writable, so it is checked against the
     # share id the redeemed code names, never taken on trust).
-    target = (
-        safe_return_path(unquote(request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""), share_id)
-        or f"/p/{share_id}"
-    )
+    return_cookie = request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""
+    target = decode_return_cookie(return_cookie, share_id) or f"/p/{share_id}"
     response = RedirectResponse(target, status_code=302)
     set_reader_cookie(
         response,
@@ -2213,6 +2241,7 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     parts = [
         part
         for part in (
+            _collection_tail(ctx, request, head=head),
             _menu_tail(ctx, request, number),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
@@ -2221,6 +2250,23 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
         if part
     ]
     return b"".join(parts) if parts else None
+
+
+def _collection_tail(ctx: ReaderContext, request: Request, *, head: bool) -> bytes | None:
+    from src.repositories import artifact_collections_repo
+
+    if not collection_reader_enabled():
+        return None
+    parent = resolve_collection_context(request, ctx)
+    home = artifact_collections_repo().get(ctx.artifact_id) if head else None
+    if parent is None and home is None:
+        return None
+    tag = pages.collection_reader_script_tag(
+        str(ctx.artifact["share_id"]),
+        parent=parent,
+        authored_home=home is not None and home.get("home_mode", "authored") == "authored",
+    )
+    return ("\n" + tag).encode("utf-8")
 
 
 def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
@@ -2241,6 +2287,9 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     pub = ctx.artifact
     if pub.get("head_version") is None:
         raise NotFound("this artifact has no live version")
+    index = _collection_index_response(request, ctx)
+    if index is not None:
+        return index
     stream = _open_document(ctx, pub["head_version"], source="page")
     _follow_on_open(ctx, request)
     return _document_response(
@@ -2249,6 +2298,85 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         tail=_tail(ctx, request, pub["head_version"], head=True),
         head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
     )
+
+
+def _collection_index_response(request: Request, ctx: ReaderContext) -> Response | None:
+    if not collection_reader_enabled():
+        return None
+    from app.artifacts.collection_reader import index_url, project_reader_index
+    from src.artifacts.collection_index import index_markdown
+    from src.artifacts.errors import InvalidContent
+    from src.repositories import artifact_collections_repo
+
+    collection, memberships = artifact_collections_repo().index_state(ctx.artifact_id)
+    representations = request.query_params.getlist("representation")
+    representation = representations[0] if representations else "html"
+    if len(representations) > 1 or representation not in {"html", "markdown"}:
+        raise InvalidContent("Use representation html or markdown")
+    if collection is None or collection["home_mode"] != "index":
+        if representations:
+            raise NotFound("this artifact has no effective collection index")
+        return None
+    _require_version_visibility(ctx, int(ctx.artifact["head_version"]))
+    queries = request.query_params.getlist("q")
+    q = queries[0] if queries else ""
+    if len(queries) > 1 or len(q) > 200:
+        raise InvalidContent("Use one filter of at most 200 characters")
+    values = {}
+    for name, default in (("limit", "50"), ("offset", "0")):
+        supplied = request.query_params.getlist(name)
+        value = supplied[0] if supplied else default
+        if len(supplied) > 1 or not re.fullmatch(r"[0-9]{1,6}", value):
+            raise InvalidContent("Use a bounded numeric limit and offset")
+        values[name] = int(value)
+    projection = project_reader_index(
+        request, ctx, collection, memberships, limit=values["limit"], offset=values["offset"], q=q
+    )
+    parent = resolve_collection_context(request, ctx)
+
+    def url(offset: int, mode: str = representation, query: str = q) -> str:
+        return index_url(
+            str(ctx.artifact["share_id"]),
+            limit=values["limit"],
+            offset=offset,
+            representation=mode,
+            parent=parent,
+            q=query,
+        )
+
+    previous = url(max(0, values["offset"] - values["limit"])) if values["offset"] else None
+    following = url(projection["next_offset"]) if projection["next_offset"] is not None else None
+    markdown_url = url(values["offset"], "markdown")
+    if representation == "markdown":
+        body = index_markdown(projection)
+        if previous:
+            body += f"\n[Previous documents](<{previous}>)\n"
+        if following:
+            body += f"\n[Next documents](<{following}>)\n"
+        response: Response = PlainTextResponse(body, media_type="text/markdown; charset=utf-8")
+    else:
+        response = HTMLResponse(
+            pages.collection_index_page(
+                projection,
+                share_id=str(ctx.artifact["share_id"]),
+                previous=previous,
+                following=following,
+                markdown_url=markdown_url,
+                parent=parent,
+                q=q,
+                filter_url=url(0, "html", ""),
+            )
+        )
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = (
+        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
+        "frame-src 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+    )
+    response.headers["cache-control"] = "private, no-store"
+    response.headers["link"] = f'<{markdown_url}>; rel="alternate"; type="text/markdown"'
+    _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
+    _follow_on_open(ctx, request)
+    return response
 
 
 @router.get("/p/{share_id}/cover.{ext}", dependencies=[Depends(_require_host_scope)])
@@ -2262,6 +2390,14 @@ def cover(request: Request, share_id: str, ext: str) -> Response:
     except ReaderChallenge as denied:
         raise NotFound("no such cover") from denied
     data, content_type = _service().cover_bytes(ctx.artifact)
+    if collection_reader_enabled():
+        from src.images.variants import coerce_width, variant_bytes
+
+        widths = request.query_params.getlist("w")
+        width = coerce_width(widths[0]) if len(widths) == 1 else None
+        variant = variant_bytes(data, width) if width is not None else None
+        if variant is not None:
+            data, content_type = variant, "image/webp"
     response = Response(content=data, media_type=content_type)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
@@ -3774,7 +3910,14 @@ def open_action(request: Request, action_id: str, ctx: ReaderContext = _READ) ->
 
 
 @router.post("/p/{share_id}/unlock", dependencies=[Depends(_require_host_scope)])
-def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token: str = Form("")) -> Response:
+def unlock(
+    request: Request,
+    share_id: str,
+    password: str = Form(""),
+    csrf_token: str = Form(""),
+    next_path: str = Query("", alias="next"),
+    next_form: str = Form("", alias="next"),
+) -> Response:
     """Exchange the password for a ``pub_unlock_<share_id>`` cookie (spec §8.3).
 
     Three defences stack here, because this is the one route that lets an
@@ -3817,11 +3960,16 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
 
     charge_password_attempt(request, str(artifact["id"]))
 
+    destination = (
+        safe_return_path(next_form or next_path, share_id) if collection_reader_enabled() else None
+    ) or f"/p/{share_id}"
+    request.state.artifact_unlock_next = destination
+
     if not password_active(artifact):
         # Not locked at all (no password, or one left inert on an
         # instance artifact): nothing to unlock, and saying so is not a leak —
         # /meta already reports `protected`.
-        response = RedirectResponse(f"/p/{share_id}", status_code=303)
+        response = RedirectResponse(destination, status_code=303)
         apply_chrome_headers(response)
         return response
 
@@ -3834,7 +3982,7 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
         raise PasswordChallenge(share_id=share_id, error="That password was not accepted.")
 
     epoch = int(artifact.get("password_epoch") or 0)
-    response = RedirectResponse(f"/p/{share_id}", status_code=303)
+    response = RedirectResponse(destination, status_code=303)
     # Path=/ (a __Host- cookie may carry no other path); the name is per share,
     # so several unlocked artifacts still coexist.
     set_reader_cookie(

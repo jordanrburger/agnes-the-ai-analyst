@@ -253,6 +253,7 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
 
 
 def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
+    from src.artifacts.collections import reader_enabled
     from src.artifacts.collections import service as collections_service
     from src.artifacts.pages import ArtifactPagesService
 
@@ -274,16 +275,34 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         )
     collections = collections_service()
     is_collection = collections.repo.get(aid) is not None
-    members, partial = collections.list_members(user=user, artifact_id=aid) if is_collection else ([], False)
+    members, partial = (
+        collections.list_members(user=user, artifact_id=aid) if is_collection and not reader_enabled() else ([], False)
+    )
+    reader_context = {}
+    if is_collection and reader_enabled():
+        projection = collections.knowledge_index(user=user, artifact_id=aid)
+        members = [item for group in projection["groups"] for item in group["items"]]
+        partial = projection["partial"]
+        reader_context = {
+            "home_mode": projection["home_mode"],
+            "index_layout": projection["index_layout"],
+            "revision": projection["revision"],
+            "index_error": projection.get("index_error"),
+            "next_offset": projection["next_offset"],
+            "index_mcp": f'artifact_collection_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
+            "index_cli": f"agnes artifact collection index {aid} --markdown --offset 0",
+        }
     return {
         "pages": page_items,
         "collection": {
+            **reader_context,
             "is_collection": is_collection,
             "partial": partial,
             "members": [
                 {
                     "id": member["id"],
                     "title": member["title"],
+                    **({"url": member.get("url"), "group_label": member.get("group_label")} if reader_context else {}),
                     "mcp": f"artifact_knowledge(artifact_id={json.dumps(member['id'])})",
                     "cli": f"agnes artifact knowledge {member['id']}",
                 }
@@ -338,11 +357,13 @@ def build(
 
     page_items = (space or {}).get("pages", [])
     collection = (space or {}).get("collection", {"is_collection": False, "partial": False, "members": []})
+    if collection.get("index_mcp"):
+        calls["collection"] = (collection["index_mcp"], collection["index_cli"])
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
         "artifact": artifact_block,
         "pages": {"total": len(page_items), "data": []},
-        "collection": {"is_collection": collection["is_collection"], "partial": collection["partial"], "members": []},
+        "collection": {**collection, "members": []},
         "outline": {**outline_meta, "headings": []},
         "decisions": {"current": [], "superseded_count": superseded},
         "comments": {"scope": listed.get("scope"), "counts": listed.get("counts"), "open": [], "recent": []},
@@ -387,6 +408,8 @@ def build(
             bundle[key][slot] = kept
             if len(kept) < len(items):
                 omit(call, section, len(items) - len(kept), "budget")
+        if collection.get("index_error"):
+            omit("collection", "collection.members", 0, "cap")
         for section in artifact_cuts:
             omit("artifact", section, 1, "truncated")
         if superseded:

@@ -546,6 +546,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
+    "/api/artifacts/{artifact_id}/collection-curation": ("artifact collection curate", "artifact_collection_curate"),
+    "/api/artifacts/{artifact_id}/collection-index": ("artifact collection index", "artifact_collection_index"),
     "/api/artifacts/{artifact_id}/collection": ("artifact collection enable", "artifact_collection_set"),
     "/api/artifacts/{artifact_id}/agent-content-grants": (
         "artifact agent-access list",
@@ -3491,8 +3493,7 @@ _EXEMPT: dict[str, str] = {
         "user's spend."
     ),
     "/api/admin/telemetry/llm-routes": (
-        "admin telemetry, as llm-cost above. CLI surface `agnes admin "
-        "telemetry llm-routes`. No MCP tool."
+        "admin telemetry, as llm-cost above. CLI surface `agnes admin telemetry llm-routes`. No MCP tool."
     ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "

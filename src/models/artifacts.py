@@ -1210,6 +1210,14 @@ class ArtifactPageVersion(Base):
 
 class ArtifactCollection(Base):
     __tablename__ = "artifact_collections"
+    __table_args__ = (
+        CheckConstraint("home_mode IN ('authored', 'index')", name="ck_artifact_collections_home_mode"),
+        CheckConstraint("index_layout IN ('cards', 'list')", name="ck_artifact_collections_index_layout"),
+        CheckConstraint("revision >= 0", name="ck_artifact_collections_revision"),
+    )
+    home_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'authored'"))
+    index_layout: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'cards'"))
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
     created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
@@ -1228,6 +1236,7 @@ class ArtifactCollectionMember(Base):
     member_artifact_id: Mapped[str] = mapped_column(
         String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True
     )
+    group_label: Mapped[str | None] = mapped_column(String(200), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

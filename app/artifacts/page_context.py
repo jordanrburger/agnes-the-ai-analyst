@@ -203,6 +203,8 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         data_settings=_data_settings(svc, pub, level),
         people=_people(svc, pub["id"]),
     )
+    from src.artifacts.collections import reader_enabled
+
     knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
     is_collection = False
     has_pages = False
@@ -216,6 +218,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
     entry = edit_entry(request.app, user, pub, level)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        "collection_reader_enabled": reader_enabled(),
         "is_collection": is_collection,
         "has_pages": has_pages,
         "level": level,

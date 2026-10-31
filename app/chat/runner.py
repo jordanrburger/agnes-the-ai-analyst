@@ -311,6 +311,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agnes_data_app_refresh",
         "artifact_access_requests",
         "artifact_agent_content_grants",
+        "artifact_collection_curation",
+        "artifact_collection_index",
         "artifact_collection_members",
         "artifact_collections",
         "artifact_comment_get",

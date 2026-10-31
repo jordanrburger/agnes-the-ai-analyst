@@ -5252,7 +5252,94 @@ REST uses `/api/artifacts/{id}/collection`, `/collection-members` and
 uses Postgres-only collection and membership rows; disabling a collection
 requires removing its members first.
 
+#### Published collection reader
+
+The nested `artifact_collection_reader` rollout switch adds authored or
+automatic collection homepages. Existing collections remain authored, with
+unchanged document identities, source versions and grants. The automatic
+index uses current membership and current accessible metadata, not a stored
+audience-specific version. Numbered versions, raw content, source and exports
+retain the authored document contract.
+
+Collection curation changes mode, cards/list layout, flat groups and order
+atomically. Clients send both the current revision and collection incarnation;
+a stale client or an incomplete membership view receives a conflict instead
+of replacing another editor's organization or deleting unseen members.
+Legacy membership mutations invalidate the same revision. Grouping happens
+after per-member authorization; inaccessible members do not expose their
+titles, identifiers, covers, group names or positions.
+
+Published member links may carry a collection share identifier as optional
+navigation context. The reader first authorizes the member normally, then
+checks the collection through reader-host access policy and verifies current
+direct membership. Invalid optional context leaves the authorized standalone
+document available without protected parent metadata. The context never
+supplies member permissions or a password grant. Return navigation works
+independently of the optional reader menu.
+
+Ordinary same-reader-host artifact anchors in an authored collection homepage
+gain this context without exposing a reader-private member list to author
+code. Arbitrary JavaScript navigation is outside that anchor enhancement.
+Keep the existing opaque sandbox, author/live-data gates and immutable source
+bytes. A separate effective index read provides current accessible membership
+to agents as Markdown; it is not an authored version export.
+
+The first release preserves many-to-many collection membership and permits a
+collection as a member, while following one return context at a time. It does
+not recursively expand members or assign a permanent parent. Existing
+Artifact Pages keep their identity and editing lifecycle; their published
+reader navigation is a separate extension.
+
+The curation contract is `GET`/`PUT /api/artifacts/{id}/collection-curation`.
+Read `revision` and `incarnation`, then supply `base_revision` and
+`base_incarnation` with the complete ordered member array when saving.
+The incarnation distinguishes a newly enabled collection from a previously
+disabled one, even when its numeric revision starts again. Curation and the
+effective index support at most 1,000 source memberships. Oversized curation
+writes are rejected; reading an oversized index receives an explicit
+`collection_index_too_large` conflict rather than a silently truncated
+overview. Legacy membership operations retain their existing contract.
+
+`GET /api/artifacts/{id}/collection-index` returns the caller's effective
+index as JSON or with `representation=markdown`. Visible pagination uses
+`limit` from 1 to 100 and `offset`, with `next_offset` when more remain.
+The CLI exposes `artifact collection curation`, `curate` and `index`; MCP
+exposes `artifact_collection_curation`, `artifact_collection_curate` and
+`artifact_collection_index`. The knowledge bundle advertises the effective
+index read separately from continuation.
+
+The optional `q` value filters current accessible titles, summaries and group
+labels before pagination, using all supplied terms with case and diacritic
+folding. It is limited to 200 characters. The CLI accepts it as the optional
+positional query after the artifact reference; MCP and REST use `q`. It does
+not search member bodies or replace the separate organization-wide search.
+
+On the reader host, an index-mode homepage also supports
+`/p/{share_id}?representation=markdown`, under the same reader authentication
+and member checks as its HTML. This is separate from the main-origin API's
+caller policy. An authored homepage does not expose that effective-index
+representation. Normal source and export routes retain authored content.
+Contextual member links can carry bounded collection position and pagination
+hints; they control only the verified return location, never authorization.
+
+Reader cover requests support allowlisted 480/960-pixel WebP variants when
+the collection reader rollout is enabled. Authorization precedes both source
+and cached-variant reads. Invalid widths and rollout-off requests preserve
+the original cover response.
+
 ### Knowledge bundle
+
+An oversized legacy collection does not block the rest of its knowledge
+bundle. `collection.index_error="collection_index_too_large"` marks the
+unavailable effective index; the bundle retains other content/history and a
+bounded, independently authorized member preview. The preview examines at
+most 1000 membership rows and includes at most 100 readable members before
+the normal knowledge-size budget. `partial=true` and a `collection.members`
+cap omission make this incomplete state explicit; its count of zero means
+unquantified omission, not zero omitted members. Effective index reads still
+refuse collections above the supported cap. Read selected preview members
+normally; do not retry the unsupported index or remove members automatically.
+
 
 Behind the rollout switch `artifact_knowledge_spaces` (off by default; the
 switch also gates the later "artifacts as knowledge spaces" features). One

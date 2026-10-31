@@ -59,12 +59,15 @@ artifact is still instance-only.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import secrets as _secrets
+import zlib
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import Request
 
@@ -97,9 +100,8 @@ HANDOFF_NONCE_COOKIE = "pub_hs"
 #: falls back to the document itself.
 HANDOFF_RETURN_COOKIE = "pub_hs_next"
 
-#: Upper bound on a return path. Real reader URLs are short; the cap keeps a
-#: planted cookie from carrying anything bulky into a ``Location`` header.
-RETURN_PATH_MAX_LENGTH = 512
+RETURN_PATH_MAX_LENGTH = 8192
+RETURN_COOKIE_MAX_LENGTH = 3500
 
 #: One path segment below ``/p/<share>``: unreserved characters only, so no
 #: percent-encoding (``%2e%2e``), backslash, ``:``, ``@`` or whitespace.
@@ -120,6 +122,8 @@ def safe_return_path(value: str | None, share_id: str) -> str | None:
     """
     if not value or not share_id or len(value) > RETURN_PATH_MAX_LENGTH:
         return None
+    if len(value.partition("?")[0]) > 512:
+        return None
     base = f"/p/{share_id}"
     if not value.startswith(base):
         return None
@@ -136,6 +140,41 @@ def safe_return_path(value: str | None, share_id: str) -> str | None:
             if segment in (".", "..") or not _RETURN_SEGMENT_RE.fullmatch(segment):
                 return None
     return value
+
+
+def encode_return_cookie(value: str, share_id: str) -> str | None:
+    if safe_return_path(value, share_id) is None:
+        return None
+    if len(value) <= 512:
+        return quote(value, safe="")
+    try:
+        compressed = zlib.compress(value.encode("ascii"), level=9)
+    except UnicodeError:
+        return None
+    encoded = "z." + base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
+    return encoded if len(encoded) <= RETURN_COOKIE_MAX_LENGTH else None
+
+
+def decode_return_cookie(value: str, share_id: str) -> str | None:
+    if len(value) > RETURN_COOKIE_MAX_LENGTH:
+        return None
+    if not value.startswith("z."):
+        return safe_return_path(unquote(value), share_id)
+    try:
+        payload = value[2:]
+        compressed = base64.b64decode(payload + "=" * (-len(payload) % 4), altchars=b"-_", validate=True)
+        inflater = zlib.decompressobj()
+        decoded = inflater.decompress(compressed, RETURN_PATH_MAX_LENGTH + 1)
+        if (
+            len(decoded) > RETURN_PATH_MAX_LENGTH
+            or not inflater.eof
+            or inflater.unconsumed_tail
+            or inflater.unused_data
+        ):
+            return None
+        return safe_return_path(decoded.decode("ascii"), share_id)
+    except (binascii.Error, ValueError, UnicodeError, zlib.error):
+        return None
 
 
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
@@ -887,7 +926,7 @@ def charge_password_attempt(request: Request, artifact_id: str) -> None:
         )
 
 
-def _password_satisfied(request: Request, artifact: dict) -> bool:
+def _password_satisfied(request: Request, artifact: dict, *, allow_header: bool = True) -> bool:
     """Whether this request carries valid proof of the password."""
     from src.artifacts.secrets import verify_secret
 
@@ -895,7 +934,7 @@ def _password_satisfied(request: Request, artifact: dict) -> bool:
     cookie = request.cookies.get(cookie_name(request, unlock_cookie_name(artifact["share_id"])))
     if cookie and read_unlock_cookie(cookie, artifact["share_id"], epoch):
         return True
-    supplied = request.headers.get(PASSWORD_HEADER) or ""
+    supplied = (request.headers.get(PASSWORD_HEADER) or "") if allow_header else ""
     if not supplied:
         return False
     charge_password_attempt(request, str(artifact["id"]))
@@ -911,7 +950,15 @@ def _handoff_location(share_id: str, nonce: str) -> str:
     return f"{base}/artifacts/handoff?share={quote(share_id, safe='')}&n={nonce_hash(nonce)}"
 
 
-def resolve_reader_context(request: Request, share_id: str, *, need: str = "read") -> ReaderContext:
+def resolve_reader_context(
+    request: Request,
+    share_id: str,
+    *,
+    need: str = "read",
+    allow_password_header: bool = True,
+    prefetched_artifact: dict | None = None,
+    prefetched_credentials: _Credentials | None = None,
+) -> ReaderContext:
     """The caller's standing on one artifact, or a challenge/404.
 
     ``need="meta"`` waives the password gate (metadata is readable while
@@ -924,15 +971,15 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     if request.method in _MUTATING:
         require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 
-    artifact = artifacts_repo().get_by_share_id(share_id)
-    if artifact is None or artifact.get("status") == "trashed":
+    artifact = prefetched_artifact if prefetched_artifact is not None else artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
         # Trashed reads as gone on the reader side: the link is what a reader
         # holds, and "in the bin" is the owner's business, not the link's.
         raise NotFound("no such artifact")
 
     config = artifacts_config()
     external_denied = config.get("external_access") == "deny"
-    credentials = _credentials(request, artifact)
+    credentials = prefetched_credentials if prefetched_credentials is not None else _credentials(request, artifact)
     if credentials.read_only and request.method in _MUTATING:
         raise view_as_read_only_error()
 
@@ -964,7 +1011,9 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     # Password gate. Editors (manage-and-above) bypass it (spec §8.3).
     unlocked = True
     if password_active(artifact) and need != "meta":
-        if at_least(credentials.level, "manage") or _password_satisfied(request, artifact):
+        if at_least(credentials.level, "manage") or _password_satisfied(
+            request, artifact, allow_header=allow_password_header
+        ):
             unlocked = True
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
@@ -978,6 +1027,95 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         binding=credentials.binding,
         user=credentials.user,
     )
+
+
+def resolve_collection_members(
+    request: Request,
+    parent: ReaderContext,
+    artifacts: dict[str, dict],
+    *,
+    repo: Any,
+) -> dict[str, ReaderContext]:
+    from app.artifacts.access import effective_levels, human_id
+    from app.instance_config import artifacts_config
+    from src.artifacts.errors import ArtifactError
+
+    user = parent.user
+    levels = effective_levels(_without_admin(user), artifacts, repo=repo) if user is not None else {}
+    external_allowed = artifacts_config().get("external_access") != "deny"
+    resolved = {}
+    for key, artifact in artifacts.items():
+        level = levels.get(key)
+        if user is not None:
+            if level is None and artifact.get("visibility") == "public" and external_allowed:
+                level = "read"
+            if level is None:
+                continue
+        credentials = _Credentials(
+            actor={"id": human_id(user), "level": level} if user is not None else None,
+            level=level,
+            user=user,
+            read_only=parent.read_only,
+            binding=parent.binding,
+        )
+        try:
+            resolved[key] = resolve_reader_context(
+                request,
+                str(artifact["share_id"]),
+                allow_password_header=False,
+                prefetched_artifact=artifact,
+                prefetched_credentials=credentials,
+            )
+        except (ReaderChallenge, ArtifactError):
+            continue
+    return resolved
+
+
+def collection_reader_enabled() -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_collection_reader"))
+    except KeyError:
+        return False
+
+
+def resolve_collection_context(request: Request, member: ReaderContext) -> dict[str, str] | None:
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifact_collections_repo, artifacts_repo
+
+    if not collection_reader_enabled():
+        return None
+    values = request.query_params.getlist("collection")
+    if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", values[0]):
+        return None
+    if values[0] == str(member.artifact["share_id"]):
+        return None
+    try:
+        parent = resolve_reader_context(request, values[0], allow_password_header=False)
+    except (ReaderChallenge, ArtifactError):
+        return None
+    if parent.artifact.get("head_version") is None:
+        return None
+    version = artifacts_repo().get_version(parent.artifact_id, int(parent.artifact["head_version"]))
+    if version is None or version.get("state") != "live":
+        return None
+    repo = artifact_collections_repo()
+    if repo.get(parent.artifact_id) is None or not repo.has_member(parent.artifact_id, member.artifact_id):
+        return None
+    result = {"share_id": str(parent.artifact["share_id"]), "title": str(parent.artifact.get("title") or "Collection")}
+    positions = request.query_params.getlist("collection_position")
+    if len(positions) == 1 and re.fullmatch(r"[0-9]{1,8}", positions[0]) and int(positions[0]) <= 10000000:
+        result["position"] = str(int(positions[0]))
+    for name, maximum in (("offset", 100000), ("limit", 100)):
+        values = request.query_params.getlist("collection_" + name)
+        minimum = 1 if name == "limit" else 0
+        if len(values) == 1 and re.fullmatch(r"[0-9]{1,6}", values[0]) and minimum <= int(values[0]) <= maximum:
+            result[name] = str(int(values[0]))
+    queries = request.query_params.getlist("collection_q")
+    if len(queries) == 1 and len(queries[0]) <= 200:
+        result["q"] = queries[0]
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1386,7 +1524,6 @@ def csrf_ok(request: Request, supplied: str) -> bool:
 
 
 __all__ = [
-    "AccessRequestable",
     "CSRF_COOKIE",
     "CSRF_FIELD",
     "DATA_TOKEN_TTL_SECONDS",
@@ -1398,6 +1535,7 @@ __all__ = [
     "UNLOCK_COOKIE_PREFIX",
     "UNLOCK_PER_ARTIFACT_PER_HOUR",
     "VIEWER_COOKIE",
+    "AccessRequestable",
     "DataContext",
     "HandoffRequired",
     "HandoffUnavailable",

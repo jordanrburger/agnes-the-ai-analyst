@@ -319,14 +319,14 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 A page within an Artifact, with a stable identity and its own version history. Pages share the Artifact's access rules; its original document is the Home Page.
 
 **Artifact Collection**:
-A set of independently shared Artifacts introduced by a Home Page with its own content and links. An Artifact may belong to several Artifact Collections; membership grants no access to the other Artifacts.
+A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to the other Artifacts.
 Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
 
 **Home Page**:
-The introductory page of an Artifact or Artifact Collection. Existing Artifact links and document history continue to identify its Home Page.
+The introductory page of an Artifact or Artifact Collection. A collection can show a current overview of its available members or its authored document. The authored document keeps its own version history; the current member overview does not reconstruct historical membership.
 
 **Artifact**:
-A shared knowledge space published at a stable link, with an HTML or Markdown Home Page, optional Markdown Pages, versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+A self-contained document published at a stable link, with a presentation for people and a Markdown representation for agents, versions, sharing levels and comments. Optional Markdown Pages belong to the Artifact and share its access rules. Artifacts can connect through Artifact Collections while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Current version**:
