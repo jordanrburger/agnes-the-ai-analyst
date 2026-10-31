@@ -3433,6 +3433,25 @@ CATALOG: dict[str, AuditEvent] = {
     # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
+    "artifact.collection.set": AuditEvent("artifact.collection.set", "mutation", "Artifact Collection status changed."),
+    "artifact.collection.member.add": AuditEvent(
+        "artifact.collection.member.add", "mutation", "An artifact was added to a collection."
+    ),
+    "artifact.collection.member.remove": AuditEvent(
+        "artifact.collection.member.remove", "mutation", "An artifact was removed from a collection."
+    ),
+    "artifact.page.create": AuditEvent("artifact.page.create", "mutation", "An artifact page was created."),
+    "artifact.page.version.create": AuditEvent(
+        "artifact.page.version.create", "mutation", "An artifact page version was published."
+    ),
+    "artifact.page.trash": AuditEvent("artifact.page.trash", "mutation", "An artifact page was moved to the bin."),
+    "artifact.page.restore": AuditEvent("artifact.page.restore", "mutation", "An artifact page was restored."),
+    "artifact.agent_content.grant": AuditEvent(
+        "artifact.agent_content.grant", "mutation", "An artifact owner granted an agent content editing access."
+    ),
+    "artifact.agent_content.revoke": AuditEvent(
+        "artifact.agent_content.revoke", "mutation", "An artifact owner revoked an agent content editing access."
+    ),
     "artifact.create": AuditEvent("artifact.create", "mutation", "An artifact was created (version 1 submitted)."),
     "artifact.version.submit": AuditEvent(
         "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."

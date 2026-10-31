@@ -47,9 +47,9 @@ from app.auth.access import (
     can_user_access_collection,
     can_user_edit_collection,
     collection_edit_refusal,
-    is_unrestricted_admin,
     is_user_admin,
     require_collection_edit,
+    unrestricted_admin_reaches,
 )
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope, require_collection_read
@@ -983,9 +983,10 @@ def update_collection(
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     row = file_corpora_repo().get(collection_id)
-    if not row or not (is_unrestricted_admin(user) or can_user_access_collection(user, collection_id)):
+    admin_override = bool(row) and unrestricted_admin_reaches(user, row.get("created_by"))
+    if not row or not (admin_override or can_user_access_collection(user, collection_id)):
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
+    if not admin_override and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     managing = source_managing_connection(collection_id)
@@ -1092,12 +1093,17 @@ async def delete_collection(
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     row = file_corpora_repo().get(collection_id)
-    if not row or not (is_unrestricted_admin(user) or can_user_access_collection(user, collection_id)):
+    admin_override = bool(row) and unrestricted_admin_reaches(user, row.get("created_by"))
+    if not row or not (admin_override or can_user_access_collection(user, collection_id)):
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
+    if not admin_override and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
     _schedule_derived_purge(collection_id)
     file_corpora_repo().soft_delete(collection_id)
+    resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     logger.info("collection deleted id=%s by=%s", collection_id, user.get("email"))
 
 

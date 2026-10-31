@@ -1918,7 +1918,15 @@ async def save_session_file_as_artefact(
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(body.path)
     cfg = _chat_config(request)
-    if _files_source(cfg) == "engine":
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        name = rel.rsplit("/", 1)[-1]
+        if classify(name) is None:
+            raise _unsupported_type_415(name)
+        if upload.stat().st_size > MAX_UPLOAD_BYTES:
+            raise over_ceiling
+        data = await asyncio.to_thread(upload.read_bytes)
+    elif _files_source(cfg) == "engine":
         name = rel.rsplit("/", 1)[-1]
         # Classify before spending the engine round-trip.
         if classify(name) is None:
@@ -2021,7 +2029,18 @@ async def publish_session_file(
     cfg = _chat_config(request)
     max_bytes = artifacts_limits()["max_html_bytes"]
 
-    if _files_source(cfg) == "engine":
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        name = rel.rsplit("/", 1)[-1]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in _PUBLISHABLE_EXTS:
+            raise _unsupported_type_415(name)
+        if upload.stat().st_size > max_bytes:
+            raise HTTPException(
+                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+            )
+        data = await asyncio.to_thread(upload.read_bytes)
+    elif _files_source(cfg) == "engine":
         name = rel.rsplit("/", 1)[-1]
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         if ext not in _PUBLISHABLE_EXTS:

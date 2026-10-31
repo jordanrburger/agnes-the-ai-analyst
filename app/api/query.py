@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, TypeAdapter, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from app.api import app_query_cache
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 
 # Imported at module level so tests can monkeypatch via
@@ -31,7 +32,6 @@ from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
-from app.api import app_query_cache
 from app.instance_config import get_value
 from app.serialization import AgnesJSONResponse
 from connectors.bigquery.access import (
@@ -73,7 +73,6 @@ from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
-from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -89,6 +88,8 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.request_memo import request_memo
+from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
@@ -3204,7 +3205,8 @@ def _serialized_query_response(
     cancellation: QueryCancellation,
 ) -> AgnesJSONResponse:
     adapter = _query_response_adapter()
-    body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
+    with request_memo():
+        body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
     return AgnesJSONResponse(adapter.dump_python(body, mode="json", by_alias=True))
 
 

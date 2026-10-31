@@ -30,6 +30,14 @@ _PER_TYPE_COLUMN: Dict[str, str] = {
     "recipe": "resource_id_recipe",
 }
 
+_PER_TYPE_TARGET_TABLE: Dict[str, str] = {
+    "table": "table_registry",
+    "data_package": "data_packages",
+    "memory_domain": "memory_domains",
+    "memory_item": "memory_items",
+    "recipe": "recipes",
+}
+
 
 class ResourceGrantsPgRepository:
     # `source` rides every read so the Access page can say WHERE a grant came
@@ -533,6 +541,18 @@ class ResourceGrantsPgRepository:
         with self._engine.begin() as own:
             row = own.execute(statement, {"id": grant_id}).first()
         return row is not None
+
+    def missing_resource_ids(self, resource_type: str, resource_ids: List[str]) -> set[str]:
+        target = _PER_TYPE_TARGET_TABLE.get(resource_type)
+        wanted = set(resource_ids)
+        if target is None or not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(f"SELECT id FROM {target} WHERE id = ANY(:ids)"),
+                {"ids": sorted(wanted)},
+            ).scalars()
+            return wanted - set(found)
 
     def delete_by_resource(
         self,

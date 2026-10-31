@@ -2387,6 +2387,14 @@ class TestAdminSessionsSmoke:
     def test_sessions_annotation_write(self, seeded_app_both):
         """PG stores it; the frozen DuckDB backend refuses with a typed 501
         rather than a crash — both are a clean answer, neither is a 500."""
+        if seeded_app_both["backend"] != "duckdb":
+            from src.repositories import usage_repo
+
+            now = datetime.now(UTC)
+            usage_repo().upsert_summary(
+                {"session_file": "d/s.jsonl", "session_id": "s", "username": "d", "started_at": now, "ended_at": now},
+                processor_version=2,
+            )
         r = seeded_app_both["client"].put(
             "/api/admin/sessions/d/s.jsonl/annotation",
             headers=_admin_headers(seeded_app_both),

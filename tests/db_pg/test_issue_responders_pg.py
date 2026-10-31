@@ -61,6 +61,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
             step(row)
         return sender.SendResult(external_id=f"SUP-{len(filed)}")
 
+    real_post_file = sender.post_file
     monkeypatch.setattr(sender, "_post", _no_wire)
     monkeypatch.setattr(sender, "post_file", _file)
     real = switches.switch_value
@@ -92,6 +93,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
         "filed": filed,
         "during_filing": during_filing,
         "picks": picks,
+        "post_file": real_post_file,
         "member": create_access_token("member1", "member@test.com"),
         "coordinator": create_access_token("coord1", "coord@test.com"),
     }
@@ -206,6 +208,59 @@ def test_a_report_reassigned_to_the_tracker_is_sent_and_then_cannot_leave_it(env
     back = _reassign(env, row["id"], admin, to="default", reason="ours after all", version=version + 1)
     assert (back.status_code, back.json()["detail"]["error"]) == (409, "withdraw_not_available")
     assert _get(env, f"/api/issues/{row['id']}", env["coordinator"]).status_code == 404
+
+
+def _sent_contexts(env, monkeypatch) -> list[dict]:
+    import app.services.support_sender as sender
+
+    sent: list[dict] = []
+
+    def _capture(payload, *, op):
+        sent.append(payload["context"])
+        return {"issue_key": f"SUP-{len(sent)}"}
+
+    monkeypatch.setattr(sender, "post_file", env["post_file"])
+    monkeypatch.setattr(sender, "_post", _capture)
+    return sent
+
+
+TRIAGE_LINES = {"triage_responder", "passed_on_by", "passed_on_at", "reported_at"}
+
+
+def test_the_filing_names_who_triage_picked_and_who_passed_the_report_on(env, monkeypatch):
+    import app.services.support_sender as sender
+    from src.repositories import issue_triage_repo
+
+    sent = _sent_contexts(env, monkeypatch)
+
+    env["picks"].responder_id = "support"
+    picked = _triaged(env)
+    assert TRIAGE_LINES & sent[0].keys() == {"triage_responder"}
+    assert sent[0]["triage_responder"] == "Support"
+
+    env["picks"].responder_id = "default"
+    passed = _triaged(env)
+    version = _version(env, passed["id"], env["coordinator"])
+    r = _reassign(env, passed["id"], env["coordinator"], to="support", reason="secret reason", version=version)
+    assert r.status_code == 200, r.text
+
+    lines = {k: v for k, v in sent[1].items() if k in TRIAGE_LINES}
+    moved = issue_triage_repo().list_moves(passed["id"])[-1]["created_at"]
+    reported = repo().get(passed["id"])["created_at"]
+    assert lines == {
+        "triage_responder": "Coordinators",
+        "passed_on_by": "Coordinator",
+        "passed_on_at": moved.astimezone(UTC).isoformat(),
+        "reported_at": reported.astimezone(UTC).isoformat(),
+    }
+    flat = repr(sent)
+    assert "secret reason" not in flat and "fits" not in flat and "@test.com" not in flat
+    assert not {0.9, "0.9"} & set(sent[1].values())
+
+    env["flags"]["issue_triage"] = False
+    report = repo().get(picked["id"])
+    sender.post_file(report)
+    assert TRIAGE_LINES & sent[2].keys() == set()
 
 
 def test_a_filing_in_flight_does_not_link_a_report_reassigned_away(env):

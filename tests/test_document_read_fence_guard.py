@@ -39,6 +39,8 @@ NO_DOCUMENT_TEXT: dict[str, str] = {
     "admin_knowledge_digest_get": "admin only; digest output is LLM-written and ships as a rules file by design",
     "admin_knowledge_packaging_status": "admin only; job counts and timestamps",
     "artifact_knowledge": "an artifact bundle, fenced by fence_knowledge with the artifact notice",
+    "artifact_collection_members": "artifact titles, IDs, status and position; untrusted notice, no document text",
+    "artifact_collections": "collection titles, IDs, status and position; untrusted notice, no document text",
 }
 
 KNOWN_UNFENCED: dict[str, str] = {

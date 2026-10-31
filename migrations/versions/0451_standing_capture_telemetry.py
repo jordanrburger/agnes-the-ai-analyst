@@ -1,7 +1,7 @@
 """standing-instruction capture: ops views fold or leave it out, past usage rows naming its tool are removed
 
-Revision ID: 0450_standing_capture_telemetry
-Revises: 0449_knowledge_repo_capture
+Revision ID: 0451_standing_capture_telemetry
+Revises: 0450_artifact_spaces
 Create Date: 2026-10-30
 """
 
@@ -14,8 +14,8 @@ import sqlalchemy as sa
 from alembic import op
 from alembic.script import ScriptDirectory
 
-revision: str = "0450_standing_capture_telemetry"
-down_revision: str | Sequence[str] | None = "0449_knowledge_repo_capture"
+revision: str = "0451_standing_capture_telemetry"
+down_revision: str | Sequence[str] | None = "0450_artifact_spaces"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

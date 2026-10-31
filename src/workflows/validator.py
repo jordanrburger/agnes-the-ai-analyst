@@ -740,7 +740,7 @@ class _Walk:
             self.error(
                 "unknown_action",
                 f"{path}.call",
-                f"{tool!r} has no action contract; the available ones are listed by 'agnes workflow contracts'",
+                f"{tool!r} has no action contract; the available ones are listed by 'agnes workflow dsl' (MCP workflow_dsl)",
             )
             self.common(body, out, path, scope)
             return out

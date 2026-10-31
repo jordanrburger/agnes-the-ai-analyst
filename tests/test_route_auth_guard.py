@@ -340,6 +340,52 @@ def test_auth_resolves_before_feature_gates():
     )
 
 
+def test_admin_check_resolves_before_feature_gates_on_admin_routes():
+    from app.api.ui_previews import _person
+    from app.auth.access import require_admin
+    from app.auth.dependencies import (
+        get_current_user,
+        reject_keboola_header_credential,
+        require_human_credential,
+        require_person_credential,
+        require_session_token,
+    )
+    from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
+
+    admin_gates = (require_admin, require_super_admin, require_transcript_access, require_audit_log_access)
+    credential_checks = (
+        get_current_user,
+        require_session_token,
+        require_person_credential,
+        require_human_credential,
+        reject_keboola_header_credential,
+        _person,
+    )
+
+    offenders = []
+    for route in _live_api_routes():
+        calls = _resolution_order(route.dependant, [])
+        if not any(call in admin_gates for call in calls):
+            continue
+        for call in calls:
+            if call in admin_gates:
+                break
+            if call in credential_checks:
+                continue
+            name = f"{call.__module__}.{getattr(call, '__qualname__', repr(call))}"
+            if name not in _RESOLVED_BEFORE_AUTH_OK:
+                offenders.append(f"{sorted(route.methods)} {route.path}: {name}")
+                break
+
+    assert not offenders, (
+        f"{len(offenders)} admin route(s) resolve a dependency before the admin check, so a non-admin "
+        "learns that a feature is off instead of getting 403:\n  "
+        + "\n  ".join(sorted(offenders))
+        + "\n\nPut Depends(require_admin) before the gate: first in the route's dependencies, or on an "
+        "admin router whose dependencies start with it."
+    )
+
+
 def test_exempt_has_no_stale_entries():
     """Every _EXEMPT path must still be a live /api/* route.
 

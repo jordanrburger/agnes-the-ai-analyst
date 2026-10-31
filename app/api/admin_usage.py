@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -44,9 +45,11 @@ from connectors.llm.routing import (
     TIERS,
     call_site_defaults,
     context_window,
+    follows_routes,
     resolve_route,
     resolve_target,
     resolve_tier,
+    route_model,
     routing_enabled,
     tier_of,
 )
@@ -227,6 +230,12 @@ def _stream_parquet(cols, rows):
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-5-5")
+
+
+def ask_legacy_model() -> str:
+    return _ASK_MODEL
+
+
 _ASK_ROW_CAP = 1000
 _ASK_TIMEOUT_MS = 30_000
 
@@ -275,11 +284,12 @@ def ask_usage(
         # escaped exception here would surface as an unhandled 500 instead
         # of this endpoint's documented LLM-failure response. t0 is taken
         # after construction so the reported llm_ms stays the API call.
+        model = route_model("admin_ask", "telemetry_ask", legacy_model=ask_legacy_model())
         extractor: AnthropicExtractor
         if vertex:
-            extractor = create_vertex_extractor(_ASK_MODEL)
+            extractor = create_vertex_extractor(model)
         else:
-            extractor = AnthropicExtractor(api_key=api_key, model=_ASK_MODEL)
+            extractor = AnthropicExtractor(api_key=api_key, model=model)
         t0 = time.monotonic()
         with llm_context(workload="admin_ask", purpose="telemetry_ask", user_id=user.get("id")):
             llm_out = extractor.extract_json(
@@ -913,6 +923,10 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
             for target in (routes.get(key), cascades.get(key))
         ):
             codes.append("claude_only_non_claude")
+        if not follows_routes(*_split_route_key(key)):
+            codes.append("route_not_followed")
+        elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
+            codes.append("cascade_not_followed")
         found[key] = codes
     return found
 
@@ -948,8 +962,15 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
     for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
         legacy_model, default_tier = call_site_defaults(workload, purpose)
         decision = resolve_route(
-            workload, purpose, ai_config=ai, enabled=enabled, legacy_model=legacy_model, default_tier=default_tier
+            workload,
+            purpose,
+            ai_config=ai,
+            enabled=enabled and follows_routes(workload, purpose),
+            legacy_model=legacy_model,
+            default_tier=default_tier,
         )
+        if workload in CLAUDE_ONLY_WORKLOADS and decision.cascade_model is not None:
+            decision = replace(decision, cascade_model=None)
         warnings = list(row["warnings"])
         observed = list(row["models"])
         checked = list(dict.fromkeys([decision.model, *observed]))

@@ -14220,6 +14220,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/agent-content-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Grants */
+        get: operations["list_grants_api_artifacts__artifact_id__agent_content_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/agent-content-grants/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Grant Content Access */
+        put: operations["grant_content_access_api_artifacts__artifact_id__agent_content_grants__agent_id__put"];
+        post?: never;
+        /** Revoke Content Access */
+        delete: operations["revoke_content_access_api_artifacts__artifact_id__agent_content_grants__agent_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/ask-context": {
         parameters: {
             query?: never;
@@ -14280,6 +14315,75 @@ export interface paths {
          *     ``409 code_review_in_progress`` while one is running).
          */
         post: operations["rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/collection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Collection */
+        put: operations["set_collection_api_artifacts__artifact_id__collection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/collection-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Collection Members */
+        get: operations["list_collection_members_api_artifacts__artifact_id__collection_members_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/collection-members/{member_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Collection Member */
+        put: operations["put_collection_member_api_artifacts__artifact_id__collection_members__member_id__put"];
+        post?: never;
+        /** Remove Collection Member */
+        delete: operations["remove_collection_member_api_artifacts__artifact_id__collection_members__member_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Artifact Collections */
+        get: operations["list_artifact_collections_api_artifacts__artifact_id__collections_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -14821,6 +14925,94 @@ export interface paths {
         get: operations["get_artifact_page_context_api_artifacts__artifact_id__page_context_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Pages */
+        get: operations["list_pages_api_artifacts__artifact_id__pages_get"];
+        put?: never;
+        /** Create Page */
+        post: operations["create_page_api_artifacts__artifact_id__pages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages/{page_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Page */
+        get: operations["get_page_api_artifacts__artifact_id__pages__page_id__get"];
+        put?: never;
+        post?: never;
+        /** Trash Page */
+        delete: operations["trash_page_api_artifacts__artifact_id__pages__page_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages/{page_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Page */
+        get: operations["read_page_api_artifacts__artifact_id__pages__page_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages/{page_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Page */
+        post: operations["restore_page_api_artifacts__artifact_id__pages__page_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/pages/{page_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Page Versions */
+        get: operations["list_page_versions_api_artifacts__artifact_id__pages__page_id__versions_get"];
+        put?: never;
+        /** Publish Page */
+        post: operations["publish_page_api_artifacts__artifact_id__pages__page_id__versions_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24500,9 +24692,18 @@ export interface paths {
          *     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
          *     proposal whose item is already retired closes as applied without changing it.
          *
-         *     A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
-         *     answers `409 skill_apply_unavailable` until skill checks and apply land, and `404 proposal_not_found` while the
-         *     `session_analysis_skill_proposals` switch is off.
+         *     A skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is
+         *     published to the Store as an organisation skill (listed for everyone once the Store's review approves it) and
+         *     installed for `groups`, an update to a Store skill becomes
+         *     a pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;
+         *     the proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks
+         *     and apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before
+         *     any check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a
+         *     run failed), `409 skill_check_failed` when a check got
+         *     worse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409
+         *     skill_target_pending` while the Store skill it updates has a version under review, and `422
+         *     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
+         *     proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -24548,7 +24749,8 @@ export interface paths {
         put?: never;
         /**
          * Request Memory Proposal Evaluation
-         * @description Queue an unverified or verified memory proposal so the next check tick evaluates it again.
+         * @description Queue an unverified or verified memory proposal, or a skill proposal while skill checks and apply are on, so
+         *     the next check tick evaluates it again.
          */
         post: operations["request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post"];
         delete?: never;
@@ -36935,6 +37137,25 @@ export interface components {
             /** Suggestions */
             suggestions: string[];
         };
+        /** AgentContentGrant */
+        AgentContentGrant: {
+            /** Agent Id */
+            agent_id: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Granted By */
+            granted_by: string;
+        };
+        /** AgentContentGrants */
+        AgentContentGrants: {
+            /** Data */
+            data: components["schemas"]["AgentContentGrant"][];
+        };
         /** AgentFindingQualification */
         AgentFindingQualification: {
             /**
@@ -39388,6 +39609,26 @@ export interface components {
             /** Head Version */
             head_version?: number | null;
         };
+        /** ArtifactKnowledgeCollection */
+        ArtifactKnowledgeCollection: {
+            /** Is Collection */
+            is_collection: boolean;
+            /** Members */
+            members: components["schemas"]["ArtifactKnowledgeCollectionMember"][];
+            /** Partial */
+            partial: boolean;
+        };
+        /** ArtifactKnowledgeCollectionMember */
+        ArtifactKnowledgeCollectionMember: {
+            /** Cli */
+            cli: string;
+            /** Id */
+            id: string;
+            /** Mcp */
+            mcp: string;
+            /** Title */
+            title: string;
+        };
         /** ArtifactKnowledgeComment */
         ArtifactKnowledgeComment: {
             /** Addressed In Version */
@@ -39514,6 +39755,26 @@ export interface components {
             /** Version */
             version?: number | null;
         };
+        /** ArtifactKnowledgePage */
+        ArtifactKnowledgePage: {
+            /** Cli */
+            cli: string;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Mcp */
+            mcp: string;
+            /** Title */
+            title: string;
+        };
+        /** ArtifactKnowledgePages */
+        ArtifactKnowledgePages: {
+            /** Data */
+            data: components["schemas"]["ArtifactKnowledgePage"][];
+            /** Total */
+            total: number;
+        };
         /** ArtifactKnowledgeQuery */
         ArtifactKnowledgeQuery: {
             /** Description */
@@ -39538,6 +39799,7 @@ export interface components {
         ArtifactKnowledgeResponse: {
             artifact: components["schemas"]["ArtifactKnowledgeArtifact"];
             as_of: components["schemas"]["ArtifactKnowledgeAsOf"];
+            collection: components["schemas"]["ArtifactKnowledgeCollection"];
             comments: components["schemas"]["ArtifactKnowledgeComments"];
             decisions: components["schemas"]["ArtifactKnowledgeDecisions"];
             links: components["schemas"]["ArtifactLinksResponse"];
@@ -39547,6 +39809,7 @@ export interface components {
             /** Omitted */
             omitted: components["schemas"]["ArtifactKnowledgeOmitted"][];
             outline: components["schemas"]["ArtifactKnowledgeOutline"];
+            pages: components["schemas"]["ArtifactKnowledgePages"];
             versions: components["schemas"]["ArtifactKnowledgeVersions"];
         };
         /** ArtifactKnowledgeVersion */
@@ -39975,10 +40238,25 @@ export interface components {
              * @description Chat that folds a comment into a new version; Editors on a live artifact only.
              */
             fold_url?: string | null;
+            /**
+             * Has Pages
+             * @default false
+             */
+            has_pages: boolean;
+            /**
+             * Is Collection
+             * @default false
+             */
+            is_collection: boolean;
             /** Is Owner */
             is_owner: boolean;
             /** Is Page Admin */
             is_page_admin: boolean;
+            /**
+             * Knowledge Spaces Enabled
+             * @default false
+             */
+            knowledge_spaces_enabled: boolean;
             /**
              * Level
              * @enum {string}
@@ -44359,10 +44637,38 @@ export interface components {
             /** Up To Date As Of */
             up_to_date_as_of?: string | null;
         };
+        /** CollectionItem */
+        CollectionItem: {
+            /** Id */
+            id: string;
+            /** Position */
+            position?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** CollectionItems */
+        CollectionItems: {
+            /** Data */
+            data: components["schemas"]["CollectionItem"][];
+            /**
+             * Partial
+             * @default false
+             */
+            partial: boolean;
+        };
         /** CollectionListOut */
         CollectionListOut: {
             /** Items */
             items: components["schemas"]["CollectionOut"][];
+        };
+        /** CollectionMemberInput */
+        CollectionMemberInput: {
+            /** Position */
+            position?: number | null;
         };
         /** CollectionOut */
         CollectionOut: {
@@ -44476,6 +44782,11 @@ export interface components {
             status_counts: components["schemas"]["CollectionStatusCount"][];
             /** Visibility */
             visibility: string;
+        };
+        /** CollectionSettings */
+        CollectionSettings: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** CollectionStatusCount */
         CollectionStatusCount: {
@@ -57490,6 +57801,11 @@ export interface components {
              * @description The title the approver was looking at; a different current one is `409 statement_changed`.
              */
             expected_title?: string | null;
+            /**
+             * Groups
+             * @description Skill proposals only: the groups a new skill is installed for when it is published to the Store (`everyone` for the whole workspace). Required for a new skill; refused for an update.
+             */
+            groups?: string[] | null;
             /** New Text */
             new_text?: string | null;
             /** Note */
@@ -60457,6 +60773,38 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** PageContent */
+        PageContent: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Content */
+            content: string;
+            /** Next Offset */
+            next_offset?: number | null;
+            /** Offset */
+            offset: number;
+            /** Page Id */
+            page_id: string;
+            /** Representation */
+            representation: string;
+            /** Sha256 */
+            sha256: string;
+            /** Title */
+            title: string;
+            /** Total Chars */
+            total_chars: number;
+            /** Truncated */
+            truncated: boolean;
+            /** Version */
+            version: number;
+        };
+        /** PageCreate */
+        PageCreate: {
+            /** Markdown */
+            markdown: string;
+            /** Title */
+            title: string;
+        };
         /** PageInfo */
         PageInfo: {
             /** Limit */
@@ -60465,6 +60813,62 @@ export interface components {
             offset: number;
             /** Total */
             total: number;
+        };
+        /** PageItem */
+        PageItem: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Latest Version */
+            latest_version?: number | null;
+            /**
+             * Position
+             * @default 0
+             */
+            position: number;
+            /** Title */
+            title: string;
+            /** Trashed At */
+            trashed_at?: string | null;
+        };
+        /** PageList */
+        PageList: {
+            /** Data */
+            data: components["schemas"]["PageItem"][];
+        };
+        /** PagePublish */
+        PagePublish: {
+            /** Base Version */
+            base_version: number;
+            /** Markdown */
+            markdown: string;
+            /** Note */
+            note?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** PageVersion */
+        PageVersion: {
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Title */
+            title: string;
+        };
+        /** PageVersions */
+        PageVersions: {
+            /** Data */
+            data: components["schemas"]["PageVersion"][];
         };
         /** PanelChannel */
         PanelChannel: {
@@ -67768,6 +68172,46 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** SkillAppliedOut */
+        SkillAppliedOut: {
+            /**
+             * Destination
+             * @description store: published to the Store; marketplace_manual: recorded for the curated marketplace's maintainers to apply by hand.
+             * @enum {string}
+             */
+            destination: "store" | "marketplace_manual";
+            /**
+             * Entity Id
+             * @description For store: the Store item the skill was published to or revised.
+             */
+            entity_id?: string | null;
+            /**
+             * Groups
+             * @description For a new Store skill: the groups it is installed for (`everyone` included).
+             */
+            groups?: string[];
+            /**
+             * Groups Failed
+             * @description Groups whose install grant could not be written; an admin adds them on the Access page.
+             */
+            groups_failed?: string[];
+            /** Marketplace Id */
+            marketplace_id?: string | null;
+            /**
+             * Path
+             * @description For marketplace_manual: the SKILL.md path inside the repository.
+             */
+            path?: string | null;
+            /** Plugin */
+            plugin?: string | null;
+            /**
+             * Store Review
+             * @description For store: the Store's own review state of the latest submission, read live (`approved`, `pending_llm`, `blocked_llm`, ...).
+             */
+            store_review?: string | null;
+            /** Version */
+            version?: string | null;
+        };
         /** SkillContributionWeek */
         SkillContributionWeek: {
             /** Label */
@@ -67807,6 +68251,8 @@ export interface components {
         };
         /** SkillProposalOut */
         SkillProposalOut: {
+            /** @description Where an approved skill went. Absent until approved. */
+            applied?: components["schemas"]["SkillAppliedOut"] | null;
             /**
              * Body
              * @description The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.
@@ -104043,6 +104489,145 @@ export interface operations {
             };
         };
     };
+    list_grants_api_artifacts__artifact_id__agent_content_grants_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentContentGrants"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_content_access_api_artifacts__artifact_id__agent_content_grants__agent_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_content_access_api_artifacts__artifact_id__agent_content_grants__agent_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_artifact_ask_context_api_artifacts__artifact_id__ask_context_get: {
         parameters: {
             query?: {
@@ -104166,6 +104751,245 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_collection_api_artifacts__artifact_id__collection_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_collection_members_api_artifacts__artifact_id__collection_members_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionItems"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_collection_member_api_artifacts__artifact_id__collection_members__member_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionMemberInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_collection_member_api_artifacts__artifact_id__collection_members__member_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifact_collections_api_artifacts__artifact_id__collections_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionItems"];
                 };
             };
             /** @description Not authenticated */
@@ -105657,6 +106481,398 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactPageContext"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pages_api_artifacts__artifact_id__pages_get: {
+        parameters: {
+            query?: {
+                include_trashed?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_page_api_artifacts__artifact_id__pages_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_page_api_artifacts__artifact_id__pages__page_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trash_page_api_artifacts__artifact_id__pages__page_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_page_api_artifacts__artifact_id__pages__page_id__content_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageContent"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_page_api_artifacts__artifact_id__pages__page_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_page_versions_api_artifacts__artifact_id__pages__page_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageVersions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_page_api_artifacts__artifact_id__pages__page_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PagePublish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageItem"];
                 };
             };
             /** @description Not authenticated */

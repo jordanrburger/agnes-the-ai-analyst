@@ -5196,6 +5196,62 @@ transcript (`web/src/features/chat/ArtifactDock.tsx` and `useArtifactDock.ts`). 
   can repeat author text, and an image URL sends data out without a click.
   Same-origin and `data:` images still render.
 
+### Agent content editing grants
+
+The human artifact owner can explicitly grant an agent permission to edit
+content with `agnes artifact agent-access grant <artifact> <agent-id>` or
+`artifact_agent_content_grant`. The agent also needs current ordinary read
+access; a content grant never supplies it. It grants no sharing or settings
+authority. Restricted agent credentials cannot grant themselves access.
+List and revoke grants with `agent-access list|revoke` or
+`artifact_agent_content_grants|artifact_agent_content_revoke`. These operations
+are audited and gated by `artifact_knowledge_spaces`.
+
+### Artifact Pages
+
+With `artifact_knowledge_spaces` enabled, an artifact can contain versioned
+Markdown pages. A page belongs to one artifact and shares its permissions:
+Readers read pages, Editors create and publish them, and pages have no separate
+grants. The artifact itself remains its homepage. Page publishing supplies the
+current `base_version`, refusing a stale base instead of overwriting another
+edit. Trashing a page retains its versions; an Editor can restore it and list
+trashed pages.
+
+Page reads are text with character offsets and a `next_offset` when truncated.
+Content and metadata remain untrusted author data. Pages do not execute live
+queries. REST lives under `/api/artifacts/{id}/pages`; MCP provides
+`artifact_page_list`, `artifact_page_get`, `artifact_page_read`,
+`artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
+`artifact_page_restore` and `artifact_page_versions`. Storage is Postgres-only.
+
+### Artifact Collections
+
+With `artifact_knowledge_spaces` enabled, an ordinary artifact can be an
+Artifact Collection: a homepage with its own content, versions, comments and
+sharing, linked to several independently permissioned artifacts. An artifact
+may belong to several Artifact Collections. This is distinct from a Library
+Collection, which contains Documents.
+
+Membership grants no access to the homepage or its members. Editors of the
+homepage can add artifacts they can read, remove membership and set its order.
+Each read checks current access to every member and parent collection. The
+listing returns readable items and a `partial` flag when something is
+unavailable, without exposing unavailable titles, identifiers or contents.
+Initial collections use links, with no live embeds. Authored homepage text is
+shared under the homepage's own permissions.
+
+Grant missing source access explicitly through the source artifact's existing
+Share dialog or access-request flow. Only its owner or an admin can grant it;
+being an Editor of the homepage is insufficient. Removing membership neither
+deletes the member nor revokes a separate grant.
+
+REST uses `/api/artifacts/{id}/collection`, `/collection-members` and
+`/collections`; MCP provides `artifact_collection_set`,
+`artifact_collection_members`, `artifact_collection_member_add`,
+`artifact_collection_member_remove` and `artifact_collections`. The feature
+uses Postgres-only collection and membership rows; disabling a collection
+requires removing its members first.
+
 ### Knowledge bundle
 
 Behind the rollout switch `artifact_knowledge_spaces` (off by default; the

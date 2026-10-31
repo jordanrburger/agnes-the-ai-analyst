@@ -1,6 +1,6 @@
 import { Badge, Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { ListRow, StateView, matchesAllTerms } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import type { OverviewGroup } from './api'
@@ -21,6 +21,7 @@ export interface GroupListProps {
   phone: boolean
   pending: boolean
   failed: string | undefined
+  notice?: ReactNode
 }
 
 export function GroupList({
@@ -37,6 +38,7 @@ export function GroupList({
   phone,
   pending,
   failed,
+  notice,
 }: GroupListProps) {
   const ordered = orderedGroups(groups ?? [])
   const shown = term.trim()
@@ -67,6 +69,7 @@ export function GroupList({
             : undefined
         }
       />
+      {notice}
       <div className="split-view__rows">
         {pending ? (
           <StateView state="loading" message="Loading groups" />

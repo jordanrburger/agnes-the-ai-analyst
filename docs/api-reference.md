@@ -1663,8 +1663,8 @@ window, use `GET /export`.
   when the cascade model has no known price). A row carries
   `warnings` for a configured route that looks wrong: `unseen_purpose`,
   `unknown_model`, `context_window`, `cascade_without_route`,
-  `tier_unset_on_gateway`, `claude_only_non_claude` and
-  `cascade_costs_more`. `model` and `source` are what the routing
+  `tier_unset_on_gateway`, `claude_only_non_claude`, `route_not_followed`,
+  `cascade_not_followed` and `cascade_costs_more`. `model` and `source` are what the routing
   config resolves to, while `observed_models` is what the ledger recorded,
   which can differ where a feature still uses its own model setting.
   Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while
@@ -5189,8 +5189,8 @@ the report, and an admin, also gets its staff-only `triage` block on `GET
 switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
 `agnes issue resolve`, `agnes issue reassign`. MCP (HTTP server only, like
 the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
-`issue_reassign`. See `docs/issue-reporting.md` (Responder
-queues).
+`issue_reassign`, hidden from `tools/list` while responder queues are off.
+See `docs/issue-reporting.md` (Responder queues).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships
@@ -5640,6 +5640,17 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/links — `GET` the artifacts linked to this one: `{related, references, referenced_by}`, each item `{id, title, status, kind, source_version, created_at}`. Only artifacts the caller may read appear; an unreadable or trashed one is omitted entirely.
 - /api/artifacts/{artifact_id}/knowledge — `GET ?max_chars=` (5000-200000, default 30000) the knowledge bundle an agent reads first: `{artifact, outline: {version, representation, total_chars, headings: [{level, text, offset}]}, decisions: {current, superseded_count}, comments: {scope, counts, open, recent}, links, versions: {total, data}, live_data, omitted: [{section, count, reason, mcp, cli}], as_of: {head_version, generated_at}, max_chars}`, all as the caller may see them (Reader). Sections fill in that order until `max_chars`; cut, capped (15 versions, 20 closed comments) and truncated parts are listed in `omitted` with the MCP call and CLI command that read them. `sql` on live data queries for Editors only. Behind the rollout switch `artifact_knowledge_spaces`: `404 artifact_knowledge_spaces_disabled` while it is off. CLI `agnes artifact knowledge`, MCP `artifact_knowledge`. Audited as `artifact.read`.
 - /api/artifacts/{artifact_id}/context — `GET` the one-hop graph `{nodes: [{id, type, title, status, is_center}], edges: [{source, target, kind}]}` over the same authorized relations. `type` is `artifact` or `decision`; a decision node (the artifact's 25 newest) carries `outcome` and `superseded` instead of `status`, and joins by a `decision` edge (artifact to decision) or a `supersedes` edge (newer to older).
+- /api/artifacts/{artifact_id}/pages — `GET ?include_trashed=false` returns `{data: [{id, artifact_id, title, head_version, latest_version, position, trashed_at}]}` under the parent's read permissions; requesting trashed pages requires Editor. `POST {title, markdown}` (Editor) creates a versioned Markdown page, `201` with page metadata. Pages belong to one artifact and share its grants.
+- /api/artifacts/{artifact_id}/pages/{page_id} — `GET` reads page metadata under parent access. `DELETE` (Editor) moves it to the bin, `204`, retaining versions.
+- /api/artifacts/{artifact_id}/pages/{page_id}/content — `GET ?version=&offset=0&limit=40000` returns `{artifact_id, page_id, title, version, representation, sha256, total_chars, offset, truncated, next_offset, content}`. Offsets are characters; limit is 1-200000. Continue at `next_offset` when truncated. Content is untrusted text.
+- /api/artifacts/{artifact_id}/pages/{page_id}/versions — `GET` returns `{data: [...]}` revision history under parent access. `POST {markdown, base_version, title?, note?}` (Editor) publishes a revision and returns updated page metadata; stale bases are refused.
+- /api/artifacts/{artifact_id}/pages/{page_id}/restore — `POST` (Editor) restores a trashed page, `204`. All page routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. MCP: `artifact_page_list`, `artifact_page_get`, `artifact_page_read`, `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`, `artifact_page_restore`, `artifact_page_versions`, hidden while the switch is off. Pages have no separate sharing or live-data execution.
+- /api/artifacts/{artifact_id}/agent-content-grants — `GET` returns `{data: [{artifact_id, agent_id, granted_by, created_at}]}`; human artifact owner only. CLI `agnes artifact agent-access list`; MCP `artifact_agent_content_grants`.
+- /api/artifacts/{artifact_id}/agent-content-grants/{agent_id} — `PUT` explicitly grants content editing and `DELETE` revokes it, both `204`; human artifact owner only. Agent principals and agent PATs cannot grant themselves access. The agent still needs current read access to the artifact; this grant gives no sharing or settings authority. CLI `agnes artifact agent-access grant|revoke`; MCP `artifact_agent_content_grant|artifact_agent_content_revoke`. Postgres-only, behind `artifact_knowledge_spaces`.
+- /api/artifacts/{artifact_id}/collection — `PUT {enabled: bool}` marks an ordinary artifact as an Artifact Collection, or disables that marker; Editor required, `204`. Disable requires an empty collection (`409 invalid_state`). Its content, versions, comments and sharing stay independent of its membership.
+- /api/artifacts/{artifact_id}/collection-members — `GET` (Reader) returns `{data: [{id, title, share_id, status, position}], partial}` in membership order. Only independently readable members appear; `partial: true` indicates unavailable members without disclosing their identities or titles.
+- /api/artifacts/{artifact_id}/collection-members/{member_id} — `PUT {position?: int|null}` (Editor on the Artifact Collection and independent read access to the member) adds or updates membership, `204`. Omitted position appends a new member or preserves an existing member's position; an explicit position is nonnegative. Self-membership is refused. `DELETE` (Editor on the Artifact Collection) removes membership idempotently, `204`, without deleting the member or changing grants.
+- /api/artifacts/{artifact_id}/collections — `GET` (Reader on the artifact) returns `{data: [{id, title, share_id, status, position}], partial}` for readable Artifact Collections containing it. The artifact can belong to several. These collection routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. Membership never grants access: use the existing source artifact sharing or access-request flow for an explicit grant by its owner or an admin. MCP: `artifact_collection_set`, `artifact_collection_members`, `artifact_collection_member_add`, `artifact_collection_member_remove`, `artifact_collections`; hidden while the switch is off. No live embeds.
 - /api/artifacts/{artifact_id}/related — `POST {target}` (artifact id, share id or link) links another artifact as `related`; Editor of this artifact, and the caller must be able to read the target (`404` otherwise). `201 {id, title, status, created}`; `400` for a link to itself.
 - /api/artifacts/{artifact_id}/related/{target_id} — `DELETE` removes the related link between the two (`204`; `404 link_not_found`); Editor of `artifact_id`.
 - /api/artifacts/{artifact_id}/comments/mentionable — `GET ?q=&thread=` the people matching `q` (1-64 characters) who can read `thread` (or a new thread the caller would start): `{data: [{user_id, email, name}]}`. Browser-only type-ahead for the review page's `@` autocomplete.
@@ -5754,7 +5765,9 @@ on by default, and MCP `artifact_update(require_head=True)`) refuses the
 publish with `409 base_not_head` when `base_version` is no longer the
 latest live version (not the pinned head), so an edit built on an earlier
 read never overwrites a publish that landed meanwhile; `require_head:
-false` publishes from an older base on purpose. Every response that returns an
+false` publishes from an older base on purpose. A `base_version` the
+artifact has no published version for is `404 not_found` with either
+setting. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
@@ -5986,14 +5999,19 @@ otherwise — existence itself is not secret here, unlike an artifact).
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,
-description?}`); `POST .../versions` validates and stores a bundle
+description?}`); a `name` is trimmed, and one with no visible character
+answers `422` here, on `PUT /api/design-systems/{ref}` and on fork. `POST .../versions` validates and stores a bundle
 (`src.artifacts.designs.validate_bundle`) — a component's `html`/`css`
 containing `<script>`, an `on*=` handler, `javascript:`, `<iframe>`,
 `<object>` or a CSS `expression()` is refused with `422
 component_executable`, everything else that fails validation is `422
 invalid_bundle` with a `findings` array of JSON Pointers. `POST
 .../{ref}/fork` copies the source's head bundle into a new, independent
-design system (`forked_from: {slug, version}` recorded, immutable).
+design system (`forked_from: {slug, version}` recorded, immutable); a
+fork whose bundle cannot be stored is removed again, so its slug stays free.
+`agnes design-system register` and the MCP `design_system_create` with a
+`bundle` likewise delete the design system they just created when its first
+version is refused.
 Limits (`artifacts.design_systems.*` in `instance.yaml`) cap bytes,
 versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
@@ -6923,7 +6941,11 @@ field ever being non-empty.
   (with `Retry-After`) wherever a session has to be made live, and closes the
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
-- /api/chat/sessions/{chat_id}/title
+- /api/chat/sessions/{chat_id}/title — `PUT {title}` renames the caller's
+  conversation. The title, like the optional `title` of `POST /api/chat/sessions`,
+  is stripped and must be 1 to 200 characters of plain text: line breaks, control
+  and invisible formatting characters (bidi overrides, zero-width spaces) answer
+  `400 invalid_title`.
 - /api/chat/sessions/{chat_id}/turns/cancel — `POST {turn_ids: [1..8 ids]}`
   (`agnes chat stop <chat_id>`), the Stop button for a conversation that may have
   no live socket. Each turn answers `requested` (recorded and signalled, the
@@ -9583,7 +9605,8 @@ it, and anyone else gets `403 widening_needs_admin` and may approve it with
 
 Every proposal summary also carries `evaluation`, the latest memory-check
 evaluation in short (`{status, reason, baseline_rate, candidate_rate,
-finished_at}`, `null` when never evaluated), and `retargeted_from`, the id of
+finished_at}`, `null` when never evaluated, and `null` for a skill proposal
+while `session_analysis_skill_apply` is off), and `retargeted_from`, the id of
 the semantic-layer proposal it was moved over from (`null` otherwise). An
 approval records on the proposal's payload `edited_fields`, the sorted list of
 `title`, `statement`, `entities`, `scope` and `domain_ids` whose approved
@@ -9600,7 +9623,8 @@ was never evaluated. `POST /api/memory/proposals/{proposal_id}/evaluations`
 (no body) puts an `unverified` or `verified` proposal back in the queue and
 answers `202 {proposal_id, status: "drafted"}`; the next check tick (within
 ten minutes) evaluates it again, past the limit the automatic retries keep.
-Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
+A skill proposal can be put back only while `session_analysis_skill_apply` is
+on. Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
 `404 proposal_not_found`, and a curator outside the proposal's domains
 `403 not_a_curator`. The request is audited as
 `memory_check.evaluation_requested`.
@@ -9695,9 +9719,30 @@ only through a renderer that escapes raw HTML) and `target` is `{"kind":
 "new"}` or `{"kind": "update", "source": "marketplace" | "store", "name",
 "marketplace_id", "plugin", "path", "entity_id"}`. A skill proposal has no
 evidence rows and `support_distinct_users` is 0; the conversations behind it
-stay on its finding. It is never checked or auto-applied. A PATCH may reject
-it; an approval answers `409 skill_apply_unavailable` until skill checks and
-apply land. While `session_analysis_skill_proposals` is off the list answers
+stay on its finding. It is never auto-applied. While
+`session_analysis_skill_apply` is off it is not checked, and an approval
+answers `409 skill_apply_unavailable`. With it on, it is checked like a memory
+proposal (rubric checks on the default agent with and without the skill), and
+an admin's approval applies it:
+- a new skill is published to the Store as an organisation skill, listed for
+  everyone once the Store's review approves it, and installed (`required`
+  grant, written through the Access grant path) for the request's `groups`.
+  `everyone` is allowed, and no group is `422 skill_groups_required`. A grant
+  that fails is listed in `skill.applied.groups_failed`;
+- an update to a Store skill passes the Store's safety review first, then
+  becomes a pending Store version (`409 skill_target_pending` while one is
+  under review);
+- an update to a curated-marketplace skill is recorded for its maintainers.
+
+Approval is also refused with `409 skill_checks_running`, `409
+skill_not_checked` (it was never checked; re-run its checks), `409
+skill_check_incomplete` (its last check run did not finish; re-run it), `409
+skill_check_failed`, or `409 skill_store_blocked` (the Store's safety review
+refused it; nothing is created). `groups` on any other approval is `422
+groups_not_applicable`. `skill.applied` then carries `{destination:
+"store" | "marketplace_manual", entity_id, version, groups, groups_failed,
+marketplace_id, plugin, path, store_review}`, with `store_review` read live from the Store.
+While `session_analysis_skill_proposals` is off the list answers
 `404 skill_proposals_disabled` and a skill proposal's `GET` and `PATCH`
 answer `404 proposal_not_found`.
 
@@ -10659,7 +10704,7 @@ With super admin mode on, an admin who is not a super admin cannot act on a prot
 
 - /api/users
 - /api/users/summary
-- /api/users/{user_id}
+- /api/users/{user_id} — `DELETE` (admin) → `204`. `409` for your own account, for the last active admin, and for a person who still owns artifacts (trashed ones included) or design systems: the detail names how many of each, and an admin transfers or deletes them first. The ownership check runs before a `?hard=true` purge stops anything.
 - /api/users/{user_id}/activate
 - /api/users/{user_id}/deactivate
 - /api/users/{user_id}/identity-relink
@@ -11521,17 +11566,17 @@ names, including emoji, remain supported.
 
 Sharing a template goes through `PUT /api/sharing/store_entity/{id}` and follows the agent rule: a non-admin owner's new group (or everyone) is queued for an admin (`202`, `pending_group_ids`), decided at `PATCH /api/admin/share-requests/{id}` (items carry `resource_kind: "template"`), and a decline comes back in `declined`. A template the store approved for everyone shows `everyone` in `group_ids` and removing it makes the template private. `access` on `PUT /api/store/entities/{id}` for an agent template takes the same path.
 
-`POST /api/v1/agents/{agent_id}/template` — owner only, interactive session. Body `{name?, description?, access?: "private"|"everyone", group_ids?: [...]}`; `201` with one template in the list shape. Copies only the role, instructions, tone and greeting, never data, connections, memory, schedules or sharing. The template's Library name is derived from `name` and takes the next free `-2`, `-3`, ... suffix, also when several saves with one name run at once. Refusals: `400 default_agent_not_templatable`, `400 template_description_too_short` / `template_instructions_too_short` (each with the instance's `min`), `403 group_not_shareable`. CLI `agnes agent templates` / `agnes agent save-template`; MCP `agent_templates_list` / `agent_save_template`.
+`POST /api/v1/agents/{agent_id}/template` — owner only, interactive session. Body `{name?, description?, access?: "private"|"everyone", group_ids?: [...]}`; `201` with one template in the list shape. Copies only the role, instructions, tone and greeting, never data, connections, memory, schedules or sharing. The template's Library name is derived from `name` and takes the next free `-2`, `-3`, ... suffix, also when several saves with one name run at once. Refusals: `400 default_agent_not_templatable`, `400 template_description_too_short` / `template_instructions_too_short` (each with the instance's `min`), `403 group_not_shareable`. CLI `agnes agent templates` / `agnes agent save-template`; MCP `agent_templates_list`. MCP `agent_save_template` is listed only to a caller on an interactive session (a session JWT on the SSE transport `/api/mcp`); a PAT, an MCP connector token or a chat credential does not see it, because the route would refuse them.
 
 `POST /api/v1/agents/{agent_id}/duplicate` — no body; the owner, a grantee of a shared agent or an admin, interactive session (every PAT is refused); `404` for anyone else. `201 {id, slug, name, status, dropped_items, dropped}`: a new agent owned by the caller, named `<name> (copy)` with a derived slug, copying the role, instructions, description, tone, greeting, model, graph mode and plugins. Its status is the source's when the caller owns it, otherwise `ready`. Attached knowledge, tables and connections are copied only where the caller has access themselves; the rest are left out, counted in `dropped_items` and listed by kind in `dropped` (`[{type, count}]`, where `type` is `data_package`, `memory_domain`, `collection`, `table`, `connection`, `skill` or `missing` for an attached item that no longer exists; never names). Schedules, sharing, tokens, memories, sign-in modes, the action policy and surfaces are never copied. `400 default_agent_not_duplicable`. Audited as `agent.duplicate`. CLI `agnes agent duplicate`; MCP `agent_duplicate`.
 
 `POST /api/v1/agents` with a stored template's id as `template_entity_id` counts one use of that template (`used_count`); built-ins are not counted.
 
-`PATCH /api/v1/agent-templates/{template_id}` — owner only (`404 template_not_found` for anyone else, a built-in or a deleted template), interactive session. Body `{name?, description?, instructions?, role?, tone?, greeting?, category?, suggested_schedule?, suggested_schedule_prompt?, suggested_data?}`; `200` with the template. `name` is 1-100 characters (`400 template_name_required` / `template_name_too_long`), `description` has the instance's minimum (`400 template_description_too_short` with `min`) and at most 500 characters (`400 template_description_too_long`). Name and description are a metadata-only store edit; any other field saves a new version that is checked like any store edit (`pending_review`). `400 template_instructions_too_short`, `template_category_unknown` (with `valid`), `template_schedule_invalid`; `409 prior_version_pending` while an earlier change is still being checked. CLI `agnes agent edit-template`; MCP `agent_template_edit`.
+`PATCH /api/v1/agent-templates/{template_id}` — owner only (`404 template_not_found` for anyone else, a built-in or a deleted template), interactive session. Body `{name?, description?, instructions?, role?, tone?, greeting?, category?, suggested_schedule?, suggested_schedule_prompt?, suggested_data?}`; `200` with the template. `name` is 1-100 characters (`400 template_name_required` / `template_name_too_long`), `description` has the instance's minimum (`400 template_description_too_short` with `min`) and at most 500 characters (`400 template_description_too_long`). Name and description are a metadata-only store edit; any other field saves a new version that is checked like any store edit (`pending_review`). `400 template_instructions_too_short`, `template_category_unknown` (with `valid`), `template_schedule_invalid`; `409 prior_version_pending` while an earlier change is still being checked. CLI `agnes agent edit-template`; MCP `agent_template_edit`, listed only to a caller on an interactive session, like `agent_save_template`.
 
-`POST /api/v1/agent-templates/{template_id}/update-from-agent` — owner only. Copies the role, instructions, tone and greeting again from the agent the template was saved from (`source_agent_id` / `source_agent_name` on the caller's own templates). `409 source_agent_missing` when that agent no longer exists or the template predates this link; `400 template_instructions_too_short`. The new text is a new store version and is reviewed like any other edit; `pending_review` is `true` while it waits. CLI `agnes agent update-template`; MCP `agent_template_update_from_agent`.
+`POST /api/v1/agent-templates/{template_id}/update-from-agent` — owner only, interactive session. Copies the role, instructions, tone and greeting again from the agent the template was saved from (`source_agent_id` / `source_agent_name` on the caller's own templates). `409 source_agent_missing` when that agent no longer exists or the template predates this link; `400 template_instructions_too_short`. The new text is a new store version and is reviewed like any other edit; `pending_review` is `true` while it waits. CLI `agnes agent update-template`; MCP `agent_template_update_from_agent`, listed only to a caller on an interactive session, like `agent_save_template`.
 
-`DELETE /api/v1/agent-templates/{template_id}` — owner only; `204`. Archives the template the way the store does: it leaves every template list, while agents already made from it are unaffected. CLI `agnes agent delete-template`; MCP `agent_template_delete`.
+`DELETE /api/v1/agent-templates/{template_id}` — owner only, interactive session; `204`. Archives the template the way the store does: it leaves every template list, while agents already made from it are unaffected. CLI `agnes agent delete-template`; MCP `agent_template_delete`, listed only to a caller on an interactive session, like `agent_save_template`.
 
 - /api/v1/agent-templates
 - /api/v1/agents/{agent_id}/template

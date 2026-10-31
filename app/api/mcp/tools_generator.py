@@ -617,6 +617,17 @@ def _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn: Optio
     return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES)
 
 
+def _interactive_session_hidden_tool_names(caller_has_interactive_session_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import INTERACTIVE_SESSION_ONLY_TOOL_NAMES
+
+    try:
+        if caller_has_interactive_session_fn is not None and caller_has_interactive_session_fn():
+            return set()
+    except Exception:
+        logger.exception("interactive-session tools/list filtering failed; hiding the session-only tools")
+    return set(INTERACTIVE_SESSION_ONLY_TOOL_NAMES)
+
+
 def _request_headers(context: Any) -> Any:
     try:
         headers = context.transport.headers
@@ -639,6 +650,7 @@ def _foundation_visible(
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
+    caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -660,6 +672,7 @@ def _foundation_visible(
     hidden |= _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
+    hidden |= _interactive_session_hidden_tool_names(caller_has_interactive_session_fn)
     if hidden:
         return [tool for tool in all_tools if tool.name not in hidden]
     return all_tools
@@ -676,6 +689,7 @@ def install_passthrough(
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
+    caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -724,6 +738,7 @@ def install_passthrough(
             caller_graph_disabled_fn,
             caller_may_search_fn,
             caller_may_read_repository_fn,
+            caller_has_interactive_session_fn,
         ) + (_passthrough_tools())
 
     async def _filtered_list_tools() -> list[Any]:
@@ -781,6 +796,7 @@ def install_passthrough(
                 caller_graph_disabled_fn,
                 caller_may_search_fn,
                 caller_may_read_repository_fn,
+                caller_has_interactive_session_fn,
             )
 
         if isinstance(result, ListToolsResult):

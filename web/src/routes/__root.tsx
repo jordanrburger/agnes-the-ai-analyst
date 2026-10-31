@@ -121,6 +121,7 @@ function GateState({ gate }: { gate: Gate }) {
       <StateView
         state="blocked"
         size="page"
+        titleAs="h1"
         title="You don’t have access to this page"
         message="Ask an admin if you need it."
       />
@@ -179,6 +180,7 @@ function PageNotFound() {
     <StateView
       state="not_found"
       size="page"
+      titleAs="h1"
       title="Page not found"
       message="It may have been moved or deleted, or the link is wrong."
     />

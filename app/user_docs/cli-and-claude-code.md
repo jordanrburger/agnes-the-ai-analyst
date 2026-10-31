@@ -74,12 +74,16 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
 `agnes auth login --password` signs in with your email and password in the
-terminal instead. A wrong address, a wrong password and an account without a
-password all fail with the same message; an account that signs in with Google,
-SSO or a magic link has no password, so use `agnes auth login` without
-`--password`. If an administrator set your password, it is refused until
-you choose your own: sign in once with that password in the browser, set a new
-one on the page it takes you to, then run the command again.
+terminal instead. It saves a personal access token named after this machine
+that expires in 30 days and appears under **Personal access tokens** in [API
+settings](/settings/api); `agnes auth logout` revokes it. As after a browser
+sign-in, create further tokens on that page, not with `agnes auth token
+create`. A wrong address, a wrong password and an account without a password
+all fail with the same message; an account that signs in with Google, SSO or a
+magic link has no password, so use `agnes auth login` without `--password`. If
+an administrator set your password, it is refused until you choose your own:
+sign in once with that password in the browser, set a new one on the page it
+takes you to, then run the command again.
 
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to

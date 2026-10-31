@@ -414,6 +414,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("session_analysis", "skill_proposals", "enabled"),
         inert_while_off=("session_analysis", "session_analysis_topic_findings"),
     ),
+    "session_analysis_skill_apply": SweptFlag(
+        ("session_analysis", "skill_proposals", "apply"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings", "session_analysis_skill_proposals"),
+    ),
     "agent_instruction_proposals": SweptFlag(
         ("features", "agent_instruction_proposals"),
         inert_while_off=("session_analysis", "session_analysis_topic_findings"),

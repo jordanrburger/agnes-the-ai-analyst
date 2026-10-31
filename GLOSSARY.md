@@ -315,8 +315,18 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 
 ## Artifacts
 
+**Artifact Page**:
+A page within an Artifact, with a stable identity and its own version history. Pages share the Artifact's access rules; its original document is the Home Page.
+
+**Artifact Collection**:
+A set of independently shared Artifacts introduced by a Home Page with its own content and links. An Artifact may belong to several Artifact Collections; membership grants no access to the other Artifacts.
+Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
+
+**Home Page**:
+The introductory page of an Artifact or Artifact Collection. Existing Artifact links and document history continue to identify its Home Page.
+
 **Artifact**:
-A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+A shared knowledge space published at a stable link, with an HTML or Markdown Home Page, optional Markdown Pages, versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Current version**:
@@ -948,7 +958,7 @@ An Improvement Proposal whose target is one agent's own instructions: a small ed
 _Avoid_: Prompt proposal, system prompt change
 
 **Skill Proposal**:
-An Improvement Proposal whose target is a skill (`target_kind='skill'`): a candidate skill, or an update to an existing marketplace or Store skill, drafted from a low-success Topic Finding whose failures are procedural, meaning how to do the work rather than what is true. An admin reviews it on the Improvement page. It is never applied automatically, and until skill checks exist it can only be rejected or left open.
+An Improvement Proposal whose target is a skill (`target_kind='skill'`): a candidate skill, or an update to an existing marketplace or Store skill, drafted from a low-success Topic Finding whose failures are procedural, meaning how to do the work rather than what is true. An admin reviews it on the Improvement page. It is never applied automatically. Where skill checks are on, it is first tried on the default agent with and without the skill. Approving a new skill then publishes it to the Store for the groups the admin picks, after the Store's safety review. Approving an update changes a Store skill as a new version under review, or hands a curated-marketplace skill to its maintainers.
 _Avoid_: Skill suggestion, suggested skill, skill draft (the draft is its content, not the proposal)
 
 ## Home

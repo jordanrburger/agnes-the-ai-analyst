@@ -2,6 +2,7 @@ import { Button, Sheet, Tooltip, TooltipProvider } from '@keboola/design'
 import { Maximize2, X } from '@keboola/design/icons'
 import { useContext, useEffect, useId, useRef, type ReactNode, type Ref, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { AppLink } from './AppLink'
 import { dialogOpener } from './DialogShell'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { InlineSidePanelContext, usePaneHost } from './PaneHost'
@@ -133,9 +134,9 @@ function PanelBar({ bar, close }: { bar?: SidePanelBar; close: ReactNode }) {
             <span aria-hidden className="side-panel__bar-divider" />
             <Tooltip tooltip={bar.fullPage.label} triggerAsChild>
               <Button asChild variant="invisible" size="small">
-                <a href={bar.fullPage.href} aria-label={bar.fullPage.label}>
+                <AppLink href={bar.fullPage.href} aria-label={bar.fullPage.label}>
                   <Maximize2 aria-hidden size={16} />
-                </a>
+                </AppLink>
               </Button>
             </Tooltip>
           </>

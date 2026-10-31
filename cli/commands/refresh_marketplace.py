@@ -413,6 +413,12 @@ def refresh_marketplace(
                 "\nRun `/reload-plugins` in Claude Code to load the "
                 "new/updated plugins into the running session — no restart needed."
             )
+        if events.get("failed"):
+            typer.echo(
+                f"error: {len(events['failed'])} plugin change(s) failed: " + "; ".join(events["failed"]),
+                err=True,
+            )
+            raise typer.Exit(1)
 
 
 def ensure_clone() -> str | None:
@@ -1085,6 +1091,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            _record_plugin_failure(events, name, "install", result)
             continue
         events["installed"].append(name)
         if result.stdout:
@@ -1107,6 +1114,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            _record_plugin_failure(events, name, "update", result)
             continue
         events["updated"].append(name)
         if result.stdout:
@@ -1129,6 +1137,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            _record_plugin_failure(events, name, "uninstall", result)
             continue
         events["removed"].append(name)
         if result.stdout:
@@ -1163,6 +1172,14 @@ def _reconcile_with_manifest(
             typer.echo(f"{len(manifest)} delivered Agnes-stack plugin(s) up to date.")
         else:
             typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
+
+
+def _record_plugin_failure(
+    events: dict[str, list[str]], name: str, action: str, result: subprocess.CompletedProcess
+) -> None:
+    from cli.commands.global_scope import _claude_failure
+
+    events.setdefault("failed", []).append(f"{name}: {action} {_claude_failure(result)}")
 
 
 def _emit_check_hook_message() -> None:

@@ -53,20 +53,23 @@ class TestOverviewCarriesTheTier:
         token = seeded_app["admin_token"]
         groups = c.get("/api/admin/groups", headers=_auth(token)).json()
         gid = groups[0]["id"]
+        pkg = c.post(
+            "/api/admin/data-packages", headers=_auth(token), json={"name": "Tier probe", "slug": "tier-probe"}
+        ).json()["id"]
         made = c.post(
             "/api/admin/grants",
             headers=_auth(token),
             json={
                 "group_id": gid,
                 "resource_type": "data_package",
-                "resource_id": "tier-probe",
+                "resource_id": pkg,
                 "requirement": "required",
             },
         )
         assert made.status_code == 201, made.text
 
         overview = c.get("/api/admin/access-overview", headers=_auth(token)).json()
-        row = next(g for g in overview["grants"] if g["resource_id"] == "tier-probe")
+        row = next(g for g in overview["grants"] if g["resource_id"] == pkg)
         assert row["requirement"] == "required"
 
 

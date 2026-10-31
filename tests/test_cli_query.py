@@ -216,6 +216,44 @@ class TestRemoteQuery:
 
 
 class TestLocalQuery:
+    @pytest.mark.parametrize("terminal_width", [200, 10])
+    def test_local_query_table_prints_markup_and_control_characters_verbatim(self, tmp_config, terminal_width, monkeypatch):
+        monkeypatch.setenv("COLUMNS", "300")
+        import os
+
+        import duckdb
+
+        db_dir = tmp_config / "local" / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        duckdb.connect(str(db_dir / "analytics.duckdb")).close()
+
+        sql = (
+            "SELECT '[draft] Q3 plan' AS \"[i]h\", "
+            "'[link=https://evil.example.com]click[/link]' AS b, "
+            "chr(27) || ']0;pwned' || chr(7) || chr(155) || 'x' AS c"
+        )
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((terminal_width, 24))):
+            result = runner.invoke(app, ["query", sql, "--scope", "local"])
+        assert result.exit_code == 0, result.output
+        assert "[draft] Q3 plan" in result.output
+        assert "[i]h" in result.output
+        assert "[link=https://evil.example.com]click[/link]" in result.output
+        assert "\\u001b]0;pwned\\u0007\\u009bx" in result.output
+        assert not any(ch in result.output for ch in "\x1b\x07\x9b")
+
+    def test_local_query_error_escapes_control_characters(self, tmp_config):
+        import duckdb
+
+        db_dir = tmp_config / "local" / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        duckdb.connect(str(db_dir / "analytics.duckdb")).close()
+
+        sql = "SELECT (chr(27) || ']0;pwned' || chr(7))::INTEGER"
+        result = runner.invoke(app, ["query", sql, "--scope", "local"])
+        assert result.exit_code == 1
+        assert "\\u001b]0;pwned\\u0007" in result.output
+        assert not any(ch in result.output for ch in "\x1b\x07")
+
     def test_local_query_no_db(self, tmp_config):
         """`--scope local` query without DuckDB exits with guidance that leads
         with the no-download `--remote` path (and still mentions `agnes

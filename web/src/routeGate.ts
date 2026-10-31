@@ -351,6 +351,7 @@ export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: s
     if (flags.not_found.includes(entry.guard)) return { state: 'not_found' }
     return { state: 'leave', href: '/' }
   }
+  if (entry.requires && flags.requires?.[entry.requires] === false) return { state: 'forbidden' }
   if (entry.access && flags.access[entry.access] === false) {
     const off = WALLET_ACCESS.has(entry.access) ? offFor(bootstrap, 'wallet', pathname) : undefined
     return off ? { state: 'off', off } : { state: 'forbidden' }

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from app.api import broker_agent_policy as pol
+from app.coordination.memory import MemoryCoordinationBackend
 from tests._wait import wait_until
 
 # ---------------------------------------------------------------------------
@@ -293,6 +294,14 @@ class _FakeCoordination:
         self.kv[key] = str(new_val)
         return new_val
 
+    def incr_existing(self, key, *, amount):
+        if self.unavailable:
+            raise pol.CoordinationUnavailable("down")
+        self.incr_calls.append((key, amount))
+        if key not in self.kv:
+            return None
+        return self.incr(key, amount=amount, ttl_s=0)
+
 
 class _FakeLlmUsageRepo:
     def __init__(self):
@@ -383,19 +392,38 @@ def test_accumulator_flushes_at_age_threshold(monkeypatch):
     assert len(fake_repo.batches[0]) == 2
 
 
-def test_accumulator_add_increments_budget_counter(monkeypatch):
+def test_accumulator_add_increments_seeded_budget_counter(monkeypatch):
     fake_repo = _FakeLlmUsageRepo()
-    fake_coord = _FakeCoordination()
+    backend = MemoryCoordinationBackend()
     monkeypatch.setattr(pol, "llm_usage_repo", lambda: fake_repo)
-    monkeypatch.setattr(pol, "coordination", lambda: fake_coord)
-
+    monkeypatch.setattr(pol, "coordination", lambda: backend)
     acc = pol.UsageAccumulator(flush_size=20, flush_interval_s=3600)
-    acc.add(_usage_row(1), budget_ttl_s=60)
+    monkeypatch.setattr(pol, "usage_accumulator", acc)
 
-    assert len(fake_coord.incr_calls) == 1
-    key, amount = fake_coord.incr_calls[0]
-    assert key == pol.budget_cache_key("agent-1", pol._current_year_month())
-    assert amount == 15  # input + output + cache_creation
+    assert pol.cached_month_total("agent-1", ttl_s=60) == 42
+    acc.add(_usage_row(1))
+
+    assert pol.cached_month_total("agent-1", ttl_s=60) == 57
+
+
+def test_month_total_after_cache_expiry_is_not_only_the_latest_delta(monkeypatch):
+    fake_repo = _FakeLlmUsageRepo()
+    fake_repo.month_total = 107_000
+    clock = {"t": 0.0}
+    backend = MemoryCoordinationBackend()
+    monkeypatch.setattr(backend, "_now", lambda: clock["t"])
+    monkeypatch.setattr(pol, "llm_usage_repo", lambda: fake_repo)
+    monkeypatch.setattr(pol, "coordination", lambda: backend)
+    acc = pol.UsageAccumulator(flush_size=20, flush_interval_s=3600)
+    monkeypatch.setattr(pol, "usage_accumulator", acc)
+    agent = {"id": "agent-1", "token_budget_monthly": 50_000}
+
+    assert pol.check_budget(agent, pol.cached_month_total("agent-1", ttl_s=60)) == "budget_exhausted"
+    clock["t"] = 61.0
+    acc.add(_usage_row(1))
+
+    assert pol.cached_month_total("agent-1", ttl_s=60) == 107_015
+    assert pol.check_budget(agent, pol.cached_month_total("agent-1", ttl_s=60)) == "budget_exhausted"
 
 
 def test_accumulator_add_coordination_unavailable_is_best_effort(monkeypatch):
@@ -407,7 +435,7 @@ def test_accumulator_add_coordination_unavailable_is_best_effort(monkeypatch):
 
     acc = pol.UsageAccumulator(flush_size=20, flush_interval_s=3600)
     # must not raise even though the coordination backend is down
-    acc.add(_usage_row(1), budget_ttl_s=60)
+    acc.add(_usage_row(1))
     acc.flush()
 
     assert fake_repo.batches == [[_usage_row(1)]]
@@ -491,7 +519,7 @@ def test_accumulator_call_rows_do_not_disturb_the_usage_flush(monkeypatch):
     monkeypatch.setattr(repos, "llm_calls_repo", lambda: _Ledger(), raising=False)
 
     acc = pol.UsageAccumulator(flush_size=20, flush_interval_s=3600)
-    acc.add(_usage_row(1), budget_ttl_s=60)
+    acc.add(_usage_row(1))
     acc.add_call({"id": "c1"})
     acc.flush()
     assert len(fake_repo.batches) == 1 and len(fake_repo.batches[0]) == 1

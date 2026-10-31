@@ -229,6 +229,8 @@ def _live_data_block(pub: dict, level: str) -> dict | None:
 def _calls(aid: str) -> dict[str, tuple[str, str]]:
     ref = json.dumps(aid)
     return {
+        "pages": (f"artifact_page_list(artifact_id={ref})", f"agnes artifact page list {aid}"),
+        "collection": (f"artifact_collection_members(artifact_id={ref})", f"agnes artifact collection members {aid}"),
         "artifact": (f"artifact_get(artifact_id={ref})", f"agnes artifact show {aid} --json"),
         "outline": (
             f"artifact_read(artifact_id={ref}, offset=<heading offset>)",
@@ -250,7 +252,57 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
     }
 
 
-def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
+def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
+    from src.artifacts.collections import service as collections_service
+    from src.artifacts.pages import ArtifactPagesService
+
+    aid = pub["id"]
+    pages = ArtifactPagesService(svc).list(actor=actor, artifact_id=aid)
+    page_items = []
+    for page in pages:
+        if page.get("head_version") is None:
+            continue
+        page_id = page["id"]
+        page_items.append(
+            {
+                "id": page_id,
+                "title": page["title"],
+                "head_version": page["head_version"],
+                "mcp": f"artifact_page_read(artifact_id={json.dumps(aid)}, page_id={json.dumps(page_id)})",
+                "cli": f"agnes artifact page read {aid} {page_id}",
+            }
+        )
+    collections = collections_service()
+    is_collection = collections.repo.get(aid) is not None
+    members, partial = collections.list_members(user=user, artifact_id=aid) if is_collection else ([], False)
+    return {
+        "pages": page_items,
+        "collection": {
+            "is_collection": is_collection,
+            "partial": partial,
+            "members": [
+                {
+                    "id": member["id"],
+                    "title": member["title"],
+                    "mcp": f"artifact_knowledge(artifact_id={json.dumps(member['id'])})",
+                    "cli": f"agnes artifact knowledge {member['id']}",
+                }
+                for member in members
+            ],
+        },
+    }
+
+
+def build(
+    svc: Any,
+    user: Any,
+    pub: dict,
+    level: str,
+    actor: dict,
+    *,
+    max_chars: int = DEFAULT_MAX_CHARS,
+    space: dict | None = None,
+) -> dict:
     max_chars = max(MIN_MAX_CHARS, min(int(max_chars), MAX_MAX_CHARS))
     aid = pub["id"]
     calls = _calls(aid)
@@ -284,9 +336,13 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
     }
     live = _live_data_block(pub, level)
 
+    page_items = (space or {}).get("pages", [])
+    collection = (space or {}).get("collection", {"is_collection": False, "partial": False, "members": []})
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
         "artifact": artifact_block,
+        "pages": {"total": len(page_items), "data": []},
+        "collection": {"is_collection": collection["is_collection"], "partial": collection["partial"], "members": []},
         "outline": {**outline_meta, "headings": []},
         "decisions": {"current": [], "superseded_count": superseded},
         "comments": {"scope": listed.get("scope"), "counts": listed.get("counts"), "open": [], "recent": []},
@@ -299,6 +355,8 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
     }
 
     plan: list[tuple[str, str, list, str, str]] = [
+        ("pages", "pages", page_items, "pages", "data"),
+        ("collection", "collection.members", collection["members"], "collection", "members"),
         ("outline", "outline.headings", headings, "outline", "headings"),
         ("decisions", "decisions", current, "decisions", "current"),
         ("comments.open", "comments.open", open_threads, "comments", "open"),
