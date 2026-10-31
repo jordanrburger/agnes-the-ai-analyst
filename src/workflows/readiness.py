@@ -615,11 +615,23 @@ def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[st
                 path=f"do.{block_name}.rework",
                 subject=first_agent,
                 fix=fixes.designer_fix(
-                    f"give step {first_agent} its own budget (for example budget: {{usd: 0.5}}) or raise the "
-                    f"workflow budget to at least {needed} USD",
-                    workflow_id=run.artifact_id,
+                    _redo_budget_fix(first_agent, cap, needed, bounds[first_agent]), workflow_id=run.artifact_id
                 ),
             )
+
+
+def _redo_budget_fix(step: str, cap: Any, needed: Any, bound: Any) -> str:
+    raise_cap = f"raise the workflow budget to at least {_usd(needed)} USD"
+    step_max = (cap - needed + 2 * bound) / 2
+    if step_max <= 0:
+        return raise_cap
+    return (
+        f"set step {step}'s budget to at most {_usd(step_max)} USD (budget: {{usd: {_usd(step_max)}}}) or {raise_cap}"
+    )
+
+
+def _usd(amount: Any) -> str:
+    return format(amount.normalize(), "f")
 
 
 def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
