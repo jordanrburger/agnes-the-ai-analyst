@@ -213,6 +213,11 @@ def test_the_tickets_participants_join_and_leave_and_strangers_are_named_back(wi
     answer = _push(wired, rid, "2026-10-31T09:00:00Z", participants=listed, comments=[synced])
     assert answer["skipped_participants"] == [{"index": 0, "email": "x@elsewhere.com", "reason": "not_a_user"}]
     assert [(p["user_id"], p["source"]) for p in repo().list_participants(rid)] == [("colleague1", "support_tracker")]
+    staff_view = _get(wired, f"/api/issues/{rid}", wired["admin_token"])
+    assert staff_view.status_code == 200, staff_view.text
+    assert [h["event"] for h in staff_view.json()["participant_history"]] == ["skipped", "added"]
+    inbox = wired["client"].get("/api/notifications", headers=auth(wired["colleague"])).json()["items"]
+    assert [i["kind"] for i in inbox] == ["issue_participant"]
     assert repo().list_pending_participant_sends() == []
     thread = _get(wired, f"/api/issues/{rid}", wired["colleague"]).json()["comments"]
     assert [(c["author_kind"], c["author_display_name"]) for c in thread] == [("participant", "Dana Elsewhere")]

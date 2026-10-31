@@ -56380,13 +56380,19 @@
             "type": "string"
           },
           "user_id": {
-            "title": "User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           }
         },
         "required": [
           "event",
-          "user_id",
           "at"
         ],
         "title": "IssueParticipantEventView",

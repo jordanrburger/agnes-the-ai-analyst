@@ -54316,7 +54316,7 @@ export interface components {
              */
             source: string;
             /** User Id */
-            user_id: string;
+            user_id?: string | null;
         };
         /** IssueParticipantView */
         IssueParticipantView: {

@@ -1,7 +1,17 @@
 import { useCallback, useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Label } from '@keboola/design'
-import { ConfirmAction, ListRow, PersonPicker, Timestamp, type PersonOption } from '../../patterns'
+import {
+  ConfirmAction,
+  ListRow,
+  LongList,
+  PersonPicker,
+  QUICK_FILTER_THRESHOLD,
+  StateView,
+  Timestamp,
+  matchesAllTerms,
+  type PersonOption,
+} from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { issuesApi } from './api'
 import type {
@@ -96,36 +106,49 @@ export function IssueParticipantsPanel({
         They can reply on it and get its updates.
       </p>
       {people.length > 0 && (
-        <div>
-          {people.map((person) => (
-            <ListRow
-              key={person.user_id}
-              interactive={false}
-              title={who(person) + (person.you ? ' (you)' : '')}
-              sub={
-                <>
-                  {(person.email && person.name ? person.email + ' · ' : '') +
-                    'Added by ' +
-                    byWhom(person.added_by_name, person.added_by_email, person.source) +
-                    ' '}
-                  <Timestamp value={person.added_at} />
-                </>
-              }
-              action={
-                person.you || participants.can_remove ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={removing}
-                    onClick={() => setRemovingPerson(person)}
-                  >
-                    {person.you ? 'Leave' : 'Remove'}
-                  </Button>
-                ) : undefined
-              }
-            />
-          ))}
-        </div>
+        <LongList
+          rows={people}
+          noun={{ one: 'participant', other: 'participants' }}
+          searchFrom={QUICK_FILTER_THRESHOLD}
+          matches={(person, term) => matchesAllTerms([person.name ?? '', person.email ?? ''], term)}
+        >
+          {(visible, state) =>
+            state === 'nothing_found' ? (
+              <StateView state="empty" message="Nobody matches." />
+            ) : (
+              <div>
+                {visible.map((person) => (
+                  <ListRow
+                    key={person.user_id}
+                    interactive={false}
+                    title={who(person) + (person.you ? ' (you)' : '')}
+                    sub={
+                      <>
+                        {(person.email && person.name ? person.email + ' · ' : '') +
+                          'Added by ' +
+                          byWhom(person.added_by_name, person.added_by_email, person.source) +
+                          ' '}
+                        <Timestamp value={person.added_at} />
+                      </>
+                    }
+                    action={
+                      person.you || participants.can_remove ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={removing}
+                          onClick={() => setRemovingPerson(person)}
+                        >
+                          {person.you ? 'Leave' : 'Remove'}
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                ))}
+              </div>
+            )
+          }
+        </LongList>
       )}
       {participants.can_invite && (
         <div className="tw:flex tw:flex-col tw:gap-1">

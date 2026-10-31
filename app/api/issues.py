@@ -449,7 +449,7 @@ class IssueParticipantEventView(BaseModel):
         description="`added`, `removed` (by someone else), `left` (the participant themselves), `skipped` (support "
         "listed someone this report did not take) or `not_on_ticket` (support has no account for them)."
     )
-    user_id: str
+    user_id: str | None = None
     email: str | None = None
     name: str | None = None
     actor_id: str | None = None

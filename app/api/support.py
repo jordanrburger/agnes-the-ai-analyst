@@ -568,6 +568,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     report_updates: dict[str, dict[str, Any]] = {}
     ignored: list[dict[str, Any]] = []
     skipped_participants: list[dict[str, Any]] = []
+    joined: list[tuple[str, str]] = []
     responder = decline_responder() if any(change["declined"] for _, change in changes) else None
     for index, change in changes:
         try:
@@ -594,6 +595,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             conflicts += 1
             continue
         attachments_removed += result["attachments_removed"]
+        for user_id in result.get("participants_added") or ():
+            joined.append((change["issue_id"], user_id))
         if change["participants"]:
             skipped = result.get("skipped_participants")
             if skipped is None:
@@ -663,6 +666,10 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
 
     if report_updates:
         background.add_task(notify_report_updates, report_updates)
+    if joined:
+        from app.services.issue_reply_notify import notify_participants_joined
+
+        background.add_task(notify_participants_joined, joined)
 
     if attachments_added:
         # **After the response, never inside it.** The push is 200 once the

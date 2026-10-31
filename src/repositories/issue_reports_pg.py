@@ -801,7 +801,7 @@ class IssueReportsPgRepository:
 
     def _apply_tracker_participants(
         self, conn: Any, issue_id: str, key: str, participants: Sequence[Mapping[str, Any]]
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], list[str]]:
         report = (
             conn.execute(
                 sa.text("SELECT created_by, source_surface, page_url FROM issue_reports WHERE id = :id"),
@@ -826,10 +826,14 @@ class IssueReportsPgRepository:
         count = len(held)
         seen: set[str] = set()
         skipped: list[dict[str, Any]] = []
+        added: list[str] = []
         for item in participants:
             ext = item.get("id")
             email = str(item["email"]).lower() if item.get("email") else None
-            match = by_ext.get(ext) or (by_email.get(email) if email else None)
+            match = by_ext.get(ext)
+            if match is not None and email and match["email"] and match["email"] != email:
+                match = None
+            match = match or (by_email.get(email) if email else None)
             if match is not None:
                 seen.add(match["user_id"])
                 conn.execute(
@@ -874,6 +878,7 @@ class IssueReportsPgRepository:
                 {"id": issue_id, "uid": user_id, "ext": ext, "key": key},
             )
             self._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, source="support_tracker")
+            added.append(user_id)
             seen.add(user_id)
             by_email[email] = {"user_id": user_id, "email": email}
             count += 1
@@ -883,7 +888,7 @@ class IssueReportsPgRepository:
                 {"id": issue_id, "uid": gone["user_id"]},
             )
             self._participant_event(conn, issue_id, EVENT_REMOVED, user_id=gone["user_id"], source="support_tracker")
-        return skipped
+        return skipped, added
 
     @staticmethod
     def _removal_pending(conn: Any, issue_id: str, user_id: str) -> bool:
@@ -1546,7 +1551,7 @@ class IssueReportsPgRepository:
                     "declined": False,
                 }
                 if participants is not None and released_key is not None and participants_on():
-                    outcome["skipped_participants"] = self._apply_tracker_participants(
+                    outcome["skipped_participants"], outcome["participants_added"] = self._apply_tracker_participants(
                         conn, issue_id, str(released_key), participants
                     )
             outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)

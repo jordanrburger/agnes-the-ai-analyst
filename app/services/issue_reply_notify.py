@@ -100,3 +100,10 @@ def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
                 publish_notification(participant, _for_participant(payload, report))
         except Exception:
             logger.warning("issue report notification dropped for issue %s", issue_id, exc_info=True)
+
+
+def notify_participants_joined(joined: list[tuple[str, str]]) -> None:
+    for issue_id, user_id in joined:
+        report = issue_reports_repo().get(issue_id)
+        if report:
+            notify_participant_added(report, user_id)
