@@ -84893,6 +84893,258 @@
         "title": "ResponderBody",
         "type": "object"
       },
+      "ResponderHistory": {
+        "description": "Which reports went to which responder over a period, and how they moved.",
+        "properties": {
+          "moves": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ResponderHistoryMove"
+            },
+            "title": "Moves",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` for the next, older page.",
+            "title": "Next Cursor"
+          },
+          "responders": {
+            "items": {
+              "$ref": "#/components/schemas/ResponderHistorySummary"
+            },
+            "title": "Responders",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "total": {
+            "description": "Moves matching the filters in the period.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "responders",
+          "total",
+          "moves"
+        ],
+        "title": "ResponderHistory",
+        "type": "object"
+      },
+      "ResponderHistoryMove": {
+        "description": "One move of one report: who it went from and to, who moved it and when.",
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "actor_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agnes",
+                  "support_tracker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "title": "Actor Source"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "from_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The responder the report left; null for a first triage.",
+            "title": "From Id"
+          },
+          "from_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Name"
+          },
+          "from_support": {
+            "default": false,
+            "description": "The move came from the support tracker: a decline, or its resolve or reopen.",
+            "title": "From Support",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The move; pass it as `cursor` to read the moves before it.",
+            "title": "Id",
+            "type": "string"
+          },
+          "move": {
+            "title": "Move",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "to_id": {
+            "description": "The responder the report went to, or kept for a resolve or a tracker move.",
+            "title": "To Id",
+            "type": "string"
+          },
+          "to_kind": {
+            "title": "To Kind",
+            "type": "string"
+          },
+          "to_name": {
+            "title": "To Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "move",
+          "to_name",
+          "to_kind",
+          "created_at",
+          "id",
+          "report_id",
+          "number",
+          "title",
+          "to_id"
+        ],
+        "title": "ResponderHistoryMove",
+        "type": "object"
+      },
+      "ResponderHistorySummary": {
+        "description": "What one responder did with reports over the period, each a count of distinct reports.",
+        "properties": {
+          "declined": {
+            "description": "Reports the support tracker declined (the support tracker only).",
+            "title": "Declined",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`group` or `support_tracker`; null when no longer known.",
+            "title": "Kind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed_on": {
+            "description": "Reports a person reassigned or sent back from it to another responder.",
+            "title": "Passed On",
+            "type": "integer"
+          },
+          "received": {
+            "description": "Reports triaged, reassigned, withdrawn, relinked or declined to it.",
+            "title": "Received",
+            "type": "integer"
+          },
+          "resolved": {
+            "description": "Reports resolved while it held them, in Agnes or by the support tracker.",
+            "title": "Resolved",
+            "type": "integer"
+          },
+          "withdrawn": {
+            "description": "Reports withdrawn from the support tracker (the support tracker only).",
+            "title": "Withdrawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "received",
+          "passed_on",
+          "declined",
+          "withdrawn",
+          "resolved"
+        ],
+        "title": "ResponderHistorySummary",
+        "type": "object"
+      },
       "RestartAck": {
         "properties": {
           "acknowledged_at": {
@@ -130771,6 +131023,163 @@
           }
         },
         "summary": "Get Health",
+        "tags": [
+          "issue-triage"
+        ]
+      }
+    },
+    "/api/admin/issue-triage/history": {
+      "get": {
+        "description": "Responder history: which reports went to which responder over a period and how they moved (triaged,\nreassigned, sent to or withdrawn from the support tracker, declined, relinked, resolved), with who moved them\nand when, newest first; and per responder, how many reports it received, passed on, had declined or withdrawn,\nand resolved. Reports from pages the caller has no right to read are left out.",
+        "operationId": "get_history_api_admin_issue_triage_history_get",
+        "parameters": [
+          {
+            "description": "Start of the period; default 30 days ago.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start of the period; default 30 days ago.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "End of the period, exclusive; default now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "End of the period, exclusive; default now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Only moves to or from this responder id.",
+            "in": "query",
+            "name": "responder",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only moves to or from this responder id.",
+              "title": "Responder"
+            }
+          },
+          {
+            "description": "Only these move kinds: triage, triage_unsure, triage_failed, reassign, withdraw, relink, decline, resolve, support_resolve, support_reopen, support_follow_up.",
+            "in": "query",
+            "name": "move",
+            "required": false,
+            "schema": {
+              "default": [],
+              "description": "Only these move kinds: triage, triage_unsure, triage_failed, reassign, withdraw, relink, decline, resolve, support_resolve, support_reopen, support_follow_up.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Move",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponderHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get History",
         "tags": [
           "issue-triage"
         ]

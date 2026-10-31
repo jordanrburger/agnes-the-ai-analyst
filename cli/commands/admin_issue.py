@@ -13,6 +13,7 @@ report, across every reporter.
     admin issue rubric show      GET  /api/admin/issue-triage/rubric
     admin issue rubric set FILE  PUT  /api/admin/issue-triage/rubric
     admin issue triage-health    GET  /api/admin/issue-triage/health
+    admin issue triage-history   GET  /api/admin/issue-triage/history
 
 ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
 case-insensitive) — every subcommand accepts any of them, because one
@@ -331,3 +332,48 @@ def triage_health(as_json: bool = typer.Option(False, "--json", help="Emit raw J
         typer.echo(f"{responder['name']}: {responder['open']} open, oldest filed {oldest}")
         for r in responder["reports"]:
             typer.echo(_report_line(r))
+
+
+def _move_line(m: dict) -> str:
+    went = f"{m['from_name']} -> {m['to_name']}" if m.get("from_name") else m["to_name"]
+    by = f" by {m['actor']}" if m.get("actor") else ""
+    return f"  {m['created_at']}  #{m['number']:<6} {m['move']:<18} {went}{by}"
+
+
+@admin_issue_app.command("triage-history")
+def triage_history(
+    since: str | None = typer.Option(None, "--since", help="Start of the period, ISO 8601; default 30 days ago"),
+    until: str | None = typer.Option(None, "--until", help="End of the period, ISO 8601; default now"),
+    responder: str | None = typer.Option(None, "--responder", help="Only moves to or from this responder id"),
+    move: list[str] | None = typer.Option(None, "--move", help="Only this move kind; repeat for several"),
+    limit: int = typer.Option(100, "--limit", help="Moves to show, at most 500"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show which reports went to which responder over a period, and how they moved."""
+    params: dict = {"limit": limit, "move": move or []}
+    for key, value in (("since", since), ("until", until), ("responder", responder), ("cursor", cursor)):
+        if value:
+            params[key] = value
+    resp = api_get("/api/admin/issue-triage/history", params=params)
+    if resp.status_code == 404:
+        typer.echo("Issue triage is off on this instance: turn on the issue_triage switch.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"From {body['since']} to {body['until']}")
+    typer.echo(f"{'Responder':<30} {'received':>9} {'passed on':>10} {'declined':>9} {'withdrawn':>10} {'resolved':>9}")
+    for r in body["responders"]:
+        typer.echo(
+            f"{_fit(r['name'], 30):<30} {r['received']:>9} {r['passed_on']:>10} {r['declined']:>9} "
+            f"{r['withdrawn']:>10} {r['resolved']:>9}"
+        )
+    typer.echo(f"Moves: {len(body['moves'])} of {body['total']}, newest first")
+    for m in body["moves"]:
+        typer.echo(_move_line(m))
+    if body.get("next_cursor"):
+        typer.echo(f"More: --cursor {body['next_cursor']}")

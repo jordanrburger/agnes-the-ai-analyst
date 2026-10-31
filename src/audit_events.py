@@ -3412,6 +3412,11 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.triage_health_read": AuditEvent(
         "issue.triage_health_read", "read", "An admin read issue triage health: open reports per responder and rates"
     ),
+    "issue.triage_history_read": AuditEvent(
+        "issue.triage_history_read",
+        "read",
+        "An admin read responder history: which reports went to which responder over a period and how they moved",
+    ),
     "issue.file_link_download": AuditEvent(
         "issue.file_link_download",
         "read",

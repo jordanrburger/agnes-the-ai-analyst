@@ -1659,7 +1659,7 @@ Moving an issue report from its responder to another one of the rubric, with a r
 _Avoid_: Transfer, forward, route (routing is what triage does)
 
 **Responder History**:
-The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it.
+The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
 _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 
 **Triage Health**:

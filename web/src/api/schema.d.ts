@@ -3568,6 +3568,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issue-triage/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get History
+         * @description Responder history: which reports went to which responder over a period and how they moved (triaged,
+         *     reassigned, sent to or withdrawn from the support tracker, declined, relinked, resolved), with who moved them
+         *     and when, newest first; and per responder, how many reports it received, passed on, had declined or withdrawn,
+         *     and resolved. Reports from pages the caller has no right to read are left out.
+         */
+        get: operations["get_history_api_admin_issue_triage_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issue-triage/rubric": {
         parameters: {
             query?: never;
@@ -64471,6 +64494,136 @@ export interface components {
              */
             name: string;
         };
+        /**
+         * ResponderHistory
+         * @description Which reports went to which responder over a period, and how they moved.
+         */
+        ResponderHistory: {
+            /**
+             * Moves
+             * @description Newest first.
+             */
+            moves: components["schemas"]["ResponderHistoryMove"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for the next, older page.
+             */
+            next_cursor?: string | null;
+            /** Responders */
+            responders: components["schemas"]["ResponderHistorySummary"][];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Total
+             * @description Moves matching the filters in the period.
+             */
+            total: number;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /**
+         * ResponderHistoryMove
+         * @description One move of one report: who it went from and to, who moved it and when.
+         */
+        ResponderHistoryMove: {
+            /** Actor */
+            actor?: string | null;
+            /**
+             * Actor Source
+             * @description Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).
+             */
+            actor_source?: ("agnes" | "support_tracker") | null;
+            /** Confidence */
+            confidence?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * From Id
+             * @description The responder the report left; null for a first triage.
+             */
+            from_id?: string | null;
+            /** From Name */
+            from_name?: string | null;
+            /**
+             * From Support
+             * @description The move came from the support tracker: a decline, or its resolve or reopen.
+             * @default false
+             */
+            from_support: boolean;
+            /**
+             * Id
+             * @description The move; pass it as `cursor` to read the moves before it.
+             */
+            id: string;
+            /** Move */
+            move: string;
+            /** Number */
+            number: number;
+            /** Reason */
+            reason?: string | null;
+            /** Report Id */
+            report_id: string;
+            /** Title */
+            title: string;
+            /**
+             * To Id
+             * @description The responder the report went to, or kept for a resolve or a tracker move.
+             */
+            to_id: string;
+            /** To Kind */
+            to_kind: string;
+            /** To Name */
+            to_name: string;
+        };
+        /**
+         * ResponderHistorySummary
+         * @description What one responder did with reports over the period, each a count of distinct reports.
+         */
+        ResponderHistorySummary: {
+            /**
+             * Declined
+             * @description Reports the support tracker declined (the support tracker only).
+             */
+            declined: number;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description `group` or `support_tracker`; null when no longer known.
+             */
+            kind?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Passed On
+             * @description Reports a person reassigned or sent back from it to another responder.
+             */
+            passed_on: number;
+            /**
+             * Received
+             * @description Reports triaged, reassigned, withdrawn, relinked or declined to it.
+             */
+            received: number;
+            /**
+             * Resolved
+             * @description Reports resolved while it held them, in Agnes or by the support tracker.
+             */
+            resolved: number;
+            /**
+             * Withdrawn
+             * @description Reports withdrawn from the support tracker (the support tracker only).
+             */
+            withdrawn: number;
+        };
         /** RestartAck */
         RestartAck: {
             /** Acknowledged At */
@@ -83633,6 +83786,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TriageHealth"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_api_admin_issue_triage_history_get: {
+        parameters: {
+            query?: {
+                /** @description Start of the period; default 30 days ago. */
+                since?: string | null;
+                /** @description End of the period, exclusive; default now. */
+                until?: string | null;
+                /** @description Only moves to or from this responder id. */
+                responder?: string | null;
+                /** @description Only these move kinds: triage, triage_unsure, triage_failed, reassign, withdraw, relink, decline, resolve, support_resolve, support_reopen, support_follow_up. */
+                move?: string[];
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponderHistory"];
                 };
             };
             /** @description Not authenticated */

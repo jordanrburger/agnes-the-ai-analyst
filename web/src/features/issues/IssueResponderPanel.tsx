@@ -28,7 +28,9 @@ const STATUS_LABELS: Record<string, string> = {
 
 type Move = Triage['moves'][number]
 
-function moveText(m: Move): string {
+export function moveText(
+  m: Pick<Move, 'move' | 'to_name' | 'from_name' | 'actor' | 'actor_source'>,
+): string {
   const status = STATUS_LABELS[m.move]
   const what = status ?? (MOVE_LABELS[m.move] ?? m.move + ' to') + ' ' + m.to_name
   const from = !status && m.from_name ? ' from ' + m.from_name : ''

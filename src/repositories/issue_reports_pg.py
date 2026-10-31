@@ -23,10 +23,15 @@ from sqlalchemy.engine import Engine
 
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
+    MOVE_DECLINE,
     MOVE_RESOLVE,
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
     MOVE_SUPPORT_RESOLVE,
+    MOVE_WITHDRAW,
+    PASSED_ON_MOVES,
+    RECEIVED_MOVES,
+    RESOLVED_MOVES,
     Decline,
 )
 from src.models.issue_reports import (
@@ -375,6 +380,111 @@ class IssueReportsPgRepository:
                             ORDER BY created_at, id"""
                     ),
                     params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def _history_where(
+        since: datetime,
+        until: datetime,
+        exclude_surface: str | None,
+        exclude_pages: str | None,
+    ) -> tuple[str, dict[str, Any]]:
+        return _without_surface(
+            "m.created_at >= :since AND m.created_at < :until",
+            {"since": since, "until": until},
+            exclude_surface,
+            exclude_pages,
+        )
+
+    def responder_history(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        responder_id: str | None = None,
+        moves: Sequence[str] = (),
+        limit: int,
+        cursor: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        where, params = self._history_where(since, until, exclude_surface, exclude_pages)
+        if responder_id:
+            where += " AND (m.to_responder_id = :responder OR m.from_responder_id = :responder)"
+            params["responder"] = responder_id
+        if moves:
+            where += " AND m.move = ANY(:moves)"
+            params["moves"] = list(moves)
+        source = f"FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id WHERE {where}"
+        page = source
+        if cursor:
+            page += " AND (m.created_at, m.id) < (SELECT created_at, id FROM issue_responder_moves WHERE id = :cursor)"
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT m.id, m.issue_id, r.number, r.title, m.move, m.from_responder_id,
+                                   m.to_responder_id, m.to_responder_kind, m.confidence, m.reason, m.actor_id,
+                                   m.actor_name, m.created_at
+                              {page}
+                             ORDER BY m.created_at DESC, m.id DESC
+                             LIMIT :limit"""
+                    ),
+                    {**params, "cursor": cursor, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+            total = conn.execute(sa.text(f"SELECT count(*) {source}"), params).scalar_one()
+        return [dict(r) for r in rows], int(total)
+
+    def responder_summary(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = self._history_where(since, until, exclude_surface, exclude_pages)
+        source = f"FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id WHERE {where}"
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT x.responder_id, max(x.kind) AS kind,
+                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'to' AND x.move = ANY(:received))
+                                     AS received,
+                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'from' AND x.move = ANY(:passed))
+                                     AS passed_on,
+                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'from' AND x.move = :decline)
+                                     AS declined,
+                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'from' AND x.move = :withdraw)
+                                     AS withdrawn,
+                                   count(DISTINCT x.issue_id) FILTER (WHERE x.side = 'to' AND x.move = ANY(:resolved))
+                                     AS resolved
+                              FROM (
+                                SELECT m.issue_id, m.move, m.to_responder_id AS responder_id,
+                                       m.to_responder_kind AS kind, 'to' AS side
+                                  {source}
+                                UNION ALL
+                                SELECT m.issue_id, m.move, m.from_responder_id, NULL, 'from'
+                                  {source} AND m.from_responder_id IS NOT NULL
+                              ) x
+                             GROUP BY x.responder_id"""
+                    ),
+                    {
+                        **params,
+                        "received": list(RECEIVED_MOVES),
+                        "passed": list(PASSED_ON_MOVES),
+                        "decline": MOVE_DECLINE,
+                        "withdraw": MOVE_WITHDRAW,
+                        "resolved": list(RESOLVED_MOVES),
+                    },
                 )
                 .mappings()
                 .all()

@@ -4962,6 +4962,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/admin/issues/{issue_id}/unlink-external
 - /api/admin/issue-triage/rubric
 - /api/admin/issue-triage/health
+- /api/admin/issue-triage/history
 
 A single gesture on every surface (web rail, `agnes issue …`, MCP) that files
 a report with page/session/version context attached automatically, keeps the
@@ -5194,6 +5195,28 @@ rates are null with nothing triaged). Reports from a restricted page the
 caller has no right to read are left out. `404` while the
 `issue_triage` switch is off. Audited `issue.triage_health_read`. CLI `agnes
 admin issue triage-health`; MCP `admin_issue_triage_health`.
+
+`GET /api/admin/issue-triage/history` (admin) answers `{since, until,
+responders: [{id, name, kind, received, passed_on, declined, withdrawn,
+resolved}], total, moves: [...], next_cursor}`: the responder history across
+reports over a period. Query: `since` and `until` (ISO 8601; default the last
+30 days, `until` exclusive), `responder` (moves to or from one responder id),
+`move` (repeatable; `triage`, `triage_unsure`, `triage_failed`, `reassign`,
+`withdraw`, `relink`, `decline`, `resolve`, `support_resolve`,
+`support_reopen`, `support_follow_up`), `limit` (default 100, at most 500) and
+`cursor` (the previous page's `next_cursor`). `moves` are newest first, each
+the panel's move fields (`move`, `from_name`, `to_name`, `to_kind`, `reason`,
+`actor`, `actor_source`, `from_support`, `created_at`) plus `id`, `report_id`,
+`number`, `title`, `from_id` and `to_id`; `total` counts the moves the filters
+match. `responders` ignores the `responder` and `move` filters: each live
+responder of the rubric, then any other responder a move in the period names,
+with counts of distinct reports it received (triaged, reassigned, withdrawn,
+relinked or declined to it), passed on (reassigned or relinked away from it),
+had declined or withdrawn (the support tracker), and resolved while holding
+them. Reports from a restricted page the caller has no right to read are left
+out. `400 invalid_move` or `400 invalid_period`; `404` while the
+`issue_triage` switch is off. Audited `issue.triage_history_read`. CLI `agnes
+admin issue triage-history`; MCP `admin_issue_triage_history`.
 
 `GET /api/issues/assigned` (a member of a responder group) lists the reports
 assigned to the caller's responder groups, as `/api/issues/mine` does the

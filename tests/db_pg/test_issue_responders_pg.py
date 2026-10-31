@@ -466,6 +466,62 @@ def test_admins_see_open_reports_per_responder_and_how_triage_decided(env):
     assert _get(env, path, env["admin_token"]).status_code == 404
 
 
+def test_admins_read_which_reports_went_to_whom_and_how_they_moved(env):
+    from src.db_pg import get_engine
+    from src.issue_triage import Decline, default_responder, load_rubric
+    from src.repositories.issue_triage_pg import record_decline
+
+    moved = _triaged(env)
+    seen = _version(env, moved["id"], env["admin_token"])
+    assert (
+        _reassign(env, moved["id"], env["member"], to="default", reason="not numbers", version=seen).status_code == 200
+    )
+    resolved = env["client"].post(
+        f"/api/issues/{moved['id']}/resolve", json={"version": seen + 1}, headers=auth(env["coordinator"])
+    )
+    assert resolved.status_code == 200, resolved.text
+    env["picks"].responder_id = "support"
+    declined = _triaged(env)
+    with get_engine().begin() as conn:
+        decline = Decline(responder=default_responder(load_rubric()), reason="not ours", by="L1", at=datetime.now(UTC))
+        record_decline(conn, declined["id"], "SUP-1", decline, from_responder_id="support")
+
+    path = "/api/admin/issue-triage/history"
+    body = _get(env, path, env["admin_token"]).json()
+    counts = {
+        r["id"]: (r["received"], r["passed_on"], r["declined"], r["withdrawn"], r["resolved"])
+        for r in body["responders"]
+    }
+    assert counts == {"default": (2, 0, 0, 0, 1), "data": (1, 1, 0, 0, 0), "support": (1, 0, 1, 0, 0)}
+    assert [(m["move"], m["number"], m["actor"]) for m in body["moves"]] == [
+        ("decline", declined["number"], "L1"),
+        ("triage", declined["number"], None),
+        ("resolve", moved["number"], "coord@test.com"),
+        ("reassign", moved["number"], "member@test.com"),
+        ("triage", moved["number"], None),
+    ]
+    assert body["total"] == 5 and body["next_cursor"] is None
+
+    tracker = _get(env, f"{path}?responder=support", env["admin_token"]).json()
+    assert [(m["move"], m["from_id"], m["to_id"]) for m in tracker["moves"]] == [
+        ("decline", "support", "default"),
+        ("triage", None, "support"),
+    ]
+    only = _get(env, f"{path}?move=resolve&move=reassign", env["admin_token"]).json()
+    assert [m["move"] for m in only["moves"]] == ["resolve", "reassign"]
+    first = _get(env, f"{path}?limit=2", env["admin_token"]).json()
+    rest = _get(env, f"{path}?limit=3&cursor={first['next_cursor']}", env["admin_token"]).json()
+    assert [m["id"] for m in first["moves"] + rest["moves"]] == [m["id"] for m in body["moves"]]
+    future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    later = _get(env, f"{path}?since={future.replace('+', '%2B')}&until=2999-01-01T00:00:00Z", env["admin_token"])
+    assert later.json()["total"] == 0 and set(counts) == {r["id"] for r in later.json()["responders"]}
+
+    assert _get(env, f"{path}?move=nope", env["admin_token"]).json()["detail"]["error"] == "invalid_move"
+    assert _get(env, path, env["member"]).status_code == 403
+    env["flags"]["issue_triage"] = False
+    assert _get(env, path, env["admin_token"]).status_code == 404
+
+
 def _wire(monkeypatch, answers: dict) -> list:
     import app.services.support_sender as sender
 
