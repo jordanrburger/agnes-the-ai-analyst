@@ -1229,4 +1229,59 @@ describe('Assigned to my teams', () => {
     await within(panel).findByText(/would withdraw it from support/)
     expect(within(panel).queryByRole('button', { name: 'Reassign' })).toBeNull()
   })
+
+  it('withdraws a report from the support tracker and shows the withdraw waiting', async () => {
+    let posted: unknown = null
+    let detail: Record<string, unknown> = {
+      ...DETAIL,
+      external_key: 'TRACK-1',
+      triage: {
+        ...TRIAGE,
+        responder: { id: 'support', name: 'Support', kind: 'support_tracker' },
+        reassign_to: [TRIAGE.reassign_to[0]],
+        withdraws: true,
+        withdrawal: null,
+      },
+    }
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json(detail),
+        'POST /api/issues/i1/reassign': async (req) => {
+          posted = await req.json()
+          detail = {
+            ...detail,
+            triage: {
+              ...TRIAGE,
+              version: 4,
+              withdraws: false,
+              withdrawal: {
+                key: 'TRACK-1',
+                state: 'sending',
+                outcome: null,
+                error: null,
+                released_at: '2026-09-20T10:00:00Z',
+                answered_at: null,
+              },
+            },
+          }
+          return json({
+            number: 42,
+            version: 4,
+            responder: TRIAGE.reassign_to[0],
+            withdrawn_key: 'TRACK-1',
+          })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(/support's ticket is closed as withdrawn/)
+    await userEvent.click(within(panel).getByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Coordinators' }))
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'ours')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
+    await waitFor(() => expect(posted).toEqual({ to: 'default', reason: 'ours', version: 3 }))
+    await toastShown('Moved #42 to Coordinators.')
+  })
 })

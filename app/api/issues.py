@@ -70,6 +70,7 @@ from src.issue_triage import (
     REFUSED_SAME,
     REFUSED_TRACKER_UNAVAILABLE,
     REFUSED_WITHDRAW,
+    REFUSED_WITHDRAWN,
 )
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
@@ -256,6 +257,9 @@ class IssueReassignResult(BaseModel):
     number: int
     version: int
     responder: IssueResponderRef
+    withdrawn_key: str | None = Field(
+        default=None, description="The support tracker key this move withdrew the report from, when it did."
+    )
 
 
 class IssueResponderMoveView(BaseModel):
@@ -276,6 +280,19 @@ class IssueResponderMoveView(BaseModel):
     created_at: datetime
 
 
+class IssueWithdrawalView(BaseModel):
+    """The report's withdraw from the support tracker: `sending` until the tracker answers, then `answered` with its
+    `outcome` (`withdrawn`, `declined`, `already_resolved`, `already_closed`), or `refused` with the tracker's
+    `error`."""
+
+    key: str
+    state: str
+    outcome: str | None = None
+    error: str | None = None
+    released_at: datetime
+    answered_at: datetime | None = None
+
+
 class IssueTriageView(BaseModel):
     """Who has the report and how it got there. Only the report's responders and admins get it."""
 
@@ -284,6 +301,11 @@ class IssueTriageView(BaseModel):
     responder: IssueResponderRef | None = None
     moves: list[IssueResponderMoveView]
     reassign_to: list[IssueResponderRef]
+    withdraws: bool = Field(
+        default=False,
+        description="Reassigning it now to a group or the coordinators withdraws it from the support tracker.",
+    )
+    withdrawal: IssueWithdrawalView | None = None
 
 
 class IssueQueueRow(BaseModel):
@@ -2084,6 +2106,10 @@ _TRACKER_REFUSALS: dict[str, str] = {
         "Support declined #{n}, so it is not sent to them again. Sending it back needs a relink, which this instance "
         "cannot do yet."
     ),
+    REFUSED_WITHDRAWN: (
+        "#{n} was withdrawn from support, so it is not sent to them again. Sending it back needs a relink, which this "
+        "instance cannot do yet."
+    ),
     REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
@@ -2103,6 +2129,8 @@ _REASSIGN_REFUSALS: dict[str, tuple[str, str | None]] = {
         ),
         "Ask support to decline it on the ticket: a declined report comes back to the coordinators.",
     ),
+    REFUSED_WITHDRAWN: (_TRACKER_REFUSALS[REFUSED_WITHDRAWN], None),
+    REFUSED_DECLINED: (_TRACKER_REFUSALS[REFUSED_DECLINED], None),
 }
 
 
@@ -2118,12 +2146,15 @@ async def reassign_issue(
 
     A member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller
     read: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at
-    once cannot both win. Moving it to the support tracker sends it there through the usual send path. A report
-    already linked to a support tracker ticket cannot move elsewhere (`409 withdraw_not_available`). Other refusals:
-    `400 missing_reason`, `400 unknown_responder`, `409 restricted_report` (a report this instance withholds from
-    outside services cannot go to the support tracker), `409 tracker_unavailable` (no tracker configured, or a report
-    filed before the cutover), `409 declined_by_support` (support declined it), `409 not_triaged`, `409 report_resolved`,
-    `409 same_responder`. Needs responder queues on (`404 not_found`).
+    once cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report
+    the support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released
+    here at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,
+    and the report's link is cleared when it answers. With withdraw off, such a move answers
+    `409 withdraw_not_available`. Other refusals: `400 missing_reason`, `400 unknown_responder`,
+    `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
+    tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
+    `409 declined_by_support` (support declined it), `409 withdrawn_from_support` (it was withdrawn from support),
+    `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
     """
     from src.issue_triage import ReassignRefused
     from src.repositories import issue_triage_repo
@@ -2144,10 +2175,17 @@ async def reassign_issue(
         refusal = tracker_refusal(row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
+    from src.issue_triage import withdraw_on
+
     try:
-        version = await run_in_threadpool(
+        version, withdrawn_key = await run_in_threadpool(
             lambda: issue_triage_repo().reassign(
-                row["id"], responder=target, reason=reason, actor_id=user["id"], version=body.version
+                row["id"],
+                responder=target,
+                reason=reason,
+                actor_id=user["id"],
+                version=body.version,
+                allow_withdraw=withdraw_on(),
             )
         )
     except ReassignRefused as refused:
@@ -2160,7 +2198,12 @@ async def reassign_issue(
         user_id=user["id"],
         action="issue.reassigned",
         resource=row["id"],
-        params={"to": target.id, "to_kind": target.kind, "version": version},
+        params={
+            "to": target.id,
+            "to_kind": target.kind,
+            "version": version,
+            **({"withdrawn_key": withdrawn_key} if withdrawn_key else {}),
+        },
     )
     from app.services.issue_responders import announce_assignment, responder_ref
 
@@ -2169,10 +2212,15 @@ async def reassign_issue(
         from app.services.support_sender import deliver_report
 
         background.add_task(deliver_report, row["id"])
+    if withdrawn_key:
+        from app.services.support_sender import deliver_withdraw
+
+        background.add_task(deliver_withdraw, row["id"])
     return {
         "number": row["number"],
         "version": version,
         "responder": responder_ref(target),
+        "withdrawn_key": withdrawn_key,
     }
 
 

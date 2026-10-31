@@ -71,6 +71,11 @@ class IssueReleasedKey(Base):
         String, ForeignKey("issue_responder_moves.id", ondelete="CASCADE"), nullable=False
     )
     released_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    withdraw_answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    withdraw_outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    withdraw_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    withdraw_next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    withdraw_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (CheckConstraint("cause IN ('decline', 'withdraw')", name="ck_issue_released_keys_cause"),)
 

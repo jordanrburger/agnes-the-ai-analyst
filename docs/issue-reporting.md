@@ -658,13 +658,71 @@ withheld from outside services cannot go to the support tracker),
 `409 tracker_unavailable` (the outbound mirror is not configured, or the report
 was filed before its cutover, so the sender would never file it),
 `409 declined_by_support` (support declined it and released its key; sending
-it back needs a relink) and
-`409 withdraw_not_available`: a report already linked to a support tracker
-ticket cannot move elsewhere, because that withdraws it from the tracker,
-which needs a message to the tracker side that this instance does not send
-yet. The filing write itself checks the hold, so a report moved away while it
-was being filed is not linked to the ticket the tracker created; the sender
-logs that ticket as one to check.
+it back needs a relink), `409 withdrawn_from_support` (the same, for a report
+withdrawn from support) and
+`409 withdraw_not_available`: with the `issue_withdraw` switch off, a report
+already linked to a support tracker ticket cannot move elsewhere, because that
+withdraws it from the tracker. The filing write itself checks the hold, so a
+report moved away while it was being filed is not linked to the ticket the
+tracker created; the sender logs that ticket as one to check.
+
+**Withdraw.** Behind the `issue_withdraw` rollout switch (on top of the two
+above). Reassigning a report that the support tracker holds on a ticket to a
+group or the coordinators withdraws it from support. The coordinators respond
+to such reports while the switch is on, as to their own: they see them under
+Assigned to my teams, read them as an admin does (thread, files, context),
+reply to them (a reply is sent to support's ticket, author kind `admin`, as an
+admin's is) and withdraw them; admins always could. In the
+reassign transaction, with the same version check, the report gets a
+`withdraw` move with the reason and actor, and the ticket's key a row in
+`issue_released_keys` with cause `withdraw`. From that moment:
+
+- nothing more goes to that ticket: the reply and file queues and the
+  immediate send skip a report whose current key is released, so replies and
+  their files stay queued here (they go to whichever ticket a later relink
+  binds), and the report is never filed again;
+- the ticket's later changes apply nothing: a push for the released key is
+  listed as ignored with reason `released`, so a decline that support made
+  after the withdraw was recorded never lands (and a decline already recorded
+  makes the withdraw refuse, as the decline bumped the version and cleared
+  the link); once the link is cleared, a push naming any other key is ignored
+  the same way, so the report is not linked again until a relink (a declined
+  report keeps today's rule: only its declined key is ignored);
+- the report's responder can resolve it here, even while the link waits for
+  the tracker's answer;
+- the outbound sender sends the support intake `op: "withdraw"` with the
+  report id and number, the key, `by` (the actor's display name, never an
+  email) and the reason (first 1000 characters), right after the reassign
+  and from the `support-sync` retry worker until it gets an answer, backing
+  off like a report (the worker waits two minutes before its first try, so
+  it does not race the immediate send; the tracker answers a repeated
+  withdraw as a replay). A non-retryable refusal is recorded on the withdraw
+  (`withdraw_error`) and stops the retries; the link then stays until an
+  admin clears it with the unlink, and the report stays held and resolvable
+  here.
+
+A report reassigned away from the support tracker while its filing was in
+flight is not linked to the ticket the tracker created (see Reassign above);
+with withdraw on, that ticket gets the same release and withdraw message, so
+support is not left holding it.
+
+On the answer the link is cleared (`_detach`): the key moves into
+`external_key_history`, and unsent replies' files are re-armed for the next
+ticket. The answer's `outcome` is kept for staff: `withdrawn`; `declined`
+(support had declined the ticket before the withdraw reached it; the report
+stays with the responder the coordinator picked, since Agnes recorded the
+withdraw first, and the decline's push is ignored whether it lands before or
+after the answer, so both orders end the same); `already_resolved` or
+`already_closed` (support had finished with it; it is still withdrawn here).
+When the answer names another key (the intake followed a superseded ticket),
+that key is released too. A report withdrawn from support cannot be
+reassigned back to the support tracker (`409 withdrawn_from_support`) until
+relink exists. The reporter sees none of this: the report stays open, its
+tracker key is gone from the page once the link is cleared, and the reason
+lives in the responder history here and, on the support side, only in an
+internal note on the ticket (the support intake never posts it publicly). A reply sent in the moment the withdraw
+commits may still reach the ticket, where the intake refuses it for good once
+the ticket is withdrawn.
 
 **What the filing tells the tracker.** While `issue_triage` is on, a report
 filed to the support tracker carries up to four lines in its `context`, worked
@@ -685,7 +743,9 @@ warning.
 **Who sees the history.** The report's `triage` block (current responder,
 version, moves with their reasons and actors, and the responders it can move
 to: never one whose group is gone, nor the support tracker when it would be
-refused) is in
+refused; `withdraws` when moving it now withdraws it from support, and
+`withdrawal` with the withdraw's key, state `sending`, `answered` or
+`refused`, outcome and error) is in
 `GET /api/issues/{id}` only for its responders and admins; the reporter
 never gets it, and it stays off the analyst tables like the rest of the
 triage state.
