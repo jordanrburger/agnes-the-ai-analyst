@@ -5,6 +5,7 @@ import { RailPortal } from '../chrome/RailPortal'
 import { ShellLayout } from '../chrome/ShellLayout'
 import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FORBIDDEN } from '../features/error-page/forbidden'
+import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
 import { StateView } from '../patterns/StateView'
 import type { Bootstrap } from '../bootstrap'
@@ -168,13 +169,5 @@ function LegacyHandoff() {
 }
 
 function PageNotFound() {
-  return (
-    <StateView
-      state="not_found"
-      size="page"
-      titleAs="h1"
-      title="Page not found"
-      message="It may have been moved or deleted, or the link is wrong."
-    />
-  )
+  return <ErrorPage error={NOT_FOUND} />
 }

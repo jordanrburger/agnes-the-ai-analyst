@@ -16,7 +16,7 @@ const PRIVATE_PACKAGE = 'nav-smoke-private'
 const MEMBER = 'nav-smoke-member@example.com'
 const DEV_USER = 'dev@localhost'
 const REFUSED = /don’t have access|Not shared with you/
-const NOT_FOUND = /Page not found|This page doesn’t exist/
+const NOT_FOUND = /^This page doesn’t exist$/
 
 const OFF_401 =
   'With the switch off every section crossing is a document load the server authenticates, and the gate server (LOCAL_DEV_MODE) signs every request in; the server redirect is covered by tests/test_spa_shell.py.'
