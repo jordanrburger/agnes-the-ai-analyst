@@ -151,6 +151,23 @@ const rightAnswers = ({
       ]
     : []
 
+const finishedArms = ({ baseline_rate, candidate_rate }: Verification): string => {
+  if (baseline_rate != null && candidate_rate != null) return 'the remaining runs were not run'
+  if (baseline_rate != null) return 'only the runs without it finished'
+  if (candidate_rate != null) return 'only the runs with it finished'
+  return 'neither the runs without it nor the runs with it finished'
+}
+
+const stoppedEarly = (verification: Verification): Fact[] =>
+  verification.stopped_early
+    ? [
+        {
+          label: 'Stopped early',
+          value: `Stopped once the proposal could no longer pass; ${finishedArms(verification)}`,
+        },
+      ]
+    : []
+
 export const evaluationFacts = (status: string, verification: Verification): Fact[] => [
   {
     label: 'Result',
@@ -162,6 +179,7 @@ export const evaluationFacts = (status: string, verification: Verification): Fac
     ),
   },
   ...rightAnswers(verification),
+  ...stoppedEarly(verification),
   ...(verification.finished_at
     ? [{ label: 'Finished', value: <Timestamp value={verification.finished_at} /> }]
     : []),

@@ -58677,6 +58677,12 @@ export interface components {
             /** Status */
             status: string;
             /**
+             * Stopped Early
+             * @description The check stopped once the proposal could no longer pass, so the remaining runs were not paid for. A null `baseline_rate` or `candidate_rate` is an arm whose runs did not finish.
+             * @default false
+             */
+            stopped_early: boolean;
+            /**
              * Worse Checks
              * @description Checks that got more answers wrong with the proposal than without it.
              */

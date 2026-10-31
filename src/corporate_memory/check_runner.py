@@ -39,6 +39,7 @@ from src.corporate_memory.check_scoring import (
     both_arms_failed,
     cannot_verify,
     futile_verdict,
+    proven_verdict,
     required_attempts,
     run_verdict,
     score_evaluation,
@@ -46,12 +47,12 @@ from src.corporate_memory.check_scoring import (
 from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
-from src.corporate_memory.policy import redrafts_unproven
+from src.corporate_memory.policy import redrafts_unproven, settles_unproven
 from src.corporate_memory.review import auto_apply_if_allowed, close_already_known, sweep_verified
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import CHECKABLE_TARGET_KINDS, STATUS_EVALUATING
-from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL, STOPPED_EARLY
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.skill_checks import (
     arm_skill,
@@ -601,7 +602,12 @@ def _knowledge_fingerprint(attempts: Sequence[Mapping]) -> str | None:
 
 
 def _close_runs(
-    evaluation: Mapping, plan: Sequence[Step], runs: Mapping[tuple[str, str], dict], *, partial: bool
+    evaluation: Mapping,
+    plan: Sequence[Step],
+    runs: Mapping[tuple[str, str], dict],
+    *,
+    partial: bool,
+    stopped_early: bool = False,
 ) -> tuple[list[ArmResult], float]:
     repo = memory_checks_repo()
     roles = {(check["id"], arm): role for check, role, _, arm in plan}
@@ -619,7 +625,7 @@ def _close_runs(
             verdict=run_verdict(passes, len(counted), 0) if counted or not partial else None,
             passes=passes,
             attempts=len(counted),
-            detail={"errors": _run_errors(attempts)},
+            detail={"errors": _run_errors(attempts), **({STOPPED_EARLY: True} if stopped_early else {})},
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
                 {"session_id": a["session_id"], "ordinal": a["ordinal"], "status": a["status"]} for a in attempts
@@ -640,13 +646,15 @@ def _close(
     positions_failed: bool = False,
     futile: bool = False,
 ) -> str:
-    results, total = _close_runs(evaluation, plan, runs, partial=futile)
+    results, total = _close_runs(evaluation, plan, runs, partial=futile, stopped_early=futile)
     revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
     verdict = (
         futile_verdict(results, margin=float(evaluation["margin"]), revised=revised)
         if futile
         else score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
     )
+    if futile and settles_unproven(get_memory_config()):
+        verdict = proven_verdict(results, verdict, margin=float(evaluation["margin"]), revised=revised)
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)

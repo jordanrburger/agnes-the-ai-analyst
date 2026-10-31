@@ -1179,6 +1179,59 @@ def test_an_early_stopped_check_that_failed_in_both_arms_is_redrafted_under_auto
     assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 0.0)
     assert executor.calls == PLANNED_ONE_CHECK
     assert _status(proposal["id"]) == "drafted"
+    _run(executor)
+    second = _latest(proposal["id"])
+    assert (second["status"], second["reason"]) == ("unverified", "unproven")
+    assert executor.calls == 2 * PLANNED_ONE_CHECK
+    assert _stopped_early(second["id"])
+
+
+def _stopped_early(evaluation_id):
+    from src.corporate_memory.check_summary import stopped_early
+    from src.repositories import memory_checks_repo
+
+    return stopped_early(memory_checks_repo().runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation()))
+
+
+class _WrongWithIt(RecordedTurnExecutor):
+    def answer_for(self, rules: str) -> str:
+        return self.wrong if self.marker in rules else self.right
+
+
+def test_an_early_stop_that_proves_nothing_leaves_the_create_for_a_person(world, monkeypatch):
+    _early_stop_on(monkeypatch)
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal = _create_proposal()
+    executor = _WrongWithIt(marker="BENCH-NEW", right=RIGHT, wrong=WRONG)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "no_lift")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (None, None)
+    assert executor.calls == 2
+    assert _status(proposal["id"]) == "unverified"
+    assert _stopped_early(latest["id"])
+
+
+def test_an_early_stopped_create_the_assistant_already_answers_closes_as_already_known(world, monkeypatch):
+    from src.corporate_memory.review import ALREADY_KNOWN_EARLY_NOTE
+    from src.repositories import audit_repo, improvement_proposals_repo
+
+    _early_stop_on(monkeypatch)
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal = _create_proposal()
+    executor = _executor(wrong=RIGHT)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    decided = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
+    assert (latest["reason"], latest["baseline_rate"], latest["candidate_rate"]) == ("no_lift", 1.0, None)
+    assert executor.calls == 3
+    assert (decided["status"], decided["policy_decision"], decided["decision_note"]) == (
+        "rejected",
+        "auto",
+        ALREADY_KNOWN_EARLY_NOTE,
+    )
+    rows, _ = audit_repo().query(action="memory.proposal_decide", limit=10)
+    assert [(r["params"]["reason"], r["params"]["stopped_early"]) for r in rows] == [("already_known", True)]
 
 
 REVISED = {"check": 1, "must_state": "Bench is counted with the is_bench flag.", "must_not_contain": []}

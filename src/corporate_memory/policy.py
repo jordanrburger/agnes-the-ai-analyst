@@ -148,6 +148,6 @@ def already_known(proposal: dict[str, Any], config: dict[str, Any] | None, evalu
     if not evaluation or (evaluation.get("status"), evaluation.get("reason")) != ("unverified", "no_lift"):
         return False
     baseline, candidate = evaluation.get("baseline_rate"), evaluation.get("candidate_rate")
-    if baseline is None or candidate is None:
+    if baseline is None or got_worse(float(baseline), ALREADY_KNOWN_BAR):
         return False
-    return not got_worse(float(baseline), ALREADY_KNOWN_BAR) and not got_worse(float(baseline), float(candidate))
+    return candidate is None or not got_worse(float(baseline), float(candidate))
