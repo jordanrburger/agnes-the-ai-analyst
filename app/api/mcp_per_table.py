@@ -156,7 +156,6 @@ def query_table(
     if body.limit <= 0:
         raise HTTPException(status_code=400, detail="limit must be > 0")
     limit = min(body.limit, MAX_LIMIT)
-    truncated = body.limit > MAX_LIMIT
 
     # Registry lookup + RBAC. Internal tables (agnes_sessions /
     # agnes_telemetry / agnes_audit) hold no special status here any more:
@@ -248,8 +247,10 @@ def query_table(
             )
 
         base_params = relation.params if relation.policied else None
-        sql, params = _build_select(from_sql, body.filter, limit, base_params)
-        result_records = _coerce_records(fetch_records(analytics_conn.execute(sql, params)))
+        sql, params = _build_select(from_sql, body.filter, limit + 1, base_params)
+        fetched = fetch_records(analytics_conn.execute(sql, params))
+        truncated = len(fetched) > limit
+        result_records = _coerce_records(fetched[:limit])
 
         # F2c (audit-full-coverage plan, Task 5): filter COLUMN NAMES only,
         # never the filter values — those may be PII/business-sensitive.
