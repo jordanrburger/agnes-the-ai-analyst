@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _require_knowledge_spaces, _require_read, _service, _translate
 from app.artifacts.access import require_artifacts_enabled
+from app.cursor import MAX_OFFSET
 from src.artifacts.errors import ArtifactError
 
 router = APIRouter(
@@ -105,7 +106,7 @@ def read_page(
     artifact_id: str,
     page_id: str,
     version: int | None = Query(default=None, ge=1),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     limit: int = Query(default=40000, ge=1, le=200000),
     user: Any = Depends(_require_read),
     svc: Any = Depends(_pages),
