@@ -359,6 +359,37 @@ missing source access, open that source's sharing controls or request access
 from its owner. Only the source owner or an admin can grant it. Removing a
 member from a collection does not delete it or change anyone's access.
 
+### Publishing a collection homepage
+
+Where the Artifact Collection reader is enabled, choose an authored homepage
+or an automatic overview. The overview presents the current documents as
+cards or a list, with groups and order you control. Readers see only the
+documents they can open. An authored homepage keeps your document, design
+system and content system; changing modes keeps that document and its history.
+
+You can start with an ordinary artifact and later use it as a collection.
+Its link, content, versions and sharing stay the same. Add independently
+shared artifacts as members when you are ready. A collection can itself be a
+member of another collection; the first reader navigation follows one return
+context at a time.
+
+Open the published collection link to read the space. Following a member
+opens its full document with a return link to that collection. A copied
+contextual link keeps the return path; the document's ordinary direct link
+opens it independently. Ordinary artifact links in an authored homepage gain
+this context automatically. Custom JavaScript navigation is separate from
+ordinary links.
+
+The automatic overview reflects current membership, rather than a frozen
+document version. Numbered document versions and source exports keep their
+authored content. Agents can read the effective collection overview as
+Markdown without changing those source versions.
+
+Save the mode, groups and order together. If someone changes the collection
+before you save, reload its current organization and reconcile the changes.
+If you cannot read every member, bulk organization is unavailable until the
+missing access is resolved; it cannot silently remove hidden members.
+
 ## Sharing
 
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the

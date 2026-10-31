@@ -314,6 +314,7 @@ apiArtifacts -> apiAccess "Owner and admin checks under the Reader, Commenter an
 
 apiArtifactsReader -> apiArtifactsService "Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts" "in-process"
 apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refresh" "in-process"
+apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current collection curation and projects available member links using reader-host authority" "in-process"
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed and preview codes" "Redis"

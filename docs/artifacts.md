@@ -5252,6 +5252,44 @@ REST uses `/api/artifacts/{id}/collection`, `/collection-members` and
 uses Postgres-only collection and membership rows; disabling a collection
 requires removing its members first.
 
+#### Published collection reader
+
+The nested `artifact_collection_reader` rollout switch adds authored or
+automatic collection homepages. Existing collections remain authored, with
+unchanged document identities, source versions and grants. The automatic
+index uses current membership and current accessible metadata, not a stored
+audience-specific version. Numbered versions, raw content, source and exports
+retain the authored document contract.
+
+Collection curation changes mode, cards/list layout, flat groups and order
+atomically. Clients send both the current revision and collection incarnation;
+a stale client or an incomplete membership view receives a conflict instead
+of replacing another editor's organization or deleting unseen members.
+Legacy membership mutations invalidate the same revision. Grouping happens
+after per-member authorization; inaccessible members do not expose their
+titles, identifiers, covers, group names or positions.
+
+Published member links may carry a collection share identifier as optional
+navigation context. The reader first authorizes the member normally, then
+checks the collection through reader-host access policy and verifies current
+direct membership. Invalid optional context leaves the authorized standalone
+document available without protected parent metadata. The context never
+supplies member permissions or a password grant. Return navigation works
+independently of the optional reader menu.
+
+Ordinary same-reader-host artifact anchors in an authored collection homepage
+gain this context without exposing a reader-private member list to author
+code. Arbitrary JavaScript navigation is outside that anchor enhancement.
+Keep the existing opaque sandbox, author/live-data gates and immutable source
+bytes. A separate effective index read provides current accessible membership
+to agents as Markdown; it is not an authored version export.
+
+The first release preserves many-to-many collection membership and permits a
+collection as a member, while following one return context at a time. It does
+not recursively expand members or assign a permanent parent. Existing
+Artifact Pages keep their identity and editing lifecycle; their published
+reader navigation is a separate extension.
+
 ### Knowledge bundle
 
 Behind the rollout switch `artifact_knowledge_spaces` (off by default; the
