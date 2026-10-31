@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -131,10 +132,38 @@ def _sign_in_through_handoff(shared_app, seeded_app, reader: TestClient, path: s
     return _mint_and_redeem(shared_app, seeded_app, reader)
 
 
-def test_sign_in_returns_to_the_review_page_with_its_query(shared_app, seeded_app, reader, reader_state):
+@pytest.mark.parametrize("suffix", [
+    "/review?v=2&t=abc",
+    "/v/1?" + urlencode({
+        "collection": "parent-share", "q": "漢" * 200, "collection_q": "🌍" * 200,
+        "collection_offset": 100000, "collection_limit": 100, "collection_position": 10000000,
+    }),
+])
+def test_sign_in_returns_to_the_review_page_with_its_query(shared_app, seeded_app, reader, reader_state, suffix):
     reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
-    location = _sign_in_through_handoff(shared_app, seeded_app, reader, f"/p/{SHARE}/review?v=2&t=abc")
-    assert location == f"/p/{SHARE}/review?v=2&t=abc"
+    destination = f"/p/{SHARE}{suffix}"
+    location = _sign_in_through_handoff(shared_app, seeded_app, reader, destination)
+    assert location == destination
+
+
+@pytest.mark.parametrize("saved", [None, "/p/otherShare/review", "https://untrusted.invalid/"])
+def test_long_handoff_continuation_missing_or_invalid_state_stays_on_its_artifact(
+    shared_app, seeded_app, reader, reader_state, saved
+):
+    from app.artifacts.reader_auth import handoff_return_key
+    from app.coordination.factory import coordination
+
+    reader_state["artifact"].update(visibility="instance", instance_audience="everyone", owner_user_id=ADMIN)
+    path = f"/p/{SHARE}/v/1?" + urlencode({"collection_q": "🌍" * 200})
+    challenge = reader.get(path, headers=HTML)
+    assert challenge.status_code == 401
+    assert all(len(header) < 4096 for header in challenge.headers.get_list("set-cookie"))
+    key = handoff_return_key(reader.cookies[HANDOFF_NONCE_COOKIE], HOST)
+    assert coordination().kv_delete(key) == path
+    if saved is not None:
+        coordination().kv_set(key, saved, ttl_s=60)
+    assert _mint_and_redeem(shared_app, seeded_app, reader) == f"/p/{SHARE}"
+    assert coordination().kv_get(key) is None
 
 
 def test_sign_in_on_the_document_itself_still_lands_there(shared_app, seeded_app, reader, reader_state):
@@ -170,6 +199,7 @@ def test_a_planted_return_cookie_cannot_leave_the_artifact(shared_app, seeded_ap
         "/p/sharE1/review?next=https://evil.example",
         "/p/sharE1/review\r\nLocation: https://evil.example",
         "/p/sharE1/" + "a" * 2048,
+        "/p/sharE1?q=" + "a" * 8192,
     ],
 )
 def test_the_return_path_is_refused_unless_it_stays_in_this_artifact(value):

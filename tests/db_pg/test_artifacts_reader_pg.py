@@ -224,28 +224,38 @@ def test_optional_collection_never_challenges_or_grants_member_authority(
     assert denied_member.json()["error"] == "authentication_required"
 
 
-def test_password_retry_preserves_only_safe_member_version_context(client, published, reader_collection):
+@pytest.mark.parametrize("query", [
+    "view=reading",
+    urlencode({"q": "漢" * 200, "collection_q": "🌍" * 200,
+               "collection_offset": 100000, "collection_limit": 100, "collection_position": 10000000}),
+])
+def test_password_retry_preserves_only_safe_member_version_context(client, published, reader_collection, query):
     from bs4 import BeautifulSoup
 
     parent, _ = reader_collection
     member = published["artifact"]
     published["service"].set_password(actor={"id": OWNER}, artifact_id=member["id"], password="member-secret")
-    destination = f"/p/{member['share_id']}/v/1?collection={parent['share_id']}&view=reading"
+    destination = f"/p/{member['share_id']}/v/1?collection={parent['share_id']}&{query}"
     headers = {"Accept": "text/html", "Origin": BASE_URL}
     gate = client.get(destination, headers=headers)
     assert gate.status_code == 401
-    action = BeautifulSoup(gate.text, "html.parser").find("form")["action"]
+    form = BeautifulSoup(gate.text, "html.parser").find("form")
+    action = form["action"]
+    hidden = {field["name"]: field["value"] for field in form.select('input[type="hidden"]')}
+    assert len(action) < 2048
     wrong = client.post(
         action,
-        data={"password": "wrong", "csrf_token": client.cookies["__Host-pub_csrf"]},
+        data={**hidden, "password": "wrong", "csrf_token": client.cookies["__Host-pub_csrf"]},
         headers=headers,
     )
     assert wrong.status_code == 401
-    retry_action = BeautifulSoup(wrong.text, "html.parser").find("form")["action"]
+    retry = BeautifulSoup(wrong.text, "html.parser").find("form")
+    retry_action = retry["action"]
+    hidden = {field["name"]: field["value"] for field in retry.select('input[type="hidden"]')}
     assert retry_action == action
     unlocked = client.post(
         retry_action,
-        data={"password": "member-secret", "csrf_token": client.cookies["__Host-pub_csrf"]},
+        data={**hidden, "password": "member-secret", "csrf_token": client.cookies["__Host-pub_csrf"]},
         headers=headers,
         follow_redirects=False,
     )
@@ -301,7 +311,7 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
     assert response.status_code == 200
     page = BeautifulSoup(response.text, "html.parser")
     documents = page.select("[data-index-item] a")
-    assert [link.h3.get_text() for link in documents] == [other["title"]]
+    assert [urlsplit(link["href"]).path for link in documents] == [f"/p/{other['share_id']}"]
     member_path = urlsplit(documents[0]["href"])
     assert member_path.path == f"/p/{other['share_id']}"
     assert parse_qs(member_path.query) == {
@@ -309,7 +319,7 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
         "collection_offset": ["0"],
         "collection_limit": ["1"],
     }
-    markdown_path = page.find("a", string="Read this index as Markdown")["href"]
+    markdown_path = page.find("link", rel="alternate", type="text/markdown")["href"]
     markdown = client.get(markdown_path)
     assert markdown.status_code == 200
     assert markdown.headers["content-type"].startswith("text/markdown")
@@ -321,9 +331,13 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
         assert "Retained authored body" not in body
     following = page.select_one('a[rel="next"]')["href"]
     next_page = BeautifulSoup(client.get(following).text, "html.parser")
-    assert [link.h3.get_text() for link in next_page.select("[data-index-item] a")] == [member["title"]]
+    assert [urlsplit(link["href"]).path for link in next_page.select("[data-index-item] a")] == [
+        f"/p/{member['share_id']}"
+    ]
     historical = client.get(path + "/v/1")
-    assert historical.status_code == 200 and "Overview" in historical.text
+    assert historical.status_code == 200
+    stored = BeautifulSoup(b"".join(service.read_html(parent["id"], 1)), "html.parser")
+    assert BeautifulSoup(historical.text, "html.parser").body.get_text(" ", strip=True) == stored.body.get_text(" ", strip=True)
     assert other["title"] not in historical.text
     source = client.get(path + "/raw")
     assert source.content == b"".join(service.read_html(parent["id"], 1))
@@ -331,8 +345,10 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
     assert metadata["collection"]["effective_markdown_url"] == path + "?representation=markdown"
     filtered = client.get(path, params={"limit": 1, "q": "quarterly"})
     filtered_page = BeautifulSoup(filtered.text, "html.parser")
-    assert [link.h3.get_text() for link in filtered_page.select("[data-index-item] a")] == [member["title"]]
-    filtered_markdown = client.get(filtered_page.find("a", string="Read this index as Markdown")["href"])
+    assert [urlsplit(link["href"]).path for link in filtered_page.select("[data-index-item] a")] == [
+        f"/p/{member['share_id']}"
+    ]
+    filtered_markdown = client.get(filtered_page.find("link", rel="alternate", type="text/markdown")["href"])
     assert member["title"] in filtered_markdown.text and other["title"] not in filtered_markdown.text
     filtered_member = filtered_page.select_one("[data-index-item] a")["href"]
     assert parse_qs(urlsplit(filtered_member).query)["collection_q"] == ["quarterly"]

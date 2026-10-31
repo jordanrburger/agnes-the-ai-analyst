@@ -97,9 +97,7 @@ HANDOFF_NONCE_COOKIE = "pub_hs"
 #: falls back to the document itself.
 HANDOFF_RETURN_COOKIE = "pub_hs_next"
 
-#: Upper bound on a return path. Real reader URLs are short; the cap keeps a
-#: planted cookie from carrying anything bulky into a ``Location`` header.
-RETURN_PATH_MAX_LENGTH = 512
+RETURN_PATH_MAX_LENGTH = 8192
 
 #: One path segment below ``/p/<share>``: unreserved characters only, so no
 #: percent-encoding (``%2e%2e``), backslash, ``:``, ``@`` or whitespace.
@@ -120,6 +118,8 @@ def safe_return_path(value: str | None, share_id: str) -> str | None:
     """
     if not value or not share_id or len(value) > RETURN_PATH_MAX_LENGTH:
         return None
+    if len(value.partition("?")[0]) > 512:
+        return None
     base = f"/p/{share_id}"
     if not value.startswith(base):
         return None
@@ -136,6 +136,10 @@ def safe_return_path(value: str | None, share_id: str) -> str | None:
             if segment in (".", "..") or not _RETURN_SEGMENT_RE.fullmatch(segment):
                 return None
     return value
+
+
+def handoff_return_key(nonce: str, host: str) -> str:
+    return f"artifacts:handoff:return:{host}:{nonce_hash(nonce)}"
 
 
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several

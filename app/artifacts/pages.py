@@ -1209,7 +1209,10 @@ def unlock_page(
     artifact page — including the header the password goes in.
     """
     action = f"/p/{share_id}/unlock"
-    if next_path:
+    next_field = ""
+    if len(next_path) > 512:
+        next_field = f'<input type="hidden" name="next" value="{html.escape(next_path, quote=True)}">'
+    elif next_path:
         action += "?" + urlencode({"next": next_path})
     safe_action = html.escape(action, quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
@@ -1224,6 +1227,7 @@ def unlock_page(
 <p>This artifact is protected. Enter its password to continue.</p>
 <form method="post" action="{safe_action}">
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
+{next_field}
 <label for="password">Password</label>
 <input type="password" id="password" name="password"
   autocomplete="current-password" autofocus required>

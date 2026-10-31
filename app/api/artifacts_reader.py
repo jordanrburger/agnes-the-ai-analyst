@@ -90,6 +90,7 @@ from app.artifacts.reader_auth import (
     csrf_ok,
     data_token_ttl,
     delete_reader_cookie,
+    handoff_return_key,
     mint_csrf,
     mint_data_token,
     renew_data_token,
@@ -522,13 +523,19 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
         path = path[len(INTERNAL_PREFIX) :]
     target = path + (f"?{request.url.query}" if request.url.query else "")
     if safe_return_path(target, challenge.share_id):
+        encoded = quote(target, safe="")
+        if len(target) > 512:
+            from app.coordination.factory import coordination
+
+            coordination().kv_set(
+                handoff_return_key(challenge.nonce, _host()), target, ttl_s=HANDOFF_NONCE_TTL_SECONDS
+            )
+            encoded = "state"
         set_reader_cookie(
             response,
             request,
             HANDOFF_RETURN_COOKIE,
-            # Percent-encoded so the value is a plain cookie token, never a
-            # quoted string (`?`, `=`, `/` are not cookie-safe).
-            quote(target, safe=""),
+            encoded,
             max_age=HANDOFF_NONCE_TTL_SECONDS,
             httponly=True,
             samesite="lax",
@@ -566,7 +573,10 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
     next_path = ""
     if collection_reader_enabled():
         path = request.scope.get("agnes_artifacts_original_path", request.url.path)
-        candidate = request.query_params.get("next") if path.endswith("/unlock") else path
+        candidate = (
+            getattr(request.state, "artifact_unlock_next", None) or request.query_params.get("next")
+            if path.endswith("/unlock") else path
+        )
         if candidate == path and request.url.query:
             candidate += "?" + request.url.query
         next_path = safe_return_path(candidate, challenge.share_id) or ""
@@ -1645,10 +1655,10 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     # Back to the page the reader opened, when it is still inside THIS
     # artifact (the cookie is host-writable, so it is checked against the
     # share id the redeemed code names, never taken on trust).
-    target = (
-        safe_return_path(unquote(request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""), share_id)
-        or f"/p/{share_id}"
-    )
+    saved = coordination().kv_delete(handoff_return_key(nonce, _host()))
+    return_cookie = request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""
+    candidate = saved if return_cookie == "state" else unquote(return_cookie)
+    target = safe_return_path(candidate, share_id) or f"/p/{share_id}"
     response = RedirectResponse(target, status_code=302)
     set_reader_cookie(
         response,
@@ -3913,6 +3923,7 @@ def unlock(
     password: str = Form(""),
     csrf_token: str = Form(""),
     next_path: str = Query("", alias="next"),
+    next_form: str = Form("", alias="next"),
 ) -> Response:
     """Exchange the password for a ``pub_unlock_<share_id>`` cookie (spec §8.3).
 
@@ -3956,7 +3967,10 @@ def unlock(
 
     charge_password_attempt(request, str(artifact["id"]))
 
-    destination = (safe_return_path(next_path, share_id) if collection_reader_enabled() else None) or f"/p/{share_id}"
+    destination = (
+        safe_return_path(next_form or next_path, share_id) if collection_reader_enabled() else None
+    ) or f"/p/{share_id}"
+    request.state.artifact_unlock_next = destination
 
     if not password_active(artifact):
         # Not locked at all (no password, or one left inert on an
