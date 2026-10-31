@@ -1080,6 +1080,23 @@ def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
     assert keys <= set(store.objects)
 
 
+def test_a_restore_that_lands_before_the_purge_commits_keeps_the_artifact(svc, monkeypatch):
+    pub = _create(svc)
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    listed = svc._derived_cover_keys
+
+    def restore_meanwhile(artifact_id):
+        svc.restore(actor=U1, artifact_id=artifact_id)
+        return listed(artifact_id)
+
+    monkeypatch.setattr(svc, "_derived_cover_keys", restore_meanwhile)
+    with pytest.raises(ArtifactError) as exc:
+        svc.purge(actor=U1, artifact_id=pub["id"])
+    assert exc.value.code == "invalid_state"
+    assert svc.repo.get(pub["id"])["status"] == "draft"
+    assert svc.repo.pending_blob_deletions() == []
+
+
 class _Catalog:
     def list_all(self):
         return [{"id": "orders", "query_mode": "local"}]
