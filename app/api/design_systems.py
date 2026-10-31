@@ -667,7 +667,7 @@ def _add_first_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: s
     try:
         _add_bundle_version(repo, store, ds_id, payload, uid)
     except Exception:
-        _enqueue_deletions(repo, repo.delete(ds_id))
+        repo.delete_if_unversioned(ds_id)
         raise
 
 

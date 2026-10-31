@@ -151,6 +151,14 @@ def import_examples(as_json: bool = typer.Option(False, "--json")):
     typer.echo(f"conflicts (changed since shipped, untouched): {', '.join(row.get('conflicts') or []) or '(none)'}")
 
 
+def _still_unversioned(ds: dict) -> bool:
+    try:
+        resp = api_get(f"{_BASE}/{ds['id']}")
+    except AgnesTransportError:
+        return False
+    return resp.status_code == 200 and resp.json().get("head_version") is None
+
+
 def _discard_unversioned(ds: dict) -> None:
     try:
         removed = api_delete(f"{_BASE}/{ds['id']}").status_code == 204
@@ -187,10 +195,18 @@ def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help=
     try:
         resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
     except AgnesTransportError:
-        _discard_unversioned(ds)
+        if _still_unversioned(ds):
+            _discard_unversioned(ds)
+        else:
+            typer.echo(
+                f"The bundle upload for {ds['id']} (slug={ds['slug']}) did not answer; "
+                f"check it with: agnes design-system show {ds['slug']}",
+                err=True,
+            )
         raise
     if resp.status_code != 201:
-        _discard_unversioned(ds)
+        if resp.status_code < 500 or _still_unversioned(ds):
+            _discard_unversioned(ds)
         _fail(resp)
     version = resp.json()
     typer.echo(f"registered {ds['id']} (slug={ds['slug']}) — v{version.get('number')}")
