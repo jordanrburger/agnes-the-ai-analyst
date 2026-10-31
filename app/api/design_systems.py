@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exc as sa_exc
 
 from app.api.artifacts_models import (
@@ -183,15 +183,28 @@ def _require_owner(user: Any, row: dict) -> None:
         raise HTTPException(status_code=403, detail={"error": "insufficient_level", "message": "owner or Admin only"})
 
 
+def _visible_name(name: str | None) -> str | None:
+    if name is None:
+        return None
+    name = name.strip()
+    if all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in name):
+        raise ValueError("a design system needs a name with at least one visible character")
+    return name
+
+
 class DesignSystemCreate(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     name: str = Field(max_length=200)
     description: str | None = Field(default=None, max_length=2000)
 
+    _name_visible = field_validator("name")(_visible_name)
+
 
 class DesignSystemUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+
+    _name_visible = field_validator("name")(_visible_name)
 
 
 class BundleSubmit(BaseModel):
@@ -202,6 +215,8 @@ class ForkRequest(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     name: str = Field(max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+
+    _name_visible = field_validator("name")(_visible_name)
 
 
 def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
@@ -366,9 +381,6 @@ def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: 
 def submit_bundle_version(
     ref: str, body: BundleSubmit, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
-    import hashlib
-    import json
-
     ds = _get_or_404(repo, ref)
     _require_owner(user, ds)
     limits = _limits()
@@ -384,28 +396,12 @@ def submit_bundle_version(
         bundle, warnings = validate_bundle(body.bundle, limits=limits)
     except BundleError as exc:
         raise _bundle_error(exc) from exc
-    store = _store_or_503()
-    payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
-    sha = hashlib.sha256(payload).hexdigest()
-    md5 = hashlib.md5(payload, usedforsecurity=False).hexdigest()
-    with repo.engine.begin() as conn:
-        number = repo.allocate_version_number(conn, ds["id"])
-        key = f"design-systems/{ds['id']}/v{number}/bundle.json"
-        store.put_bytes(key, payload, md5)
-        version = repo.add_version(
-            conn,
-            ds["id"],
-            number,
-            bundle_key=key,
-            bundle_sha256=sha,
-            bundle_bytes=len(payload),
-            author_user_id=human_id(user),
-        )
+    version = _add_bundle_version(repo, _store_or_503(), ds["id"], _bundle_payload(bundle), human_id(user))
     log_safe(
         user_id=human_id(user),
         action="design_system.version",
         resource=ds["id"],
-        params={"number": number, "warnings": len(warnings)},
+        params={"number": version["number"], "warnings": len(warnings)},
     )
     return {**version, "warnings": warnings}
 
@@ -414,8 +410,6 @@ def submit_bundle_version(
 def fork_design_system(
     ref: str, body: ForkRequest, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
-    import json
-
     uid = require_person(user)
     source = _get_or_404(repo, ref)
     if source.get("head_version") is None:
@@ -444,21 +438,7 @@ def fork_design_system(
         raise HTTPException(
             status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
         ) from None
-    import hashlib
-
-    with repo.engine.begin() as conn:
-        number = repo.allocate_version_number(conn, fork["id"])
-        key = f"design-systems/{fork['id']}/v{number}/bundle.json"
-        store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
-        repo.add_version(
-            conn,
-            fork["id"],
-            number,
-            bundle_key=key,
-            bundle_sha256=hashlib.sha256(payload).hexdigest(),
-            bundle_bytes=len(payload),
-            author_user_id=uid,
-        )
+    _add_first_version(repo, store, fork["id"], payload, uid)
     log_safe(
         user_id=uid,
         action="design_system.fork",
@@ -609,7 +589,7 @@ def import_example_design_systems(
     if to_upgrade:
         store = _store_or_503()
     for ds, bundle in to_upgrade:
-        _add_bundle_version(repo, store, ds["id"], bundle, uid)
+        _add_bundle_version(repo, store, ds["id"], _bundle_payload(bundle), uid)
         log_safe(user_id=uid, action="design_system.version", resource=ds["id"], params={"slug": ds["slug"]})
         upgraded.append(ds["slug"])
     if not pending:
@@ -637,7 +617,7 @@ def import_example_design_systems(
             # "skip what exists" wants, so record it and carry on.
             skipped.append(example["slug"])
             continue
-        _add_bundle_version(repo, store, ds["id"], bundle, uid)
+        _add_first_version(repo, store, ds["id"], _bundle_payload(bundle), uid)
         # One row per created design system, under the same cataloged action
         # the ordinary create path writes — an admin bootstrap is still ten
         # creations, not one unnamed bulk event.
@@ -661,15 +641,18 @@ def _upgrade_outcome(repo: Any, slug: str, current_digest: str, shipped: dict[st
     return "conflict"
 
 
-def _add_bundle_version(repo: Any, store: Any, ds_id: str, bundle: dict, uid: str) -> None:
+def _bundle_payload(bundle: dict) -> bytes:
+    return json.dumps(bundle, ensure_ascii=False).encode("utf-8")
+
+
+def _add_bundle_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: str) -> dict:
     import hashlib
 
-    payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
     with repo.engine.begin() as conn:
         number = repo.allocate_version_number(conn, ds_id)
         key = f"design-systems/{ds_id}/v{number}/bundle.json"
         store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
-        repo.add_version(
+        return repo.add_version(
             conn,
             ds_id,
             number,
@@ -678,6 +661,14 @@ def _add_bundle_version(repo: Any, store: Any, ds_id: str, bundle: dict, uid: st
             bundle_bytes=len(payload),
             author_user_id=uid,
         )
+
+
+def _add_first_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: str) -> None:
+    try:
+        _add_bundle_version(repo, store, ds_id, payload, uid)
+    except Exception:
+        repo.delete_if_unversioned(ds_id)
+        raise
 
 
 __all__ = ["admin_router", "router"]
