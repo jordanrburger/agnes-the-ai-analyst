@@ -61,7 +61,7 @@ Jordan can always see:
 - who was shown which shared note, and when: opened in full, or as a snippet in a search result. Not what they searched for (Jordan, 31 Oct);
 - every question asked of his Scout, and its answer.
 
-Un-sharing takes effect on the next read. A note that turns private stops being shared at the next sync.
+Un-sharing takes effect on the next read. A note that turns private stops being shared at the next sync. Memory that Max's conversations in Agnes saved from an un-shared note is retired then too; what Max's laptop already holds is not (Jordan, 31 Oct).
 
 ## What cannot be taken back
 
@@ -119,6 +119,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 12. **Sharing lets the reader ask, and the answer comes from shared notes only.** A person the owner shares with may ask the owner's agent even when the owner has no Sharing Rules. Such an answering run gets only the shared-notes tools for that asker: no connectors, no company data, no consults. A question the shared notes do not answer is declined (*that isn't in what Jordan shared with you*), without a brief to the owner. If the owner's Sharing Rules also accept the asker, the full #5753 path applies on top.
 
 13. **Two passes decide `shared_only`.** A restricted run with only the shared-notes tools (and organisation memory only) answers first; its answer may go alone. If it cannot answer and the owner's policy accepts the asker, a full #5753 run answers, and that answer waits for the owner. Agnes does not track touched sources.
+
+14. **The flow rule stands, and Agnes-held derived memory is retired on unshare.** A session that read shared notes may ask only the owner or people in scope of every path it read; memory written from shared notes stays personal to the reader and is retired when a source path stops being shared with them; Collaborative Sessions never carry shared-with-me tools.
 
 **Rulings this design keeps:**
 
@@ -309,7 +311,8 @@ An answer sent alone therefore came from a run that could not see anything but t
 Shared content may only reach people who are already in its scope.
 
 - **Asking with shared content in context.** #5753 refuses an ask from a session that read the asker's own repository (`409 exchange_from_repository_session`). A9 extends the rule to shared reads: a session whose `shared_reads` include owner O's paths may ask O's agent, or anyone in the scope of every path it read. Any other ask from that session is refused `409 exchange_from_shared_session`.
-- **Memory.** A memory note written in a session with `shared_reads` carries provenance `{source: shared_repo, owner, paths}`. It is personal to the reader, never rescoped to `agent:<A>` or promoted to the organisation (the same rule as repository-derived notes, Scout in Agnes §12).
+- **Memory.** A memory note written in a session with `shared_reads` carries provenance `{source: shared_repo, owner, paths}`. It is personal to the reader, never rescoped to `agent:<A>` and never promoted to the organisation, not even through M13: only the owner may promote what is in their own notes (Scout in Agnes §12).
+- **Retired on unshare** (ruling 14). When the index of a later commit, or a stop (§5.6), leaves any of a note's provenance paths no longer shared with its reader, the note is retired without a model call, as Scout in Agnes §12 retires a note whose cited path left. Copies on the reader's laptop are not touched (ruling 3).
 - **Collaborative Sessions.** A lent harness never carries shared-with-me tools (the #5739 rule that never lends a repository tool covers them by name).
 
 ### 6.5 Audit for the owner
@@ -333,6 +336,7 @@ These are the tests this work may add, under the named exceptions:
 - **Security property:** a private note inside a shared folder is never returned; a local-only path is never indexed.
 - **Non-obvious logic:** the Stage 2 conformance corpus, run by both classifiers.
 - **Security property:** an answer citing a path that was un-shared during the run is not sent alone.
+- **Security property:** a reader's memory note derived from a shared path is retired once the path is no longer shared with that reader.
 - **Bug replay, if found:** none yet.
 
 ## 9. Build order
