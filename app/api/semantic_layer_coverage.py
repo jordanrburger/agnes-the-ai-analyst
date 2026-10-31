@@ -483,14 +483,16 @@ def _parsed_scope(raw: str) -> tuple[str, str | None]:
     meant to silence carries on firing — the one outcome worse than either
     "muted" or "not muted".
 
-    Only the source half comes back: it is the one part this endpoint can check
-    against something (the connections table). The domain half is validated for
-    shape and then travels inside the stored scope string, which is what F4.2's
-    roll-up matches on.
+    The domain half must name a coverage domain: the roll-up matches the stored
+    scope string against those names, so any other domain would silence nothing.
+    Only the source half comes back, for the caller to check against the
+    connections table.
     """
+    from src.semantic.coverage import DOMAINS
+
     scope = (raw or "").strip()
     try:
-        source_id, _domain = parse_mute_scope(scope)
+        source_id, domain = parse_mute_scope(scope)
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -500,6 +502,15 @@ def _parsed_scope(raw: str) -> tuple[str, str | None]:
                 "expected": list(MUTE_SCOPE_FORMS),
             },
         ) from None
+    if domain is not None and domain not in DOMAINS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "unknown_domain",
+                "message": f"{domain!r} is not a coverage domain — expected one of {', '.join(DOMAINS)}",
+                "expected": list(DOMAINS),
+            },
+        )
     return scope, source_id
 
 

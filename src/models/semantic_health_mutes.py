@@ -52,12 +52,8 @@ def parse_mute_scope(scope: str) -> Tuple[Optional[str], Optional[str]]:
     the muted list looking like a silenced check while the check it meant to
     silence carries on firing. Better a ``400`` at the moment of muting.
 
-    Note what is NOT validated: whether ``domain`` names a check that exists.
-    The coverage report scores six domains today and F4.2's health checks will
-    add their own names; a closed vocabulary pinned here would refuse the next
-    wave's check names, so the surfaces offer the known domains as a picker
-    (see the Mute tab and ``agnes admin semantic mute --help``) and the grammar
-    only guarantees the SHAPE.
+    The grammar guarantees the SHAPE only; ``POST /api/admin/semantic-layer/
+    mutes`` also checks that ``domain`` is one of the coverage domains.
     """
     raw = (scope or "").strip()
     if not raw:
