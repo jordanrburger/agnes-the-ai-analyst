@@ -631,7 +631,7 @@ def _close(
         else score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
     )
     if futile and settles_unproven(get_memory_config()):
-        verdict = proven_verdict(results, verdict)
+        verdict = proven_verdict(results, verdict, margin=float(evaluation["margin"]), revised=revised)
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)

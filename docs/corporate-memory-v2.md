@@ -145,10 +145,10 @@ corporate_memory_v2:
     `memory.proposal_decide` carries `reason: already_known` with the
     evaluation, both rates and `stopped_early`. The evaluation, its runs and
     the proposal's evidence stay. A check that stopped early
-    (`check_early_stop`) closes it the same way once its runs without the item
-    finished at 1.0, even when the runs with it did not; the candidate rate is
-    then empty and the decision note says the check stopped before those runs
-    finished. An `update`, `resolve_conflict` or `retire`, a conflict,
+    (`check_early_stop`) closes it the same way once every attempt without the
+    item ran and answered right, even when the runs with it did not finish; the
+    candidate rate is then empty and the decision note says the check stopped
+    before those runs finished. An `update`, `resolve_conflict` or `retire`, a conflict,
     an `admin_only` proposal and a baseline below 1.0 all still wait for a
     person.
   - *Both arms fail.* When every answer fails with and without the change
@@ -1122,19 +1122,25 @@ Four keys under `corporate_memory_v2`, read on every call:
   worse on one); otherwise the reason is `no_lift` and an arm's rate is shown only
   if all its proposal checks finished, so a rate can be missing. An arm has
   finished when each of its proposal-check runs reached its required attempts,
-  the same rule the full scoring uses. With both rates present
-  `memory_settle_unproven` treats it like any finished evaluation: 0 and 0 is
-  redrafted once, then `unproven` (a redrafted evaluation that stops early again
-  takes the same path), and a create the assistant already answers right is
-  closed as already known. With a rate missing, `memory_settle_unproven` acts
-  only on what the finished attempts prove, never on a guess about the runs that
-  did not happen:
-  - the runs without the change finished at 1.0 and no run with it has failed:
-    the create is already known whatever the rest would have shown, so it is
-    closed as already known with the candidate rate empty;
-  - the runs without the change finished at 1.0 and a run with it already
-    failed: the full evaluation could only end `regression`, so the reason is
-    `regression` and the proposal waits for a person;
+  the same rule the full scoring uses. A stopped check reads `regression` only
+  when the attempts that did not run could not undo it: for some check, the
+  runs with the change, even if every remaining one passed, stay below the runs
+  without it, even if every remaining one failed. Otherwise it reads `no_lift`.
+  With both rates present `memory_settle_unproven` treats it like any finished
+  evaluation: 0 and 0 is redrafted once, then `unproven` (a redrafted
+  evaluation that stops early again takes the same path). In every case
+  `memory_settle_unproven` acts only on what the finished attempts prove, never
+  on a guess about the runs that did not happen:
+  - every attempt without the change ran and was right, and no run with it has
+    failed: the create is already known whatever the rest would have shown, so
+    it is closed as already known (with the candidate rate empty when the runs
+    with it did not finish);
+  - every attempt without the change ran and was right, and a run with it
+    already failed: the full evaluation could only end `regression`, so the
+    reason is `regression` and the proposal waits for a person;
+  - the runs without the change were right so far but some did not run: a
+    remaining one could fail, so nothing is proven, both rates are left empty
+    and the proposal waits for a person;
   - anything else waits for a person exactly as with the switch off. In
     particular 0 and 0 is never assumed while a run of either arm is short of
     its required attempts, since an open attempt could still pass.

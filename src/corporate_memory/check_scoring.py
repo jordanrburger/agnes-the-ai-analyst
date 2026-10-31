@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 REASONS = (
@@ -173,29 +173,42 @@ def _complete_arm_rate(results: Sequence[ArmResult], arm: str) -> float | None:
     return sum(_rate(r) for r in arm_results) / len(arm_results)
 
 
+def _proven_worse(check_id: str, arms: Mapping[str, ArmResult], *, margin: float, revised: Collection[str]) -> bool:
+    lowest_lift = _best_rate(arms[ARM_CANDIDATE]) - _worst_rate(arms[ARM_BASELINE])
+    return got_worse(lowest_lift, 0.0) or (check_id in revised and not clears_margin(lowest_lift, margin))
+
+
+def _proven_regression(results: Sequence[ArmResult], *, margin: float, revised: Collection[str]) -> bool:
+    return any(
+        _proven_worse(check_id, arms, margin=margin, revised=revised)
+        for check_id, arms in _pairs(results).items()
+        if ARM_BASELINE in arms and ARM_CANDIDATE in arms
+    )
+
+
 def futile_verdict(results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = ()) -> Verdict:
     proposal = [r for r in results if r.role == ROLE_PROPOSAL]
     if proposal and all(_complete(r) for r in proposal):
         scored = score_evaluation(proposal, margin=margin, revised=revised)
-        if scored.status == STATUS_UNVERIFIED:
+        if scored.status == STATUS_UNVERIFIED and (
+            scored.reason != "regression" or _proven_regression(proposal, margin=margin, revised=revised)
+        ):
             return scored
     return _unverified(
         "no_lift", _complete_arm_rate(proposal, ARM_BASELINE), _complete_arm_rate(proposal, ARM_CANDIDATE)
     )
 
 
-def _upper_rate(result: ArmResult) -> float:
-    return _rate(result) if _complete(result) else _best_rate(result)
-
-
-def proven_verdict(results: Sequence[ArmResult], verdict: Verdict) -> Verdict:
-    if verdict.reason != "no_lift" or verdict.candidate_rate is not None or verdict.baseline_rate is None:
+def proven_verdict(
+    results: Sequence[ArmResult], verdict: Verdict, *, margin: float, revised: Collection[str] = ()
+) -> Verdict:
+    if verdict.reason != "no_lift" or verdict.baseline_rate is None or got_worse(verdict.baseline_rate, 1.0):
         return verdict
-    if got_worse(verdict.baseline_rate, 1.0):
-        return verdict
-    candidates = [r for r in results if r.role == ROLE_PROPOSAL and r.arm == ARM_CANDIDATE]
-    if any(got_worse(_upper_rate(r), verdict.baseline_rate) for r in candidates):
-        return _unverified("regression", verdict.baseline_rate, None)
+    proposal = [r for r in results if r.role == ROLE_PROPOSAL]
+    if _proven_regression(proposal, margin=margin, revised=revised):
+        return _unverified("regression", verdict.baseline_rate, verdict.candidate_rate)
+    if any(r.arm == ARM_BASELINE and got_worse(_worst_rate(r), 1.0) for r in proposal):
+        return _unverified("no_lift")
     return verdict
 
 
