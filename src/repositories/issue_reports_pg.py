@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
@@ -23,10 +24,15 @@ from sqlalchemy.engine import Engine
 
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
+    MOVE_DECLINE,
     MOVE_RESOLVE,
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
     MOVE_SUPPORT_RESOLVE,
+    MOVE_WITHDRAW,
+    PASSED_ON_MOVES,
+    RECEIVED_MOVES,
+    RESOLVED_MOVES,
     Decline,
 )
 from src.models.issue_reports import (
@@ -46,6 +52,27 @@ from src.repositories.issue_triage_pg import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _accent_table() -> tuple[str, str]:
+    accented, plain = [], []
+    for code in range(0xC0, 0x250):
+        letter = chr(code)
+        base = unicodedata.normalize("NFD", letter)[0]
+        if letter == letter.lower() and base != letter and base.isascii() and base.isalpha():
+            accented.append(letter)
+            plain.append(base)
+    return "".join(accented), "".join(plain)
+
+
+_ACCENTED, _PLAIN = _accent_table()
+_FOLDED_TITLE = "translate(lower(r.title), :accented, :plain)"
+_HISTORY_FROM = "FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id"
+
+
+class UnknownHistoryCursor(LookupError):
+    pass
+
 
 #: Whether an upload may already be on the tracker. Not only "it has an id":
 #: a send that timed out counts as a transient failure and leaves the id NULL,
@@ -375,6 +402,126 @@ class IssueReportsPgRepository:
                             ORDER BY created_at, id"""
                     ),
                     params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def _history_where(
+        since: datetime,
+        until: datetime,
+        exclude_surface: str | None,
+        exclude_pages: str | None,
+    ) -> tuple[str, dict[str, Any]]:
+        return _without_surface(
+            "m.created_at >= :since AND m.created_at < :until",
+            {"since": since, "until": until},
+            exclude_surface,
+            exclude_pages,
+        )
+
+    def responder_history(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        responder_id: str | None = None,
+        moves: Sequence[str] = (),
+        search: str | None = None,
+        limit: int,
+        cursor: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int | None]:
+        where, params = self._history_where(since, until, exclude_surface, exclude_pages)
+        if responder_id:
+            where += " AND (m.to_responder_id = :responder OR m.from_responder_id = :responder)"
+            params["responder"] = responder_id
+        if moves:
+            where += " AND m.move = ANY(:moves)"
+            params["moves"] = list(moves)
+        terms = (search or "").split()
+        if terms:
+            params |= {"accented": _ACCENTED, "plain": _PLAIN}
+        for i, term in enumerate(terms):
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params[f"term{i}"] = f"%{escaped}%"
+            match = f"{_FOLDED_TITLE} LIKE translate(lower(:term{i}), :accented, :plain) ESCAPE '\\'"
+            number = _NUMBER_RE.match(term)
+            if number:
+                where += f" AND ({match} OR r.number = :number{i})"
+                params[f"number{i}"] = int(number.group(1))
+            else:
+                where += f" AND {match}"
+        with self._engine.connect() as conn:
+            if cursor:
+                at = conn.execute(
+                    sa.text("SELECT created_at FROM issue_responder_moves WHERE id = :cursor"), {"cursor": cursor}
+                ).scalar()
+                if at is None:
+                    raise UnknownHistoryCursor(cursor)
+                where += " AND (m.created_at, m.id) < (:cursor_at, :cursor)"
+                params |= {"cursor_at": at, "cursor": cursor}
+            source = f"{_HISTORY_FROM} WHERE {where}"
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT m.id, m.issue_id, r.number, r.title, m.move, m.from_responder_id,
+                                   m.to_responder_id, m.to_responder_kind, m.confidence, m.reason, m.actor_id,
+                                   m.actor_name, m.created_at
+                              {source}
+                             ORDER BY m.created_at DESC, m.id DESC
+                             LIMIT :limit"""
+                    ),
+                    {**params, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+            total = None if cursor else int(conn.execute(sa.text(f"SELECT count(*) {source}"), params).scalar_one())
+        return [dict(r) for r in rows], total
+
+    def responder_summary(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = self._history_where(since, until, exclude_surface, exclude_pages)
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT x.responder_id, max(x.kind) AS kind,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND m.move = ANY(:received))
+                                     AS received,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = ANY(:passed))
+                                     AS passed_on,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :decline)
+                                     AS declined,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :withdraw)
+                                     AS withdrawn,
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND m.move = ANY(:resolved))
+                                     AS resolved
+                              {_HISTORY_FROM}
+                             CROSS JOIN LATERAL (
+                               VALUES (m.to_responder_id, m.to_responder_kind, 'to'), (m.from_responder_id, NULL, 'from')
+                             ) x(responder_id, kind, side)
+                             WHERE x.responder_id IS NOT NULL AND {where}
+                             GROUP BY x.responder_id"""
+                    ),
+                    {
+                        **params,
+                        "received": list(RECEIVED_MOVES),
+                        "passed": list(PASSED_ON_MOVES),
+                        "decline": MOVE_DECLINE,
+                        "withdraw": MOVE_WITHDRAW,
+                        "resolved": list(RESOLVED_MOVES),
+                    },
                 )
                 .mappings()
                 .all()

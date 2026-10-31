@@ -118,13 +118,15 @@ def _relink_view(relink: Mapping[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
-    if responder_id is None:
-        return None
+def responder_name(rubric: Rubric, responder_id: str) -> str:
     if responder_id == DEFAULT_RESPONDER_ID:
         return DEFAULT_RESPONDER_NAME
     named = rubric.responder(responder_id)
     return named.name if named else responder_id
+
+
+def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
+    return None if responder_id is None else responder_name(rubric, responder_id)
 
 
 def _utc(value: datetime) -> str:
@@ -182,6 +184,36 @@ def _actor(move: Mapping[str, Any], emails: Mapping[str, str]) -> dict[str, str 
     return {"actor": None, "actor_source": None}
 
 
+def _move_view(rubric: Rubric, move: Mapping[str, Any], actors: Mapping[str, str]) -> dict[str, Any]:
+    return {
+        "move": move["move"],
+        "from_name": _name_of(rubric, move.get("from_responder_id")),
+        "to_name": _name_of(rubric, move["to_responder_id"]),
+        "to_kind": move["to_responder_kind"],
+        "confidence": move.get("confidence"),
+        "reason": move.get("reason"),
+        **_actor(move, actors),
+        "from_support": move["move"] in SUPPORT_MOVES,
+        "created_at": move["created_at"],
+    }
+
+
+def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    actors = _emails({str(m["actor_id"]) for m in moves if m.get("actor_id")})
+    return [
+        {
+            **_move_view(rubric, m, actors),
+            "id": m["id"],
+            "report_id": m["issue_id"],
+            "number": m["number"],
+            "title": m["title"],
+            "from_id": m.get("from_responder_id"),
+            "to_id": m["to_responder_id"],
+        }
+        for m in moves
+    ]
+
+
 def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:
     rubric = active_rubric()
     if rubric is None:
@@ -214,20 +246,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         "state": triage["state"],
         "version": int(triage["version"]),
         "responder": responder_ref(responder) if responder else None,
-        "moves": [
-            {
-                "move": m["move"],
-                "from_name": _name_of(rubric, m.get("from_responder_id")),
-                "to_name": _name_of(rubric, m["to_responder_id"]),
-                "to_kind": m["to_responder_kind"],
-                "confidence": m.get("confidence"),
-                "reason": m.get("reason"),
-                **_actor(m, actors),
-                "from_support": m["move"] in SUPPORT_MOVES,
-                "created_at": m["created_at"],
-            }
-            for m in moves
-        ],
+        "moves": [_move_view(rubric, m, actors) for m in moves],
         "reassign_to": [responder_ref(r) for r in reassign_to],
         "withdraws": withdraws,
         "withdrawal": _withdrawal_view(withdrawal),

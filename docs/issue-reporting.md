@@ -836,13 +836,24 @@ saved): reports triaged, unsure and failed, with the rates. Reports from a
 restricted page the admin has no right to read are left out. CLI:
 `agnes admin issue triage-health`; MCP: `admin_issue_triage_health`.
 
+**Responder history across reports.** The same page, below, and
+`GET /api/admin/issue-triage/history` show the responder history of every
+report over a chosen period (the last 30 days by default): per responder, how
+many reports it received, passed on, had declined or withdrawn by the support
+tracker, and resolved; then every move, newest first, with who made it and
+when, each linking to its report, filtered by responder (the support tracker
+included) and by move kind, and searchable by report title or `#number`. It reads the same `issue_responder_moves` rows as
+the per-report history, so it is staff-only like them and never reaches the
+analyst tables. CLI: `agnes admin issue triage-history`; MCP:
+`admin_issue_triage_history`.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
 sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
-`issue_resolve`, and on the HTTP server `admin_issue_triage_health` (listed
-only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
+`issue_resolve`, and on the HTTP server `admin_issue_triage_health` and
+`admin_issue_triage_history` (listed only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
 `resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
 are on.
 

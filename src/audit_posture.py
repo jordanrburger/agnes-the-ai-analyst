@@ -2576,6 +2576,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/issues": "issue.queue_read",
     "GET /api/admin/issue-triage/rubric": "exempt:ui_support",
     "GET /api/admin/issue-triage/health": "issue.triage_health_read",
+    "GET /api/admin/issue-triage/history": "issue.triage_history_read",
     "GET /api/issues/assigned": "issue.responder_queue_read",
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
@@ -3463,6 +3464,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_resolve": "issue.resolved",
     "assigned_issues_list": "issue.responder_queue_read",
     "admin_issue_triage_health": "issue.triage_health_read",
+    "admin_issue_triage_history": "issue.triage_history_read",
     "resolve_assigned_issue": "issue.resolved",
     "issue_reassign": "issue.reassigned",
     # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the

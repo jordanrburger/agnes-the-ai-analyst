@@ -28,7 +28,19 @@ const STATUS_LABELS: Record<string, string> = {
 
 type Move = Triage['moves'][number]
 
-function moveText(m: Move): string {
+export const MOVE_KIND_LABELS: Record<string, string> = {
+  triage: 'Triage assigned it',
+  triage_unsure: 'Triage was unsure',
+  triage_failed: 'Triage failed',
+  reassign: 'Reassigned',
+  decline: 'Support declined it',
+  withdraw: 'Withdrawn from support',
+  ...STATUS_LABELS,
+}
+
+export function moveText(
+  m: Pick<Move, 'move' | 'to_name' | 'from_name' | 'actor' | 'actor_source'>,
+): string {
   const status = STATUS_LABELS[m.move]
   const what = status ?? (MOVE_LABELS[m.move] ?? m.move + ' to') + ' ' + m.to_name
   const from = !status && m.from_name ? ' from ' + m.from_name : ''

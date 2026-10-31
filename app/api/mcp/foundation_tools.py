@@ -1152,6 +1152,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "resolve_assigned_issue",
     "issue_reassign",
     "admin_issue_triage_health",
+    "admin_issue_triage_history",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -2181,6 +2182,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
         issue_triage_on = False
     if not issue_triage_on:
         hidden.add("admin_issue_triage_health")
+        hidden.add("admin_issue_triage_history")
     try:
         from src.issue_responders import active_rubric
 
@@ -8426,6 +8428,51 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/issue-triage/health",
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Read Responder History")
+    async def admin_issue_triage_history(
+        since: str | None = None,
+        until: str | None = None,
+        responder: str | None = None,
+        move: list[str] | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+    ) -> dict:
+        """Responder history (admin only): which issue reports went to which responder over a period and how they moved (triaged, reassigned, sent to or withdrawn from the support tracker, declined, relinked, resolved), with who moved them and when, newest first; and per responder, how many reports it received, passed on, had declined or withdrawn, and resolved.
+
+        Args:
+            since: Start of the period, ISO 8601. Default 30 days before ``until``.
+            until: End of the period, exclusive, ISO 8601. Default now.
+            responder: Only moves to or from this responder id (``default`` is the coordinators).
+            move: Only these move kinds (triage, triage_unsure, triage_failed, reassign, withdraw, relink,
+                decline, resolve, support_resolve, support_reopen, support_follow_up).
+            search: Only reports whose title holds every word, ignoring case and accents; ``#42`` also matches report 42.
+            limit: Moves per page, at most 500.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/issue-triage/history`` and ``agnes admin issue triage-history``.
+        Hidden while the ``issue_triage`` switch is off.
+        """
+        params: dict[str, Any] = {"limit": limit, "move": move or []}
+        for key, value in (
+            ("since", since),
+            ("until", until),
+            ("responder", responder),
+            ("q", search),
+            ("cursor", cursor),
+        ):
+            if value:
+                params[key] = value
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/issue-triage/history",
+                params=params,
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )
