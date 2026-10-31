@@ -244,3 +244,75 @@ def test_revoke_refresh_token(repo):
     row = repo.get_refresh_token("ref-rev")
     assert row is not None
     assert row["revoked_at"] is not None
+
+
+def test_revoke_client_grant_ends_only_that_clients_tokens_for_that_subject(repo):
+    expires = int(time.time()) + 3600
+    for client_id, subject, suffix in (("c1", "u1", "a"), ("c1", "u2", "b"), ("c2", "u1", "c")):
+        repo.save_access_token(
+            token=f"acc-{suffix}", client_id=client_id, scopes=[], expires_at=expires, subject=subject
+        )
+        repo.save_refresh_token(token=f"ref-{suffix}", client_id=client_id, scopes=[], subject=subject)
+
+    repo.revoke_client_grant("c1", "u1")
+
+    assert repo.get_access_token("acc-a")["revoked_at"] is not None
+    assert repo.get_refresh_token("ref-a")["revoked_at"] is not None
+    for suffix in ("b", "c"):
+        assert repo.get_access_token(f"acc-{suffix}")["revoked_at"] is None
+        assert repo.get_refresh_token(f"ref-{suffix}")["revoked_at"] is None
+
+
+def _rotate(repo, old, new_suffix):
+    expires = int(time.time()) + 3600
+    return repo.rotate_refresh_token(
+        old_token=old,
+        client_id="c1",
+        subject="u1",
+        scopes=["read"],
+        resource=None,
+        access_token=f"acc-{new_suffix}",
+        access_expires_at=expires,
+        refresh_token=f"ref-{new_suffix}",
+        refresh_expires_at=expires,
+    )
+
+
+def test_rotate_refresh_token_claims_the_old_token_once(repo):
+    repo.save_refresh_token(token="ref-old", client_id="c1", scopes=["read"], subject="u1")
+
+    assert _rotate(repo, "ref-old", "new") is True
+    assert repo.get_refresh_token("ref-old")["revoked_at"] is not None
+    assert repo.get_refresh_token("ref-new")["revoked_at"] is None
+    assert repo.get_access_token("acc-new")["revoked_at"] is None
+
+    assert _rotate(repo, "ref-old", "again") is False
+    assert repo.get_refresh_token("ref-again") is None
+    assert repo.get_access_token("acc-again") is None
+
+
+def test_rotate_refresh_token_after_grant_revocation_mints_nothing(repo):
+    repo.save_refresh_token(token="ref-old", client_id="c1", scopes=["read"], subject="u1")
+    repo.revoke_client_grant("c1", "u1")
+
+    assert _rotate(repo, "ref-old", "late") is False
+    assert repo.get_refresh_token("ref-late") is None
+    assert repo.get_access_token("acc-late") is None
+
+
+def test_save_token_pair_stores_both_tokens_of_one_grant(repo):
+    expires = int(time.time()) + 3600
+    repo.save_token_pair(
+        client_id="c1",
+        subject="u1",
+        scopes=["read"],
+        resource="https://mcp.example/",
+        access_token="acc-pair",
+        access_expires_at=expires,
+        refresh_token="ref-pair",
+        refresh_expires_at=expires,
+    )
+    access = repo.get_access_token("acc-pair")
+    refresh = repo.get_refresh_token("ref-pair")
+    assert (access["client_id"], access["subject"], access["resource"]) == ("c1", "u1", "https://mcp.example/")
+    assert (refresh["client_id"], refresh["subject"], refresh["resource"]) == ("c1", "u1", "https://mcp.example/")
