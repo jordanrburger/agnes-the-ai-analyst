@@ -515,6 +515,11 @@ CATALOG: dict[str, AuditEvent] = {
     "rebuild_registry": AuditEvent("rebuild_registry", "mutation", "The table registry was rebuilt."),
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
+    "session.upload_refused": AuditEvent(
+        "session.upload_refused",
+        "mutation",
+        "A session upload was refused and not stored because the uploader marked the session private.",
+    ),
     "session.private": AuditEvent(
         "session.private",
         "mutation",
@@ -3384,6 +3389,11 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.external_filed",
         "mutation",
         "An issue report was mirrored to the external support tracker and is now owned by it",
+    ),
+    "issue.external_withdrawn": AuditEvent(
+        "issue.external_withdrawn",
+        "mutation",
+        "The support tracker answered a withdraw of an issue report, and the report's link to its ticket was cleared",
     ),
     "issue.external_rebound": AuditEvent(
         "issue.external_rebound",

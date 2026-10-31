@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Label, Select, Textarea } from '@keboola/design'
-import { Timestamp } from '../../patterns'
+import { Note, Timestamp } from '../../patterns'
 import { ResolveBox } from './IssueAdminPanel'
 import { PANEL } from './styles'
 import type { IssueDetail } from './types'
@@ -55,18 +55,25 @@ function Reassign({
   const [to, setTo] = useState('')
   const [reason, setReason] = useState('')
   if (detail.status === 'resolved') return null
-  if (detail.external_key) {
+  if (detail.external_key && !triage.withdraws && !triage.withdrawal) {
     return (
       <p className="tw:text-muted-foreground">
         {'Tracked as ' +
           detail.external_key +
-          '. Support resolves it there and the change syncs back here. Moving it to another team would withdraw it from support, which is not available yet: ask support to decline it on the ticket, and it comes back to the coordinators.'}
+          '. Support resolves it there and the change syncs back here. Moving it to another team would withdraw it from support, which cannot be done for this report here: ask support to decline it on the ticket, and it comes back to the coordinators.'}
       </p>
     )
   }
   const armed = to !== '' && reason.trim() !== '' && !reassigning
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
+      {triage.withdraws ? (
+        <Note tone="neutral" id="iss-withdraw-note">
+          {'Tracked as ' +
+            detail.external_key +
+            ". Moving it to a team withdraws it from support: support's ticket is closed as withdrawn, and nothing more is sent to it."}
+        </Note>
+      ) : null}
       <Label id="iss-reassign-to">Reassign to</Label>
       <Select
         aria-labelledby="iss-reassign-to"
@@ -94,6 +101,56 @@ function Reassign({
         </Button>
       </div>
     </div>
+  )
+}
+
+type Withdrawal = NonNullable<Triage['withdrawal']>
+
+function answeredText(withdrawal: Withdrawal): string {
+  const key = withdrawal.key
+  switch (withdrawal.outcome) {
+    case 'withdrawn':
+      return 'Withdrawn from support: ' + key + ' was closed as withdrawn.'
+    case 'declined':
+      return (
+        'Not withdrawn: support had already declined ' +
+        key +
+        ' before the withdrawal reached it. The report stays with its team here.'
+      )
+    case 'already_resolved':
+      return 'Withdrawn from support: support had already resolved ' + key + '.'
+    case 'already_closed':
+      return 'Withdrawn from support: support had already closed ' + key + '.'
+    default:
+      return 'Support answered the withdrawal of ' + key + '.'
+  }
+}
+
+function WithdrawalState({ withdrawal }: { withdrawal: Withdrawal }) {
+  if (withdrawal.state === 'refused') {
+    return (
+      <Note
+        tone="neutral"
+        icon="danger"
+        id="iss-withdrawal"
+        role="status"
+        heading="Support refused the withdrawal"
+        details={
+          withdrawal.error ? { summary: 'Technical details', body: withdrawal.error } : undefined
+        }
+      >
+        {'Nothing more is sent to ' + withdrawal.key + '. An admin can clear its link.'}
+      </Note>
+    )
+  }
+  return (
+    <p className="tw:text-sm tw:text-muted-foreground" id="iss-withdrawal" role="status">
+      {withdrawal.state === 'sending'
+        ? 'Withdrawing from support: waiting for support to close ' +
+          withdrawal.key +
+          '. Nothing more is sent to it.'
+        : answeredText(withdrawal)}
+    </p>
   )
 }
 
@@ -137,6 +194,7 @@ export function IssueResponderPanel({
         <h3 className="tw:text-sm tw:font-semibold">
           {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
         </h3>
+        {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
         {triage.responder ? (
           <Reassign
             detail={detail}
@@ -152,6 +210,7 @@ export function IssueResponderPanel({
         onResolve={(note) => onResolve(note, triage.version)}
         resolving={resolving}
         trackedNotice={false}
+        keyReleased={triage.withdrawal != null}
       />
     </div>
   )

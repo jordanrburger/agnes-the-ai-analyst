@@ -121,8 +121,12 @@ administrator has turned that on:
 /agnes-private
 ```
 
-That session is then skipped by every later `agnes push`, and the Claude
-Code status bar shows it is private. Marking a session private also removes
+That session is then skipped by every later `agnes push`, from any of your
+workspaces on this computer and also after you switch your default workspace,
+and the Claude Code status bar shows it is private. Once the server has
+recorded the mark, it also refuses to keep an upload of that session, so a copy
+sent by an older {{ brand }} CLI or from another computer is not stored. This
+needs a server that keeps its app data in PostgreSQL, the usual setup. Marking a session private also removes
 any copy of it that was already uploaded. With live session telemetry on, the
 server also erases the content it already received from that session (your
 messages, the agent's replies, and what each tool was given and returned,

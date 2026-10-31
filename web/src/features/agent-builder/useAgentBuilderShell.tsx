@@ -533,9 +533,10 @@ export function useAgentBuilderShell(
   const voiceShown = mineOwner && voiceOn && !more.voice.hidden
   const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
   const afterAutonomy = policyNumber + (mineOwner ? 1 : 0)
+  const channelsShown = context.switches.chat_channels && !channelsGone
   const boundariesNumber = mineOwner
     ? afterAutonomy +
-      (channelsGone ? 0 : 1) +
+      (channelsShown ? 1 : 0) +
       (context.switches.instruction_history && !historyGone ? 1 : 0)
     : voiceStart
   const shell: BuilderShellProps = {
@@ -641,7 +642,7 @@ export function useAgentBuilderShell(
                   reportActions={context.switches.report_actions}
                 />
               )}
-              {owner && !isNew && (
+              {owner && !isNew && context.switches.chat_channels && (
                 <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
               )}
               {owner && !isNew && context.switches.instruction_history && (
@@ -651,7 +652,7 @@ export function useAgentBuilderShell(
                   slug={agent.slug}
                   instructions={agent.instructions}
                   dirty={builder.dirty}
-                  number={afterAutonomy + (channelsGone ? 0 : 1)}
+                  number={afterAutonomy + (channelsShown ? 1 : 0)}
                   onRestored={builder.adoptInstructions}
                 />
               )}

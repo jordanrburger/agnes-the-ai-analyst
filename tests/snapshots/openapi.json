@@ -12869,6 +12869,31 @@
         "title": "ArtifactFilteredRunRequest",
         "type": "object"
       },
+      "ArtifactHeadSystem": {
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The system's page; null when it no longer resolves or the caller cannot see it.",
+            "title": "Href"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "ArtifactHeadSystem",
+        "type": "object"
+      },
       "ArtifactKnowledgeArtifact": {
         "properties": {
           "content_system_ref": {
@@ -15673,6 +15698,28 @@
             "default": false,
             "title": "Has Pages",
             "type": "boolean"
+          },
+          "head_content_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactHeadSystem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system the head version was written with; null when it has none."
+          },
+          "head_design_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactHeadSystem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The design system the head version was written with; null when it has none."
           },
           "is_collection": {
             "default": false,
@@ -21271,6 +21318,11 @@
           },
           "artifact_reach": {
             "title": "Artifact Reach",
+            "type": "boolean"
+          },
+          "chat_channels": {
+            "default": false,
+            "title": "Chat Channels",
             "type": "boolean"
           },
           "inbound_triggers": {
@@ -56245,6 +56297,18 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "withdrawn_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The support tracker key this move withdrew the report from, when it did.",
+            "title": "Withdrawn Key"
           }
         },
         "required": [
@@ -56425,6 +56489,22 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "withdrawal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueWithdrawalView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "withdraws": {
+            "default": false,
+            "description": "Reassigning it now to a group or the coordinators withdraws it from the support tracker.",
+            "title": "Withdraws",
+            "type": "boolean"
           }
         },
         "required": [
@@ -56449,6 +56529,65 @@
           "reason"
         ],
         "title": "IssueUnlinkExternal",
+        "type": "object"
+      },
+      "IssueWithdrawalView": {
+        "description": "The report's withdraw from the support tracker: `sending` until the tracker answers, then `answered` with its\n`outcome` (`withdrawn`, `declined`, `already_resolved`, `already_closed`), or `refused` with the tracker's\n`error`.",
+        "properties": {
+          "answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "released_at": {
+            "format": "date-time",
+            "title": "Released At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "state",
+          "released_at"
+        ],
+        "title": "IssueWithdrawalView",
         "type": "object"
       },
       "ItemListResponse": {
@@ -119756,7 +119895,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.44.0"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -183393,7 +183532,7 @@
     },
     "/api/issues/{issue_id}/reassign": {
       "post": {
-        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. A report\nalready linked to a support tracker ticket cannot move elsewhere (`409 withdraw_not_available`). Other refusals:\n`400 missing_reason`, `400 unknown_responder`, `409 restricted_report` (a report this instance withholds from\noutside services cannot go to the support tracker), `409 tracker_unavailable` (no tracker configured, or a report\nfiled before the cutover), `409 declined_by_support` (support declined it), `409 not_triaged`, `409 report_resolved`,\n`409 same_responder`. Needs responder queues on (`404 not_found`).",
+        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Other refusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it), `409 withdrawn_from_support` (it was withdrawn from support),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
         "operationId": "reassign_issue_api_issues__issue_id__reassign_post",
         "parameters": [
           {
@@ -205864,7 +206003,7 @@
     },
     "/api/upload/sessions": {
       "post": {
-        "description": "Upload a Claude session transcript (JSONL).\n\nThe stored file is handed to the usage processor immediately (background\ntask), so its tokens show up in usage data seconds after the push instead\nof on the next ten-minute sweep. The sweep stays as the catch-up path for\ncollector-ingested files and for one-shots that fail here.\n\n``memory_manifest`` is optional: a JSON list of ``{\"id\", \"revision\"}``, the\ncorporate-memory items the workspace's bundle carried when the session\nstarted. Items the caller can still receive are recorded as delivered to\nthe session's conversation, and the response reports how many as\n``memory_delivered``. A malformed manifest records nothing and never fails\nthe upload.",
+        "description": "Upload a Claude session transcript (JSONL).\n\nThe stored file is handed to the usage processor immediately (background\ntask), so its tokens show up in usage data seconds after the push instead\nof on the next ten-minute sweep. The sweep stays as the catch-up path for\ncollector-ingested files and for one-shots that fail here.\n\n``memory_manifest`` is optional: a JSON list of ``{\"id\", \"revision\"}``, the\ncorporate-memory items the workspace's bundle carried when the session\nstarted. Items the caller can still receive are recorded as delivered to\nthe session's conversation, and the response reports how many as\n``memory_delivered``. A malformed manifest records nothing and never fails\nthe upload.\n\nA session the caller has marked private (``PUT /private-sessions/{id}``)\nis neither stored nor processed: the answer is 200 with ``skipped:\n\"private\"`` and the matched ``session_id``, so a client records it as\nskipped and does not retry.",
         "operationId": "upload_session_api_upload_sessions_post",
         "parameters": [
           {

@@ -20867,12 +20867,15 @@ export interface paths {
          *
          *     A member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller
          *     read: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at
-         *     once cannot both win. Moving it to the support tracker sends it there through the usual send path. A report
-         *     already linked to a support tracker ticket cannot move elsewhere (`409 withdraw_not_available`). Other refusals:
-         *     `400 missing_reason`, `400 unknown_responder`, `409 restricted_report` (a report this instance withholds from
-         *     outside services cannot go to the support tracker), `409 tracker_unavailable` (no tracker configured, or a report
-         *     filed before the cutover), `409 declined_by_support` (support declined it), `409 not_triaged`, `409 report_resolved`,
-         *     `409 same_responder`. Needs responder queues on (`404 not_found`).
+         *     once cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report
+         *     the support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released
+         *     here at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,
+         *     and the report's link is cleared when it answers. With withdraw off, such a move answers
+         *     `409 withdraw_not_available`. Other refusals: `400 missing_reason`, `400 unknown_responder`,
+         *     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
+         *     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
+         *     `409 declined_by_support` (support declined it), `409 withdrawn_from_support` (it was withdrawn from support),
+         *     `409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).
          */
         post: operations["reassign_issue_api_issues__issue_id__reassign_post"];
         delete?: never;
@@ -28132,6 +28135,11 @@ export interface paths {
          *     the session's conversation, and the response reports how many as
          *     ``memory_delivered``. A malformed manifest records nothing and never fails
          *     the upload.
+         *
+         *     A session the caller has marked private (``PUT /private-sessions/{id}``)
+         *     is neither stored nor processed: the answer is 200 with ``skipped:
+         *     "private"`` and the matched ``session_id``, so a client records it as
+         *     skipped and does not retry.
          */
         post: operations["upload_session_api_upload_sessions_post"];
         delete?: never;
@@ -39850,6 +39858,16 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ArtifactHeadSystem */
+        ArtifactHeadSystem: {
+            /**
+             * Href
+             * @description The system's page; null when it no longer resolves or the caller cannot see it.
+             */
+            href?: string | null;
+            /** Label */
+            label: string;
+        };
         /** ArtifactKnowledgeArtifact */
         ArtifactKnowledgeArtifact: {
             /** Content System Ref */
@@ -40529,6 +40547,10 @@ export interface components {
              * @default false
              */
             has_pages: boolean;
+            /** @description The content system the head version was written with; null when it has none. */
+            head_content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description The design system the head version was written with; null when it has none. */
+            head_design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
             /**
              * Is Collection
              * @default false
@@ -42319,6 +42341,11 @@ export interface components {
             agent_panel: boolean;
             /** Artifact Reach */
             artifact_reach: boolean;
+            /**
+             * Chat Channels
+             * @default false
+             */
+            chat_channels: boolean;
             /** Inbound Triggers */
             inbound_triggers?: boolean | null;
             /** Instruction History */
@@ -54358,6 +54385,11 @@ export interface components {
             responder: components["schemas"]["IssueResponderRef"];
             /** Version */
             version: number;
+            /**
+             * Withdrawn Key
+             * @description The support tracker key this move withdrew the report from, when it did.
+             */
+            withdrawn_key?: string | null;
         };
         /** IssueResolve */
         IssueResolve: {
@@ -54420,6 +54452,13 @@ export interface components {
             state: string;
             /** Version */
             version: number;
+            withdrawal?: components["schemas"]["IssueWithdrawalView"] | null;
+            /**
+             * Withdraws
+             * @description Reassigning it now to a group or the coordinators withdraws it from the support tracker.
+             * @default false
+             */
+            withdraws: boolean;
         };
         /**
          * IssueUnlinkExternal
@@ -54434,6 +54473,29 @@ export interface components {
         IssueUnlinkExternal: {
             /** Reason */
             reason: string;
+        };
+        /**
+         * IssueWithdrawalView
+         * @description The report's withdraw from the support tracker: `sending` until the tracker answers, then `answered` with its
+         *     `outcome` (`withdrawn`, `declined`, `already_resolved`, `already_closed`), or `refused` with the tracker's
+         *     `error`.
+         */
+        IssueWithdrawalView: {
+            /** Answered At */
+            answered_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Key */
+            key: string;
+            /** Outcome */
+            outcome?: string | null;
+            /**
+             * Released At
+             * Format: date-time
+             */
+            released_at: string;
+            /** State */
+            state: string;
         };
         /** ItemListResponse */
         ItemListResponse: {

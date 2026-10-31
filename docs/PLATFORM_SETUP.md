@@ -131,7 +131,7 @@ This clears `session_processor_state` rows for `processor_name IN ('usage', 'mar
 
 ## 6. Privacy posture
 
-- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server does not keep that session's JSONL.
+- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server does not keep that session's JSONL: on Postgres app-state it also refuses an upload of a session its uploader marked private, from any workspace or CLI version.
 - **Per-user opt-out**: not implemented in v1. If needed: env var or a `users.telemetry_opt_out` column — design parked for v2.
 - **What "private" means**: the JSONL for that session is not uploaded, and a copy `agnes push` or `agnes update` already uploaded is removed.
 

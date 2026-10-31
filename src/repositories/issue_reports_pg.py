@@ -36,6 +36,7 @@ from src.models.issue_reports import (
     WIRE_UPLOAD_MAX_BYTES,
 )
 from src.repositories.issue_triage_pg import (
+    KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
     record_decline,
     record_status_move,
@@ -733,11 +734,12 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             updated = conn.execute(
                 sa.text(
-                    """
-                    UPDATE issue_reports
+                    f"""
+                    UPDATE issue_reports r
                        SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by,
                            resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
-                     WHERE id = :id AND status <> 'resolved' AND external_key IS NULL
+                     WHERE id = :id AND status <> 'resolved'
+                       AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
                     """
                 ),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note},
@@ -745,7 +747,11 @@ class IssueReportsPgRepository:
             if not updated:
                 row = (
                     conn.execute(
-                        sa.text("SELECT status, external_key FROM issue_reports WHERE id = :id"), {"id": issue_id}
+                        sa.text(
+                            f"SELECT status, external_key, {KEY_NOT_RELEASED_SQL} AS owned "
+                            "FROM issue_reports r WHERE id = :id"
+                        ),
+                        {"id": issue_id},
                     )
                     .mappings()
                     .first()
@@ -755,7 +761,7 @@ class IssueReportsPgRepository:
                 # Ownership first: a report that is BOTH externally managed
                 # and already resolved is the tracker's either way, and
                 # "resolve it over there" is the actionable answer.
-                if row["external_key"]:
+                if row["external_key"] and row["owned"]:
                     raise IssueExternallyManaged(row["external_key"])
                 raise IssueAlreadyResolved(issue_id)
             if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
@@ -820,7 +826,8 @@ class IssueReportsPgRepository:
                         "SELECT r.external_key, r.status, r.external_replies_closed, r.resolved_by, "
                         "EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id "
                         "AND (COALESCE(CAST(:key AS text), r.external_key) IS NULL "
-                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key))) AS released "
+                        "OR k.external_key = COALESCE(CAST(:key AS text), r.external_key) "
+                        "OR (r.external_key IS NULL AND k.cause = 'withdraw'))) AS released "
                         "FROM issue_reports r WHERE r.id = :id FOR UPDATE"
                     ),
                     {"id": issue_id, "key": external_key},
@@ -1528,6 +1535,7 @@ class IssueReportsPgRepository:
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
                        AND NOT r.external_replies_closed
+                       AND {KEY_NOT_RELEASED_SQL}
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
@@ -2261,6 +2269,7 @@ class IssueReportsPgRepository:
                                AND c.external_error IS NULL
                                AND r.external_key IS NOT NULL
                                AND r.external_error IS NULL
+                               AND {KEY_NOT_RELEASED_SQL}
                         ) ranked
                          WHERE rn <= :per_issue
                            AND thread_due <= current_timestamp
@@ -2420,6 +2429,39 @@ class IssueReportsPgRepository:
         if row is None:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
+
+    def record_withdraw_answer(self, issue_id: str, *, key: str, outcome: str, answered_key: str | None) -> bool:
+        with self._engine.begin() as conn:
+            linked = conn.execute(
+                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            move_id = conn.execute(
+                sa.text(
+                    """UPDATE issue_released_keys
+                          SET withdraw_answered_at = current_timestamp, withdraw_outcome = :outcome,
+                              withdraw_next_attempt_at = NULL, withdraw_error = NULL
+                        WHERE issue_id = :id AND external_key = :key AND cause = 'withdraw'
+                          AND withdraw_answered_at IS NULL
+                    RETURNING move_id"""
+                ),
+                {"id": issue_id, "key": key, "outcome": outcome},
+            ).scalar()
+            if move_id is None:
+                return False
+            if answered_key and answered_key != key:
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO issue_released_keys
+                             (issue_id, external_key, cause, move_id, released_at, withdraw_answered_at,
+                              withdraw_outcome)
+                           VALUES (:id, :key, 'withdraw', :move_id, current_timestamp, current_timestamp, :outcome)
+                           ON CONFLICT (issue_id, external_key) DO NOTHING"""
+                    ),
+                    {"id": issue_id, "key": answered_key, "move_id": move_id, "outcome": outcome},
+                )
+            if linked is not None and linked[0] == key:
+                self._detach(conn, issue_id, history_key=key)
+        return True
 
     def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
         params = {"id": issue_id, "from_key": from_key, "to_key": to_key}

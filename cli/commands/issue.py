@@ -352,7 +352,11 @@ def reassign(
     version: int = typer.Option(..., "--version", help="The report's triage version, from: agnes issue show --json"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Move an issue report to another responder, with a reason."""
+    """Move an issue report to another responder, with a reason.
+
+    Moving a report the support tracker holds to a group or the coordinators withdraws it from support: the
+    ticket is closed as withdrawn and nothing more is sent to it.
+    """
     resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/reassign", json={"to": to, "reason": reason, "version": version})
     if resp.status_code != 200:
         _fail(resp)
@@ -361,3 +365,5 @@ def reassign(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Moved #{body['number']} to {body['responder']['name']}")
+    if body.get("withdrawn_key"):
+        typer.echo(f"Withdrawn from support: {body['withdrawn_key']} is closed as withdrawn")

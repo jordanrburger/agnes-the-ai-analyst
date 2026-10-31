@@ -7781,6 +7781,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their group on My reports and can reassign them. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_withdraw": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_withdraw", False),
+            "hint": (
+                "With responder queues on, reassigning a report the support tracker holds to a group or the "
+                "coordinators withdraws it from the tracker, and coordinators see and reply to the tracker's "
+                "reports. Needs a support intake that answers op withdraw. OFF by default. Takes effect on the next "
+                "request."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),

@@ -1289,6 +1289,13 @@ class ArtifactSharedGroup(_Out):
     members: int | None = None
 
 
+class ArtifactHeadSystem(_Out):
+    label: str
+    href: str | None = Field(
+        default=None, description="The system's page; null when it no longer resolves or the caller cannot see it."
+    )
+
+
 class ArtifactBackingAccount(_Out):
     id: str
     label: str
@@ -1358,3 +1365,9 @@ class ArtifactPageContext(_Out):
     reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
     data_panel: ArtifactDataPanel | None = None
     shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)
+    head_content_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The content system the head version was written with; null when it has none."
+    )
+    head_design_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The design system the head version was written with; null when it has none."
+    )

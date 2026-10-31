@@ -131,6 +131,57 @@ def _chat_agent_options(user: Any, decorated: dict, level: str, chat_switch: boo
     return options
 
 
+def _head_content_system(ref: str | None, user: Any) -> dict | None:
+    if not ref:
+        return None
+    from urllib.parse import quote
+
+    from src.artifacts.service import ArtifactsService
+    from src.content_systems import resolve
+
+    try:
+        found = resolve.resolve(ref, ArtifactsService.content_system_viewer(user) or human_id(user))
+    except resolve.ContentSystemError:
+        return {"label": ref, "href": None}
+    number = found.ref.rpartition("@")[2]
+    return {
+        "label": f"{found.title} v{number}",
+        "href": f"/artifacts/content-systems/{quote(found.ref, safe='/@')}",
+    }
+
+
+def _head_design_system(ref: str | None, state: str | None) -> dict | None:
+    if not ref:
+        return None
+    from urllib.parse import urlencode
+
+    from src.repositories import design_systems_repo
+
+    ds_id, _, number = ref.partition("@")
+    if state == "unresolved" or not number.isdigit():
+        return {"label": ref, "href": None}
+    repo = design_systems_repo()
+    row = repo.get(ds_id)
+    if not row or repo.get_version(row["id"], int(number)) is None:
+        return {"label": ref, "href": None}
+    key = row.get("slug") or row["id"]
+    return {
+        "label": f"{row.get('name') or key} v{number}",
+        "href": "/artifacts?" + urlencode({"view": "systems", "sel": f"design:{key}"}),
+    }
+
+
+def _head_systems(svc: Any, user: Any, pub: dict) -> dict:
+    head = pub.get("head_version")
+    version = (svc.repo.get_version(pub["id"], int(head)) if head else None) or {}
+    return {
+        "head_content_system": _head_content_system(version.get("content_system_ref"), user),
+        "head_design_system": _head_design_system(
+            version.get("design_system_ref"), version.get("design_system_ref_state")
+        ),
+    }
+
+
 def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
     from app.api.artifacts import _actor
     from app.artifacts.edit_entry import edit_entry
@@ -184,6 +235,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
         "reach": reach,
         "shared_groups": _shared_groups(shared_with),
+        **_head_systems(svc, user, pub),
         **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
     }
 

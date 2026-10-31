@@ -1074,7 +1074,7 @@ publishing a new version. A new version keeps the current tags unless you send
 its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
 
-The facts box in the side panel shows the **Content system** and the
+The **Systems** box in the side panel shows the **Content system** and the
 **Design system** the current version was written with, by name and version
 (for example "Product proposal v3"). Each links to its page under
 [Systems](/artifacts?view=systems). When the system no longer exists or you

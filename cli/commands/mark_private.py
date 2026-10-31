@@ -27,7 +27,7 @@ def mark_private(
         help="Session id to mark. Default: the session this command runs in (Claude Code or Codex).",
     ),
 ) -> None:
-    """Add a session to the workspace private list, so `agnes push` never uploads it, and remove a copy already uploaded."""
+    """Add a session to the private list, so `agnes push` never uploads it from any workspace, and remove a copy already uploaded."""
     explicit = session if isinstance(session, str) else None
     session_id = (explicit or "").strip() or next(
         (value for name in _SESSION_ENV if (value := os.environ.get(name, "").strip())), ""
@@ -45,21 +45,27 @@ def mark_private(
 
     from cli.lib.workspace_resolve import resolve_data_workspace
 
-    # Anchor-first ON PURPOSE (unlike resolve_data_workspace's cwd-first
-    # order): the private mark must land in the workspace `agnes push`
-    # scans, which is anchored on workspace_root exclusively.
     workspace_root = get_workspace_root()
     workspace = Path(workspace_root) if workspace_root else resolve_data_workspace()
+    try:
+        newly_added = add_private(workspace, session_id)
+    except OSError as exc:
+        typer.echo(f"Error: could not record session {session_id} as private on this computer ({exc}).", err=True)
+        _hide_telemetry(None, session_id)
+        raise typer.Exit(1) from exc
     if workspace is None:
         typer.echo(
-            f"Session {session_id} marked as private. No Agnes workspace is set up here, so only the server is told."
+            f"Session {session_id} marked as private. No Agnes workspace is set up here; "
+            "`agnes push` will not upload it from any workspace, and tells the server if this attempt fails."
         )
         _hide_telemetry(None, session_id)
         return
-    newly_added = add_private(workspace, session_id)
 
     if newly_added:
-        typer.echo(f"Session {session_id} marked as private. Its transcript will not be uploaded by `agnes push`.")
+        typer.echo(
+            f"Session {session_id} marked as private. Its transcript will not be uploaded by `agnes push` "
+            "from any workspace."
+        )
     else:
         typer.echo(f"Session {session_id} is already marked as private. No change.")
 
