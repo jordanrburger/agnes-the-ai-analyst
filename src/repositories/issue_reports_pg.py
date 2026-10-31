@@ -747,7 +747,11 @@ class IssueReportsPgRepository:
             if not updated:
                 row = (
                     conn.execute(
-                        sa.text("SELECT status, external_key FROM issue_reports WHERE id = :id"), {"id": issue_id}
+                        sa.text(
+                            f"SELECT status, external_key, {KEY_NOT_RELEASED_SQL} AS owned "
+                            "FROM issue_reports r WHERE id = :id"
+                        ),
+                        {"id": issue_id},
                     )
                     .mappings()
                     .first()
@@ -757,7 +761,7 @@ class IssueReportsPgRepository:
                 # Ownership first: a report that is BOTH externally managed
                 # and already resolved is the tracker's either way, and
                 # "resolve it over there" is the actionable answer.
-                if row["external_key"]:
+                if row["external_key"] and row["owned"]:
                     raise IssueExternallyManaged(row["external_key"])
                 raise IssueAlreadyResolved(issue_id)
             if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
@@ -2435,9 +2439,9 @@ class IssueReportsPgRepository:
                 sa.text(
                     """UPDATE issue_released_keys
                           SET withdraw_answered_at = current_timestamp, withdraw_outcome = :outcome,
-                              withdraw_next_attempt_at = NULL
+                              withdraw_next_attempt_at = NULL, withdraw_error = NULL
                         WHERE issue_id = :id AND external_key = :key AND cause = 'withdraw'
-                          AND withdraw_answered_at IS NULL AND withdraw_error IS NULL
+                          AND withdraw_answered_at IS NULL
                     RETURNING move_id"""
                 ),
                 {"id": issue_id, "key": key, "outcome": outcome},

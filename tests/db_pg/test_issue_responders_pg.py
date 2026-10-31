@@ -655,6 +655,13 @@ def test_a_refused_withdraw_stops_retrying_and_keeps_the_ticket_held(env, monkey
     done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(env["member"]))
     assert done.status_code == 200, done.text
     assert repo().get(row["id"])["status"] == "resolved"
+    again = env["client"].post(f"/api/issues/{row['id']}/resolve", json={}, headers=auth(env["member"]))
+    assert again.json()["detail"]["error"] == "already_resolved"
+
+    assert repo().record_withdraw_answer(row["id"], key="SUP-1", outcome="withdrawn", answered_key="SUP-1") is True
+    stored = repo().get(row["id"])
+    assert (stored["external_key"], stored["external_key_history"]) == (None, ["SUP-1"])
+    assert _staff_triage(env, row["id"])["withdrawal"]["state"] == "answered"
 
 
 def test_a_ticket_filed_while_the_report_was_reassigned_away_is_withdrawn(env, monkeypatch):
