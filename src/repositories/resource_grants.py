@@ -58,8 +58,11 @@ _EXISTENCE_TABLE: Dict[str, str] = {
     "table": "table_registry",
     "data_package": "data_packages",
     "memory_domain": "memory_domains",
+    "memory_domain_curation": "memory_domains",
+    "decision_domain": "memory_domains",
     "memory_item": "knowledge_items",
     "recipe": "recipes",
+    "semantic_model": "semantic_models",
 }
 
 
