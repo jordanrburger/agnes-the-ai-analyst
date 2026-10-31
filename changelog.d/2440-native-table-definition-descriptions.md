@@ -6,6 +6,7 @@
   typed table. Off, the push posts `KBC.description` and `KBC.datatype.basetype` column metadata as before.
 
 ### Changed
-- **Column types of a typed Keboola table are read from its definition.** Parquet schemas, pandas
-  dtypes and date columns follow `definition.columns[]` and the base type, so they stay correct after
-  a table swap; a non-typed table keeps reading `KBC.datatype.*` from the column metadata.
+- **With `features.native_table_definition_push` on, column types of a typed Keboola table are read
+  from its definition.** Parquet schemas, pandas dtypes and date columns follow `definition.columns[]`
+  and the base type, so they stay correct after a table swap; a non-typed table, and every table with
+  the switch off, keeps reading `KBC.datatype.*` from the column metadata.

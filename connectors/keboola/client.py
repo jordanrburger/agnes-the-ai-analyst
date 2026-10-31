@@ -25,6 +25,7 @@ from kbcstorage.client import Client
 from connectors.keboola.storage_api import (
     _coerce_rows_count,
     check_empty_sliced_manifest,
+    native_definition_enabled,
     storage_path_segment,
     validate_storage_id,
 )
@@ -211,13 +212,15 @@ class KeboolaClient:
         Raises:
             Exception: If unable to get metadata from API
         """
+        native_definition = native_definition_enabled()
+
         # Check cache
         if use_cache and table_id in self.metadata_cache:
             cached = self.metadata_cache[table_id]
             cached_time = datetime.fromisoformat(cached.get("_cached_at", "2000-01-01"))
             cache_age = datetime.now() - cached_time
 
-            if cache_age < timedelta(hours=cache_ttl_hours):
+            if cache_age < timedelta(hours=cache_ttl_hours) and cached.get("native_definition") == native_definition:
                 logger.debug(f"Using metadata cache for {table_id}")
                 return cached
 
@@ -228,7 +231,7 @@ class KeboolaClient:
             # Keboola API call
             table_detail = self.client.tables.detail(validate_storage_id(table_id))
 
-            if table_detail.get("isTyped"):
+            if native_definition and table_detail.get("isTyped"):
                 column_metadata = _typed_column_metadata(table_detail)
             else:
                 column_metadata = table_detail.get("columnMetadata", {})
@@ -244,6 +247,7 @@ class KeboolaClient:
                 "columns": table_detail.get("columns", []),
                 "column_metadata": column_metadata,
                 "is_typed": bool(table_detail.get("isTyped")),
+                "native_definition": native_definition,
                 "primary_key": table_detail.get("primaryKey", []),
                 "row_count": table_detail.get("rowsCount", 0),
                 "data_size_bytes": table_detail.get("dataSizeBytes", 0),

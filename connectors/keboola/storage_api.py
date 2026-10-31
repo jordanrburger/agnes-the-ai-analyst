@@ -259,6 +259,19 @@ def warn_if_scratch_survived(path: str) -> None:
         )
 
 
+NATIVE_DEFINITION_SWITCH = "native_table_definition_push"
+
+
+def native_definition_enabled() -> bool:
+    try:
+        from app.switches import switch_value
+
+        return bool(switch_value(NATIVE_DEFINITION_SWITCH))
+    except Exception:
+        logger.warning("could not read the %s switch, treating it as off", NATIVE_DEFINITION_SWITCH, exc_info=True)
+        return False
+
+
 FILE_TYPE_CSV = "csv"
 FILE_TYPE_PARQUET = "parquet"
 _VALID_FILE_TYPES = {FILE_TYPE_CSV, FILE_TYPE_PARQUET}

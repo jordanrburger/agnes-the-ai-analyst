@@ -10,6 +10,11 @@ pytest.importorskip("kbcstorage")
 from connectors.keboola.client import KeboolaClient  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _native_definition_on(monkeypatch):
+    monkeypatch.setattr("connectors.keboola.client.native_definition_enabled", lambda: True)
+
+
 def _client(tmp_path, monkeypatch, table_detail):
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     client = KeboolaClient()
@@ -110,3 +115,24 @@ def test_typed_table_without_definition_columns_has_no_schema(tmp_path, monkeypa
     client = _client(tmp_path, monkeypatch, detail)
 
     assert client.get_pyarrow_schema("in.c-x.t") is None
+
+
+def test_typed_table_keeps_column_metadata_types_while_the_switch_is_off(tmp_path, monkeypatch):
+    monkeypatch.setattr("connectors.keboola.client.native_definition_enabled", lambda: False)
+    client = _client(tmp_path, monkeypatch, TYPED_AFTER_SWAP)
+
+    schema = client.get_pyarrow_schema("in.c-x.t")
+
+    assert schema.field("id").type == pa.string()
+    assert client.get_table_metadata("in.c-x.t")["native_definition"] is False
+
+
+def test_cached_metadata_is_refreshed_when_the_switch_changes(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch, TYPED_AFTER_SWAP)
+    client.get_table_metadata("in.c-x.t")
+    monkeypatch.setattr("connectors.keboola.client.native_definition_enabled", lambda: False)
+
+    metadata = client.get_table_metadata("in.c-x.t")
+
+    assert metadata["native_definition"] is False
+    assert client.client.tables.detail.call_count == 2

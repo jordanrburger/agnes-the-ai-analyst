@@ -256,8 +256,10 @@ SWITCHES: tuple[Switch, ...] = (
             "POST /api/admin/metadata/{table_id}/push writes the saved column descriptions into the Keboola "
             "table definition (PUT /v2/storage/branch/default/tables/{id}/definition, one storage job per table, "
             "marked user-authored so Output Mapping keeps them) and stops pushing the base type for a typed "
-            "table. Off: it posts KBC.description and KBC.datatype.basetype column metadata as before, which "
-            "Storage mirrors into the native field."
+            "table. The Keboola connector also reads the column types of a typed table (Parquet schema, pandas "
+            "dtypes, date and decimal columns) from its native definition. Off: the push posts KBC.description "
+            "and KBC.datatype.basetype column metadata as before, which Storage mirrors into the native field, "
+            "and the connector reads KBC.datatype column metadata for every table."
         ),
     ),
     Switch(

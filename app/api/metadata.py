@@ -19,6 +19,7 @@ from app.auth.dependencies import _get_db
 from app.switches import switch_value
 from cli.api_paths import encode_segment
 from connectors.keboola.storage_api import (
+    NATIVE_DEFINITION_SWITCH,
     normalize_source_table,
     redact_storage_token,
     storage_path_segment,
@@ -77,7 +78,6 @@ async def save_table_metadata(
     return {"status": "ok", "count": len(body.columns)}
 
 
-NATIVE_PUSH_SWITCH = "native_table_definition_push"
 _STORAGE_REQUEST_TIMEOUT = 30
 _DEFINITION_JOB_TIMEOUT = 120
 _DEFINITION_JOB_POLL_INTERVAL = 1.0
@@ -262,13 +262,6 @@ async def push_metadata_to_source(
             detail=f"Push is only supported for keboola tables (table source_type={source_type!r})",
         )
 
-    # The Storage API addresses a table by its FULL id (`<bucket>.<table>`), and
-    # the registry stores the bucket separately — so `source_table` alone is only
-    # a valid tableId for a legacy wizard row that still carries the prefix. For
-    # a correctly registered row the URL came out as
-    # `/v2/storage/tables/orders/columns/...` with no bucket at all. The exact
-    # inverse of the doubled-prefix bug this PR fixes, and it only ever worked on
-    # the rows that were themselves wrong (Devin Review on #1189).
     _bucket = table.get("bucket") or ""
     _bare = normalize_source_table(_bucket, table.get("source_table") or table_id)
     source_table = f"{_bucket}.{_bare}" if _bucket else _bare
@@ -286,7 +279,7 @@ async def push_metadata_to_source(
     if not columns:
         return {"status": "ok", "pushed": 0, "message": "No column metadata to push"}
 
-    if not switch_value(NATIVE_PUSH_SWITCH):
+    if not switch_value(NATIVE_DEFINITION_SWITCH):
         return await _push_via_column_metadata(columns, source_table, stack_url, token)
 
     pushed = 0
