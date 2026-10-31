@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -923,6 +924,8 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
             codes.append("claude_only_non_claude")
         if not follows_routes(*_split_route_key(key)):
             codes.append("route_not_followed")
+        elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
+            codes.append("cascade_not_followed")
         found[key] = codes
     return found
 
@@ -965,6 +968,8 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
             legacy_model=legacy_model,
             default_tier=default_tier,
         )
+        if workload in CLAUDE_ONLY_WORKLOADS and decision.cascade_model is not None:
+            decision = replace(decision, cascade_model=None)
         warnings = list(row["warnings"])
         observed = list(row["models"])
         checked = list(dict.fromkeys([decision.model, *observed]))

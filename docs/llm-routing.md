@@ -579,7 +579,8 @@ sum of the two.
   accept only a Claude model. Except `readiness`, they take their model id
   from the route (or, for `auto_title`, from its default tier `light`; for
   `admin_ask`, from `USAGE_ASK_MODEL` when no route matches) but get no
-  cascade. The readiness probe is not migrated: it follows `chat.llm`
+  cascade: the routes view shows no `cascade_model` for them and warns
+  `cascade_not_followed` on a cascade that names one. The readiness probe is not migrated: it follows `chat.llm`
   whatever the routes say. With the switch on, a Claude-only call whose resolved model or
   cascade does not start with `claude-` (a route to another model, or a tier
   whose `ai.tiers` model is not Claude) drops that decision, resolves as with
@@ -699,6 +700,7 @@ other settings:
 | `cascade_without_route` | a cascade has no route under its key, so it never runs |
 | `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
 | `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
+| `cascade_not_followed` | the cascade is on a Claude-only workload, which runs no cascade, so a failed answer is not rerun |
 | `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), so the call ignores it |
 | `unknown_model` | the model, an observed model or the cascade model has no price in the price table and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
