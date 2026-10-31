@@ -22,6 +22,7 @@ import binascii
 import functools
 import hashlib
 import json
+import logging
 import ssl
 import sys
 from collections.abc import Callable
@@ -51,6 +52,8 @@ from src.mcp_tooling import (
     resolve_share_group_ids,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+
+logger = logging.getLogger(__name__)
 
 
 @functools.cache
@@ -15383,7 +15386,8 @@ def register_foundation_tools(
         Without ``bundle`` it is empty (nothing renders against it until a
         version exists — add one with ``design_system_version_add``). With
         ``bundle`` it is created and the bundle becomes version 1, like
-        ``agnes design-system register``.
+        ``agnes design-system register``; when the bundle is refused, the
+        design system is deleted again and the slug stays free.
 
         Args:
             slug:        Lower-case letters, digits and hyphens (2-40 characters).
@@ -15401,9 +15405,15 @@ def register_foundation_tools(
         created = await _artifact_call("post", "/api/design-systems", json=meta)
         if bundle is None:
             return created
-        version = await _artifact_call(
-            "post", f"/api/design-systems/{_path_segment(created['id'])}/versions", json={"bundle": bundle}
-        )
+        created_path = f"/api/design-systems/{_path_segment(created['id'])}"
+        try:
+            version = await _artifact_call("post", f"{created_path}/versions", json={"bundle": bundle})
+        except httpx.HTTPError:
+            try:
+                await _artifact_call("delete", created_path)
+            except httpx.HTTPError:
+                logger.warning("design_system_create could not remove %s after its bundle failed", created["id"])
+            raise
         return {**created, "version": version}
 
     @tool(read_only=False, title="Add Design System Version")

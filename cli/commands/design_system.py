@@ -151,9 +151,24 @@ def import_examples(as_json: bool = typer.Option(False, "--json")):
     typer.echo(f"conflicts (changed since shipped, untouched): {', '.join(row.get('conflicts') or []) or '(none)'}")
 
 
+def _discard_unversioned(ds: dict) -> None:
+    resp = api_delete(f"{_BASE}/{ds['id']}")
+    if resp.status_code == 204:
+        typer.echo(f"Nothing registered: removed {ds['id']} (slug={ds['slug']}) again.", err=True)
+    else:
+        typer.echo(
+            f"Could not remove {ds['id']} (slug={ds['slug']}), which has no version; "
+            f"delete it with: agnes design-system delete {ds['slug']}",
+            err=True,
+        )
+
+
 @design_system_app.command("register")
 def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help="starter bundle JSON")):
-    """Register a new design system from a starter file (`{slug, name, description?, bundle}`)."""
+    """Register a new design system from a starter file (`{slug, name, description?, bundle}`).
+
+    A refused bundle registers nothing: the design system created for it is deleted again.
+    """
     doc = _load_json(file)
     bundle = doc.get("bundle")
     if bundle is None:
@@ -168,6 +183,7 @@ def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help=
     ds = resp.json()
     resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
     if resp.status_code != 201:
+        _discard_unversioned(ds)
         _fail(resp)
     version = resp.json()
     typer.echo(f"registered {ds['id']} (slug={ds['slug']}) — v{version.get('number')}")

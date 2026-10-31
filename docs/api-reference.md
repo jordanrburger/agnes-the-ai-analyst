@@ -5988,14 +5988,19 @@ otherwise — existence itself is not secret here, unlike an artifact).
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,
-description?}`); `POST .../versions` validates and stores a bundle
+description?}`); a `name` is trimmed, and one with no visible character
+answers `422` here, on `PUT /api/design-systems/{ref}` and on fork. `POST .../versions` validates and stores a bundle
 (`src.artifacts.designs.validate_bundle`) — a component's `html`/`css`
 containing `<script>`, an `on*=` handler, `javascript:`, `<iframe>`,
 `<object>` or a CSS `expression()` is refused with `422
 component_executable`, everything else that fails validation is `422
 invalid_bundle` with a `findings` array of JSON Pointers. `POST
 .../{ref}/fork` copies the source's head bundle into a new, independent
-design system (`forked_from: {slug, version}` recorded, immutable).
+design system (`forked_from: {slug, version}` recorded, immutable); a
+fork whose bundle cannot be stored is removed again, so its slug stays free.
+`agnes design-system register` and the MCP `design_system_create` with a
+`bundle` likewise delete the design system they just created when its first
+version is refused.
 Limits (`artifacts.design_systems.*` in `instance.yaml`) cap bytes,
 versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
