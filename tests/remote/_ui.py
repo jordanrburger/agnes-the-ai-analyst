@@ -48,6 +48,8 @@ MESSAGE_LIMIT = 160
 AXE_NODES_SHOWN = 5
 AXE_NODE_DATA = ("fgColor", "bgColor", "contrastRatio", "expectedContrastRatio", "messageKey")
 LOADING_PLACEHOLDERS = "[data-skeleton], [data-page-skeleton]"
+RESTART_MIN_COUNT = 2
+RESTART_WINDOW_MS = 250
 OFFENDER_TEXT_LIMIT = 40
 
 ANON = "anon"
@@ -108,10 +110,13 @@ SETTLE_JS = """async (args) => {
     const seen = lastSeen.get(target) || new Map();
     lastSeen.set(target, seen);
     const before = seen.get(name);
+    const now = performance.now();
     const unbroken = Boolean(before) && before.check >= check - 1;
-    const chain = unbroken && (before.chain || before.animation !== a);
-    seen.set(name, {animation: a, check, chain});
-    return chain;
+    const replaced = unbroken && before.animation !== a;
+    const restarts = unbroken ? before.restarts + (replaced ? 1 : 0) : 0;
+    const changedAt = unbroken && !replaced ? before.changedAt : now;
+    seen.set(name, {animation: a, check, restarts, changedAt});
+    return restarts >= args.restartMinCount && now - changedAt <= args.restartWindowMs;
   };
   const animating = () => {
     check += 1;
@@ -568,7 +573,15 @@ class UiRunner:
 
     @staticmethod
     def _settle(page: Any, result: PageAudit) -> None:
-        reason = page.evaluate(SETTLE_JS, {"timeoutMs": settle_timeout_ms(), "placeholders": LOADING_PLACEHOLDERS})
+        reason = page.evaluate(
+            SETTLE_JS,
+            {
+                "timeoutMs": settle_timeout_ms(),
+                "placeholders": LOADING_PLACEHOLDERS,
+                "restartMinCount": RESTART_MIN_COUNT,
+                "restartWindowMs": RESTART_WINDOW_MS,
+            },
+        )
         if reason and reason not in result.unsettled:
             result.unsettled.append(reason)
 
