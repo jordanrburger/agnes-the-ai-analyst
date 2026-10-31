@@ -1692,13 +1692,16 @@ def metadata_apply(
 ):
     """Apply a metadata proposal JSON to DuckDB."""
     import os
+    from pathlib import Path
 
     if not os.path.exists(proposal_path):
         typer.echo(f"Proposal file not found: {proposal_path}", err=True)
         raise typer.Exit(1)
 
     try:
-        proposal = json.loads(read_user_file(proposal_path))
+        proposal = json.loads(Path(proposal_path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        unreadable(proposal_path, exc)
     except json.JSONDecodeError as exc:
         typer.echo(f"Error: {proposal_path} is not valid JSON: {exc}", err=True)
         raise typer.Exit(1) from None
