@@ -18,7 +18,7 @@ SWITCH = "llm_model_routing"
 TIERS: tuple[str, ...] = ("light", "standard", "heavy")
 TIER_ALIASES: dict[str, str] = {"haiku": "light", "sonnet": "standard", "opus": "heavy"}
 CLAUDE_ONLY_WORKLOADS: frozenset[str] = frozenset(
-    {"auto_title", "readiness", "extraction", "ocr", "vision", "anonymization", "store_guardrails"}
+    {"auto_title", "readiness", "extraction", "ocr", "vision", "anonymization", "store_guardrails", "admin_ask"}
 )
 _TIER_FALLBACK_KEYS = {"light": "haiku", "standard": "sonnet", "heavy": "opus"}
 CONTEXT_WINDOWS: dict[str, int] = {
@@ -52,7 +52,12 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "session_analysis/session_taxonomy": ("app.worker.kinds_session_taxonomy:naming_legacy_model", None),
     "corporate_memory": ("src.corporate_memory.llm_client:memory_legacy_model", None),
     "issue_triage/issue_triage": ("src.issue_triage:triage_legacy_model", None),
+    "session_analysis/skill_draft": ("app.worker.kinds_session_facets:facets_legacy_model", None),
+    "admin_ask/telemetry_ask": ("app.api.admin_usage:ask_legacy_model", None),
+    "readiness": ("app.chat.readiness:probe_model", None),
+    "builder/agent_avatar_role": ("app.agent_avatar_ai:avatar_role_model", None),
 }
+UNROUTED_CALL_SITES: frozenset[str] = frozenset({"readiness", "builder/agent_avatar_role"})
 
 
 @dataclass(frozen=True)
@@ -117,6 +122,10 @@ def routing_enabled() -> bool:
 
 def route_key(workload: str, purpose: str | None) -> str:
     return f"{workload}/{purpose}" if purpose else workload
+
+
+def follows_routes(workload: str, purpose: str | None) -> bool:
+    return workload not in UNROUTED_CALL_SITES and route_key(workload, purpose) not in UNROUTED_CALL_SITES
 
 
 def call_site_defaults(workload: str, purpose: str | None) -> tuple[str | None, str | None]:

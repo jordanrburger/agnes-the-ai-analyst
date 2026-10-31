@@ -34,6 +34,10 @@ _SYSTEM_PROMPT = (
 _DELIMITER_TAG = re.compile(r"<\s*/?\s*agent\s*>", re.IGNORECASE)
 
 
+def avatar_role_model() -> str:
+    return _MODEL
+
+
 def _clip(value: Any, limit: int) -> str:
     text = _DELIMITER_TAG.sub("", " ".join(str(value or "").split()))
     return text[:limit]
@@ -91,7 +95,7 @@ def infer_role(row: Mapping[str, Any]) -> str | None:
             _warn_no_credential(exc)
             _start_cooldown()
             return None
-        client, model = build_messages_client(_MODEL, credentials, timeout=_TIMEOUT_SECONDS, max_retries=0)
+        client, model = build_messages_client(avatar_role_model(), credentials, timeout=_TIMEOUT_SECONDS, max_retries=0)
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
