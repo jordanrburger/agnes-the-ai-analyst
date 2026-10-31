@@ -3553,7 +3553,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
         if current is None or current["id"] != draft["id"]:
             return
         try:
-            await run_in_threadpool(_runner().stop, draft_slug, "recreate")
+            await run_in_threadpool(_runner().stop, draft_slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
 
@@ -3739,7 +3739,7 @@ async def delete_data_app(
         # (there'd otherwise be no way to remove an app whose container host is
         # gone).
         try:
-            await run_in_threadpool(_runner().stop, slug, "recreate")
+            await run_in_threadpool(_runner().stop, slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
