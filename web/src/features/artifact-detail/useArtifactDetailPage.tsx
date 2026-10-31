@@ -306,15 +306,6 @@ export function useArtifactDetailPage(
           <>
             A self-contained document at a stable link, with numbered versions and comments. Owned
             by <strong>{context.owner_label}</strong> · {metaLine(artifact, context).join(' · ')}
-            {context.knowledge_spaces_enabled && context.collection_reader_enabled && !can.trashed && (
-              <CollectionContext
-                client={client}
-                artifactId={artifactId}
-                collectionShareId={search.collection}
-                isCollection={context.is_collection}
-                readerUrl={artifact.url}
-              />
-            )}
           </>
         ),
         primaryAction: can.restore ? (
@@ -337,6 +328,18 @@ export function useArtifactDetailPage(
         menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
       }
     },
+    notes: ({ artifact, context }) =>
+      context.knowledge_spaces_enabled &&
+      context.collection_reader_enabled &&
+      !abilities(artifact, context).trashed ? (
+        <CollectionContext
+          client={client}
+          artifactId={artifactId}
+          collectionShareId={search.collection}
+          isCollection={context.is_collection}
+          readerUrl={artifact.url}
+        />
+      ) : null,
     aside: ({ artifact, context }) => {
       const systems = headSystemFacts(context)
       return [
@@ -395,7 +398,8 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-pages',
                 title: 'Pages',
-                collapsible: context.has_pages || search.page ? ('open' as const) : ('closed' as const),
+                collapsible:
+                  context.has_pages || search.page ? ('open' as const) : ('closed' as const),
                 body: (
                   <PagesSection
                     client={client}

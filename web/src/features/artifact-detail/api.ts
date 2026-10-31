@@ -182,9 +182,10 @@ export const artifactDetailApi = (api: ApiClient) => ({
         name: item.title ?? 'Untitled',
       })),
       total: result.total,
-      nextOffset: result.offset + result.data.length < result.total
-        ? result.offset + result.data.length
-        : null,
+      nextOffset:
+        result.offset + result.data.length < result.total
+          ? result.offset + result.data.length
+          : null,
     }
   },
   searchArtifacts: async (q: string) =>

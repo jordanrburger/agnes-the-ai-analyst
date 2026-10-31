@@ -95,16 +95,18 @@ describe('ResourcePicker', () => {
     }))
     const later = { id: 'late-policy', kind: 'artifact', name: 'Policy after the first page' }
     const { onSubmit } = picker({
-      kinds: [{
-        key: 'artifact',
-        label: 'Artifacts',
-        glyph: 'doc',
-        search: async (_term, offset = 0) => ({
-          items: offset === 0 ? first : [later],
-          nextOffset: offset === 0 ? 25 : null,
-          total: 26,
-        }),
-      }],
+      kinds: [
+        {
+          key: 'artifact',
+          label: 'Artifacts',
+          glyph: 'doc',
+          search: async (_term, offset = 0) => ({
+            items: offset === 0 ? first : [later],
+            nextOffset: offset === 0 ? 25 : null,
+            total: 26,
+          }),
+        },
+      ],
     })
     await user.type(screen.getByRole('searchbox'), 'policy')
     await user.click(await screen.findByRole('checkbox', { name: 'Policy 0' }))
@@ -115,5 +117,4 @@ describe('ResourcePicker', () => {
     await user.click(screen.getByRole('button', { name: 'Grant 2' }))
     expect(onSubmit).toHaveBeenCalledWith([first[0], later])
   })
-
 })

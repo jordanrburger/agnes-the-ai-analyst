@@ -368,7 +368,11 @@ export const IndependentRowActions: Story = {
       columns={COLUMNS}
       initial={(row) => ({ mode: row.suggested, exposed: row.name, schedule: '' })}
       disabled
-      rowActions={(row) => <Button variant="secondary" size="small">Manage {row.name}</Button>}
+      rowActions={(row) => (
+        <Button variant="secondary" size="small">
+          Manage {row.name}
+        </Button>
+      )}
     />
   ),
 }

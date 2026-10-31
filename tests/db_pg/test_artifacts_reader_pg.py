@@ -401,7 +401,9 @@ def test_reader_cover_variants_are_real_and_reauthorize_before_cache(client, pub
 
 
 @pytest.mark.parametrize("suffix", ["", "/v/1"])
-def test_collection_return_position_and_page_are_bounded_presentation_hints(client, published, reader_collection, suffix):
+def test_collection_return_position_and_page_are_bounded_presentation_hints(
+    client, published, reader_collection, suffix
+):
     from bs4 import BeautifulSoup
 
     parent, _ = reader_collection

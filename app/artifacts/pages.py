@@ -767,7 +767,9 @@ def collection_return_path(parent: dict[str, str]) -> str:
 
 def collection_context_query(parent: dict[str, str]) -> dict[str, str]:
     query = {"collection": parent["share_id"]}
-    query.update({"collection_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent})
+    query.update(
+        {"collection_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent}
+    )
     return query
 
 

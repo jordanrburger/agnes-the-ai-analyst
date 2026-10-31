@@ -74,7 +74,7 @@ function useServerSearch(source: string, kinds: readonly PickerKind[], term: str
     queries: pages.map(({ kind, offset }) => ({
       queryKey: ['resource-picker', source, kind.key, settled, offset],
       queryFn: async (): Promise<PickerSearchPage> => {
-        const result = await kind.search?.(settled, offset) ?? []
+        const result = (await kind.search?.(settled, offset)) ?? []
         return Array.isArray(result)
           ? { items: result, nextOffset: null, total: result.length }
           : result
@@ -83,7 +83,7 @@ function useServerSearch(source: string, kinds: readonly PickerKind[], term: str
     })),
   })
   const current = settled === term.trim()
-  const firstPages = queries.filter((_query, index) => pages[index].offset === 0)
+  const firstPages = queries.filter((_query, index) => pages[index]?.offset === 0)
   const ready = current && firstPages.every((query) => query.isSuccess)
   const continuation = kinds.flatMap((kind) => {
     const index = pages.map((page) => page.kind.key).lastIndexOf(kind.key)
@@ -98,15 +98,24 @@ function useServerSearch(source: string, kinds: readonly PickerKind[], term: str
     failed: current && queries.some((query) => query.isError),
     retry: () => queries.forEach((query) => query.isError && void query.refetch()),
     short: term.trim().length < SEARCH_MIN_CHARS,
-    loadingMore: current && queries.some((query, index) => pages[index].offset > 0 && query.isPending),
+    loadingMore:
+      current && queries.some((query, index) => (pages[index]?.offset ?? 0) > 0 && query.isPending),
     hasMore: continuation.length > 0,
-    loadMore: () => setPaging({
-      term: settled,
-      offsets: Object.fromEntries(kinds.map((kind) => [
-        kind.key,
-        [...new Set([...(offsets[kind.key] ?? [0]), ...continuation.filter((next) => next.key === kind.key).map((next) => next.offset)])],
-      ])),
-    }),
+    loadMore: () =>
+      setPaging({
+        term: settled,
+        offsets: Object.fromEntries(
+          kinds.map((kind) => [
+            kind.key,
+            [
+              ...new Set([
+                ...(offsets[kind.key] ?? [0]),
+                ...continuation.filter((next) => next.key === kind.key).map((next) => next.offset),
+              ]),
+            ],
+          ]),
+        ),
+      }),
   }
 }
 
@@ -338,8 +347,14 @@ export function ResourcePicker({
               {list}
               {alsoFound}
               {server.ready && (server.hasMore || server.loadingMore) && (
-                <Button variant="secondary" disabled={server.loadingMore || busy} onClick={server.loadMore}>
-                  {server.loadingMore ? 'Loading…' : `Load more results (${server.items.length} of ${server.total})`}
+                <Button
+                  variant="secondary"
+                  disabled={server.loadingMore || busy}
+                  onClick={server.loadMore}
+                >
+                  {server.loadingMore
+                    ? 'Loading…'
+                    : `Load more results (${server.items.length} of ${server.total})`}
                 </Button>
               )}
             </div>

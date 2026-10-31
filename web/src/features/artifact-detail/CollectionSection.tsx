@@ -43,12 +43,17 @@ export function CollectionSection({
   const change = useMutation({
     meta: { errorShownInline: true },
     mutationFn: async (action: { kind: 'enable' | 'remove'; id?: string }) => {
-      if (membershipDirty) throw new Error('Save or discard your changes before changing membership.')
+      if (membershipDirty)
+        throw new Error('Save or discard your changes before changing membership.')
       if (action.kind === 'enable') await client.setCollection(artifactId, true)
       else if (action.id) await client.removeCollectionMember(artifactId, action.id)
     },
     onSuccess: async (_data, action) => {
-      toast.success(action.kind === 'enable' ? 'Artifact Collection created' : 'Artifact removed from collection')
+      toast.success(
+        action.kind === 'enable'
+          ? 'Artifact Collection created'
+          : 'Artifact removed from collection',
+      )
       setRemoving(null)
       await refresh()
       setMembershipGeneration((value) => value + 1)
@@ -67,17 +72,16 @@ export function CollectionSection({
         </Button>
       )}
       {members.error && (
-        <Note
-          tone="danger"
-          actions={[{ label: 'Retry', onClick: () => void members.refetch() }]}
-        >
+        <Note tone="danger" actions={[{ label: 'Retry', onClick: () => void members.refetch() }]}>
           Could not load collection members. Retry before changing membership.
         </Note>
       )}
       {enabled && canEdit && (
         <Button
           variant="secondary"
-          disabled={change.isPending || membershipDirty || members.isPending || Boolean(members.error)}
+          disabled={
+            change.isPending || membershipDirty || members.isPending || Boolean(members.error)
+          }
           onClick={() => setPickerOpen(true)}
         >
           Add documents
@@ -157,22 +161,32 @@ export function CollectionSection({
           title="Add documents to collection"
           source={`artifact-collection-${artifactId}`}
           noun={{ one: 'document', other: 'documents' }}
-          kinds={[{
-            key: 'artifact',
-            label: 'Artifacts',
-            glyph: 'doc',
-            search: (term, offset) => client.searchCollectionCandidates(term, offset),
-          }]}
-          unavailable={(item) => item.id === artifactId
-            ? 'This is the collection homepage.'
-            : members.data?.data.some((member) => member.id === item.id)
-              ? 'Already in this collection.'
-              : null}
-          footer={<Note tone="neutral">Search all artifacts you can access. Adding a document does not change who can read it.</Note>}
+          kinds={[
+            {
+              key: 'artifact',
+              label: 'Artifacts',
+              glyph: 'doc',
+              search: (term, offset) => client.searchCollectionCandidates(term, offset),
+            },
+          ]}
+          unavailable={(item) =>
+            item.id === artifactId
+              ? 'This is the collection homepage.'
+              : members.data?.data.some((member) => member.id === item.id)
+                ? 'Already in this collection.'
+                : null
+          }
+          footer={
+            <Note tone="neutral">
+              Search all artifacts you can access. Adding a document does not change who can read
+              it.
+            </Note>
+          }
           submitLabel={(count) => `Add ${count} ${count === 1 ? 'document' : 'documents'}`}
           onDismiss={() => setPickerOpen(false)}
           onSubmit={async (chosen) => {
-            if (membershipDirty) throw new Error('Save or discard your changes before adding documents.')
+            if (membershipDirty)
+              throw new Error('Save or discard your changes before adding documents.')
             try {
               for (const item of chosen) await client.addCollectionMember(artifactId, item.id)
               toast.success('Documents added')

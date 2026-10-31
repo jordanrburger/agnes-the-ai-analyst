@@ -433,5 +433,4 @@ describe('EditableRows filtered drafts', () => {
     await user.click(screen.getByRole('button', { name: 'Manage list_orders' }))
     expect(manage).toHaveBeenCalledWith('list_orders')
   })
-
 })

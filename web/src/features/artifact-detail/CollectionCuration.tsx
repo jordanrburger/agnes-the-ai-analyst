@@ -211,7 +211,8 @@ function CurationDraft({
       {partial && (
         <Note tone="neutral">
           Some members are unavailable. Group, order and Home Page settings cannot be saved until
-          you can access every member. You can still open, manage or remove accessible members from the rows below.
+          you can access every member. You can still open, manage or remove accessible members from
+          the rows below.
         </Note>
       )}
       <EditableRows
@@ -308,7 +309,9 @@ function CurationDraft({
         empty="No artifacts added yet. Use Add documents, then assign a group or change the order."
       />
       {dirty && (
-        <Note tone="neutral">Save or discard your changes before adding or removing documents.</Note>
+        <Note tone="neutral">
+          Save or discard your changes before adding or removing documents.
+        </Note>
       )}
       {(save.error || refresh.error) && (
         <Note
