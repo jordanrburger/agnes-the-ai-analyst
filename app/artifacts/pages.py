@@ -862,9 +862,8 @@ def collection_index_page(
     body = (
         '<main class="pubindex">'
         f"<header><h1>{escape(projection['title'])}</h1>"
-        f"<p>Collection index · curation revision {int(projection['revision'])}</p>"
-        "<p>This overview shows current connected documents. Document versions retain the authored homepage.</p>"
-        f'<a href="{escape(markdown_url, quote=True)}">Read this index as Markdown</a></header>'
+        "<p>Explore the documents in this collection.</p>"
+        f'<a href="{escape(markdown_url, quote=True)}">Read as Markdown</a></header>'
         f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
         f"{''.join(groups)}{empty}</div>"
         f"{partial}{navigation}</main>"
