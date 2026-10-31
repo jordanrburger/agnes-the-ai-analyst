@@ -257,11 +257,14 @@ for (const on of [true, false]) {
         test('404 for an unknown id', async ({ page }) => {
           const target = archetype.unknownId
           test.skip(typeof target !== 'string', skipReason(target))
-          await openPage(page, '/home')
+          await openPage(page, on ? landing(archetype) : '/home')
+          const title = await page.title()
           await clientNavigate(page, target as string)
           await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
           await expect(page).toHaveTitle(NOT_FOUND_TITLE)
           expect(await sameDocument(page), 'the not-found state reloaded the document').toBe(on)
+          await page.goBack()
+          await expect(page).toHaveTitle(title)
         })
 
         test('404 for an unknown path', async ({ page }) => {

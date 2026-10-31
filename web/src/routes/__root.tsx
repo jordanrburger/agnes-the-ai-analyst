@@ -176,7 +176,12 @@ function ErrorState({ error }: { error: PageError }) {
   const { bootstrap } = Route.useRouteContext()
   const instance = bootstrap.instance.name
   useEffect(() => {
-    document.title = `Error ${error.code} — ${instance}`
+    const before = document.title
+    const title = `Error ${error.code} — ${instance}`
+    document.title = title
+    return () => {
+      if (document.title === title) document.title = before
+    }
   }, [error.code, instance])
   return <ErrorPage error={error} />
 }
