@@ -76,7 +76,7 @@ Once Max's Scout has read a shared note, it can write what it learned into Max's
 
 ## Before any of this: Jordan's vault is not in Agnes yet
 
-The pieces that hold a vault in Agnes are built and merged, but no instance offers them yet, and Jordan's vault has never been linked or synced. On internal Agnes, `agnes knowledge-repo status` answers "it is not offered to you". Step 0 below turns it on.
+The pieces that hold a vault in Agnes are built and merged, but no instance offers them yet, and Jordan's vault has never been linked or synced. On internal Agnes, `agnes knowledge-repo status` answers "it is not offered to you". Step 0 below turns it on. For this pilot, Jordan's `personal/` folder stays on his laptop (Jordan, 31 Oct).
 
 ## Order of work
 
@@ -133,6 +133,8 @@ The pieces that hold a vault in Agnes are built and merged, but no instance offe
 
 16. **Links to unshared notes show their text, not their path.** The shared reader turns a link whose target the reader cannot see into its display text (or the target's basename), in reads, snippets and frontmatter, so no folder or file path of an unshared note reaches the reader.
 
+17. **Step 0 on internal Agnes; the first sync leaves `personal/` on the laptop.** Internal Agnes is the instance, and Max and Michal are on it. Both run Scout, so S2 serves both. For the pilot, `knowledge-base/personal/**` is a Local-Only Path, a narrowing of D6 that Jordan can lift later.
+
 **Rulings this design keeps:**
 
 - Scout in Agnes rulings 1–4 (20 Oct), and the defaults of that design, including admin exclusion: **being an admin, a paused admin or a view-as session never admits anyone to another person's repository, shared or not.** Sharing names people; it never names a role. A named person who is also an admin reads as that person (ruling 9).
@@ -172,11 +174,11 @@ _Avoid_: "public", "published" (nothing leaves the instance), "lend" (that is Co
 No code. Operator and owner steps, in order:
 
 1. An admin on internal Agnes turns on the `knowledge_repository` switch and puts Jordan, Max and Michal in a group named in `knowledge_repository.include_groups`.
-2. Jordan runs `scoutctl repo link` and the first `scoutctl repo sync` (R1). Scout's link gate applies: the vault must be migrated (`privacy-migrate --accept`), with trading paths local-only before the first push.
+2. Jordan runs `scoutctl repo link` and the first `scoutctl repo sync` (R1). Scout's link gate applies: the vault must be migrated (`privacy-migrate --accept`), with trading paths local-only before the first push. **For the pilot, `knowledge-base/personal/**` is added to the Local-Only Paths at link time too** (ruling 17), so personal notes never reach the instance; Jordan can remove that line later.
 3. Jordan checks `agnes --profile internal knowledge-repo status` and one `knowledge-repo search` from his own conversation.
 4. Max and Michal connect their Scouts to internal Agnes (P1: hosted MCP with their own PAT).
 
-Each of these is a separate OK from Jordan. Step 2 pushes his real vault, personal notes included as private, to the instance's disk (Scout in Agnes, Part 1 → *What stays private*).
+Each of these is a separate OK from Jordan. Step 2 pushes his real vault, without `personal/`, to the instance's disk. Whoever operates the internal Agnes server, its database and its backups can read what is pushed, and backups may keep it for their retention period after an erase (Scout in Agnes, Part 1 → *What stays private*).
 
 ## 4. Scout: marking (slice S1, Scout repository)
 
@@ -379,9 +381,9 @@ These are the author's calls within Jordan's rulings, recorded so a reader can c
 
 ## 11. Open questions
 
-1. **The instance.** This design assumes internal Agnes for Jordan, Max and Michal. Confirm, and confirm both are on that instance.
-2. **Both readers use Scout.** §7 assumes Max and Michal run Scout. Without it, they still get the shared surfaces through the Agnes CLI and Claude Code's Agnes MCP connection.
-3. **Name in Agnes.** "Shared Area" is proposed; the `agnes-domain-language` check runs in A8.
+Answered on 31 Oct and moved to §0: the instance, and whether both readers run Scout (ruling 17).
+
+1. **Name in Agnes.** "Shared Area" is proposed; the `agnes-domain-language` check runs in A8.
 
 ## 12. Not in scope
 
