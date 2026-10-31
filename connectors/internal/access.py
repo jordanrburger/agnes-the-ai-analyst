@@ -86,6 +86,8 @@ class InternalTable:
     # disambiguating, not decorative.
     column_descriptions: dict[str, str] = field(default_factory=dict)
     owner_only_rows: str | None = None
+    conversation_rows: str | None = None
+    conversation_readable: str | None = None
     transcript_derived_rows: str | None = None
     private_rows: str | None = None
     transcript_derived_columns: tuple[str, ...] = ()
@@ -99,6 +101,13 @@ def _personal_purpose_rows() -> str:
     from src.observability.llm_context import PERSONAL_PURPOSES
 
     listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(PERSONAL_PURPOSES))
+    return f"CAST(purpose AS VARCHAR) IN ({listed})"
+
+
+def _owner_only_purpose_rows() -> str:
+    from src.observability.llm_context import OWNER_ONLY_PURPOSES
+
+    listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(OWNER_ONLY_PURPOSES))
     return f"CAST(purpose AS VARCHAR) IN ({listed})"
 
 
@@ -584,10 +593,16 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "four token kinds, the USD cost as priced at write time and the "
             "ids that join it to a chat turn, a worker job or an exported "
             "trace. Your own rows only (an admin sees all from the browser or `agnes init --as-admin`, except the calls made "
-            "for another person's own memory, which only that person sees). "
+            "for another person's own memory, which only that person sees, and the call that captures a person's standing "
+            "instruction, which only that person and whoever may read that conversation see). "
             "Postgres-backed instances only. Server-side only; query with `agnes query`."
         ),
         owner_only_rows=_personal_purpose_rows(),
+        conversation_rows=_owner_only_purpose_rows(),
+        conversation_readable=(
+            "EXISTS (SELECT 1 FROM chat_sessions WHERE chat_sessions.id = llm_calls.session_id "
+            "AND chat_sessions.knowledge_repository_touched_at IS NULL)"
+        ),
         column_descriptions={
             "id": "Call id (uuid).",
             "created_at": "When the call ended (when the row was written).",
@@ -1236,6 +1251,7 @@ def build_filter_clause(
     *,
     withhold_transcript_derived: bool = False,
     shared: bool = False,
+    reads_transcripts: bool = False,
 ) -> str:
     """Return the WHERE clause for one internal table.
 
@@ -1264,14 +1280,25 @@ def build_filter_clause(
         return ""
     from src.source_access.principal import is_view_as
 
-    viewing_as = table.owner_only_rows is not None and is_view_as(user)
+    hidden = [rows for rows in (table.owner_only_rows, table.conversation_rows) if rows is not None]
+    viewing_as = bool(hidden) and is_view_as(user)
     if is_admin:
         conditions = []
         if viewing_as:
-            conditions.append(f"NOT COALESCE({table.owner_only_rows}, FALSE)")
-        elif table.owner_only_rows is not None:
-            own = _filter_value(user, table.filter_kind).replace("'", "''")
-            conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
+            conditions.extend(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
+        else:
+            own = _filter_value(user, table.filter_kind).replace("'", "''") if hidden else ""
+            if table.owner_only_rows is not None:
+                conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
+            if table.conversation_rows is not None:
+                readable = (
+                    f" OR COALESCE({table.conversation_readable}, FALSE)"
+                    if reads_transcripts and table.conversation_readable
+                    else ""
+                )
+                conditions.append(
+                    f"(NOT COALESCE({table.conversation_rows}, FALSE) OR {table.filter_column} = '{own}'{readable})"
+                )
         if withhold_transcript_derived and table.transcript_derived_rows is not None:
             conditions.append(f"NOT COALESCE({table.transcript_derived_rows}, FALSE)")
         return f"WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -1288,7 +1315,7 @@ def build_filter_clause(
     if shared:
         return _shared_filter_clause(table, own)
     if viewing_as:
-        return f"WHERE {own} AND NOT COALESCE({table.owner_only_rows}, FALSE)"
+        return f"WHERE {own} AND " + " AND ".join(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
     return f"WHERE {own}"
 
 
@@ -1670,6 +1697,7 @@ def execute_internal_query(
     shared_tables: frozenset[str] = frozenset(),
     withhold_transcript_derived: bool = False,
     withhold_transcript_columns: bool = False,
+    reads_transcripts: bool = False,
     plan_only: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
@@ -1780,6 +1808,7 @@ def execute_internal_query(
             table_id in unscoped_tables,
             withhold_transcript_derived=withhold_transcript_derived,
             shared=table_id in shared_tables,
+            reads_transcripts=reads_transcripts,
         )
         for table_id in refs
     }

@@ -832,6 +832,26 @@ app-state is frozen and keeps them). A call to a tool in `OWNER_ONLY_TOOLS`
 (`remember_standing_instruction`) writes no `mcp.tool_call` or `chat.tool_call`
 row naming the tool: the capture route's own owner-only row is its audit.
 
+**Standing-instruction capture calls.** The model call that reads a person's
+message for a standing instruction (`OWNER_ONLY_PURPOSES` in
+`src/observability/llm_context.py`: `standing_instruction_capture`) keeps its
+`session_id` and `turn_id`, so a session's total, the broker's run budgets,
+workflow step figures and check runners count it exactly. Its row is listed
+only to the person and to a holder of the transcript right for a conversation
+they may read (one no knowledge repository was opened in; while super-admin
+mode is off every admin holds that right): `llm-calls` and `agnes_llm_calls`
+leave it out for anyone else, and for an admin viewing as the person. The
+`agnes_ops_*` recent-call and recent-error lists leave it out. Every aggregate
+that splits by purpose (`llm-cost by=purpose`, the LLM routes page and
+`agnes_ops_llm_daily`) counts it under chat's ordinary `completion` label, so a
+rolling window shows chat spend moving, not an instruction being captured; the
+totals are unchanged. The latest-chat-turn model on the server overview and a
+turn's failure in product events leave the call out. The tool call that
+triggers it (any tool in `OWNER_ONLY_TOOLS`) is not recorded as a usage event:
+no `usage_events` row, and the session summary's tool counts and the daily tool
+rollups leave it out, so every count still matches the rows it summarizes. The
+person and transcript-right holders still see the call in the conversation.
+
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501
 requires_postgres_backend` before any query parameter is even validated.

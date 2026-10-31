@@ -4457,6 +4457,10 @@ OWNER_ONLY_ACTIONS: frozenset[str] = frozenset({"memory.personal_capture", "stan
 OWNER_ONLY_TOOLS: frozenset[str] = frozenset({"remember_standing_instruction"})
 
 
+def names_owner_only_tool(tool: object) -> bool:
+    return str(tool or "").rsplit("__", 1)[-1] in OWNER_ONLY_TOOLS
+
+
 def is_cataloged(action: str) -> bool:
     """True when *action* is a known, classified audit action.
 

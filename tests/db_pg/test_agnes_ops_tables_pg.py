@@ -21,7 +21,7 @@ from connectors.internal.registry import (
 )
 from src.agent_scope_intersection import reach_resolver
 from src.db_pg import get_engine
-from src.observability.llm_context import PERSONAL_PURPOSES, LlmCallContext
+from src.observability.llm_context import OWNER_ONLY_PURPOSES, PERSONAL_PURPOSES, LlmCallContext
 from src.observability.llm_record import build_record
 from src.rbac import can_access_table, get_accessible_tables
 from src.repositories import (
@@ -144,6 +144,7 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
             _call(user_id="analyst1", status="error", error_type="ConnectionError"),
             _call(user_id="analyst1", status="error", error_type="could not parse alice@example.com's table"),
             *[_call(user_id="analyst1", purpose=p) for p in personal_purposes],
+            *[_call(user_id="analyst1", purpose=p) for p in OWNER_ONLY_PURPOSES],
             _call(user_id="analyst1", purpose="model_labels", model="claude-haiku-4-5@20251001"),
             _call(user_id="analyst1", purpose="model_labels", model="alice@example.com"),
         ]
@@ -165,6 +166,8 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
     assert rows[("chat_turn", "other")] == 1
     assert rows[("personal_memory", None)] == len(personal_purposes)
     assert {r[0] for r in body["rows"]}.isdisjoint(personal_purposes)
+    assert rows[("completion", None)] == len(OWNER_ONLY_PURPOSES)
+    assert {r[0] for r in body["rows"]}.isdisjoint(OWNER_ONLY_PURPOSES)
     labels = _query(
         seeded_app_both,
         token,
@@ -257,11 +260,14 @@ def test_maintainer_reads_every_ops_table(seeded_app_both, switch_on, kind):
 def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, switch_on):
     _boot()
     personal = min(PERSONAL_PURPOSES)
+    capture = min(OWNER_ONLY_PURPOSES)
     llm_calls_repo().insert_batch(
         [
             _call(user_id="analyst1", status="error", error_type="could not parse alice@example.com's table"),
             _call(user_id="analyst1", status="error", error_type="ConnectionError"),
             _call(user_id="analyst1", status="error", error_type="ConnectionError", purpose=personal),
+            _call(user_id="analyst1", status="error", error_type="ConnectionError", purpose=capture),
+            _call(user_id="analyst1", purpose=capture),
         ]
     )
     with get_engine().begin() as conn:
@@ -281,7 +287,7 @@ def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, 
     ).json()
 
     assert errors["rows"] == [["ConnectionError"], ["other"]]
-    assert personal not in {r[0] for r in calls["rows"]}
+    assert {personal, capture}.isdisjoint(r[0] for r in calls["rows"])
     assert len(calls["rows"]) == 2
     assert audit["rows"] == [["other", None, "corr-1"], ["denied", "table", "corr-2"]]
 

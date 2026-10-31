@@ -989,6 +989,7 @@ def _execute_internal_statement(
             shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
             withhold_transcript_columns=not reads_transcript_derived(user, conn),
+            reads_transcripts=internal_reads_transcripts(user, conn),
             plan_only=plan_only,
         )
     except InternalAccessError as exc:
@@ -1071,6 +1072,10 @@ def internal_rows_shared(user, table_id: str, conn) -> bool:
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and not can_read_transcripts(user["id"], conn)
+
+
+def internal_reads_transcripts(user, conn) -> bool:
+    return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
 
 
 def _usage_visible_to(user) -> bool:
