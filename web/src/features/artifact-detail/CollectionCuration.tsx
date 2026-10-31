@@ -132,9 +132,11 @@ function CurationDraft({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <LeaveGuard dirty={dirty} />
-      {readerUrl && <AppLink href={readerUrl} target="_blank" rel="noopener noreferrer">
-        Preview Home Page
-      </AppLink>}
+      {readerUrl && (
+        <AppLink href={readerUrl} target="_blank" rel="noopener noreferrer">
+          Preview Home Page
+        </AppLink>
+      )}
       {stale && (
         <Note
           tone="warn"
@@ -271,7 +273,11 @@ function CurationDraft({
         empty="No artifacts added yet. Add an artifact below, then assign a group or change its order."
       />
       {(save.error || refresh.error) && (
-        <Note tone="neutral" icon="danger" details={{ summary: 'Technical details', body: (save.error ?? refresh.error)?.message }}>
+        <Note
+          tone="neutral"
+          icon="danger"
+          details={{ summary: 'Technical details', body: (save.error ?? refresh.error)?.message }}
+        >
           Could not update collection settings. Review the settings and try again.
         </Note>
       )}
