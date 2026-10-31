@@ -5308,6 +5308,12 @@ exposes `artifact_collection_curation`, `artifact_collection_curate` and
 `artifact_collection_index`. The knowledge bundle advertises the effective
 index read separately from continuation.
 
+The optional `q` value filters current accessible titles, summaries and group
+labels before pagination, using all supplied terms with case and diacritic
+folding. It is limited to 200 characters. The CLI accepts it as the optional
+positional query after the artifact reference; MCP and REST use `q`. It does
+not search member bodies or replace the separate organization-wide search.
+
 On the reader host, an index-mode homepage also supports
 `/p/{share_id}?representation=markdown`, under the same reader authentication
 and member checks as its HTML. This is separate from the main-origin API's
@@ -5315,6 +5321,11 @@ caller policy. An authored homepage does not expose that effective-index
 representation. Normal source and export routes retain authored content.
 Contextual member links can carry bounded collection position and pagination
 hints; they control only the verified return location, never authorization.
+
+Reader cover requests support allowlisted 480/960-pixel WebP variants when
+the collection reader rollout is enabled. Authorization precedes both source
+and cached-variant reads. Invalid widths and rollout-off requests preserve
+the original cover response.
 
 ### Knowledge bundle
 

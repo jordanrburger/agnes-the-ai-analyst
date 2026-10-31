@@ -367,6 +367,10 @@ cards or a list, with groups and order you control. Readers see only the
 documents they can open. An authored homepage keeps your document, design
 system and content system; changing modes keeps that document and its history.
 
+The overview filter matches names, summaries and groups across the whole
+collection, including documents on later pages. Clear the filter to return
+to the complete available overview. It does not search inside the documents.
+
 You can start with an ordinary artifact and later use it as a collection.
 Its link, content, versions and sharing stay the same. Add independently
 shared artifacts as members when you are ready. A collection can itself be a

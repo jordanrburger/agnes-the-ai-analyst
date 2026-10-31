@@ -52,7 +52,7 @@ app-state; it does not change authored versions or independent sharing.
 |---|---|---|---|
 | `artifact_collection_curation(artifact_id=ID)` | `collection curation ID --json` | `GET /collection-curation` | readers |
 | `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS)` | `collection curate ID --file curation.json [--json]` | `PUT /collection-curation` | Editors/manage; new members independently readable |
-| `artifact_collection_index(artifact_id=ID, representation="json", limit=50, offset=0)` | `collection index ID [--markdown] [--limit N] [--offset N] [--json]` | `GET /collection-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
+| `artifact_collection_index(artifact_id=ID, representation="json", limit=50, offset=0, q="")` | `collection index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /collection-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
 
 Curation GET returns `{home_mode, index_layout, revision, incarnation,
 members: [{id, group_label}], partial}`. PUT JSON is

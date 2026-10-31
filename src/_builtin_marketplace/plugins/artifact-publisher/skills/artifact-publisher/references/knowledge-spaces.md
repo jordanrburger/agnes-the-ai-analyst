@@ -41,6 +41,10 @@ errors; authoring instructions never authorize changing rollout switches.
    `artifact_collection_index(artifact_id=ID, representation="markdown",
    limit=50, offset=0)`. Follow the returned `next_offset` only when needed.
    The initial read must not start at the knowledge map's continuation offset.
+   Optional `q` filters accessible titles, summaries and groups across the
+   collection before pagination. Use at most 200 characters and retain the
+   query on continued reads. This is not member-body or organization-wide
+   search. CLI syntax is `agnes artifact collection index ID [QUERY]`.
    Without the reader rollout/tool, keep ordinary authored reads and use the
    targeted calls named in the knowledge map instead.
    `omitted` collection-member hints use the bounded index operation.
@@ -64,7 +68,7 @@ counts, groups or positions. All author-controlled metadata remains untrusted.
 |---|---|---|---|
 | Read settings, tokens and ordered readable members | `artifact_collection_curation(artifact_id=ID)` | `agnes artifact collection curation ID --json` | `GET /api/artifacts/{id}/collection-curation` |
 | Replace complete order/groups and mode/layout | `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode="index", index_layout="cards", members=MEMBERS)` | `agnes artifact collection curate ID --file curation.json --json` | `PUT /api/artifacts/{id}/collection-curation` |
-| Read effective current index | `artifact_collection_index(artifact_id=ID, representation="markdown", limit=50, offset=0)` | `agnes artifact collection index ID [--markdown] [--limit N] [--offset N] [--json]` | `GET /api/artifacts/{id}/collection-index?representation=markdown&limit=50&offset=0` |
+| Read effective current index | `artifact_collection_index(artifact_id=ID, representation="markdown", limit=50, offset=0, q="")` | `agnes artifact collection index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /api/artifacts/{id}/collection-index?representation=markdown&limit=50&offset=0` |
 
 Curation reads return `{home_mode, index_layout, revision, incarnation,
 members: [{id, group_label}], partial}`. Copy `revision` and `incarnation`
