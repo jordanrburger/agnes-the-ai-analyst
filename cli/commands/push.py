@@ -52,7 +52,6 @@ intact for the next push to retry, never fails the command.
 
 from __future__ import annotations
 
-import contextlib
 import gzip
 import itertools
 import json
@@ -491,10 +490,10 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
+        fold_into_user_list(workspace)
         configured_root = get_workspace_root()
-        for known in dict.fromkeys([workspace, *([Path(configured_root)] if configured_root else [])]):
-            with contextlib.suppress(OSError):
-                fold_into_user_list(known)
+        if configured_root:
+            fold_into_user_list(Path(configured_root))
         sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 
         results: dict = {
@@ -517,11 +516,15 @@ def push(
         # re-logging every push would grow the audit trail unboundedly. The
         # per-run counter still reflects all private sessions skipped this run.
         already_skipped = read_private_skipped_sessions(workspace)
-        for sid, p in sessions.private_hits:
+
+        def record_private_skip(sid: str, p: Path) -> None:
             results["private_skipped"] += 1
             if sid not in already_skipped:
                 mark_private_skipped(workspace, sid, p, now)
                 already_skipped.add(sid)
+
+        for sid, p in sessions.private_hits:
+            record_private_skip(sid, p)
 
         _retract_private_hits(workspace, results)
 
@@ -534,13 +537,10 @@ def push(
             manifest = manifest_for_session(workspace, p) if sid == p.stem else None
             ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
             if ok and info.get("private") is not None:
-                private_id = sessions.private_ids.get(sid) or sid
-                for marked in dict.fromkeys(i for i in (private_id, info["private"]) if i):
+                private_id = sessions.private_ids[sid]
+                for marked in (private_id, info["private"]):
                     add_private(workspace, marked)
-                results["private_skipped"] += 1
-                if private_id not in already_skipped:
-                    mark_private_skipped(workspace, private_id, p, now)
-                    already_skipped.add(private_id)
+                record_private_skip(private_id, p)
                 continue
             if ok:
                 results["sessions"] += 1

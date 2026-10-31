@@ -88,12 +88,12 @@ def _peek_session_id(path: Path) -> str | None:
 
 
 def _private_session_of(user_id: str, filename: str, transcript: Path) -> str | None:
-    names = (filename.removesuffix(".jsonl"), _peek_session_id(transcript))
-    candidates = [i for i in names if i and _SESSION_ID_RE.match(i)]
     try:
-        return client_sessions_repo().private_session_of(user_id, candidates)
+        repo = client_sessions_repo()
     except RequiresPostgresBackend:
         return None
+    names = (filename.removesuffix(".jsonl"), _peek_session_id(transcript))
+    return repo.private_session_of(user_id, [i for i in names if i and _SESSION_ID_RE.match(i)])
 
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])

@@ -130,20 +130,17 @@ def read_workspace_private(workspace: Path) -> set[str]:
     return _read_cached(private_list_path(workspace))
 
 
-def read_all_private(workspace: Path | None) -> set[str]:
+def read_all_private(workspace: Path) -> set[str]:
     """Return all private session IDs as a set for O(1) membership checks.
 
     The union of *workspace*'s list and the user-wide list. Missing files
     read as empty, whitespace-only lines are skipped, and each file is
     cached by its mtime.
     """
-    ids = set(_read_cached(user_private_list_path()))
-    if workspace is not None:
-        ids |= read_workspace_private(workspace)
-    return ids
+    return _read_cached(user_private_list_path()) | read_workspace_private(workspace)
 
 
-def is_private(workspace: Path | None, session_id: str) -> bool:
+def is_private(workspace: Path, session_id: str) -> bool:
     """True iff ``session_id`` is on the private list. Empty session_id → False."""
     if not session_id:
         return False
@@ -169,15 +166,17 @@ def add_private(workspace: Path | None, session_id: str) -> bool:
     """
     if not session_id:
         return False
-    was_private = is_private(workspace, session_id)
-    if session_id not in _read_cached(user_private_list_path()):
+    user = _read_cached(user_private_list_path())
+    local = read_workspace_private(workspace) if workspace is not None else set()
+    if session_id not in user:
         with contextlib.suppress(OSError):
             _append(user_private_list_path(), [session_id])
-    if workspace is not None and session_id not in read_workspace_private(workspace):
+    if workspace is not None and session_id not in local:
         _append(private_list_path(workspace, writable=True), [session_id])
-    return not was_private
+    return session_id not in user and session_id not in local
 
 
 def fold_into_user_list(workspace: Path) -> None:
     known = _read_cached(user_private_list_path())
-    _append(user_private_list_path(), sorted(read_workspace_private(workspace) - known))
+    with contextlib.suppress(OSError):
+        _append(user_private_list_path(), sorted(read_workspace_private(workspace) - known))
