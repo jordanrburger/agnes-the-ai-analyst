@@ -231,26 +231,28 @@ def test_push_skips_private_session_and_audit_logs(tmp_path, monkeypatch):
 
 
 def test_a_session_marked_under_one_workspace_is_not_uploaded_from_another(tmp_path, monkeypatch):
-    workspace_a, workspace_b = tmp_path / "a", tmp_path / "b"
-    workspace_a.mkdir()
-    workspace_b.mkdir()
-    add_private(workspace_a, "sid-marked")
-    legacy = workspace_a / ".claude" / "agnes-sessions-private.txt"
-    legacy.write_text(legacy.read_text(encoding="utf-8") + "sid-legacy\n", encoding="utf-8")
-    _stub_config(monkeypatch, workspace_a)
+    root, other, pushed = tmp_path / "root", tmp_path / "other", tmp_path / "pushed"
+    for folder in (root, other, pushed):
+        (folder / ".claude").mkdir(parents=True)
+        write_policy(folder, enabled=True, recorded_by="test")
+    add_private(root, "sid-marked")
+    with (root / ".claude" / "agnes-sessions-private.txt").open("a", encoding="utf-8") as legacy:
+        legacy.write("sid-old-root\n")
+    (other / ".claude" / "agnes-sessions-private.txt").write_text("sid-old-other\n", encoding="utf-8")
+    _stub_config(monkeypatch, root)
     calls = _record_uploads(monkeypatch)
+    target = {"workspace": other}
+    monkeypatch.setattr("cli.lib.workspace_resolve.workspace_containing", lambda _dir: target["workspace"])
     _stub_sessions(monkeypatch, [])
-    assert runner.invoke(push_app, ["--quiet"]).exit_code == 0
+    assert runner.invoke(push_app, ["--quiet", "--workspace", str(other)]).exit_code == 0
 
-    _stub_config(monkeypatch, workspace_b)
-    marked = _make_jsonl(workspace_b, "sid-marked.jsonl")
-    old_mark = _make_jsonl(workspace_b, "sid-legacy.jsonl")
-    public = _make_jsonl(workspace_b, "sid-public.jsonl")
-    _stub_sessions(monkeypatch, [marked, old_mark, public])
-    result = runner.invoke(push_app, ["--json"])
+    target["workspace"] = pushed
+    names = ["sid-marked", "sid-old-root", "sid-old-other", "sid-public"]
+    _stub_sessions(monkeypatch, [_make_jsonl(pushed, f"{name}.jsonl") for name in names])
+    result = runner.invoke(push_app, ["--json", "--workspace", str(pushed)])
 
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["private_skipped"] == 2
+    assert json.loads(result.output)["private_skipped"] == 3
     assert [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"] == ["sid-public.jsonl"]
 
 
@@ -260,7 +262,7 @@ def test_push_records_a_session_the_server_answers_is_private_and_does_not_send_
 
     def _fake(endpoint, **kwargs):
         calls.append(endpoint)
-        return _FakeResp(200, {"status": "ok", "skipped": "private", "session_id": "sid-elsewhere"})
+        return _FakeResp(200, {"status": "ok", "skipped": "private", "session_id": "sid-in-content"})
 
     monkeypatch.setattr("cli.commands.push.api_post", _fake)
     _stub_sessions(monkeypatch, [_make_jsonl(tmp_path, "sid-elsewhere.jsonl")])
