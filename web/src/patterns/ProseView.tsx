@@ -1,5 +1,5 @@
 import { Card, CopyField, TooltipProvider } from '@keboola/design'
-import { Markdown } from './markdown'
+import { Markdown, remarkHeadingImages } from './markdown'
 import { DIAGRAM_LANGUAGES } from './diagramLanguages'
 import {
   Children,
@@ -251,8 +251,13 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
   const plugins = useMemo(
     () =>
       layout === 'cards'
-        ? [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, sectionsRemarkPlugin()]
-        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin],
+        ? [
+            proseRemarkPlugin(outline),
+            focusableTablesRemarkPlugin,
+            sectionsRemarkPlugin(),
+            remarkHeadingImages,
+          ]
+        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, remarkHeadingImages],
     [outline, layout],
   )
   const body = useRef<HTMLDivElement>(null)

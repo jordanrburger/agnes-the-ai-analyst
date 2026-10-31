@@ -394,3 +394,13 @@ describe('IssueMarkdown when a comment cannot be rendered', () => {
     reportError.mockClear()
   })
 })
+
+describe('IssueMarkdown heading images', () => {
+  it('keeps an attachment image in a heading expandable', () => {
+    const container = renderIssue('## ![shot.png](/api/issues/i1/attachments/a1)')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(
+      '/api/issues/i1/attachments/a1',
+    )
+    expect(within(container).getByRole('button', { name: /shot\.png/ })).toBeInTheDocument()
+  })
+})

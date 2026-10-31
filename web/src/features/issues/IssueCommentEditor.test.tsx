@@ -283,7 +283,7 @@ describe('IssueCommentEditor', () => {
 })
 
 describe('IssueCommentEditor images', () => {
-  it('shows an image on another host as a link instead of loading it', async () => {
+  it('shows an image on another host as its alt text instead of loading it', async () => {
     render(
       <Harness
         initial={'![p](https://evil.example.com/px.png) ![own](/api/issues/i1/attachments/a1)'}
@@ -291,11 +291,9 @@ describe('IssueCommentEditor images', () => {
       />,
     )
     const box = await screen.findByLabelText('Reply')
-    await waitFor(() => expect(within(box).getByRole('link', { name: 'p' })).toBeInTheDocument())
-    expect(within(box).getByRole('link', { name: 'p' })).toHaveAttribute(
-      'href',
-      'https://evil.example.com/px.png',
-    )
+    await waitFor(() => expect(box.querySelector('img')).not.toBeNull())
+    expect(box.textContent).toContain('p')
+    expect(box.querySelector('a')).toBeNull()
     expect([...box.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual([
       '/api/issues/i1/attachments/a1',
     ])

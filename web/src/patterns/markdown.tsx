@@ -11,19 +11,21 @@ export const LINKED_IMAGE = 'data-linked'
 
 const IMAGE_TYPES = new Set(['image', 'imageReference'])
 
-const ANCHORED_TYPES = new Set(['link', 'linkReference', 'heading'])
-
-export function remarkLinkedImages() {
-  return (tree: MdNode) => {
-    visit(tree, (link) => {
-      if (!ANCHORED_TYPES.has(link.type)) return
-      visit(link, (node) => {
+function markImagesInside(types: Set<string>) {
+  return () => (tree: MdNode) => {
+    visit(tree, (parent) => {
+      if (!types.has(parent.type)) return
+      visit(parent, (node) => {
         if (!IMAGE_TYPES.has(node.type)) return
         node.data = { ...node.data, hProperties: { ...node.data?.hProperties, [LINKED_IMAGE]: '' } }
       })
     })
   }
 }
+
+export const remarkLinkedImages = markImagesInside(new Set(['link', 'linkReference']))
+
+export const remarkHeadingImages = markImagesInside(new Set(['heading']))
 
 export function isOffOrigin(url: string): boolean {
   try {
@@ -36,13 +38,13 @@ export function isOffOrigin(url: string): boolean {
 export function OffOriginImage({
   src,
   alt,
-  linked,
+  asText,
 }: {
   src: string
   alt?: string
-  linked?: boolean
+  asText?: boolean
 }) {
-  if (linked) return <>{alt || src}</>
+  if (asText) return <>{alt || src}</>
   return (
     <a href={src} target="_blank" rel="noopener noreferrer">
       {alt || src}
@@ -51,7 +53,7 @@ export function OffOriginImage({
 }
 
 export function sameOriginImageRenderer({ src, alt }: { src: string; alt: string }) {
-  if (src !== '' && isOffOrigin(src)) return <OffOriginImage src={src} alt={alt} />
+  if (src !== '' && isOffOrigin(src)) return <OffOriginImage src={src} alt={alt} asText />
   return <img src={src} alt={alt} />
 }
 
@@ -59,7 +61,7 @@ type ImageProps = ComponentProps<'img'> & { node?: unknown; [LINKED_IMAGE]?: str
 
 function SameOriginImage({ node: _node, src, [LINKED_IMAGE]: linked, ...rest }: ImageProps) {
   if (typeof src === 'string' && src !== '' && isOffOrigin(src)) {
-    return <OffOriginImage src={src} alt={rest.alt} linked={linked !== undefined} />
+    return <OffOriginImage src={src} alt={rest.alt} asText={linked !== undefined} />
   }
   return <img src={src} {...rest} />
 }

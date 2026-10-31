@@ -44,7 +44,7 @@ export function IssueImage({
   ...rest
 }: ImageProps & { node?: unknown }) {
   if (typeof src === 'string' && src !== '' && isOffOrigin(src)) {
-    return <OffOriginImage src={src} alt={alt} linked={linked !== undefined} />
+    return <OffOriginImage src={src} alt={alt} asText={linked !== undefined} />
   }
   if (typeof src !== 'string' || src === '' || linked !== undefined) {
     return <img src={src} alt={alt} title={title} {...rest} />

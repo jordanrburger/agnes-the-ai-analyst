@@ -65,7 +65,7 @@ index 1fedebb5e4aa8547d88fc5ee631d43aea9901a3d..fa9fe9b604c3e28f4200961be98004b9
  		margin: {
  			top: 8,
 diff --git a/dist/markdown-editor.js b/dist/markdown-editor.js
-index 733193dc63c004e3c9fc935475d7640fa8e20ab6..fd9cab93bdce0fb1ece631f2ff7aebdadb9a64ca 100644
+index 733193dc63c004e3c9fc935475d7640fa8e20ab6..3aa96184ce1e92aaea6f5f10393ff9d2fb86fa86 100644
 --- a/dist/markdown-editor.js
 +++ b/dist/markdown-editor.js
 @@ -64,6 +64,13 @@ const ImageNodeComponent = ({ src, alt }) => {
@@ -82,15 +82,14 @@ index 733193dc63c004e3c9fc935475d7640fa8e20ab6..fd9cab93bdce0fb1ece631f2ff7aebda
  var ImageNode = class ImageNode extends DecoratorNode {
  	__src;
  	__altText;
-@@ -122,6 +129,12 @@ var ImageNode = class ImageNode extends DecoratorNode {
+@@ -122,6 +129,11 @@ var ImageNode = class ImageNode extends DecoratorNode {
  		};
  	}
  	exportDOM() {
 +		if (isOffOriginSource(this.__src)) {
-+			const link = document.createElement("a");
-+			link.setAttribute("href", this.__src);
-+			link.textContent = this.__altText || this.__src;
-+			return { element: link };
++			const text = document.createElement("span");
++			text.textContent = this.__altText || this.__src;
++			return { element: text };
 +		}
  		const element = document.createElement("img");
  		element.setAttribute("src", this.__src);
